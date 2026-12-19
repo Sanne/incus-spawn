@@ -787,7 +787,7 @@ So after the last such run both build paths list the build's device ID there (`G
 Claude Code may still say once, in one line of a session's output, that it compacts sooner, since the mark does not record that line as shown.
 A template whose build never ran `claude` has no device ID, and the first `claude` command in an instance makes one and starts the hour.
 A Claude Code session that runs a request within that hour marks the device itself.
-On an instance branched with `--mcp-client`, it is the start's own `claude mcp add-json` (`McpClientRegistration`), so an instance first opened more than an hour after that start still asks once.
+On an instance branched with `--mcp-client`, the start registers the server by editing `~/.claude.json`, not by running `claude` (`McpClientRegistration`), unless the file is laid out otherwise; then the start's own `claude mcp add-json` starts the hour, so an instance first opened more than an hour later still asks once.
 An account that Claude Code knows by its account ID is keyed by that ID, which no build can know, so such an instance may still ask once.
 
 Codex's footer renders a custom permission profile's name verbatim (verified with stock Codex 0.162.1).

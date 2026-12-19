@@ -19,10 +19,12 @@ import java.util.List;
  * <p>Reconciled from the {@link Metadata#MCP_CALLER} stamp on every isx start, by the exec that
  * already delivers the per-start secret ({@link InstanceSecret#GUEST_SCRIPT}): the host says
  * whether the instance holds the grant ({@link #ENV}), and a marker per agent in the rootfs says
- * whether isx registered the server there before. Only on a mismatch does the script run the
- * agent's own commands ({@code claude mcp add-json} or {@code claude mcp remove} at user scope,
- * {@code pi mcp add} or {@code pi mcp remove}, for opencode and Antigravity CLI a Node edit of
- * their config, {@link #configEdit}), so a steady-state start costs a few file tests
+ * whether isx registered the server there before. Only on a mismatch does the script change the
+ * agent's config: for Claude Code a bash edit of {@code ~/.claude.json} ({@link #CLAUDE_EDIT}),
+ * with {@code claude mcp add-json} or {@code claude mcp remove} at user scope only when the file
+ * is not laid out as expected, {@code codex mcp add}, {@code pi mcp add} or {@code pi mcp remove},
+ * and for opencode and Antigravity CLI a Node edit of their config ({@link #configEdit}), so a
+ * steady-state start costs a few file tests
  * per agent and runs nothing as the agent, whichever agents the template has. A copy of a
  * coordinator carries the registrations and markers until its first isx start, which removes
  * them: no copy carries the stamp.
@@ -32,7 +34,7 @@ import java.util.List;
  * hand, reaches nothing an instance without the stamp could not.
  *
  * <p>Root runs the script, and the agent can put its own {@code claude}, {@code codex}, {@code pi},
- * {@code node} or {@code sh} (the shell of Codex's timeout edit, {@link #CODEX_TOOL_TIMEOUT_SCRIPT})
+ * {@code node}, {@code bash} or {@code sh} (the shell of Codex's timeout edit, {@link #CODEX_TOOL_TIMEOUT_SCRIPT})
  * first on the PATH they are run from ({@code claude} lives in its home anyway): each only ever
  * runs as the agent, never as root. The marker is root's, so nothing in the guest but this script
  * decides what isx believes it registered.
@@ -224,6 +226,96 @@ public final class McpClientRegistration {
                 + "const t=f+'.isx-'+process.pid;fs.writeFileSync(t,JSON.stringify(c,null,2)+'\\n',{mode});fs.renameSync(t,f)";
     }
 
+    /**
+     * Bash, run as the agent with {@code add} or {@code remove} as its first argument, that sets
+     * or deletes the server's entry in the {@code mcpServers} object of Claude Code's
+     * {@code ~/.claude.json}, keeping every other key (#3380), so a coordinator's start does not
+     * start Claude Code twice to do it. The guest may have nothing that reads JSON, or even awk
+     * (the Fedora base image has neither, and {@code claude} is a native binary), so it edits
+     * lines with bash's own builtins (3.2's, which macOS's test runs have). That is sound only
+     * for the layout both Claude Code and the build ({@code ClaudeSetup}) write: one key per
+     * line, two spaces per level, top-level keys at two and their entries at four.
+     * {@code ClaudeSetup}'s login script may have replaced the last {@code }} with its
+     * {@code customApiKeyResponses} line, which is kept as it is. A link is followed, so the
+     * rename replaces its target, and the copy keeps the file's mode. It holds the lock Claude
+     * Code takes for its own saves, the directory {@code ~/.claude.json.lock}, beside the path and
+     * never beside a link's target, as Claude Code's is. Claude Code reads the file again under
+     * it before it writes, so a running Claude Code keeps the edit; a lock held for two seconds
+     * is left to Claude Code's own commands. Any other
+     * layout exits 1 with the file as it was, and the caller falls back to Claude Code's own
+     * commands; nothing to change exits 0 and writes nothing.
+     */
+    static final String CLAUDE_EDIT = """
+            op=$1
+            f=@CONFIG@
+            k=$f.lock i=0
+            if [ -e "$f" ] || [ -L "$f" ]; then f=$(readlink -f "$f") || exit 1; fi
+            until mkdir "$k" 2>/dev/null; do i=$((i + 1)); [ "$i" -lt 20 ] && sleep 0.1 || exit 1; done
+            trap 'rmdir "$k"' EXIT
+            if [ ! -e "$f" ]; then [ "$op" = add ] || exit 0; printf '{}\n' > "$f" || exit 1; fi
+            [ -f "$f" ] || exit 1
+            l=(); while IFS= read -r x || [ -n "$x" ]; do l+=("$x"); done < "$f" || exit 1
+            e='    "@NAME@": '@ENTRY@
+            n=${#l[@]}
+            if [ "$n" = 1 ] && [ "${l[0]}" = '{}' ]; then
+              [ "$op" = add ] || exit 0
+              o=('{' '  "mcpServers": {' "$e" '  }' '}')
+            else
+              [ "$n" -ge 3 ] && [ "${l[0]}" = '{' ] || exit 1
+              case ${l[1]} in '  "'*) ;; *) exit 1 ;; esac
+              case ${l[n-1]} in '}'|',"customApiKeyResponses":{'*'}}') ;; *) exit 1 ;; esac
+              s=-1
+              for ((i = 1; i < n - 1; i++)); do case ${l[i]} in '  "mcpServers":'*) s=$i; break ;; esac; done
+              if [ "$s" -lt 0 ]; then
+                [ "$op" = add ] || exit 0
+                o=("${l[0]}" '  "mcpServers": {' "$e" '  },' "${l[@]:1}")
+              elif [ "${l[s]}" = '  "mcpServers": {}' ] || [ "${l[s]}" = '  "mcpServers": {},' ]; then
+                [ "$op" = add ] || exit 0
+                c=; case ${l[s]} in *,) c=, ;; esac
+                o=("${l[@]:0:s}" '  "mcpServers": {' "$e" "  }$c" "${l[@]:s+1}")
+              else
+                [ "${l[s]}" = '  "mcpServers": {' ] || exit 1
+                for ((z = s + 1; z < n - 1; z++)); do case ${l[z]} in '  }'*) break ;; esac; done
+                [ "$z" -lt $((n - 1)) ] || exit 1
+                case ${l[z]} in '  }'|'  },') ;; *) exit 1 ;; esac
+                a=-1
+                for ((i = s + 1; i < z; i++)); do case ${l[i]} in '    "@NAME@": '*) a=$i; break ;; esac; done
+                rest=$((z - s - 1))
+                if [ "$a" -ge 0 ]; then
+                  b=$a
+                  case ${l[a]} in
+                    *'{'|*'[')
+                      for ((b = a + 1; b < z; b++)); do case ${l[b]} in '    }'*|'    ]'*) break ;; esac; done
+                      [ "$b" -lt "$z" ] || exit 1 ;;
+                  esac
+                  case ${l[b]} in *,) ;; *) if [ "$a" -gt $((s + 1)) ]; then l[a-1]=${l[a-1]%,}; fi ;; esac
+                  rest=$((rest - (b - a + 1)))
+                  l=("${l[@]:0:a}" "${l[@]:b+1}")
+                elif [ "$op" != add ]; then
+                  exit 0
+                fi
+                if [ "$op" = add ]; then
+                  if [ "$rest" -gt 0 ]; then e="$e,"; fi
+                  o=("${l[@]:0:s+1}" "$e" "${l[@]:s+1}")
+                else
+                  o=("${l[@]}")
+                fi
+              fi
+            fi
+            t="$f.isx-$$"
+            cp -p "$f" "$t" && printf '%s\n' "${o[@]}" > "$t" && mv -f "$t" "$f" && exit 0
+            rm -f "$t"
+            exit 1
+            """.replace("@CONFIG@", CLAUDE_CONFIG).replace("@NAME@", SERVER_NAME)
+            .replace("@ENTRY@", Container.shellQuote(SERVER_JSON));
+
+    private static final String CLAUDE_REMOVE = "claude mcp remove --scope user " + SERVER_NAME;
+
+    /** {@link #CLAUDE_EDIT} for {@code op}, falling back to Claude Code's own commands when it was not made. */
+    private static String claudeEdit(String op, String fallback) {
+        return "bash -c " + Container.shellQuote(CLAUDE_EDIT) + " bash " + op + " || " + fallback;
+    }
+
     /** {@link #configEdit} for opencode's {@code mcp} object. */
     static final String OPENCODE_EDIT = configEdit(OPENCODE_CONFIG, "mcp", OPENCODE_SERVER_JSON);
 
@@ -267,42 +359,42 @@ public final class McpClientRegistration {
      * and the proxy refuses it.
      */
     static final String GUEST_SCRIPT = "isx_mcp=$" + ENV + "; unset " + ENV + "; { " + AS_AGENT
-            // Remove first either way: add-json refuses a name already there, as a hand-made one would be
-            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, configHasEntry(CLAUDE_CONFIG), true,
-                    "claude mcp remove --scope user " + SERVER_NAME,
-                    "claude mcp add-json --scope user " + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON))
+            // An edit of its config, else its own commands, removing first: add-json refuses a name already there
+            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, configHasEntry(CLAUDE_CONFIG),
+                    claudeEdit("remove", "isx_as_agent " + CLAUDE_REMOVE),
+                    claudeEdit("add", "{ isx_as_agent " + CLAUDE_REMOVE + "; isx_as_agent claude mcp add-json --scope user "
+                            + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON) + "; }"))
             + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY, false,
+                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY,
                     "codex mcp remove " + SERVER_NAME, CODEX_ADD_WITH_TIMEOUT)
             // pi mcp add replaces an entry of the same name, so only a copy removes it
-            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, configHasEntry(PI_CONFIG), false,
+            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, configHasEntry(PI_CONFIG),
                     "pi mcp remove " + SERVER_NAME,
                     "pi mcp add " + SERVER_NAME + " "
                             + String.join(" ", PI_ADD_ARGS.stream().map(Container::shellQuote).toList()))
             // Set in place, so it is never removed first either; the edit is Node's, which opencode's own
             // binary does not need, so an instance without it is left to try again rather than run a missing command
-            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, configHasEntry(OPENCODE_CONFIG), false,
+            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, configHasEntry(OPENCODE_CONFIG),
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " remove",
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " add")
             // The same edit of agy's config; the bridge is root's file from the build, and an image without it waits for a rebuild
             + reconcile(onAgentPath("agy") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, configHasEntry(ANTIGRAVITY_CONFIG), false,
+                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, configHasEntry(ANTIGRAVITY_CONFIG),
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " remove",
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " add")
             + "} >/dev/null 2>&1; unset isx_mcp isx_have; true";
 
     /**
-     * Shell reconciling one agent: {@code add} (after {@code remove} when
-     * {@code removeFirst}) when granted and its marker or config does not show {@code version};
-     * {@code remove} once when not granted and the marker is there. Both run through
-     * {@code isx_as_agent}, only when {@code present}, root's test that what they run is on the
-     * agent's PATH ({@link #onAgentPath}), holds.
+     * Shell reconciling one agent: {@code add} when granted and its marker or config does not
+     * show {@code version}; {@code remove} once when not granted and the marker is there. Both
+     * run through {@code isx_as_agent}, only when {@code present}, root's test that what they run
+     * is on the agent's PATH ({@link #onAgentPath}), holds.
      */
     private static String reconcile(String present, String marker, String version, String hasEntry,
-                                    boolean removeFirst, String remove, String add) {
+                                    String remove, String add) {
         return "if [ \"$isx_mcp\" = 1 ]; then isx_have=; [ -e " + marker + " ] && read -r isx_have < " + marker + "; "
                 + "{ [ \"$isx_have\" = " + version + " ] && " + hasEntry + "; } || { " + present
-                + " && { " + (removeFirst ? "isx_as_agent " + remove + "; " : "") + "isx_as_agent " + add
+                + " && { isx_as_agent " + add
                 + " && install -d -m 755 " + MARKER_DIR + " && printf '%s\\n' " + version + " > " + marker + "; }; }; "
                 + "else [ -e " + marker + " ] && " + present
                 + " && { isx_as_agent " + remove + "; rm -f " + marker + "; }; fi; ";
