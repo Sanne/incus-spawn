@@ -348,6 +348,9 @@ public class AiHelpClient {
     private static final Limits KEY_CHECK = new Limits(Duration.ofSeconds(15), 256L, "low");
     private static final long GEMINI_MAX_OUTPUT = 8192L;
 
+    private static final String KEY_CHECK_QUESTION = "Reply with the single word OK.";
+    private static final String KEY_CHECK_SYSTEM = "You check that an API key works.";
+
     /**
      * Asks {@code target}, an OpenAI or Gemini key account of {@link #targets}, for one word, to
      * check its key before the AI Help offer saves it (#2606). A question, not a list of models,
@@ -355,12 +358,10 @@ public class AiHelpClient {
      * provider answered with an error, and another {@link IOException} when it was not reached.
      */
     public static void checkKey(SpawnConfig config, Target target) throws IOException {
-        var question = "Reply with the single word OK.";
-        var system = "You check that an API key works.";
         Consumer<String> ignored = chunk -> { };
         switch (target.provider()) {
-            case OPENAI -> streamOpenAI(question, system, target.model(), targetKey(config, target), KEY_CHECK, ignored);
-            case GEMINI -> streamGemini(question, List.of(system), target.model(), targetKey(config, target), KEY_CHECK, ignored);
+            case OPENAI -> streamOpenAI(openAiKeyCheckBody(target.model()), targetKey(config, target), KEY_CHECK.timeout(), ignored);
+            case GEMINI -> streamGemini(geminiKeyCheckBody(), target.model(), targetKey(config, target), KEY_CHECK.timeout(), ignored);
             case ANTHROPIC, VERTEX -> throw new IllegalArgumentException("only an OpenAI or Gemini key is checked this way");
         }
     }
@@ -539,13 +540,16 @@ public class AiHelpClient {
     private static StreamEnd streamOpenAI(String question, String systemPrompt, String model,
                                       String apiKey, Limits limits,
                                       Consumer<String> onChunk) throws IOException {
-        var body = openAiBody(question, systemPrompt, model, limits);
+        return streamOpenAI(openAiBody(question, systemPrompt, model, limits), apiKey, limits.timeout(), onChunk);
+    }
 
+    private static StreamEnd streamOpenAI(JqObject body, String apiKey, Duration timeout,
+                                      Consumer<String> onChunk) throws IOException {
         var request = HttpRequest.newBuilder()
                 .uri(URI.create("https://api.openai.com/v1/chat/completions"))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
-                .timeout(limits.timeout())
+                .timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
                 .build();
 
@@ -555,6 +559,11 @@ public class AiHelpClient {
     /** A Chat Completions request for one question, at {@link #EFFORT}. */
     static JqObject openAiBody(String question, String systemPrompt, String model) {
         return openAiBody(question, systemPrompt, model, HELP);
+    }
+
+    /** The OpenAI request {@link #checkKey} sends: low reasoning effort and a 256-token cap (#2606). */
+    static JqObject openAiKeyCheckBody(String model) {
+        return openAiBody(KEY_CHECK_QUESTION, KEY_CHECK_SYSTEM, model, KEY_CHECK);
     }
 
     private static JqObject openAiBody(String question, String systemPrompt, String model, Limits limits) {
@@ -581,13 +590,18 @@ public class AiHelpClient {
      */
     private static StreamEnd streamGemini(String question, List<String> systemBlocks, String model,
                                           String apiKey, Limits limits, Consumer<String> onChunk) throws IOException {
+        return streamGemini(geminiBody(question, systemBlocks, limits), model, apiKey, limits.timeout(), onChunk);
+    }
+
+    private static StreamEnd streamGemini(JqObject body, String model, String apiKey, Duration timeout,
+                                          Consumer<String> onChunk) throws IOException {
         var request = HttpRequest.newBuilder()
                 .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model
                         + ":streamGenerateContent?alt=sse"))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
-                .timeout(limits.timeout())
-                .POST(HttpRequest.BodyPublishers.ofString(geminiBody(question, systemBlocks, limits).toJsonString()))
+                .timeout(timeout)
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
                 .build();
         return processGeminiStream(sendStream(request), onChunk);
     }
@@ -595,6 +609,11 @@ public class AiHelpClient {
     /** A {@code generateContent} request for one question, {@code systemBlocks} as the system instruction's parts. */
     static JqObject geminiBody(String question, List<String> systemBlocks) {
         return geminiBody(question, systemBlocks, HELP);
+    }
+
+    /** The Gemini request {@link #checkKey} sends: LOW thinking and a 256-token cap (#2606). */
+    static JqObject geminiKeyCheckBody() {
+        return geminiBody(KEY_CHECK_QUESTION, List.of(KEY_CHECK_SYSTEM), KEY_CHECK);
     }
 
     private static JqObject geminiBody(String question, List<String> systemBlocks, Limits limits) {

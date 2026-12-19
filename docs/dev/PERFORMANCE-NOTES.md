@@ -3009,3 +3009,36 @@ Measured 2026-12-18 in the same isx instance, on the JVM (OpenJDK 25.0.5.1), hea
 A light refresh runs at most once a second, so even at 200 instances that is under 0.03% of one CPU.
 A frame drawn after it took 115 to 145 µs at 200 by 50, as before.
 So checking whether the listing changed, to skip the rebuild, would save too little to be worth the state it adds.
+
+## AI Help models and effort on the ~2.1 MB bundle
+
+Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).
+
+### OpenAI (`gpt-6-luna` vs `gpt-6-sol`, one-shot vs fixed two-step)
+
+Called directly through `AiHelpClient` with an OpenAI API key, warm prefix cache on 11 of 12 one-shot runs, blind-graded (1 to 5) against the repository docs and code.
+
+| Variant | Model | Effort | Med TTFT | Med total | Med input tokens | Blind corr / compl | Perfect (5/5) |
+|---|---|---|---|---|---|---|---|
+| One-shot (previous default) | `gpt-6-luna` | default | 7.0 s | 8.6 s | 496.6k | 4.92 / 4.58 | 7 / 12 |
+| One-shot | `gpt-6-sol` | `medium` | 4.2 s | 5.8 s | 496.6k | 5.00 / 4.67 | 8 / 12 |
+| Fixed two-step (v1) | `gpt-6-luna` | `low` | 3.8 s | 5.3 s | 34.7k | 4.92 / 4.25 | 5 / 12 |
+| Fixed two-step (v1) | `gpt-6-sol` | `high` | 5.6 s | 6.6 s | 31.8k | 5.00 / 4.75 | 10 / 12 |
+
+Cold one-shot took 9.9 s TTFT on `gpt-6-sol` (`q01`) and 15.9 s on `gpt-6-luna` (`q21`).
+Fixed two-step cut input tokens about 16x, and after tightening section narrowing still missed a section on 1 to 2 of 12 questions in a second run (for example `README.md`'s JBang install line on `q10`), causing the answerer to report documented facts as absent.
+
+### Claude Sonnet 5.5 (`low` vs `medium` at `max_tokens: 4096`)
+
+Measured through Claude Code 2.1.353 (`--system-prompt-file`, `--tools ''`, `--setting-sources ''`, `--strict-mcp-config`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096`), matching #1675's method, on the same 12 questions (752.1k input tokens; one cold warm-up run at `medium` took 16.2 s TTFT and 21.5 s total, `end_turn`, 946 output tokens, 0 thinking).
+
+| Warm cache (`n = 12` each, 751.7k cached) | `low` | `medium` |
+|---|---|---|
+| Time to first answer text, median / p90 | 2.95 s / 7.72 s | 3.25 s / 8.34 s |
+| Total API time, median | 9.25 s | 9.95 s |
+| Output tokens (thinking included), median / max | 968 / 2,514 | 1,110 / 1,975 |
+| Runs that used thinking | 3 / 12 | 5 / 12 |
+| Stopped at `max_tokens` (4096) | 0 / 12 | 0 / 12 |
+
+At `medium`, Sonnet 5.5 thought only on the five trap or multi-page design questions (`q18`, `q19`, `q21`, `q22`, `q23`) and stayed near 2.9 s TTFT on the rest.
+No answer reached half of the 4,096-token cap, so `messagesBody` kept `max_tokens` at 4096.
