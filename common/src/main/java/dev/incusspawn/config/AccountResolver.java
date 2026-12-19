@@ -126,7 +126,7 @@ public final class AccountResolver {
                                Function<A, String> problem) {
         if (!accounts.containsKey(selected)) {
             throw new UnknownAccountException(namespace, selected, accounts.isEmpty()
-                    ? "No '" + namespace + "' accounts are configured, but this instance is"
+                    ? "The host has no '" + namespace + "' account, but this instance is"
                             + " pinned to account '" + selected + "'."
                     : "Account '" + selected + "' is not configured under '" + namespace
                             + "'. Configured: " + String.join(", ", accounts.keySet()));
