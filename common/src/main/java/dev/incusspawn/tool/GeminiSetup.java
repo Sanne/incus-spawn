@@ -194,10 +194,10 @@ public class GeminiSetup implements ToolSetup {
                 + " restart agy in a new 'isx shell " + instance + "', and rebuild the template if this happens again.";
     }
 
-    /** A Google account: whether it has signed in, and as whom; "" for an API key account. */
+    /** A Google account: whether it has signed in, and as whom; otherwise a Gemini API key. */
     @Override
     public String describeAccount(SpawnConfig config, String accountName) {
-        if (!GoogleAccounts.isGoogleAccount(config.tree(), accountName)) return "";
+        if (!GoogleAccounts.isGoogleAccount(config.tree(), accountName)) return "Gemini API key";
         return describeGoogleAccount(new GoogleSessionStore(), accountName);
     }
 

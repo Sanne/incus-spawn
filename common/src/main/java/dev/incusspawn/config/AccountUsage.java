@@ -104,7 +104,9 @@ public final class AccountUsage {
             }
 
             var origin = pin.isEmpty() ? null : origins.getOrDefault(namespace, AccountOrigin.UNKNOWN);
+            // inherit borrows the parent isx's grant, so no account of this host describes it
             var description = setup == null || !problem.isEmpty() || account.isEmpty()
+                    || AccountResolver.INHERIT.equals(account)
                     ? "" : setup.describeAccount(config, account);
             uses.add(new Use(namespace, account, origin, fromTemplate,
                     description == null ? "" : description, problem, templateProblem,

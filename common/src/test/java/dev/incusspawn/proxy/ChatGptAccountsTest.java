@@ -54,4 +54,34 @@ class ChatGptAccountsTest {
         assertEquals(List.of("sso"), AccountResolver.usableAccountNames(tree, "openai", shape));
         assertEquals("sso", AccountResolver.effectiveAccount(tree, "openai", shape, null));
     }
+
+    @Test
+    void chatGptAndApiKeyAccountsAreDescribedWithoutExposingTokens(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var store = new ChatGptSessionStore(() -> dir);
+        assertEquals("ChatGPT sign-in, not signed in yet: run isx account add openai",
+                CodexSetup.describeChatGptAccount(store, "work"));
+        var idWithEmail = jwt("{\"email\":\"me@example.invalid\"}");
+        store.create("work", new ChatGptSessionStore.Tokens(idWithEmail, "at-secret", "rt-secret", "acct-1"));
+        assertEquals("ChatGPT sign-in, signed in as me@example.invalid",
+                CodexSetup.describeChatGptAccount(store, "work"));
+        var idWithoutEmail = jwt("{\"sub\":\"123\"}");
+        store.create("work", new ChatGptSessionStore.Tokens(idWithoutEmail, "at-secret", "rt-secret", "acct-1"));
+        assertEquals("ChatGPT sign-in, signed in", CodexSetup.describeChatGptAccount(store, "work"));
+
+        var config = dev.incusspawn.config.Jjq.spawnConfig("""
+                openai:
+                  accounts:
+                    keyed:
+                      apiKey: sk-secret
+                  default: keyed
+                """);
+        assertEquals("OpenAI API key", new CodexSetup().describeAccount(config, "keyed"));
+    }
+
+    private static String jwt(String payloadJson) {
+        var enc = java.util.Base64.getUrlEncoder().withoutPadding();
+        return enc.encodeToString("{\"alg\":\"none\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                + "." + enc.encodeToString(payloadJson.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                + ".sig";
+    }
 }

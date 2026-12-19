@@ -281,10 +281,19 @@ public interface ToolSetup {
 
     /**
      * A short, secret-free description of one of this tool's accounts -- what kind of
-     * credential it is, or whose -- for listings such as {@code isx account list}; {@code ""}
-     * when there is nothing to say beyond its name. Never include the credential itself.
+     * credential it is, or whose -- for listings such as {@code isx account list}; defaults to
+     * the single secret entry's description when there is one, or {@code ""} otherwise. Never
+     * include the credential itself.
      */
     default String describeAccount(dev.incusspawn.config.SpawnConfig config, String accountName) {
+        var p = proxy();
+        if (p == null) return "";
+        var secrets = p.getConfiguration().values().stream()
+                .filter(ToolDef.ConfigEntry::isSecret)
+                .toList();
+        if (secrets.size() == 1 && secrets.getFirst().getDescription() != null) {
+            return secrets.getFirst().getDescription().strip();
+        }
         return "";
     }
 

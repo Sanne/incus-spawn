@@ -101,6 +101,18 @@ public final class ChatGptPlaceholders {
         }
     }
 
+    /** The account's email from an id token's claims, or {@code ""} when it has none or is no JWT. */
+    public static String email(String idToken) {
+        try {
+            var claims = claims(idToken);
+            var email = claims.pathText("email", "");
+            if (!email.isEmpty()) return email;
+            return claims.path(PROFILE).pathText("email", "");
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     private static void authClaims(JqValue claims, JqObject.Builder out) {
         if (claims.path(AUTH) instanceof JqObject auth) {
             var filtered = JqObject.builder(AUTH_CLAIMS.size());
