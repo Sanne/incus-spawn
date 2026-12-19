@@ -1190,6 +1190,23 @@ Medians in seconds; each range is the lowest and highest of the runs:
 
 What this does not cover: a Mac with a slow disk, and VM builds, which isx on macOS does not make.
 
+### Flushes of a build's user-run steps (issue #3366)
+
+**An npm install and a Maven `dependency:go-offline`, the two kinds of prime the issue expected a gain on, made no flush call at all.**
+- **npm 10.9.9 installed 672 MiB in 32,907 files with no `fsync`, `fdatasync`, `syncfs`, `sync`, `sync_file_range` or `msync`.**
+  It opened 53,685 files and none with `O_SYNC` or `O_DSYNC`, the flags libeatmydata also strips.
+- **Maven 3.10.3 resolved 398 MiB in 5,832 files with none either**, and none of its 18,353 opens asked for synchronous writes.
+- **A `git clone --no-local` of the same Maven repository made 3 `fsync` calls**, which "Git clones on the same disks" above measured to cost a large clone well under a second on most disks, and about 6 s on `poor` with a block pool.
+- **`su - agentuser` itself made 3 `fdatasync` calls**, but `su` runs as root, so a build's preload already reaches it.
+
+So a preload passed on to the user-run steps has nothing in these primes to skip, only a clone's three flushes, so the slow-disk rows it was to be timed on could show only those and its overhead.
+
+Measured on 2026-12-19 in a copy of a built template, with `strace -f -c -e trace=fsync,fdatasync,syncfs,sync,sync_file_range,msync` around each command run as `agentuser` through `su -`, and `strace -f -e trace=open,openat,openat2` for the opens, with `~/.m2`, `~/.npm` and `node_modules` deleted first.
+The commands were `npm install` in the `deck` directory of Sanne/isx-presentations at cbcc08e (branch `deck-animations`), which is `tpl-isx-presentation`'s prime, and `mvn -B -q dependency:go-offline` in apache/commons-lang at 54dd09a3a.
+The guest was Fedora 45 with Node 22.23.4, git 2.56.1 and strace 7.3, in an Incus 6.23 container on a Fedora 45 VM (8 vCPUs, kernel 7.3.8) in an isx VM on the AMD Ryzen 9 9950X3D2 workstation.
+A count does not depend on the disk, so this holds for the slow disks as well.
+What this does not cover: `idea-backend`'s `run_as_user` steps, which write a few small files and unzip a plugin, and primes of other tools, such as Gradle, pip or cargo.
+
 ## A branch's first reads under `relatime` and `noatime`, on emulated slow disks (issue #2860)
 
 **Mounting a branch's root `noatime` saves its first build 5 to 10 MiB of pool writes, and no build time that this setup can measure.**
