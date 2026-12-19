@@ -61,7 +61,9 @@ class TerminalTextGateTest {
     /** The sources held to the type, relative to the cli module: whole packages end in '/'. */
     static final List<String> MIGRATED = List.of(
             "../common/src/main/java/dev/incusspawn/",
+            "src/main/java/dev/incusspawn/command/AccountCommand.java",
             "src/main/java/dev/incusspawn/command/AgentInstructions.java",
+            "src/main/java/dev/incusspawn/command/AiHelpAccount.java",
             "src/main/java/dev/incusspawn/command/BaseImageAge.java",
             "src/main/java/dev/incusspawn/command/BranchCommand.java",
             "src/main/java/dev/incusspawn/command/BuildCommand.java",

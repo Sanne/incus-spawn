@@ -78,6 +78,14 @@ public final class TerminalText {
         return Arrays.stream(safe).map(TerminalText::new).toArray(TerminalText[]::new);
     }
 
+    /**
+     * {@code url} as a clickable link ({@link TerminalLink#link}), which drops every control
+     * from it, and the URL as text off an ANSI terminal.
+     */
+    public static TerminalText link(String url) {
+        return new TerminalText(TerminalLink.link(url));
+    }
+
     /** A number, which a format's {@code %s} shows as {@link String#valueOf(long)} does. */
     public static TerminalText number(long value) {
         return new TerminalText(Long.toString(value));

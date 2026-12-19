@@ -6,12 +6,16 @@ import dev.incusspawn.config.NamespaceAccounts;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.Platform;
-import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.link;
 
 /**
  * Asks for an account that can answer AI Help where it is first needed (#2541): {@code isx ask},
@@ -40,7 +44,7 @@ final class AiHelpAccount {
     static Optional<SpawnConfig> ask(SpawnConfig config, Prompts prompts, CredentialSetup credentials) {
         var why = AiHelpClient.noProvider(config);
         if (prompts == null) {
-            BuildOutput.error(why.cause(), why.advice().toArray(String[]::new));
+            BuildOutput.error(TerminalText.lines(why.cause()), TerminalText.each(why.advice().toArray(String[]::new)));
             return Optional.empty();
         }
         Lines.step(why.cause());
@@ -69,10 +73,10 @@ final class AiHelpAccount {
             var outcome = switch (choice) {
                 case "1" -> claude(config, prompts, credentials, subscription, false);
                 case "2" -> claude(config, prompts, credentials, subscription, true);
-                case "3" -> key(config, prompts, credentials, AiHelpClient.Provider.OPENAI, "Create a key at "
-                        + TerminalLink.link("https://platform.openai.com/api-keys") + ".");
-                case "4" -> key(config, prompts, credentials, AiHelpClient.Provider.GEMINI, "Create a key at "
-                        + TerminalLink.link("https://aistudio.google.com/apikey") + ".");
+                case "3" -> key(config, prompts, credentials, AiHelpClient.Provider.OPENAI,
+                        format("Create a key at %s.", link("https://platform.openai.com/api-keys")));
+                case "4" -> key(config, prompts, credentials, AiHelpClient.Provider.GEMINI,
+                        format("Create a key at %s.", link("https://aistudio.google.com/apikey")));
                 case "5" -> CredentialSetup.Outcome.DONE;
                 default -> CredentialSetup.Outcome.BACK;
             };
@@ -81,7 +85,7 @@ final class AiHelpAccount {
             if (AiHelpClient.targets(now).stream().anyMatch(t -> !failed.contains(t))) return Optional.of(now);
             // One error, whatever ended it: the callers report nothing more (doctor --explain
             // returns false once a failure is reported), and a skipped step said why already
-            BuildOutput.error(declined);
+            BuildOutput.error(TerminalText.lines(declined));
             return Optional.empty();
         }
     }
@@ -91,7 +95,7 @@ final class AiHelpAccount {
                                                   boolean subscription, boolean vertex) {
         if (subscription && !vertex) {
             BuildOutput.step(AiHelpClient.API_CREDITS_NOTE);
-            BuildOutput.step(TerminalLink.link(AiHelpClient.API_CREDITS_URL));
+            BuildOutput.step(link(AiHelpClient.API_CREDITS_URL));
         }
         var target = target(prompts, config.getClaude().allAccounts().keySet());
         if (target.isEmpty()) return CredentialSetup.Outcome.BACK;
@@ -107,7 +111,7 @@ final class AiHelpAccount {
      * try again, or go back to the kinds, and save it unverified only when the check could not run.
      */
     private static CredentialSetup.Outcome key(SpawnConfig config, Prompts prompts, CredentialSetup credentials,
-                                               AiHelpClient.Provider provider, String help) {
+                                               AiHelpClient.Provider provider, TerminalText help) {
         var namespace = AiHelpClient.namespace(provider);
         var target = target(prompts, new HashSet<>(AccountResolver.accountNames(config, namespace)));
         if (target.isEmpty()) return CredentialSetup.Outcome.BACK;
@@ -129,14 +133,14 @@ final class AiHelpAccount {
                             + " section of config.yaml sets a type: other than an API key for every account, so account '"
                             + name + "' cannot answer. Remove that type: line, or choose another kind of account.");
             if (result.verified()) {
-                save(config, namespace, name, key, "API key verified and saved on " + here);
+                save(config, namespace, name, key, format("API key verified and saved on %s", line(here)));
                 return CredentialSetup.Outcome.DONE;
             }
             switch (CredentialSetup.askVerificationFailureAction(prompts, "The key", result.message(), result.reached())) {
                 case RETRY -> { }
                 case SAVE_UNVERIFIED -> {
-                    save(config, namespace, name, key, "API key saved on " + here + ", unverified");
-                    BuildOutput.stepNote("If it fails, 'isx account add " + namespace + "' replaces it.");
+                    save(config, namespace, name, key, format("API key saved on %s, unverified", line(here)));
+                    BuildOutput.stepNote(format("If it fails, 'isx account add %s' replaces it.", line(namespace)));
                     return CredentialSetup.Outcome.DONE;
                 }
                 // Skipping this key leaves the other kinds to choose from
@@ -147,7 +151,7 @@ final class AiHelpAccount {
         }
     }
 
-    private static void save(SpawnConfig config, String namespace, String name, String key, String saved) {
+    private static void save(SpawnConfig config, String namespace, String name, String key, TerminalText saved) {
         NamespaceAccounts.put(config, namespace, name, "apiKey", key);
         config.save();
         BuildOutput.ok(saved);

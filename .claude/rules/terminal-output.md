@@ -50,7 +50,7 @@ Before the TUI opens, bare `isx` holds `Warnings` for the TUI's log and waits fo
 The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for its help, version and start banner, the levels (`info`, `warn`, `error`, with advice lines) for what its lifecycle log keeps, and `trace` for a request's line, on stderr alone.
 
 **Text the seam draws is `TerminalText` (#3163).**
-A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `guest` for what a program printed (`guestLines` and `lastOf` for its lines as a warning's details), and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
+A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `guest` for what a program printed (`guestLines` and `lastOf` for its lines as a warning's details), `link` for a URL to click, and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
 In the files `TerminalTextGateTest.MIGRATED` lists, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
 That list holds all of common and the cli files moved so far.
 It leaves out `Output.java` and `BuildOutput.java` (`SEAM`), whose `String` overloads stay until they are removed.

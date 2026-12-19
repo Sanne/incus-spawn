@@ -26,6 +26,17 @@ class TerminalTextTest {
     }
 
     @Test
+    void aLinkHoldsNoControlOfItsUrl() {
+        BuildOutput.forceAnsi = false;
+        try {
+            assertEquals("https://example.com/[2Jkeys", TerminalText.link("https://example.com/\u001b[2Jkeys").text(),
+                    "off a terminal, the URL as text with its controls dropped");
+        } finally {
+            BuildOutput.forceAnsi = null;
+        }
+    }
+
+    @Test
     void aFailedCommandsLinesAreShownAsGuestTextAndOnlyTheirEnd() {
         assertEquals(List.of("red", "kept"), List.of(TerminalText.guestLines("\u001b[31mred\u001b[0m\n", "  \n", "gone\rkept"))
                 .stream().map(TerminalText::text).toList(), "escapes dropped whole, blank output left out");
