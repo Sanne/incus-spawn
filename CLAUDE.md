@@ -244,7 +244,7 @@ The relay ends a connection as soon as either side ends and closes both sides, w
 Its control socket (`vm.control.sock`, `VmControl`) answers `state`, `counts` and `stop`, in place of vfkit's REST endpoint and the `lsof` count.
 Its relays have at most 192 guest connections open at once, all together, and the next one waits (`GuestRoom`): the framework's own machine process has room for 256 descriptors, and the connection that does not fit stops the machine.
 `release.yml`'s macOS build signs it ad hoc with `com.apple.security.virtualization` alone (`launcher/build-isx-vm.sh`) and the release ships it as `isx-vm-macos-aarch64`; the Homebrew formula installs it beside `isx` (`update-homebrew-formula.sh`), `install.sh` builds it on a Mac, and isx finds it beside itself.
-A VM an older isx started under vfkit is still recognised as running, so isx never starts a second one on its disks (`VmManager.LEGACY_HYPERVISOR`, the one vfkit name left).
+An `isx-vm` whose `vm.pid` was lost is still recognised as running by its disk argument, so isx never starts a second one on its disks (`VmManager.adoptHypervisorOnDisks`).
 `bench/vm-launcher-compare.sh` compares the Mac's VM under an isx that runs vfkit and one that runs `isx-vm`.
 
 **PGO**: release binaries are built with profiles collected in the same release run (#1637, design/native-image.md "Profile-guided optimization").

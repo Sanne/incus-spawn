@@ -399,6 +399,7 @@ isx proxy restart
 
 The `curl` script installs the `isx` and `isx-proxy` native binaries to `~/.local/bin` (set `INSTALL_DIR` to change it), with no JVM needed, and only once every download matches the release's `SHA256SUMS`.
 JBang installs need both commands, and `jbang` must stay on your PATH.
+On a Mac, a JBang install also needs the VM's launcher: see [the FAQ](docs/FAQ.md#how-do-i-install-isx-vm-with-jbang-on-a-mac).
 
 A source build (`./install.sh` in a checkout) does not change a Homebrew install, since other accounts may use it, so whichever `isx` comes first on your PATH is the one you and your proxy service run.
 
@@ -407,8 +408,6 @@ To uninstall, run `uninstall.sh`:
 - It keeps your configuration in `~/.config/incus-spawn/` and the caches in `~/.cache/incus-spawn/` unless you pass `--purge`, which still keeps a Git checkout in the configuration directory.
 - On macOS it keeps the VM's data disk, with every instance and template, unless you pass `--delete-instances`.
 - `--binaries-only` removes only the binaries, to switch install channel, for example from a source build to Homebrew.
-
-A Mac that ran isx's VM with vfkit needs one restart of the VM: see [the FAQ](docs/FAQ.md#how-do-i-upgrade-a-mac-whose-vm-ran-with-vfkit).
 
 ## CLI
 

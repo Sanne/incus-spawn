@@ -507,9 +507,8 @@ The machine itself is `launcher/Sources/isx-vm`, which only a Mac compiles.
 **isx finds it beside itself, and starts it from the app bundle.**
 `VmManager.findLauncher` takes the `isx-vm` beside the `isx` on the `PATH` (Homebrew and `install.sh` install both in one directory), then `~/.local/bin`, then the `PATH`.
 The VM's app bundle (`incus-spawn-vm.app` in the VM's state directory) links `Contents/MacOS/isx-vm` to it, so macOS takes the permission dialogs' text from the bundle's `Info.plist`.
-A bundle an older isx made for vfkit is rewritten: its link goes and its plist names `isx-vm`.
 Its own output goes to `isx-vm.log`, never `vm.log`, which it writes the console to.
-A JBang install has no `isx-vm`: on a Mac, a JBang user downloads `isx-vm-macos-aarch64` from the release, as they installed vfkit before, or uses Homebrew.
+A JBang install has no `isx-vm`: on a Mac, a JBang user downloads `isx-vm-macos-aarch64` from the release, or uses Homebrew.
 
 **The control socket replaces vfkit's REST endpoint and the `lsof` guess.**
 `vm.control.sock` in the VM's state directory, for this user alone, takes one verb a connection, as the guest's agent does (`Control`, `VmControl`).
@@ -520,22 +519,18 @@ isx reads the Incus relay's `held` as the forwarder connection count (`isx vm st
 A stop asks the guest's agent first; a guest that did not go down by itself is stopped on the control socket, with `SIGTERM` as the fallback, and either cuts the disks off as a power cut would.
 It can do no more than a signal from the same user could, and it interprets no other bytes.
 
-**A VM an older isx started under vfkit keeps running after the upgrade, and isx still recognises it.**
-Both run on the same disks, so isx must never start `isx-vm` beside it: `isRunning()` takes a `vfkit` pid as the running VM, `isx vm status` says `Launcher: vfkit`, and `isx doctor` offers the restart that moves it to `isx-vm`.
-isx stops it with the agent's shutdown and then signals, since it has no control socket.
-This recognition is the one vfkit name left in the code (`VmManager.LEGACY_HYPERVISOR`), with the files only vfkit's isx wrote (`vm.rest-uri`, `vm.rest.sock`, `empty-initrd`, `vfkit.log`), which isx removes with the VM's stale files.
-It goes once no supported upgrade starts from a release that ran vfkit.
-`isRunning()` reads `vm.pid` alone, so a pid file lost while vfkit runs (an older isx still open, a crash, a cleaned state directory) would let a start put `isx-vm` on the disks vfkit holds.
-So the last step before a launch looks for a hypervisor of this user, `isx-vm` or vfkit, whose arguments name this state directory's `disk.img`, adopts it as the VM, and launches nothing (`adoptHypervisorOnDisks`).
+**A launcher isx lost track of is still the VM, and no second one starts on its disks.**
+`isRunning()` reads `vm.pid` alone, so a pid file lost while the launcher runs (an older isx still open, a crash, a cleaned state directory) would let a start put a second `isx-vm` on the same disks.
+So the last step before a launch looks for an `isx-vm` of this user whose arguments name this state directory's `disk.img`, adopts it as the VM, and launches nothing (`adoptHypervisorOnDisks`).
 `isRunning()` does the same when `vm.pid` names no VM, before it removes the VM's sockets as stale, so a restart can still ask that guest to shut down.
 It lists processes, so it runs only before a launch and when `vm.pid` names no VM, never on the branch, start or shell path of a running VM.
 The other way round holds too: an older isx still running after the upgrade, an open TUI or an `isx mcp` session, takes an `isx-vm` pid for a stale one and deletes `vm.pid` and the vsock sockets.
 The control socket survives, since that isx never knew it, and its `state` names the launcher's pid, so `isRunning()` records it again (`adoptRunningLauncher`) rather than let the next start put a second VM on the same disks.
-Incus stays unreachable until `isx vm restart` brings the sockets back; the upgrade notes say to quit such processes first.
+Incus stays unreachable until `isx vm restart` brings the sockets back.
 So every launch of the VM, the automatic one included, first restarts a drifted proxy service, one of another version or an older config (`ProxyHealthCheck.restartDriftedBeforeVmStart`, #2552): after `brew upgrade` the service still runs the old proxy, which reaches the same cleanup on its registry reads.
 It costs one health request on the loopback, against a launch of seconds.
 A restart asks it once, only after nothing else can stop the restart, since it cuts the instances' connections, and its start does not ask again.
-The TUI and `isx mcp` cannot be restarted for the user; the upgrade notes, the Homebrew caveats included, name them.
+The TUI and `isx mcp` cannot be restarted for the user.
 
 **The first restart after the upgrade does everything that can fail before it stops the VM** (#2552).
 It changes three things at once: the launcher, the kernel and the root disk of the new release.
@@ -543,10 +538,10 @@ So it looks for `isx-vm` first, and a missing one (a JBang install) fails the re
 It then downloads the new kernel and disk image while the old VM runs, which boots from memory, so replacing its files is safe.
 A download that fails stops nothing, and a start whose download fails warns and boots the old root disk with the kernel it came with, so an offline dev build still starts, and an old image is never extracted under the new version's stamp.
 Both files download beside the current ones and move into place only once both arrived, and the appliance's `version` file is written last, so a partial download is retried in full.
-macOS may ask again for the home folder and the local network, since the program asking is new, and the notes that say why are shown on that restart too, though vfkit's run left `vm.log` behind.
+macOS may ask again for the home folder and the local network, since the program asking is new.
 `isx-vm` is signed ad hoc, so its designated requirement is the binary's hash; whether each release asks again is for the Mac to show.
-While it is, and while a VM still runs under vfkit, an unreachable Incus is answered with `isx vm restart` (`VmManager.unreachableAdvice`), never the Linux remedies of the generic diagnosis.
-For a VM under vfkit the recovery first tries the guest forwarder's restart, which takes a second and stops no instance, and gives that advice when it did not help; a removed socket goes straight to the advice, since no forwarder restart brings a host socket back.
+When the host side is at fault, an unreachable Incus is answered with `isx vm restart` (`VmManager.unreachableAdvice`), never the Linux remedies of the generic diagnosis.
+A removed Incus socket goes straight to that advice, since no forwarder restart brings a host socket back.
 A control socket that exists and does not answer is not taken for a dead launcher: the launcher started with that socket is looked for among the user's processes before anything is cleaned up as stale.
 A launcher that answers `stopping` still holds the disks, so it is adopted too, and a stop waits for it rather than signalling it at once; only one whose pid is `vm.pid`'s is asked to stop, never another machine's.
 The Incus socket counts as removed only while the control socket answers: the launcher makes that one last, so a booting VM, which has neither yet, is not told to restart.
@@ -749,7 +744,6 @@ That isx may be one from before the record, a downgrade, or an older TUI still o
 The pid alone ties the record to its launch, so an older isx's restart whose new launcher gets the old one's pid from macOS would read the stale record.
 That needs a pid reused at once, which isx accepts rather than recording more.
 isx does not read the running process's executable instead: it names the app bundle's link, not the binary behind it.
-A VM still running under vfkit has its own hint, and the record does not apply to it.
 Two installs of different builds each compare the VM with their own `isx-vm`, so each one's hint is true of a restart by that isx, and a restart by one makes the other's appear.
 A binary replaced by other bytes of the same path, size and modification time is not seen, which no install does.
 

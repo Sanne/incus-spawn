@@ -165,8 +165,8 @@ class VmStopTest {
     }
 
     /**
-     * A restart looks for the launcher before it stops the VM (#2552): a JBang install moving from
-     * vfkit has no isx-vm, and the stop used to come first, so the VM ended up down.
+     * A restart looks for the launcher before it stops the VM (#2552): with no isx-vm installed,
+     * a stop that came first would leave the VM down.
      */
     @Test
     void aRestartWithNoLauncherInstalledLeavesTheVmRunning() {
@@ -350,23 +350,6 @@ class VmStopTest {
     }
 
     /**
-     * A VM still under vfkit whose tunnel stalls has no relay count to compare, and the generic
-     * diagnosis knows Linux's remedies alone: the advice is the restart that moves it (#2031),
-     * once the forwarder restart, which recovery tries first, did not help.
-     */
-    @Test
-    void anUnreachableVmUnderVfkitIsToldToRestart() throws IOException {
-        stopStandIn();
-        startStandIn("vfkit");
-
-        // Unknown, so recovery tries the forwarder restart first, which stops no instance.
-        assertTrue(VmManager.detectLeakLayer().isEmpty());
-        var advice = VmManager.unreachableAdvice().orElseThrow();
-        assertTrue(advice.contains("isx vm restart"), advice);
-        assertFalse(advice.contains("isx init") || advice.contains("systemctl"), advice);
-    }
-
-    /**
      * A launcher whose control socket exists but does not answer (its loop busy, or a stall) is
      * still found among this user's processes by its control socket argument: its pid file is not
      * taken for stale, its sockets are not removed, and no second VM is started on its disks.
@@ -389,58 +372,59 @@ class VmStopTest {
     }
 
     /**
-     * What Sanne met upgrading from 0.5.2: a vfkit VM still running on this user's disks, which
-     * vm.pid no longer names. A start must find it by the disk in its arguments and adopt it,
-     * never put a second VM on the same images. Linux only, as above.
+     * A launcher stand-in on {@code disk}, with no control argument: only its disk argument says
+     * which VM it runs (#2031).
+     */
+    private Process launcherOnDisk(String disk) throws IOException {
+        var launcher = tempHome.resolve("isx-vm");
+        if (!Files.exists(launcher)) {
+            Files.copy(Path.of("/bin/sh").toRealPath(), launcher);
+            launcher.toFile().setExecutable(true);
+        }
+        return startCopy(new ProcessBuilder(launcher.toString(), "-c", "read x", "isx-vm", "--disk", disk));
+    }
+
+    /** The VM's launcher on this user's disks, with no pid file. */
+    private void startOnTheseDisks() throws IOException {
+        stopStandIn();
+        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempHome.toString());
+        Files.createDirectories(Environment.vmStateDir());
+        vm = launcherOnDisk(Environment.vmDiskImage().toString());
+    }
+
+    /**
+     * A launcher still running on this user's disks, which vm.pid no longer names (an older isx
+     * still open, a crash, a cleaned state directory). A start must find it by the disk in its
+     * arguments and adopt it, never put a second VM on the same images. Linux only, as above.
      */
     @Test
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
-    void aVfkitVmThePidFileLostIsFoundByItsDiskBeforeAnyLaunch() throws IOException {
-        stopStandIn();
-        var home = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        tempHome = home;
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", home.toString());
-        Files.createDirectories(Environment.vmStateDir());
-        var vfkit = home.resolve("vfkit");
-        Files.copy(Path.of("/bin/sh").toRealPath(), vfkit);
-        vfkit.toFile().setExecutable(true);
-        vm = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
-        // An unrelated vfkit, another user's or another state directory's, is not the VM.
-        var other = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                "--device", "virtio-blk,path=/elsewhere/disk.img"));
+    void aLauncherThePidFileLostIsFoundByItsDiskBeforeAnyLaunch() throws IOException {
+        startOnTheseDisks();
+        // An unrelated launcher, another user's or another state directory's, is not the VM.
+        var other = launcherOnDisk("/elsewhere/disk.img");
         try {
             assertFalse(VmManager.isRunning(), "no pid file: isRunning() alone cannot see it");
 
-            assertTrue(VmManager.runningOrAdopted(), "a restart must stop and move it, not take it for stopped");
+            assertTrue(VmManager.runningOrAdopted(), "a restart must stop it, not take it for stopped");
             assertEquals(Long.toString(vm.pid()), Files.readString(Environment.vmPidFile()));
             assertTrue(VmManager.isRunning());
-            assertTrue(VmManager.runsUnderLegacyHypervisor());
         } finally {
             other.destroyForcibly();
         }
     }
 
     /**
-     * A pid file naming another process (here this JVM) while vfkit still runs on the disks: the
-     * VM is found before its sockets are cleaned up as stale, so a restart can still ask the
+     * A pid file naming another process (here this JVM) while a launcher still runs on the disks:
+     * the VM is found before its sockets are cleaned up as stale, so a restart can still ask the
      * guest to shut down rather than kill it. Linux only, as above.
      */
     @Test
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
-    void aStalePidFileDoesNotRemoveTheSocketsOfAVfkitVmOnTheseDisks() throws IOException {
-        stopStandIn();
-        var home = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        tempHome = home;
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", home.toString());
-        Files.createDirectories(Environment.vmStateDir());
-        var vfkit = home.resolve("vfkit");
-        Files.copy(Path.of("/bin/sh").toRealPath(), vfkit);
-        vfkit.toFile().setExecutable(true);
-        vm = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
+    void aStalePidFileDoesNotRemoveTheSocketsOfALauncherOnTheseDisks() throws IOException {
+        startOnTheseDisks();
         Files.writeString(Environment.vmPidFile(), Long.toString(ProcessHandle.current().pid()));
         Files.writeString(Environment.vmAgentSocket(), "");
 
@@ -449,21 +433,11 @@ class VmStopTest {
         assertTrue(Files.exists(Environment.vmAgentSocket()), "the live VM's agent socket is kept");
     }
 
-    /** `isx vm stop` of a vfkit VM whose pid file was lost stops it, rather than saying "not running". */
+    /** `isx vm stop` of a launcher whose pid file was lost stops it, rather than saying "not running". */
     @Test
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
-    void aStopReachesAVfkitVmThePidFileLost() throws Exception {
-        stopStandIn();
-        var home = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        tempHome = home;
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", home.toString());
-        Files.createDirectories(Environment.vmStateDir());
-        var vfkit = home.resolve("vfkit");
-        Files.copy(Path.of("/bin/sh").toRealPath(), vfkit);
-        vfkit.toFile().setExecutable(true);
-        vm = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
+    void aStopReachesALauncherThePidFileLost() throws Exception {
+        startOnTheseDisks();
 
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stopToDelete());
         assertExited();
@@ -534,21 +508,6 @@ class VmStopTest {
 
         assertTrue(VmManager.isRunning());
         assertTrue(Files.exists(Environment.vmPidFile()));
-    }
-
-    /**
-     * After an upgrade, the VM an older isx started under vfkit is still running on the VM's disks
-     * (#2031). It must pass for the running VM, so no launcher is started beside it, and stop.
-     */
-    @Test
-    void aVmAnOlderIsxStartedUnderVfkitIsRunningAndStops() throws Exception {
-        stopStandIn();
-        startStandIn("vfkit");
-
-        assertTrue(VmManager.runsUnderLegacyHypervisor());
-        assertEquals("vfkit", VmManager.state().launcher());
-        assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
-        assertExited();
     }
 
     @Test

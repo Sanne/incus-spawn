@@ -58,8 +58,7 @@ if $BINARIES_ONLY && { $PURGE || $DELETE_INSTANCES; }; then
     exit 2
 fi
 
-# The VM is up when vm.pid names a live isx-vm process, or vfkit for a VM an isx
-# before the launcher started (#2031), or qemu; without a pid file, the launcher
+# The VM is up when vm.pid names a live isx-vm process, or qemu; without a pid file, the launcher
 # started with this state directory's control socket. Sets VM_PID and
 # VM_NAME for any live process the pid file names, VM or not.
 vm_running() {
@@ -72,7 +71,7 @@ vm_running() {
     fi
     [ -n "$VM_PID" ] && kill -0 "$VM_PID" 2>/dev/null || return 1
     VM_NAME="$(ps -p "$VM_PID" -o comm= 2>/dev/null || true)"
-    case "$VM_NAME" in *isx-vm*|*vfkit*|*qemu*) return 0 ;; esac
+    case "$VM_NAME" in *isx-vm*|*qemu*) return 0 ;; esac
     return 1
 }
 
