@@ -99,8 +99,7 @@ is_running() {
     local pid
     pid=$(cat "$PID_FILE")
     kill -0 "$pid" 2>/dev/null || return 1
-    # vfkit: a VM an isx before the launcher started on the same disks (#2031)
-    ps -p "$pid" -o comm= 2>/dev/null | grep -qE 'isx-vm|vfkit|qemu' || return 1
+    ps -p "$pid" -o comm= 2>/dev/null | grep -qE 'isx-vm|qemu' || return 1
 }
 
 detect_backend() {

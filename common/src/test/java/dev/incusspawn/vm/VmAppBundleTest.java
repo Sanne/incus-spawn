@@ -8,12 +8,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The launcher's link in isx's app bundle is replaced when it dangles or names another launcher
- * (#2231), and a bundle an older isx made for vfkit is brought up to date (#2031).
+ * (#2231).
  */
 class VmAppBundleTest {
 
@@ -47,23 +46,5 @@ class VmAppBundleTest {
         assertEquals(link.toString(), VmManager.ensureAppBundle(bundle, launcher));
         assertEquals(launcher.toRealPath(), Files.readSymbolicLink(link));
         assertEquals(written, Files.getLastModifiedTime(plist));
-    }
-
-    /** The bundle names its executable, so one left naming vfkit would start nothing (#2031). */
-    @Test
-    void aBundleMadeForVfkitIsMadeForTheLauncher() throws IOException {
-        var bundle = dir.resolve("incus-spawn-vm.app");
-        var oldLink = bundle.resolve("Contents/MacOS/vfkit");
-        Files.createDirectories(oldLink.getParent());
-        Files.writeString(bundle.resolve("Contents/Info.plist"), "<string>vfkit</string>");
-        Files.createSymbolicLink(oldLink, dir.resolve("vfkit"));
-        var launcher = dir.resolve("isx-vm");
-        Files.writeString(launcher, "");
-
-        VmManager.ensureAppBundle(bundle, launcher);
-
-        assertFalse(Files.exists(oldLink, java.nio.file.LinkOption.NOFOLLOW_LINKS));
-        assertEquals(VmManager.APP_BUNDLE_PLIST, Files.readString(bundle.resolve("Contents/Info.plist")));
-        assertTrue(VmManager.APP_BUNDLE_PLIST.contains("<string>isx-vm</string>"));
     }
 }

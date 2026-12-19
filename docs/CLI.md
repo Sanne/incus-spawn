@@ -1193,7 +1193,7 @@ With `--require-clean`, a stop that needed signals also exits 4.
 Stop and restart the VM, applying any pending appliance updates.
 It keeps instances and templates, but stops running containers.
 When the VM is not running, it starts it, so the VM is up after every restart.
-A VM an older isx started with vfkit counts as running, even untracked, and moves to `isx-vm`.
+A VM whose launcher isx lost track of counts as running, and is restarted.
 
 Before it stops the VM, it checks that `isx-vm` is installed and downloads a pending appliance.
 If either fails, the VM keeps running.

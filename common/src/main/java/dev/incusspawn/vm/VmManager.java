@@ -70,9 +70,7 @@ public final class VmManager {
      */
     public static Optional<LeakLayer> detectLeakLayer() {
         // A launcher whose Incus socket an older isx removed: no count to compare, and a restart
-        // of the guest's forwarder cannot bring a host socket back. A VM still under vfkit has no
-        // count either, and is left unknown, so recovery first tries the forwarder restart, which
-        // takes a second and stops no instance; unreachableAdvice() then says to restart.
+        // of the guest's forwarder cannot bring a host socket back.
         if (isRunning() && incusSocketRemoved()) return Optional.of(LeakLayer.LAUNCHER);
         return countedLeakLayer();
     }
@@ -103,10 +101,6 @@ public final class VmManager {
      */
     public static Optional<String> unreachableAdvice() {
         if (!isRunning()) return Optional.empty();
-        if (runsUnderLegacyHypervisor()) {
-            return Optional.of("The VM still runs under vfkit, started by an isx before the launcher, and its tunnel"
-                    + " is not answering. Run 'isx vm restart' to move it to isx-vm.");
-        }
         if (incusSocketRemoved()) {
             return Optional.of("The VM is running, but its Incus socket " + Environment.vmVsockSocket()
                     + " is gone (an isx from before the launcher, still open, removes it)."
@@ -310,21 +304,6 @@ public final class VmManager {
     static final String LAUNCHER = "isx-vm";
 
     /**
-     * The hypervisor every isx before the launcher ran (#2031). A VM it started may still be
-     * running after an upgrade, on the same disks: it is recognised as the running VM, so isx never
-     * starts a second one beside it, and is stopped like any other. isx never starts it. Remove this
-     * once no supported upgrade starts from a release that ran it.
-     */
-    static final String LEGACY_HYPERVISOR = "vfkit";
-
-    /**
-     * Files only an isx before the launcher wrote in the VM's state directory: vfkit's REST socket
-     * and the file naming it, the placeholder initrd it insisted on, and its own output. Removed
-     * with the VM's stale files.
-     */
-    private static final List<String> LEGACY_FILES = List.of("vm.rest-uri", "vm.rest.sock", "empty-initrd", "vfkit.log");
-
-    /**
      * Where {@code isx-vm} is: beside this native {@code isx}, else beside the {@code isx} on the
      * {@code PATH} (Homebrew installs both in one directory, {@code install.sh} both in
      * {@code ~/.local/bin}), else in {@code ~/.local/bin}, else on the {@code PATH}. This process
@@ -487,7 +466,7 @@ public final class VmManager {
         if (handle.isEmpty() || !handle.get().isAlive()) return null;
         var cmd = handle.get().info().command().orElse("");
         // qemu: the macOS-role CI job's stand-in for the launcher (appliance/test-macos-role.sh)
-        return cmd.contains(LAUNCHER) || cmd.contains(LEGACY_HYPERVISOR) || cmd.contains("qemu") ? cmd : null;
+        return cmd.contains(LAUNCHER) || cmd.contains("qemu") ? cmd : null;
     }
 
     /**
@@ -554,8 +533,8 @@ public final class VmManager {
     /**
      * Whether the VM runs, by {@code vm.pid} or, failing that, by a hypervisor holding this user's
      * disks ({@link #adoptHypervisorOnDisks()}, which records its pid). For a command about to act
-     * on the VM (a restart, a start): a vfkit VM whose pid file was lost in an upgrade is then
-     * stopped and moved, not taken for a stopped VM (#2031). Lists processes when the pid file
+     * on the VM (a restart, a start): a VM whose pid file was lost is then stopped, not taken for
+     * a stopped VM (#2031). Lists processes when the pid file
      * does not name the VM, so never on the path of a running VM.
      */
     public static boolean runningOrAdopted() {
@@ -563,9 +542,9 @@ public final class VmManager {
     }
 
     /**
-     * A hypervisor of this user, {@code isx-vm} or an older isx's vfkit, whose arguments name this
-     * state directory's root disk: the VM, whatever vm.pid says (#2031). An upgrade can lose the
-     * pid file while vfkit runs on (an older isx still open, a crash, a cleaned state directory),
+     * A launcher of this user whose arguments name this state directory's root disk: the VM,
+     * whatever vm.pid says (#2031). The pid file can be lost while the launcher runs on (an older
+     * isx still open, a crash, a cleaned state directory),
      * and the pid file is all {@link #isRunning()} reads. Recorded as the VM's pid when found, and
      * not reported when that record fails, so the next {@link #isRunning()} agrees. Lists this
      * user's processes, so it runs only before a launch and when vm.pid names no VM, never when
@@ -576,8 +555,8 @@ public final class VmManager {
         Optional<Long> found;
         try (var processes = ProcessHandle.allProcesses()) {
             found = processes
-                    .filter(h -> h.info().command().map(c -> c.contains(LAUNCHER) || c.contains(LEGACY_HYPERVISOR)).orElse(false))
-                    .filter(h -> h.info().arguments().map(args -> java.util.Arrays.stream(args).anyMatch(a -> namesDisk(a, disk))).orElse(false))
+                    .filter(h -> h.info().command().map(c -> c.contains(LAUNCHER)).orElse(false))
+                    .filter(h -> h.info().arguments().map(args -> java.util.Arrays.asList(args).contains(disk)).orElse(false))
                     .map(ProcessHandle::pid)
                     .findFirst();
         }
@@ -588,11 +567,6 @@ public final class VmManager {
             return Optional.empty();
         }
         return found;
-    }
-
-    /** {@code isx-vm}'s {@code --disk <path>} argument, or vfkit's {@code virtio-blk,path=<path>[,...]}. */
-    private static boolean namesDisk(String arg, String disk) {
-        return arg.equals(disk) || arg.endsWith(",path=" + disk) || arg.contains(",path=" + disk + ",");
     }
 
     static long readPid() {
@@ -618,16 +592,14 @@ public final class VmManager {
     private enum StartResult { LAUNCHED, ALREADY_RUNNING, FAILED }
 
     private static StartResult startLocked() {
-        return startLocked(false, false);
+        return startLocked(false);
     }
 
     /**
-     * @param replacesLegacy the VM this start replaces ran under vfkit: macOS asks again for the
-     *                       new program, though the old one left a log behind (#2552)
      * @param proxyChecked   the caller already restarted a drifted proxy for this start (a restart,
      *                       before its stop), so its {@code /health} is not asked twice
      */
-    private static StartResult startLocked(boolean replacesLegacy, boolean proxyChecked) {
+    private static StartResult startLocked(boolean proxyChecked) {
         requireMacOs();
         if (isRunning()) {
             BuildOutput.note(format("VM already running (pid=%s).", line(readPid())));
@@ -641,9 +613,7 @@ public final class VmManager {
             var hypervisor = runningLauncher(holder.get());
             BuildOutput.warn(format("The VM is already running (pid=%s%s), though isx had lost track of it; it was not started a second time.",
                             number(holder.get()), hypervisor == null ? literal("") : format(", %s", line(hypervisor))),
-                    LEGACY_HYPERVISOR.equals(hypervisor)
-                            ? "It was started by an isx before the launcher. Run 'isx vm restart' to move it to " + LAUNCHER + "."
-                            : "Run 'isx vm restart' if Incus does not answer.");
+                    "Run 'isx vm restart' if Incus does not answer.");
             return StartResult.ALREADY_RUNNING;
         }
         try {
@@ -672,10 +642,9 @@ public final class VmManager {
         int cpus = detectCpus();
         int memoryMiB = detectMemoryMiB();
 
-        if (!Files.exists(Environment.vmLogFile()) || replacesLegacy) {
+        if (!Files.exists(Environment.vmLogFile())) {
             // The launcher shares the home read-only at the hypervisor, and the appliance mounts it
             // read-only too (rcS).
-            if (replacesLegacy) BuildOutput.note(LAUNCHER + " now runs the VM in place of " + LEGACY_HYPERVISOR + ".");
             BuildOutput.note("macOS may ask to allow access to your home folder and the");
             BuildOutput.note("local network. Both are safe to approve.");
             BuildOutput.note("The VM mounts your home folder read-only to share folders");
@@ -717,22 +686,19 @@ public final class VmManager {
      */
     public static boolean restart() {
         try (var ignored = acquireVmLock()) {
-            boolean fromLegacy = false;
             boolean proxyChecked = false;
             if (!runningOrAdopted()) {
                 BuildOutput.note("VM not running — starting.");
             } else {
-                // Before the stop: a VM stopped for a launcher that is not installed stays down,
-                // which is a JBang install's first restart after the move from vfkit (#2552).
+                // Before the stop: a VM stopped for a launcher that is not installed stays down (#2552).
                 findLauncher();
                 downloadPendingAppliance();
                 // Last, once nothing can stop the restart: it cuts the instances' connections.
                 dev.incusspawn.proxy.ProxyHealthCheck.restartDriftedBeforeVmStart();
                 proxyChecked = true;
-                fromLegacy = runsUnderLegacyHypervisor();
                 stopLocked();
             }
-            if (startLocked(fromLegacy, proxyChecked) != StartResult.LAUNCHED) return false;
+            if (startLocked(proxyChecked) != StartResult.LAUNCHED) return false;
             return awaitReady();
         } catch (VmException e) {
             BuildOutput.error(lines(e.getMessage()));
@@ -818,13 +784,12 @@ public final class VmManager {
         }
 
         // A guest that is still running is stopped by the launcher, which cuts its disks off as
-        // a power cut would: asked on its control socket, or with SIGTERM, which it takes the same
-        // way. A VM an older isx started under vfkit has no control socket and gets the signal.
+        // a power cut would: asked on its control socket, or with SIGTERM, which it takes the same way.
         boolean signalled = handle.get().isAlive();
         if (signalled) {
-            // Only the launcher this pid is: a vfkit VM has no socket, and one answering beside it
-            // is another machine, which a stop of this VM must not cut off. One already stopping
-            // its machine is given the same time to finish before it is signalled.
+            // Only the launcher this pid is: one answering beside it is another machine, which a
+            // stop of this VM must not cut off. One already stopping its machine is given the same
+            // time to finish before it is signalled.
             var control = Environment.vmControlSocket();
             var launcher = VmControl.state(control).filter(l -> l.pid() == pid);
             if (launcher.isPresent() && (launcher.get().stopping() || VmControl.stop(control))) {
@@ -910,9 +875,7 @@ public final class VmManager {
             sb.append("VM running (pid=").append(pid).append(")");
             if (launcher != null) {
                 sb.append("\n  Launcher: ").append(launcher);
-                if (LEGACY_HYPERVISOR.equals(launcher)) {
-                    sb.append("  (started by an older isx — 'isx vm restart' moves it to ").append(LAUNCHER).append(")");
-                } else if (launcherInstalled != null) {
+                if (launcherInstalled != null) {
                     sb.append("  (not the installed one — 'isx vm restart' starts the installed one)");
                 }
             }
@@ -953,8 +916,7 @@ public final class VmManager {
     }
 
     /**
-     * Which program runs the VM: {@code isx-vm}, or {@code vfkit} for a VM an isx before the
-     * launcher started and that has not been restarted since; null when it cannot be read.
+     * Which program runs the VM: {@code isx-vm}; null when it cannot be read.
      */
     static String runningLauncher(long pid) {
         return launcherOf(ProcessHandle.of(pid).flatMap(h -> h.info().command()).orElse(""));
@@ -963,16 +925,7 @@ public final class VmManager {
     /** {@link #runningLauncher} for a process command already read. */
     static String launcherOf(String cmd) {
         if (cmd.contains(LAUNCHER)) return LAUNCHER;
-        if (cmd.contains(LEGACY_HYPERVISOR)) return LEGACY_HYPERVISOR;
         return null;
-    }
-
-    /**
-     * Whether the running VM is still one an isx before the launcher started under vfkit. For a
-     * caller that already knows the VM runs ({@link #isRunning()}), so it is not asked again.
-     */
-    public static boolean runsUnderLegacyHypervisor() {
-        return LEGACY_HYPERVISOR.equals(runningLauncher(readPid()));
     }
 
     // Above this many held vsock connections, the appliance's forwarder is
@@ -984,8 +937,7 @@ public final class VmManager {
      * The connections the launcher's relay holds on the Incus socket, as the relay itself counts
      * them on its control socket (macOS only). Each is one host connection and one in-guest
      * forwarder connection; a steadily climbing count is the signature of the forwarder leak. Returns
-     * -1 if the count can't be read (non-macOS, no launcher answering, or a VM an older isx
-     * started under vfkit, which reports none).
+     * -1 if the count can't be read (non-macOS, or no launcher answering).
      */
     public static int vsockForwarderConnectionCount() {
         var control = Environment.vmControlSocket();
@@ -1291,8 +1243,7 @@ public final class VmManager {
 
     /**
      * Whether the running VM's launcher is the installed {@code isx-vm}. Not known when the VM is
-     * not running, runs under {@link #LEGACY_HYPERVISOR} (which has a hint of its own), was started
-     * by an isx that wrote no record (the record then names another launch's pid, or none), or no
+     * not running, was started by an isx that wrote no record (the record then names another launch's pid, or none), or no
      * {@code isx-vm} is installed or readable. File reads
      * alone, with no Incus request and no process started; a hash only when an install touched
      * the binary.
@@ -1319,8 +1270,6 @@ public final class VmManager {
     static LauncherCheck launcherCheck(RunningVm vm, java.util.function.Supplier<Path> installed) {
         long pid = vm.pid();
         var hypervisor = vm.launcher();
-        // Before the record: a vfkit VM never has one, and its own hint is the one that applies.
-        if (LEGACY_HYPERVISOR.equals(hypervisor)) return LauncherCheck.unknown("the VM runs under " + LEGACY_HYPERVISOR);
         var record = Environment.vmLauncherRecord();
         if (!LAUNCHER.equals(hypervisor)) return LauncherCheck.unknown("isx could not read the VM's process");
         return launcherCheck(record, pid, installed);
@@ -1634,8 +1583,7 @@ public final class VmManager {
     /**
      * Puts the launcher inside a macOS .app bundle, as a link to the installed binary. macOS uses
      * the bundle's Info.plist for permission dialog text (home folder access, local network),
-     * giving users meaningful descriptions instead of a generic prompt. A bundle an older isx made
-     * for vfkit is brought up to date: its link is removed and its plist rewritten.
+     * giving users meaningful descriptions instead of a generic prompt.
      */
     static String ensureAppBundle(Path bundle, Path launcher) throws IOException {
         var macosDir = bundle.resolve("Contents/MacOS");
@@ -1649,7 +1597,6 @@ public final class VmManager {
         }
         // The links themselves, not their targets: a dangling link is not "exists" but still blocks the new link.
         HostFile.delete(linkedBin).under(bundle).ifPresent();
-        HostFile.delete(macosDir.resolve(LEGACY_HYPERVISOR)).under(bundle).ifPresent();
 
         Files.createDirectories(macosDir);
         // Compared with what this build writes before every launch, so one a crash emptied is written again
@@ -2294,9 +2241,6 @@ public final class VmManager {
         HostFile.delete(Environment.vmPidFile()).insideOwnDirectory().quietly();
         HostFile.delete(Environment.vmLauncherRecord()).insideOwnDirectory().quietly();
         HostFile.delete(Environment.vmControlSocket()).insideOwnDirectory().quietly();
-        for (var legacy : LEGACY_FILES) {
-            HostFile.delete(Environment.vmStateDir().resolve(legacy)).insideOwnDirectory().quietly();
-        }
         HostFile.delete(Environment.vmVsockSocket()).insideOwnDirectory().quietly();
         HostFile.delete(Environment.vmAgentSocket()).insideOwnDirectory().quietly();
     }

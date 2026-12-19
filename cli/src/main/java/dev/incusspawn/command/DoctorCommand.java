@@ -1608,18 +1608,8 @@ public class DoctorCommand extends BaseCommand {
 
     // ---- Layer 3: VM/tunnel (macOS) ----
 
-    /** A VM an isx before the launcher started under vfkit, which a restart moves to isx-vm. */
-    static Finding legacyHypervisorFinding() {
-        return Finding.warn("VM running under vfkit", "(an older isx started it; a restart runs it under isx-vm)",
-                new Remediation("Restart the VM under isx-vm, which stops the running instances", true, RESTART_VM));
-    }
-
     private Finding checkVmRunning(boolean running) {
-        if (running) {
-            // A VM an isx before the launcher started keeps running after the upgrade (#2031).
-            if (VmManager.runsUnderLegacyHypervisor()) return legacyHypervisorFinding();
-            return Finding.ok("VM running", "");
-        }
+        if (running) return Finding.ok("VM running", "");
         try {
             VmManager.findLauncher();
         } catch (VmException e) {

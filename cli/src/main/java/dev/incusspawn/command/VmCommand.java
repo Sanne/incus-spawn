@@ -114,8 +114,8 @@ public class VmCommand extends BaseCommand {
         protected CommandResult doExecute() throws Exception {
             if (!Platform.isMacOS()) return CommandResult.FAILURE;
             // As systemctl restart: a VM that is not running is started, so the command always
-            // ends with the VM up. A vfkit VM an upgrade lost track of counts as running, and is
-            // moved to isx-vm (#2031).
+            // ends with the VM up. A VM whose pid file was lost counts as running, and is
+            // restarted (#2031).
             if (!VmManager.runningOrAdopted()) {
                 try (var ignored = BuildOutput.header("Starting VM")) {
                     BuildOutput.note("The VM was not running, so restart starts it.");
@@ -197,7 +197,7 @@ public class VmCommand extends BaseCommand {
          * {@code vsock_connections_high} is the table's warning that the in-VM forwarder may be
          * leaking streams ({@code isx vm restart} clears them). {@code rest_api} is always
          * {@code null} since the launcher replaced vfkit (#2031); {@code launcher} names the program
-         * running the VM ({@code isx-vm}, or {@code vfkit} for a VM an older isx started) and
+         * running the VM ({@code isx-vm}) and
          * {@code control_socket} the launcher's control socket. {@code launcher_pending} is the
          * real path of the installed {@code isx-vm} a restart would start in place of the running
          * one, {@code null} when it is the one running or that is not known.

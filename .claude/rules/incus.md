@@ -63,9 +63,8 @@ The launcher's own stdout/stderr go to `Environment.launcherLogFile()` (`isx-vm.
 It takes one verb a connection, as the guest's agent does, so `VmControl` sends it through `VmAgentClient.send(Path, String)`: `state`, `counts` (each relay's `waiting`, `held`, `total`, `refused`) and `stop`.
 `VmManager.launcherCommand` builds the launcher's command line, `findLauncher` finds `isx-vm` beside `isx`, and `ensureAppBundle` links it into the VM's app bundle.
 `vsockForwarderConnectionCount()` is the Incus relay's `held`, read there, never an `lsof` count.
-A VM an older isx started under vfkit (`VmManager.LEGACY_HYPERVISOR`) is still recognised by `isRunning()` and stopped with signals, so no second VM is started on its disks; remove that once no supported upgrade starts from a release that ran vfkit.
 A launcher whose `vm.pid` an older isx deleted is found again through the control socket's `state`, which names its pid (`adoptRunningLauncher`); never start a VM while one answers there.
-Before any launch, `startLocked` also adopts a vfkit or `isx-vm` process whose arguments name this user's `disk.img` (`adoptHypervisorOnDisks`): `vm.pid` alone must never decide that the disks are free.
+Before any launch, `startLocked` also adopts an `isx-vm` process whose arguments name this user's `disk.img` (`adoptHypervisorOnDisks`): `vm.pid` alone must never decide that the disks are free.
 Every command that stops the VM or changes its disks asks `VmManager.runningOrAdopted()` the same way (stop, restart, `isx vm resize` and `reset`, `isx reset`, `isx clean` of the VM's files), and `isx vm restart` starts a VM that is not running.
 `isRunning()` also adopts one when `vm.pid` names no VM, before `cleanupStaleFiles` would remove its sockets.
 HTTP over a Unix socket to a peer that is not Incus is no longer needed by anything; should one come back, it goes through `UnixSocketTransport`, whose watchdog and strict response parser are the tested ones.

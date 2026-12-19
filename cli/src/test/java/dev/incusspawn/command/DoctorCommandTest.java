@@ -353,16 +353,17 @@ class DoctorCommandTest {
     }
 
     /**
-     * A VM an older isx started under vfkit, with Incus unreachable: both findings would restart
-     * the VM, and doctor offers the restart once, by the first, whatever the pair.
+     * An outdated appliance, with Incus unreachable: both findings would restart the VM, and
+     * doctor offers the restart once, by the first, whatever the pair.
      */
     @Test
-    void aVfkitVmWithIncusUnreachableIsOfferedOneRestart() {
-        var vfkit = DoctorCommand.legacyHypervisorFinding();
+    void anOutdatedApplianceWithIncusUnreachableIsOfferedOneRestart() {
+        var appliance = DoctorCommand.applianceFinding("0.6.0", new VmManager.ApplianceSkew("0.6.0", "0.6.1"), false);
         var incus = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1));
+        assertSame(DoctorCommand.RESTART_VM, appliance.remediation().action(), "each finding alone offers it");
         assertSame(DoctorCommand.RESTART_VM, incus.remediation().action(), "each finding alone offers it");
-        var offers = DoctorCommand.offered(List.of(vfkit, incus));
-        assertSame(vfkit.remediation(), offers.get(0), "the first finding offers the restart");
+        var offers = DoctorCommand.offered(List.of(appliance, incus));
+        assertSame(appliance.remediation(), offers.get(0), "the first finding offers the restart");
         assertNull(offers.get(1).action(), "the second is told the first one fixes it, not asked again");
         assertEquals("Accepting the VM restart above also fixes it", offers.get(1).description());
         assertEquals(1, offers.stream().filter(r -> r.action() == DoctorCommand.RESTART_VM).count());
