@@ -35,6 +35,16 @@ final class McpAuditLog {
     /** As above, rolling over at {@code maxFileBytes}: a test's small size. */
     static void record(SessionId session, String tool, String instance, String detail,
                        long millis, String outcome, long maxFileBytes) {
+        record(session.toString(), tool, instance, detail, millis, outcome, maxFileBytes);
+    }
+
+    /** As above, for a session that is no {@link SessionId}: a workshop's ({@link WorkshopBinding#label}). */
+    static void record(String session, String tool, String instance, String detail, long millis, String outcome) {
+        record(session, tool, instance, detail, millis, outcome, MAX_FILE_BYTES);
+    }
+
+    private static void record(String session, String tool, String instance, String detail,
+                               long millis, String outcome, long maxFileBytes) {
         var text = clean(detail);
         var line = LocalDateTime.now().format(FMT) + " session=" + session + " tool=" + tool
                 + (instance != null ? " instance=" + instance : "")

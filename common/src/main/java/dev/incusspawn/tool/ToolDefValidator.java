@@ -830,13 +830,9 @@ public class ToolDefValidator {
         var steps = buildSteps(def).toList();
         // The variables the proxy checks, where the tool declares them (#1106); else a guess
         var declared = proxy.getPlaceholders().stream().map(ToolDef.PlaceholderDef::getEnv).toList();
-        for (var env : def.getEnv()) {
-            var value = env.getValue();
-            if (env.getName() == null || value == null || value.length() < MIN_TOKEN_LENGTH
-                    || env.getStrategy() == EnvEntry.Strategy.PREPEND
-                    || env.getStrategy() == EnvEntry.Strategy.APPEND) continue;
-            if (declared.isEmpty() ? !SecretRedactor.looksSecret(env.getName()) || !TOKEN_SHAPE.matcher(value).matches()
-                    : !declared.contains(env.getName())) continue;
+        for (var credential : credentialValues(def.getEnv(), declared).entrySet()) {
+            var value = credential.getKey();
+            var env = credential.getValue();
             var where = new ArrayList<String>();
             for (var file : def.getFiles()) {
                 if (file.getContent() != null && file.getContent().contains(value)) {
@@ -848,11 +844,31 @@ public class ToolDefValidator {
             }
             if (!where.isEmpty()) {
                 warnings.add("tool '" + def.getName() + "': " + String.join(" and ", where)
-                        + " holds the value of $" + env.getName() + ", fixed at build time; the token"
-                        + " the proxy expects changes on every start, so read $" + env.getName()
+                        + " holds the value of $" + env + ", fixed at build time; the token"
+                        + " the proxy expects changes on every start, so read $" + env
                         + " when the tool runs instead");
             }
         }
         return warnings;
+    }
+
+    /**
+     * The values {@code env} sets for a credential variable, each with the variable's name: the
+     * variables {@code declared} names, or with none declared, those named as a credential whose
+     * value is shaped as a token. What {@link #embeddedTokens} looks for, and what the workshop
+     * server redacts from a definition it shows an agent (#3338).
+     */
+    public static java.util.Map<String, String> credentialValues(List<EnvEntry> env, List<String> declared) {
+        var values = new java.util.LinkedHashMap<String, String>();
+        for (var entry : env) {
+            var value = entry.getValue();
+            if (entry.getName() == null || value == null || value.length() < MIN_TOKEN_LENGTH
+                    || entry.getStrategy() == EnvEntry.Strategy.PREPEND
+                    || entry.getStrategy() == EnvEntry.Strategy.APPEND) continue;
+            if (declared.isEmpty() ? !SecretRedactor.looksSecret(entry.getName()) || !TOKEN_SHAPE.matcher(value).matches()
+                    : !declared.contains(entry.getName())) continue;
+            values.putIfAbsent(value, entry.getName());
+        }
+        return values;
     }
 }

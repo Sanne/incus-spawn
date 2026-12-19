@@ -46,12 +46,8 @@ public final class McpMain {
     /** Serve until end of input; returns the process exit code. */
     public static int run(BooleanSupplier isInitialized, String callerInstance, boolean workshop) throws Exception {
         var guard = StdioGuard.install();
-        if (workshop) {
-            // The seam the proxy's /workshop route runs (#3337); the server itself is #3338's.
-            // Refused, never served as isx mcp: its tools are a coordinator's
-            McpLog.log("this isx cannot serve the isx workshop server yet");
-            return 78;
-        }
+        // The proxy's /workshop route (#3337): its own tools, never a coordinator's
+        if (workshop) return WorkshopMain.run(guard, callerInstance);
         // Re-checked per call so `isx init` can run mid-session; once true it stays true.
         var initDone = new AtomicBoolean();
         BooleanSupplier initialized = () -> {

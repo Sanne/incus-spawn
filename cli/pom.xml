@@ -90,6 +90,15 @@
                 <directory>src/main/resources-filtered</directory>
                 <filtering>true</filtering>
             </resource>
+            <!-- The editor schemas a workshop agent reads through read_doc (#3338) -->
+            <resource>
+                <directory>${project.basedir}/../site/schema</directory>
+                <targetPath>help/schema</targetPath>
+                <includes>
+                    <include>template.json</include>
+                    <include>tool.json</include>
+                </includes>
+            </resource>
         </resources>
         <plugins>
             <plugin>

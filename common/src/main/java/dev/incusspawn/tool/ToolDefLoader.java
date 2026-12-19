@@ -87,6 +87,38 @@ public class ToolDefLoader {
     // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
     private static final Map<String, YamlToolSetup> BUILTIN_SETUPS = loadBuiltinSetups();
 
+    /**
+     * The resource file the built-in YAML tool {@code name} is read from, under {@link #RESOURCE_DIR},
+     * or null when no built-in YAML tool has that name.
+     */
+    public static String builtinToolFilename(String name) {
+        return BuiltinFiles.BY_NAME.get(name);
+    }
+
+    /** The names of the built-in YAML tools, in the order of {@link #BUILTIN_TOOLS}. */
+    public static List<String> builtinToolNames() {
+        return List.copyOf(BuiltinFiles.BY_NAME.keySet());
+    }
+
+    /** Each built-in YAML tool's resource file, by the name the file gives it. */
+    private static final class BuiltinFiles {
+        static final Map<String, String> BY_NAME = index();
+
+        private static Map<String, String> index() {
+            var byName = new LinkedHashMap<String, String>(BUILTIN_TOOLS.size() * 2);
+            for (var filename : BUILTIN_TOOLS) {
+                try (var is = ToolDefLoader.class.getClassLoader().getResourceAsStream(RESOURCE_DIR + filename)) {
+                    if (is == null) continue;
+                    var name = ToolDef.loadFromStream(is).getName();
+                    if (name != null) byName.putIfAbsent(name, filename);
+                } catch (IOException e) {
+                    throw new UncheckedIOException("Failed to load built-in tool " + filename, e);
+                }
+            }
+            return Collections.unmodifiableMap(byName);
+        }
+    }
+
     private static Map<String, YamlToolSetup> loadBuiltinSetups() {
         var map = new LinkedHashMap<String, YamlToolSetup>(BUILTIN_TOOLS.size() * 2);
         for (var filename : BUILTIN_TOOLS) {
@@ -128,6 +160,8 @@ public class ToolDefLoader {
     /** {@link #defs} once its load finished: never a half-read set of definitions. */
     private volatile LayeredDefinitions<YamlToolSetup> published;
     private boolean reportWarnings = true;
+    /** Files this loader never reads, absolute and normalized ({@link #withoutFiles}). */
+    private Set<Path> skipped = Set.of();
     /**
      * What the last load held before it read the project's {@code .incus-spawn/tools/}: the
      * trusted definition of each name, for {@link #trustedToolSetups}. Null when it read none.
@@ -186,6 +220,17 @@ public class ToolDefLoader {
     public static ToolDefLoader withoutProjectTools(List<String> searchPaths) {
         var loader = new ToolDefLoader(searchPaths);
         loader.projectToolsDir = null;
+        return loader;
+    }
+
+    /**
+     * {@link #withoutProjectTools} as it would read with the files in {@code without} gone: a
+     * built-in or a lower layer's definition of the same name takes their place. The workshop
+     * server checks an agent's draft over the tools the session may see (#3338).
+     */
+    public static ToolDefLoader withoutFiles(List<String> searchPaths, Set<Path> without) {
+        var loader = withoutProjectTools(searchPaths);
+        loader.skipped = without.stream().map(p -> p.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());
         return loader;
     }
 
@@ -419,6 +464,7 @@ public class ToolDefLoader {
                     .sorted()
                     .toList();
             for (var path : paths) {
+                if (skipped.contains(path.toAbsolutePath().normalize())) continue;
                 try (var is = Files.newInputStream(path)) {
                     var def = ToolDef.loadFromStream(is);
                     // First: a misspelled key may be why the tool has no name or is refused ('nmae:').

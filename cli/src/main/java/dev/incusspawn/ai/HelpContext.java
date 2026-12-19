@@ -96,6 +96,16 @@ public class HelpContext {
         return includeTemplates ? List.of(documentation(), definitions()) : List.of(documentation());
     }
 
+    /**
+     * The packed documentation alone, as {@code scripts/pack-help-docs.sh} wrote it: each page after
+     * a {@code --- <path> ---} line. Empty when the build packed none. For the workshop server's
+     * {@code search_docs} and {@code read_doc} (#3338).
+     */
+    public static String bundledDocumentation() {
+        var bundle = loadGzipResource(HELP_BUNDLE_RESOURCE);
+        return bundle == null ? "" : bundle;
+    }
+
     /** The fixed first block: instructions, the documentation, and the host platform. */
     public static String documentation() {
         var cached = cachedDocumentation;
