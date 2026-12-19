@@ -125,7 +125,7 @@ final class DetailsLoggedOutput extends ForwardingOutput {
     // A live step's ✗ is followed by what its own command printed, not by the lines before it
     @Override public void stepStart(TerminalText msg) { held.clear(); afterOutcome = false; liveStep = true; terminal.stepStart(msg); }
     @Override public void stepBreak() { afterOutcome = false; liveStep = false; terminal.stepBreak(); }
-    @Override public Group group(TerminalText title, TerminalText detail) { afterOutcome = false; return terminal.group(title, detail); }
+    @Override public Group group(TerminalText title, TerminalText detail) { afterOutcome = false; return Group.on(this, terminal.group(title, detail)); }
 
     @Override public void warn(TerminalText msg, TerminalText... details) { showHeld(); terminal.warn(msg, details); }
     @Override public void error(TerminalText msg, TerminalText... details) { showHeld(); terminal.error(msg, details); }

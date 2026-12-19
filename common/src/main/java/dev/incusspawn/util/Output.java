@@ -105,7 +105,7 @@ public interface Output {
 
     /** Open a titled group of steps, indented under it until the returned group is closed. */
     default Group group(TerminalText title, TerminalText detail) {
-        return () -> {};
+        return Group.of(this, () -> {});
     }
 
     /** The indent of a step line at the current nesting; empty off a terminal. */
@@ -302,11 +302,60 @@ public interface Output {
     /** What {@link #results()} is off a terminal. */
     PrintStream DISCARD = new PrintStream(OutputStream.nullOutputStream());
 
-    /** A {@link #group} being printed; closing it returns to the enclosing indent. */
-    @FunctionalInterface
-    interface Group extends AutoCloseable {
+    /**
+     * A {@link #group} being printed, and the handle its lines are written through (#1935):
+     * a line that belongs to the section is written by the code that holds the section, so it
+     * cannot land between two sections. Each method writes to the output that opened the group;
+     * closing it returns to the enclosing indent.
+     */
+    final class Group implements AutoCloseable {
+        private final Output out;
+        private final Runnable end;
+
+        private Group(Output out, Runnable end) {
+            this.out = out;
+            this.end = end;
+        }
+
+        /** A group opened on {@code out}, which {@code end} closes. */
+        public static Group of(Output out, Runnable end) {
+            return new Group(out, end);
+        }
+
+        /** {@code opened}, a group another output opened for {@code out}, written through {@code out}. */
+        public static Group on(Output out, Group opened) {
+            return new Group(out, opened::close);
+        }
+
         @Override
-        void close();
+        public void close() {
+            end.run();
+        }
+
+        public void step(TerminalText msg) { out.step(msg); }
+
+        public void stepStart(TerminalText msg) { out.stepStart(msg); }
+
+        public void stepProgress(Supplier<TerminalText> detail) { out.stepProgress(detail); }
+
+        public void stepDone() { out.stepDone(); }
+
+        public void stepDone(TerminalText detail) { out.stepDone(detail); }
+
+        public void stepBreak() { out.stepBreak(); }
+
+        public void stepNote(TerminalText msg) { out.stepNote(msg); }
+
+        public void stepWarn(TerminalText msg) { out.stepWarn(msg); }
+
+        public void note(TerminalText msg) { out.note(msg); }
+
+        public void ok(TerminalText msg) { out.ok(msg); }
+
+        public void list(Collection<String> items) { out.list(items); }
+
+        /** A group nested in this one. */
+        public Group group(TerminalText title, TerminalText detail) { return out.group(title, detail); }
     }
 
     /**

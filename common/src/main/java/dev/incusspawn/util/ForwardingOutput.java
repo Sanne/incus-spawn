@@ -25,7 +25,7 @@ abstract class ForwardingOutput implements Output {
     @Override public Block buildHeader(TerminalText name, int index, int total) { return delegate().buildHeader(name, index, total); }
     @Override public Block branchHeader(TerminalText name, TerminalText source) { return delegate().branchHeader(name, source); }
     @Override public Block section(TerminalText msg) { return delegate().section(msg); }
-    @Override public Group group(TerminalText title, TerminalText detail) { return delegate().group(title, detail); }
+    @Override public Group group(TerminalText title, TerminalText detail) { return Group.on(this, delegate().group(title, detail)); }
     @Override public String indent() { return delegate().indent(); }
     @Override public void step(TerminalText msg) { delegate().step(msg); }
     @Override public java.io.PrintStream results() { return delegate().results(); }

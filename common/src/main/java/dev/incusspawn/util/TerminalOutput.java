@@ -126,12 +126,12 @@ public final class TerminalOutput implements Output {
         int previousDepth = depth;
         depth = previousDepth + 1;
         var closed = new AtomicBoolean();
-        return () -> {
+        return Group.of(this, () -> {
             if (!closed.compareAndSet(false, true)) return;
             depth = previousDepth;
             if (!blankLineEnded) out.get().println();
             blankLineEnded = true;
-        };
+        });
     }
 
     @Override

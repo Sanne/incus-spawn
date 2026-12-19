@@ -169,7 +169,7 @@ public final class RecordingOutput implements Output {
     }
     @Override public Group group(TerminalText title, TerminalText detail) {
         record(Kind.GROUP, textOf(title), optional(textOf(detail)));
-        return () -> record(Kind.GROUP_END, null);
+        return Group.of(this, () -> record(Kind.GROUP_END, null));
     }
     @Override public String indent() { return ""; }
     @Override public void step(TerminalText msg) { record(Kind.STEP, textOf(msg)); }
