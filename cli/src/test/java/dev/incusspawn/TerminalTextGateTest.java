@@ -62,6 +62,7 @@ class TerminalTextGateTest {
     static final List<String> MIGRATED = List.of(
             "../common/src/main/java/dev/incusspawn/",
             "src/main/java/dev/incusspawn/command/AgentInstructions.java",
+            "src/main/java/dev/incusspawn/command/BaseImageAge.java",
             "src/main/java/dev/incusspawn/command/BranchCommand.java",
             "src/main/java/dev/incusspawn/command/BuildCommand.java",
             "src/main/java/dev/incusspawn/command/BuildDownloads.java",
@@ -70,6 +71,7 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/BuildProgress.java",
             "src/main/java/dev/incusspawn/command/BuildTools.java",
             "src/main/java/dev/incusspawn/command/DestroyCommand.java",
+            "src/main/java/dev/incusspawn/command/ExampleTemplate.java",
             "src/main/java/dev/incusspawn/command/ExecCommand.java",
             "src/main/java/dev/incusspawn/command/GroupContinuation.java",
             "src/main/java/dev/incusspawn/command/GuestFlushes.java",
@@ -83,6 +85,7 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/LogFollower.java",
             "src/main/java/dev/incusspawn/command/McpServerRegistration.java",
             "src/main/java/dev/incusspawn/command/NpmUpdate.java",
+            "src/main/java/dev/incusspawn/command/ProjectCommand.java",
             "src/main/java/dev/incusspawn/command/PurposeCommand.java",
             "src/main/java/dev/incusspawn/command/RepoCloner.java",
             "src/main/java/dev/incusspawn/command/ShellCommand.java",
@@ -91,9 +94,15 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/SshProxyCommand.java",
             "src/main/java/dev/incusspawn/command/StartCommand.java",
             "src/main/java/dev/incusspawn/command/StopCommand.java",
+            "src/main/java/dev/incusspawn/command/TemplateChanges.java",
+            "src/main/java/dev/incusspawn/command/TemplateDetails.java",
+            "src/main/java/dev/incusspawn/command/TemplateStaleness.java",
             "src/main/java/dev/incusspawn/command/TemplateUpdate.java",
+            "src/main/java/dev/incusspawn/command/TemplatesCommand.java",
+            "src/main/java/dev/incusspawn/command/ToolsCommand.java",
             "src/main/java/dev/incusspawn/command/UpdateAllCommand.java",
             "src/main/java/dev/incusspawn/command/UpdateBaseCommand.java",
+            "src/main/java/dev/incusspawn/command/ValidateCommand.java",
             "src/main/java/dev/incusspawn/command/VmCommand.java");
 
     /**
