@@ -353,23 +353,16 @@ public final class BridgeSubnetCheck {
         return result;
     }
 
-    /** Warns of a bridge subnet conflict, from a flow's one read of the bridge; whether it did. */
-    public static boolean warnIfConflict(BridgeRead bridge) {
-        return warnIfConflictDiagnostic(bridge) != null;
-    }
-
     /**
-     * As {@link #warnIfConflict(BridgeRead)}, returning the diagnostic string (or null when there
-     * is no conflict) so callers like {@code BranchFlow} can reuse it without re-probing.
+     * Warns of a bridge subnet conflict, from a flow's one read of the bridge, against the given
+     * route lines, or the host's when {@code null}, on any platform: the caller decided the check
+     * applies ({@link HostNetworkChecks}, Linux only).
+     *
+     * @return the diagnostic, which later steps reuse without probing again, or null when there is no conflict
      */
-    public static String warnIfConflictDiagnostic(IncusClient incus) {
-        return warnIfConflictDiagnostic(BridgeRead.of(incus));
-    }
-
-    /** {@link #warnIfConflictDiagnostic(IncusClient)} from a flow's one read of the bridge. */
-    public static String warnIfConflictDiagnostic(BridgeRead bridge) {
+    static String warnIfConflictDiagnostic(BridgeRead bridge, List<String> hostRoutes) {
         try {
-            var diagnostic = detectConflictDiagnostic(bridge);
+            var diagnostic = conflictDiagnostic(bridge, hostRoutes);
             if (diagnostic == null) return null;
             BuildOutput.warnBanner(literal("Bridge subnet conflict detected:"), lines(diagnostic));
             return diagnostic;
@@ -389,8 +382,13 @@ public final class BridgeSubnetCheck {
     /** {@link #detectConflictDiagnostic(IncusClient)} from a flow's one read of the bridge. */
     public static String detectConflictDiagnostic(BridgeRead bridge) {
         if (!Platform.isLinux()) return null;
+        return conflictDiagnostic(bridge, null);
+    }
+
+    /** {@link #detectConflictDiagnostic(BridgeRead)} against the given route lines, or the host's when {@code null}. */
+    private static String conflictDiagnostic(BridgeRead bridge, List<String> hostRoutes) {
         try {
-            var result = detect(bridge, null);
+            var result = detect(bridge, hostRoutes);
             if (!result.conflictDetected()) return null;
             var text = new StringBuilder("Possible cause: the Incus bridge subnet (" + result.oldSubnet()
                     + ") overlaps with a host route:\n  " + result.conflictingRoute());

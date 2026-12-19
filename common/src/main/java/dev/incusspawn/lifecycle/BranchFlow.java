@@ -13,9 +13,8 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.BridgeRead;
-import dev.incusspawn.incus.BridgeSubnetCheck;
+import dev.incusspawn.incus.HostNetworkChecks;
 import dev.incusspawn.incus.IncusException;
-import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.MachineType;
@@ -467,6 +466,9 @@ public final class BranchFlow {
             refusal = mcpClientUnreachable(req.networkMode());
             if (refusal != null) throw new BranchException(refusal + ".");
         }
+        // The host's route and firewall checks only warn and read nothing of Incus: started now,
+        // they run beside the reads below and the proxy health check (#3377)
+        var hostChecks = req.networkMode() != NetworkMode.AIRGAP ? HostNetworkChecks.start() : HostNetworkChecks.NONE;
         // Then from the source, before any other check, so a VM is not first refused for its name
         var sourceInstance = prefetchedSource != null ? prefetchedSource : incus.instanceMetadata(req.source());
         refusal = vmUnsupportedOnMacOs(req.source(), IncusClient.machineType(sourceInstance));
@@ -506,8 +508,7 @@ public final class BranchFlow {
                 throw new BranchException("the isx proxy is not running; "
                         + "run 'isx doctor' to diagnose.", true);
             }
-            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(bridge);
-            FirewallDetector.warnIfNotRunning();
+            subnetDiagnostic = hostChecks.warn(bridge);
             checkCaMismatch(incus, sourceInstance, req.source());
             credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                     loader.allToolSetups(), served);

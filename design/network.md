@@ -210,6 +210,10 @@ A move during that wait leaves a running instance's resolv.conf naming the old g
 A stopped instance keeps its address on the old subnet, so Incus likely refuses its start, and the next shell moves the address.
 On macOS the flow's first bridge read comes after the wait.
 The budgets keep the real health check (`InstanceLifecycleRequestBudgetTest`, `InstancePrepTest`).
+The same two flows run the host's route listing and firewall check beside their Incus reads (`HostNetworkChecks`, #3377).
+Each forks a host command, only warns, and does not depend on the other or on those reads, so both start once the flow knows its network mode, before the proxy health check.
+Their warnings print where they always did, the subnet's before the firewall's, whichever answers first.
+A flow that is refused before it reaches them has run them for nothing, two short host commands, which costs less than making every branch wait for them in turn.
 The TUI's auto-heal and doctor's remediation rewrite the block from `ToolProxyResolver.resolvedDomains()`, which resolves across all accounts exactly as the proxy does: the default account's narrower set would drop a domain that only a named account can serve.
 Every CLI writer of the block (`isx init`'s DNS step, the macOS service install, the TUI's auto-heal and doctor's remediation) takes its set from `ProxyConfig.bridgeDnsDomains()`, the built-in domains plus that resolution.
 There is no writer that takes no domains, and an empty set is refused rather than read as the built-in ones (#1354).

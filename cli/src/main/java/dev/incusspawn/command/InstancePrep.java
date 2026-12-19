@@ -8,8 +8,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.BridgeRead;
-import dev.incusspawn.incus.BridgeSubnetCheck;
-import dev.incusspawn.incus.FirewallDetector;
+import dev.incusspawn.incus.HostNetworkChecks;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -156,14 +155,15 @@ public class InstancePrep {
         var machineType = IncusClient.machineType(instance);
         String subnetDiagnostic = null;
         if (!NetworkMode.AIRGAP.name().equals(networkMode)) {
+            // Started first, they run beside the health check (#3377)
+            var hostChecks = HostNetworkChecks.start();
             // One read of the bridge for the health check, the subnet check and resolv.conf
             var bridge = BridgeRead.of(incus);
             if (!ProxyHealthCheck.checkOrWarn(incus, bridge)) {
                 // checkOrWarn printed why; the reason may be DNS or a stale gateway as well as a stop.
                 throw new Refused("the isx proxy is not ready to serve this instance; 'isx doctor' says why.", true);
             }
-            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(bridge);
-            FirewallDetector.warnIfNotRunning();
+            subnetDiagnostic = hostChecks.warn(bridge);
             instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner), bridge);
         }
 
