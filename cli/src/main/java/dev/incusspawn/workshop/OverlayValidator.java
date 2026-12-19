@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * Validates a workshop session's staged batch as one virtual overlay on top of the host's live
@@ -220,6 +222,43 @@ public final class OverlayValidator {
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools
     ) {
+        return validate(stagedEntries, liveDefs, config, toolDefLoader, cdiTools, View.whole(liveDefs));
+    }
+
+    /**
+     * How a check sees the host when {@code liveDefs} is a narrowed view of it, as the workshop
+     * server's are (#3338). {@code targets} are the host's real definitions, read only to tell
+     * whether a staged change still fits the file it was staged against, never for its content;
+     * {@code exposed} gives the view of each definition a delete re-exposes from a lower layer,
+     * or null to leave it out; {@code describe} says where a definition comes from in a finding.
+     */
+    public record View(Map<String, ImageDef> targets, UnaryOperator<ImageDef> exposed,
+                       Function<ImageDef, String> describe) {
+        public View {
+            Objects.requireNonNull(targets, "targets");
+            Objects.requireNonNull(exposed, "exposed");
+            Objects.requireNonNull(describe, "describe");
+        }
+
+        /** The host as it is: every definition whole, named by its file. */
+        public static View whole(Map<String, ImageDef> liveDefs) {
+            return new View(liveDefs, UnaryOperator.identity(), OverlayValidator::describeSource);
+        }
+    }
+
+    /** {@link #validate(List, Map, SpawnConfig, ToolDefLoader, Iterable)} over {@code liveDefs} as {@code view} says. */
+    public static OverlayValidationResult validate(
+            List<StagedEntry> stagedEntries,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools,
+            View view
+    ) {
+        Objects.requireNonNull(view, "view");
+        var targets = view.targets();
+        var exposedView = view.exposed();
+        var describe = view.describe();
         Objects.requireNonNull(stagedEntries, "stagedEntries");
         Objects.requireNonNull(liveDefs, "liveDefs");
         Objects.requireNonNull(config, "config");
@@ -239,7 +278,7 @@ public final class OverlayValidator {
             if (entry.kind() != DefinitionKind.TEMPLATE) continue;
             stagedNames.add(entry.name());
             if (entry.operation() == Operation.DELETE) {
-                var existing = liveDefs.get(entry.name());
+                var existing = targets.get(entry.name());
                 if (existing != null && existing.isBuiltIn()) continue;
                 deletedFiles.add(entry.targetPath());
             }
@@ -248,10 +287,11 @@ public final class OverlayValidator {
             var remaining = ImageDef.loadTrustedWithout(config.getSearchPaths(), deletedFiles, ignored -> {});
             for (var entry : stagedEntries) {
                 if (entry.kind() != DefinitionKind.TEMPLATE || entry.operation() != Operation.DELETE) continue;
-                var existing = liveDefs.get(entry.name());
+                var existing = targets.get(entry.name());
                 if (existing != null && existing.isBuiltIn()) continue;
                 overlay.remove(entry.name());
-                var lower = remaining.get(entry.name());
+                var found = remaining.get(entry.name());
+                var lower = found == null ? null : exposedView.apply(found);
                 if (lower != null) {
                     overlay.put(entry.name(), lower);
                     // The children of a name a delete re-exposes now inherit from another
@@ -298,10 +338,10 @@ public final class OverlayValidator {
                 continue;
             }
             if (entry.operation() == Operation.DELETE) {
-                entryResults.add(validateDelete(entry, liveDefs, overlay, cycleErrors));
+                entryResults.add(validateDelete(entry, liveDefs, targets, overlay, cycleErrors, describe));
             } else {
                 entryResults.add(validateWrite(entry, parsedDefs.get(entry.id()), liveDefs, overlay,
-                        cycleErrors, config, toolDefLoader, cdiTools, allTools, servedTools));
+                        cycleErrors, config, toolDefLoader, cdiTools, allTools, servedTools, targets, describe));
             }
         }
 
@@ -310,11 +350,13 @@ public final class OverlayValidator {
     }
 
     private static EntryValidation validateDelete(StagedEntry entry, Map<String, ImageDef> liveDefs,
+                                                  Map<String, ImageDef> targets,
                                                   Map<String, ImageDef> overlay,
-                                                  Map<String, String> cycleErrors) {
+                                                  Map<String, String> cycleErrors,
+                                                  Function<ImageDef, String> describe) {
         var findings = new ArrayList<TemplateFinding>();
         var name = entry.name();
-        var existing = liveDefs.get(name);
+        var existing = targets.get(name);
         if (existing == null) {
             findings.add(TemplateFinding.error("delete", "Template '" + name + "' does not exist"));
         } else if (existing.isBuiltIn()) {
@@ -323,7 +365,7 @@ public final class OverlayValidator {
                 || !Path.of(existing.getSource()).toAbsolutePath().normalize()
                         .equals(entry.targetPath().toAbsolutePath().normalize())) {
             findings.add(TemplateFinding.error("delete", "Template '" + name + "' is now defined by "
-                    + describeSource(existing) + ", not by " + OutputFormat.oneLine(entry.targetPath().toString())
+                    + describe.apply(existing) + ", not by " + OutputFormat.oneLine(entry.targetPath().toString())
                     + ", which the delete removes; restage the delete against the file now in effect"));
         }
         // A delete that re-exposes a lower layer's definition can close a parent cycle.
@@ -342,7 +384,9 @@ public final class OverlayValidator {
                             "Cannot delete template '" + name + "': template '"
                                     + OutputFormat.oneLine(child) + "' still uses it as its parent")));
         }
-        var beforeReach = existing != null ? TemplateReach.of(existing, false) : List.<TemplateReach>of();
+        // Its reach as the check sees it: the file's content only where the view shows it
+        var seen = liveDefs.get(name);
+        var beforeReach = seen != null ? TemplateReach.of(seen, false) : List.<TemplateReach>of();
         // What the host reads after the delete: a lower layer's definition of the name, whose
         // reach review must see as added where the deleted file did not have it.
         var exposed = overlay.get(name);
@@ -361,12 +405,14 @@ public final class OverlayValidator {
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools,
             Map<String, ToolSetup> allTools,
-            Map<String, ToolSetup> servedTools
+            Map<String, ToolSetup> servedTools,
+            Map<String, ImageDef> targets,
+            Function<ImageDef, String> describe
     ) {
         var findings = new ArrayList<TemplateFinding>();
         var missingCredentials = new ArrayList<CredentialCheck.Missing>();
 
-        var stale = staleTarget(entry, liveDefs.get(entry.name()));
+        var stale = staleTarget(entry, targets.get(entry.name()), describe);
         if (stale != null) findings.add(TemplateFinding.error(null, stale));
 
         if (entry.candidateYaml() == null) {
@@ -435,18 +481,18 @@ public final class OverlayValidator {
      * whose name a definition now holds, or an edit whose name is now defined by a file other
      * than the one it rewrites. Either would write a second definition, one shadowing the other.
      */
-    private static String staleTarget(StagedEntry entry, ImageDef live) {
+    private static String staleTarget(StagedEntry entry, ImageDef live, Function<ImageDef, String> describe) {
         var name = "'" + entry.name() + "'";
         if (entry.operation() == Operation.CREATE) {
             if (live == null) return null;
-            return "Template " + name + " was defined on the host after it was staged (" + describeSource(live)
+            return "Template " + name + " was defined on the host after it was staged (" + describe.apply(live)
                     + "); a create would write a second definition of it";
         }
         if (entry.overridesBuiltIn() && entry.baseSha256() == null) {
             if (live != null && live.isBuiltIn()) return null;
             return live == null
                     ? "Built-in template " + name + " no longer exists, so there is nothing to override"
-                    : "Template " + name + " is no longer the built-in it overrides (" + describeSource(live)
+                    : "Template " + name + " is no longer the built-in it overrides (" + describe.apply(live)
                             + "); the override would write a second definition of it";
         }
         if (live == null) {
@@ -455,14 +501,15 @@ public final class OverlayValidator {
         if (live.getSource() == null || live.isBuiltIn()
                 || !Path.of(live.getSource()).toAbsolutePath().normalize()
                         .equals(entry.targetPath().toAbsolutePath().normalize())) {
-            return "Template " + name + " is now defined by " + describeSource(live) + ", not by "
+            return "Template " + name + " is now defined by " + describe.apply(live) + ", not by "
                     + OutputFormat.oneLine(entry.targetPath().toString())
                     + ", which the edit rewrites; restage the edit against the file now in effect";
         }
         return null;
     }
 
-    private static String describeSource(ImageDef def) {
+    /** Where {@code def} comes from, as a finding names it: its file, or a built-in. */
+    public static String describeSource(ImageDef def) {
         return def.isBuiltIn() || def.getSource() == null ? "a built-in"
                 : OutputFormat.oneLine(def.getSource());
     }

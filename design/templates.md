@@ -1347,3 +1347,36 @@ Discarding removes only the proposals the person was shown, so a read grant and 
 The command is hidden from help and completion until the launcher that starts a session exists (#3339), since until then nothing a person runs makes a session to review.
 A caller that holds a running workshop passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
 What this gives up: a proposal the agent changes during a review costs the person one more look, and a file the host changed since staging means asking the agent to stage it again, never a merge.
+
+## What the workshop server lets an agent read and stage
+
+An agent in an `isx workshop` instance reaches the host through the workshop server alone (`isx mcp --workshop`, `WorkshopMain`, #3338).
+It reads what isx ships whole: the documentation `isx ask` is given, the template and tool schemas, the built-in templates and tools, and the names of the credential namespaces and their accounts.
+It reads the person's own templates and tools, in `~/.config/incus-spawn/` and the `searchPaths`, only as far as the session's grant goes.
+At `builtin` they are left out of every listing, which says how many it left out; at `metadata` they are listed with their parent, chain, description and tools; at `full`, or for the very file a person approved, their YAML is read too.
+An approval names a file, so a name another file defines later is a new request.
+A read past the grant is refused, and the refusal records a request with the host's path and layer for the file, never the agent's words for them, and the agent's reason beside them.
+Rewriting or deleting one of the person's definitions needs the same grant as reading it whole.
+
+Every file a read returns is scrubbed first, at every tier: the host's own credential values from `config.yaml`, the values the definition gives its credential variables (`ToolDefValidator.credentialValues`), and every credential shape `SecretRedactor.scrubText` knows become markers.
+Each redaction, each read allowed or refused, and each stage or withdrawal is a line of the MCP audit log under the session's id.
+The server reads a definition only through the loaders' own source path, and only a regular file of an `images/` or `tools/` directory, so neither `config.yaml` nor `mcp.yaml` is read even through a link in a `searchPaths` checkout.
+No tool takes a path: a create's destination must be one of the trusted directories `DestinationPolicy` lists, and below `metadata` only the default one is shown, and only when it is the person's own `images/` directory, so the `searchPaths` stay unseen; a stage's reply then leaves out the layer of a new file it writes there.
+
+The server binds to the session its instance's stamp names, read from the instance and never from the guest, and checks that stamp again before every call.
+It stages through `StagingStore` alone, and only proposals: it never applies, answers a read request, raises the tier or discards a session, which are the person's on the host (`WorkshopNoWritePathTest`).
+A staged template is checked with everything already staged, and refused while it brings errors that were not there before it, so a refactoring stages a new parent before the templates that move onto it.
+That check, and every chain a listing shows, runs over the definitions the session may see: a hidden file of the person's is replaced by the built-in of its name, or left out.
+The check reads a template the session may list but not read as only what its listing shows: its name, parent, description and the names of its tools, without its repositories or tool parameters, and a finding names its file by layer, never by path.
+Whether a staged change still fits the file it was staged against is judged over the host's real definitions (`OverlayValidator.View`), so a change staged at `full` stays current when the person lowers the tier.
+A file a staged delete re-exposes from a lower layer is read the same way (`WorkshopTools.checkView`).
+It reads the tools the same way: a tool file of the person's that the session may not read whole is left unread, so the built-in of its name takes its place or the name is unknown, and a file that did not load is left unread too, since the reason it failed may quote it (`ToolDefLoader.withoutFiles`).
+A tool the session may list but not read is then unknown to the check, which says that it cannot check it rather than that the host lacks it.
+The person's review checks the same proposals again over the host's own definitions before it applies anything.
+A staged delete names the templates that inherit from the one it removes through templates the session may see, and only counts the others.
+A stage reads the base of an edit, and runs the check of a delete, before it writes anything, so a failure leaves nothing staged.
+A session that names no instance binds none.
+Below `metadata` a create may not name a destination, so a stage never confirms a guessed `searchPaths` directory.
+
+What this gives up: whether a guessed name exists shows in a refusal, and a check the agent ran can pass where the review's check, over a hidden file, fails.
+The text of a hidden definition never leaves the host.

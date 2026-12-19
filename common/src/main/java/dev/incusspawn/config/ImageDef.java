@@ -69,6 +69,11 @@ public class ImageDef extends DefinitionOrigin {
         return builtin == null ? null : builtin.def().copy();
     }
 
+    /** The names of the built-in templates, in the order of {@link #BUILTIN_FILES}. */
+    public static List<String> builtinNames() {
+        return List.copyOf(Builtins.BY_NAME.keySet());
+    }
+
     /** A built-in definition and the resource file it is read from. */
     private record Builtin(String filename, ImageDef def) {}
 

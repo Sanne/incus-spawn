@@ -130,6 +130,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Fedora-specific
   - Workshop staging, destination policy and overlay validation
   - Reviewing a workshop session on the host
+  - What the workshop server lets an agent read and stage
 - [Instances: branching, configuration and lifecycle](design/instances.md)
   - Container Model
   - System containers vs application containers

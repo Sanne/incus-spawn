@@ -54,6 +54,8 @@ class McpToolTextGateTest {
         var texts = texts();
         assertTrue(texts.containsKey("instructions"), texts.keySet().toString());
         assertTrue(texts.containsKey("prompt coordinate"), texts.keySet().toString());
+        assertTrue(texts.containsKey("prompt craft-template text"), texts.keySet().toString());
+        assertTrue(texts.containsKey("workshop stage_template.operation"), texts.keySet().toString());
         assertTrue(texts.containsKey("delegate.idempotency_key"), texts.keySet().toString());
         assertTrue(texts.keySet().stream().anyMatch(k -> k.startsWith("list_templates -> ")), texts.keySet().toString());
     }
@@ -62,7 +64,10 @@ class McpToolTextGateTest {
     static Map<String, String> texts() {
         var texts = new LinkedHashMap<String, String>();
         texts.put("instructions", McpMain.INSTRUCTIONS);
-        for (var prompt : McpPrompt.ALL) {
+        texts.put("workshop instructions", WorkshopMain.INSTRUCTIONS);
+        var prompts = new java.util.ArrayList<>(McpPrompt.ALL);
+        prompts.addAll(McpPrompt.WORKSHOP);
+        for (var prompt : prompts) {
             texts.put("prompt " + prompt.name(), prompt.description());
             texts.put("prompt " + prompt.name() + " text", prompt.text());
         }
@@ -71,10 +76,17 @@ class McpToolTextGateTest {
         var session = new McpSession(new SessionId(1, 1), "alice", 1, "/work", backend, () -> config, s -> false);
         var tools = new McpTools(session, backend, new TemplatePolicy(backend, () -> config),
                 new Tasks(session, backend, () -> config)).all();
-        for (var tool : tools) {
-            texts.put(tool.name(), tool.description());
-            descriptions(tool.name() + ".", tool.inputSchema(), texts);
-            descriptions(tool.name() + " -> ", tool.outputSchema(), texts);
+        // The workshop's tools (#3338), under their own prefix: list_templates is a name of both servers
+        var workshop = new WorkshopTools(null, backend, null, null).all();
+        var all = new java.util.ArrayList<java.util.Map.Entry<String, McpTool>>();
+        tools.forEach(t -> all.add(java.util.Map.entry(t.name(), t)));
+        workshop.forEach(t -> all.add(java.util.Map.entry("workshop " + t.name(), t)));
+        for (var entry : all) {
+            var tool = entry.getValue();
+            var name = entry.getKey();
+            texts.put(name, tool.description());
+            descriptions(name + ".", tool.inputSchema(), texts);
+            descriptions(name + " -> ", tool.outputSchema(), texts);
         }
         return texts;
     }
