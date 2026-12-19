@@ -67,24 +67,53 @@ class AntigravitySetupTest {
     void settingsSelectTheApiKeyModeAndKeepTheUsersOwn() {
         var fresh = JqValues.parseStrict(AntigravitySetup.settingsJson(""));
         assertEquals("gemini", fresh.getField("modelProvider").asText());
+        assertEquals("", fresh.getField("agentMode").asText(), "default mode avoids agy 1.5.7+'s auto badge");
         assertEquals("always-proceed", fresh.getField("toolPermission").asText());
         assertEquals("always-proceed", fresh.getField("artifactReviewPolicy").asText());
         assertEquals(JqBoolean.TRUE, fresh.getField("allowNonWorkspaceAccess"));
         assertEquals(JqBoolean.FALSE, fresh.getField("enableTerminalSandbox"));
         assertEquals(JqBoolean.FALSE, fresh.getField("showTips"));
         assertEquals("[\"/home/agentuser\"]", fresh.getField("trustedWorkspaces").toJsonString());
+        var statusLine = (JqObject) fresh.getField("statusLine");
+        assertEquals("command", statusLine.getField("type").asText());
+        assertEquals(AntigravitySetup.STATUSLINE_PATH, statusLine.getField("command").asText());
+        assertEquals(JqBoolean.TRUE, statusLine.getField("stack_with_default"));
         assertFalse(AntigravitySetup.settingsJson("").contains("placeholder"), "no credential in its settings");
 
         var mine = """
-                {"colorScheme": "dark", "modelProvider": "", "trustedWorkspaces": ["/home/agentuser/app"]}
+                {"colorScheme": "dark", "modelProvider": "", "agentMode": "auto", "trustedWorkspaces": ["/home/agentuser/app"], "statusLine": {"type": "command", "command": "/home/agentuser/my-status.sh"}}
                 """;
         var merged = (JqObject) JqValues.parseStrict(AntigravitySetup.settingsJson(mine));
         assertEquals("dark", merged.getField("colorScheme").asText());
         assertEquals("gemini", merged.getField("modelProvider").asText());
+        assertEquals("", merged.getField("agentMode").asText());
         assertEquals("[\"/home/agentuser/app\",\"/home/agentuser\"]", merged.getField("trustedWorkspaces").toJsonString());
+        assertEquals("/home/agentuser/my-status.sh", merged.getField("statusLine").getField("command").asText(),
+                "a user's own statusLine is preserved");
         assertEquals(AntigravitySetup.settingsJson(mine),
                 AntigravitySetup.settingsJson(AntigravitySetup.settingsJson(mine)), "a second build changes nothing");
         assertThrows(IllegalStateException.class, () -> AntigravitySetup.settingsJson("[]"));
+    }
+
+    /** The status line script renders isx's version and container name in the same green banner as Claude Code. */
+    @Test
+    void theStatusLineScriptPrintsTheUnconstrainedBanner() throws Exception {
+        assertEquals("\033[1;32mRunning unconstrained in isx 1.2.3 \033[22m[dev-box]\033[0m",
+                runStatusLine(Map.of("ISX_VERSION", "1.2.3", "ISX_CONTAINER", "dev-box")));
+        assertEquals("\033[1;32mRunning unconstrained in isx dev \033[22m[container]\033[0m",
+                runStatusLine(Map.of()));
+    }
+
+    private static String runStatusLine(Map<String, String> env) throws Exception {
+        var process = new ProcessBuilder("sh", "-c", AntigravitySetup.STATUSLINE_SH).redirectErrorStream(true);
+        process.environment().remove("ISX_VERSION");
+        process.environment().remove("ISX_CONTAINER");
+        process.environment().putAll(env);
+        var started = process.start();
+        var output = new String(started.getInputStream().readAllBytes());
+        assertTrue(started.waitFor(30, TimeUnit.SECONDS));
+        assertEquals(0, started.exitValue(), output);
+        return output;
     }
 
     /** A Google account leaves agy to sign in: no {@code modelProvider}, whatever the user's own said (#2443). */
@@ -299,6 +328,23 @@ class AntigravitySetupTest {
 
         verify(incus).filePush(tarball.toString(), "c", "/tmp/antigravity-cli.tar.gz");
         verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+    }
+
+    /** Configuring agy installs its root-owned status line script and marks it executable. */
+    @Test
+    void configureInstallsTheStatusLineScript() {
+        var incus = mock(IncusClient.class);
+        var ok = new IncusClient.ExecResult(0, "", "");
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(ok);
+        when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(ok);
+
+        assertTrue(AntigravitySetup.rebakeIfInstalled(Container.forBuildSteps(incus, "c"), true));
+
+        verify(incus).shellExec("c", "sh", "-c", "mkdir -p " + AntigravitySetup.STATUSLINE_DIR);
+        verify(incus).shellExec(eq("c"), eq("sh"), eq("-c"),
+                argThat(cmd -> cmd.contains(AntigravitySetup.STATUSLINE_PATH)
+                        && cmd.contains("Running unconstrained in isx")));
+        verify(incus).shellExec("c", "chmod", "+x", AntigravitySetup.STATUSLINE_PATH);
     }
 
     private static IncusClient cliGuest(Path dir, MachineType type) throws IOException {
