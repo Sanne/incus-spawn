@@ -106,6 +106,14 @@ class ValidateCommandTest {
     }
 
     @Test
+    void aConfigYamlWithAMistypedRexIsAWarning() throws Exception {
+        var run = run(file("config.yaml", "rex:\n  tailscale: maybe\n").toString(), null, null);
+        assertEquals(0, run.exit());
+        assertTrue(run.findings().getFirst().startsWith("warning"), run.findings().toString());
+        assertTrue(run.findings().getFirst().contains("rex.tailscale"), run.findings().toString());
+    }
+
+    @Test
     void aRepositoryOnADomainTheProxyAlreadyInterceptsIsAWarning() throws Exception {
         var run = run(file("config.yaml", """
                 maven-repositories:

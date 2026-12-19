@@ -2,6 +2,7 @@
 paths:
   - "proxy/**"
   - "common/src/main/java/dev/incusspawn/proxy/**"
+  - "common/src/main/java/dev/incusspawn/tailscale/**"
   - "common/src/main/java/dev/incusspawn/DerEncoder.java"
   - "common/src/main/java/dev/incusspawn/util/HttpValidator.java"
   - "common/src/main/java/dev/incusspawn/util/SystemTrust.java"
@@ -295,6 +296,9 @@ Key design:
   isx's own ports (443, 18443, 18080, 53) are refused at load; they are the ACL's allowed gateway ports, so `--proxy-only` never reaches an exposed port.
   `host.isx.internal` is in the bridge DNS block only while a port is listed, at the address the proxy listens on (the Mac's VM-link address on macOS), never an intercepted domain; `BridgeDns.render`/`status` take it apart from the domains, and every writer passes its address or null (`ProxyMain.Addresses.hostAddress`, `ProxyConfig.bridgeDnsHostAddress`), so none drops it by omission.
   `HostRoutes` refuses it and every name under it.
+- **The host's Tailscale admits only its owner's other devices, fail closed (#3392).**
+  `TailscaleClient.admits` and `Admission` refuse a tagged or ownerless host, the host's own node, a tagged or shared-in caller, an unknown address and any failure to ask; never turn one of those into an admission, since the host's own node is every local process.
+  The certificate's key stays in memory, never in a file of isx's, and `rex.tailscale: auto` never asks for privilege nor reports on a start (design/proxy.md "The host's Tailscale").
 - **`security.ipv4_filtering` is load-bearing**, not incidental hardening: without it a container can re-address itself as a neighbour and spend that neighbour's credentials, so the whole model would be decorative.
   Set by `InstanceLifecycle.configureBranch` (a refused setting is retried without it and warned about, never fails the branch), re-armed on every stopped start by `InstanceLifecycle.prepareForStart` (package-private, reached only through `startForUse` and VM agent recovery; both shells get there through `InstancePrep.repairBeforeUse` and `readyForUse` -- `IpFilteringRearmTest`, `InstancePrepTest`), which also restores it on instances the fallback below turned off.
   **Setting it succeeds even where it cannot be enforced**.

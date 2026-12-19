@@ -1903,6 +1903,40 @@ On Linux a DNAT to `127.0.0.1` needs `route_localnet` on the bridge, which remov
 Both need root for every change to the list, leave state outside isx to restore at boot, and silently override what already listens on a port, where a bind fails loudly.
 The proxy needs no root, already watches `config.yaml`, and holds no state of its own.
 
+## The host's Tailscale
+
+An instance's Rex server is to be reachable from the person's other devices on the same tailnet, at the host's Tailscale address (#3392).
+isx uses the host's own Tailscale node and its one certificate, never a node per instance.
+A node per instance would put a live WireGuard private key in an untrusted container, fail in `--proxy-only` and `--airgapped` modes, and wait 5 to 30 seconds for a new certificate on every branch.
+The host's node is ready at once, keeps instances isolated and works in every network mode.
+Rex's own remote access does not fit: `--tailscale` is the per-instance node, `tailnet://` needs tailscaled within the server's reach, and `rex login-server` selects an account on its own machine and cannot route to instances.
+
+`TailscaleClient` (`common/tailscale`) asks the host's tailscaled three things: the node's status, who owns a calling address (`whois`), and the certificate for the node's name.
+On Linux it speaks the LocalAPI on tailscaled's socket (`LocalApiClient`), one HTTP/1.0 request per connection, as the `tailscale` CLI does.
+macOS has three installs, each with its own way in, and gets its variants in issues of their own; until then the client there is unavailable.
+The status keeps both address families, since the MagicDNS name resolves to both and a client may try IPv6 first.
+
+**Who is admitted, fail closed.**
+A caller is admitted only when its node belongs to the Tailscale user who owns the host's node, and is not the host's own node (`Admission`).
+The host's node is refused because any local process, of any local user, reaches the host's Tailscale address as that node.
+A tagged or ownerless host, an unknown address, a tagged caller, a node shared in from another tailnet, another member of a shared tailnet and an unreachable tailscaled admit nobody.
+
+**The certificate stays in memory.**
+isx never writes its key to disk: tailscaled keeps the cached copy, and isx asks again after a restart and past two thirds of the certificate's life, where tailscaled itself renews (`TailscaleCertificate.refreshDue`).
+The key comes as SEC1 (`EC PRIVATE KEY`), which isx wraps as PKCS#8 for the JDK.
+
+**`rex.tailscale: auto` uses what the person already set up** (`RexConfig`, `TailscaleBridgeSetup`).
+It is on only where Tailscale runs, a user owns the host's node, the tailnet has HTTPS on and isx may read the certificate.
+It never fails, warns or asks for privilege on a start; `true` is the setting that reports why the bridge is not up, and `false` asks Tailscale nothing.
+A `rex:` section isx cannot read, an unknown key, an unknown value or an unreadable port range turns the bridge off with a warning, since a typo must not open a listener.
+
+**`auto` creates the certificate where the tailnet has HTTPS on.**
+Most hosts have no certificate until something asks, so waiting for one would leave `auto` doing nothing.
+Creating one publishes the machine's name (`<host>.<tailnet>.ts.net`) to public certificate transparency logs; turning HTTPS on for the tailnet is where that publication is accepted.
+Before asking, isx reads `cert-status/<domain>`, which reports the cached certificate without issuing one, so only a start that published a name says so.
+A tailscaled that predates it answers 404, and isx then takes the name as published.
+What this gives up: on a tailnet someone else administers, the admin's choice to turn HTTPS on publishes a person's machine name without that person choosing it for this purpose, and they get one line and the opt-out.
+
 ## A throttled answer reaches the client as upstream sent it (#2309)
 When a registry or an API rate-limits a request and the proxy has nothing better to offer, the client gets upstream's own answer.
 That is the `429`, its `Retry-After` and rate-limit headers, and its body.
