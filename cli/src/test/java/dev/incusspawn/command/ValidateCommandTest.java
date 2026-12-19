@@ -90,6 +90,14 @@ class ValidateCommandTest {
     }
 
     @Test
+    void aConfigYamlWithAMistypedHostWriteTuningIsAWarning() throws Exception {
+        var run = run(file("config.yaml", "host-write-tuning:\n  ofer: false\n").toString(), null, null);
+        assertEquals(0, run.exit());
+        assertTrue(run.findings().getFirst().startsWith("warning"), run.findings().toString());
+        assertTrue(run.findings().getFirst().contains("host-write-tuning"), run.findings().toString());
+    }
+
+    @Test
     void aRepositoryOnADomainTheProxyAlreadyInterceptsIsAWarning() throws Exception {
         var run = run(file("config.yaml", """
                 maven-repositories:

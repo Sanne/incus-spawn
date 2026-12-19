@@ -171,6 +171,7 @@ public class ValidateCommand extends BaseCommand {
         // The proxy's own checks, against the domains it intercepts, so what it drops is said here
         var problems = new ArrayList<String>();
         config.gitIdentity(problems::add);
+        config.hostWriteTuning(problems::add);
         var acrossAccounts = ToolProxyResolver.resolveAcrossAccounts(config, tools);
         ToolProxyResolver.hostRoutes(config, acrossAccounts, problems::add);
         config.exposedHostPorts().ports(problems::add);

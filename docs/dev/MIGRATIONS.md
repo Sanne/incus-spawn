@@ -124,7 +124,9 @@ The appliance already mounts its btrfs with `noatime,commit=300,compress=zstd:1`
 
 ## Host write tuning
 
-These change the whole operating system, so isx never writes them; they are advice for a host that runs many instances.
+These change the whole operating system; they are advice for a host that runs many instances.
+On Linux, `isx doctor` offers to write the sysctl half below, only on a host still at the kernel's defaults and only after a yes (design/doctor.md "The host's write tuning is offered, never applied unasked").
+The `/etc/fstab` half stays by hand.
 Instances are throw-away scratch pads, so the trade is a few minutes of unsynced scratch lost on a crash in exchange for most short-lived files never reaching the disk.
 Data that was fsynced is safe either way.
 
@@ -141,6 +143,8 @@ vm.dirty_writeback_centisecs = 3000
 SYSCTL
 sudo sysctl --system
 ```
+
+To undo it, delete `/etc/sysctl.d/91-isx-writeback.conf` and restart the host: `sudo sysctl --system` sets only the values a file names, so it leaves these as they are.
 
 Add `noatime,commit=300` to the btrfs lines of `/etc/fstab`, then apply without a reboot:
 

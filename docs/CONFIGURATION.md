@@ -404,6 +404,19 @@ host-ca:
 
 See [Host CAs](FEDORA.md#host-cas-opt-in) for what isx installs and where.
 
+## Host write tuning
+
+On Linux, `isx doctor` offers to make the host hold changes in memory for up to 10 minutes before writing them to disk.
+When you decline, it keeps your answer in `config.yaml` and does not offer again:
+
+```yaml
+host-write-tuning:
+  offer: false
+```
+
+Delete the section to be offered it again.
+A yes writes `/etc/sysctl.d/91-isx-writeback.conf`; delete that file and restart the host to undo it.
+
 ## Preferred agent
 
 isx keeps the coding agent you prefer as one key in `config.yaml`.
