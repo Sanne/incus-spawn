@@ -3,6 +3,7 @@ paths:
   - "common/src/main/java/dev/incusspawn/incus/**"
   - "common/src/main/java/dev/incusspawn/vm/**"
   - "common/src/main/java/dev/incusspawn/util/HostLock.java"
+  - "common/src/main/java/dev/incusspawn/util/FileLocks.java"
   - "common/src/main/java/dev/incusspawn/util/OwnSession.java"
   - "common/src/main/java/dev/incusspawn/lifecycle/**"
   - "common/src/main/java/dev/incusspawn/ClientLog.java"
@@ -184,12 +185,13 @@ When adding new operations that modify VM state, follow the same pattern: public
 If an operation calls another mutating method (e.g. `restart` calls `stopLocked` + `startLocked`), use the locked variant directly.
 `resetDataDisk` (`isx vm reset`) follows the same shape: stop, wait for the hypervisor to exit, replace the data disk with a blank one of the same size, start, all under one lock.
 
-**Host locks**: every cross-process mutex goes through `HostLock.acquire(file, activity, log)` (`common/.../util/`): an `fcntl` file lock behind a per-path in-process `ReentrantLock` (a second `tryLock` from one JVM throws rather than waits, and closing any channel on the file drops the process's lock), keyed by the file's real path, polling with backoff from 10 ms capped at 50 ms (`fcntl` has no queue: a waiter backed off further keeps losing to newcomers), 30 s timeout.
+**Host locks**: every cross-process mutex goes through `HostLock.acquire(file, activity, log)` (`common/.../util/`): an `fcntl` file lock behind a per-path in-process `ReentrantLock` (a second `tryLock` from one JVM throws rather than waits, and closing any channel on the file drops the process's lock), keyed by the file's real path, blocking in `F_SETLKW` on a platform thread the caller ends at its 30 s timeout or an interrupt (design/instances.md "Lifecycle locking").
 `waited()` says whether another holder, thread or process, had it, so a caller whose work that holder may have done re-checks only then (the instance secret lock, #1065).
 A contended wait is logged for a process at once (`Another isx process is`) and for a thread after half a second (`Another isx operation is`), since some callers log through `Warnings::warn`.
 The lock is per user (under `$HOME`).
 `HostLock.acquireShared` takes it shared (a read-write lock in process, one shared `fcntl` lock per process released with its last holder, degrading like `acquireOrDegrade`); the template swap is its user (`TemplateLock`, see `build.md`).
 Do not open-code another `FileChannel.tryLock` loop.
+A blocking `fcntl` wait outside `HostLock` goes through `FileLocks.lock(channel, shared)`, never `FileChannel.lock()`: while a `HostLock` waiter blocks, the kernel counts its whole process as waiting, so another process's plain `lock()` on a file that process holds can fail with `EDEADLK` (`FileLocksTest`).
 `FlockInstanceLockManager` (cli, per-instance TUI locks) is a different shape and stays separate.
 
 **Static IP claims are locked**: the proxy identifies an instance by its source address, so no two NICs may share an `ipv4.address`.

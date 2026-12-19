@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.util.FileLocks;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 
@@ -99,7 +100,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
     private <T> T withGlobalLock(Callable<T> action) throws IOException {
         globalMutex.lock();
         try {
-            FileLock globalLock = getGlobalChannel().lock();
+            FileLock globalLock = FileLocks.lock(getGlobalChannel(), false);
             IOException failure = null;
             try {
                 return action.call();
