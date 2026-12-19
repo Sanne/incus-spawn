@@ -861,11 +861,11 @@ public final class BranchFlow {
      * Not the auth-mode compatibility check, which needs the source's live state; preflight
      * still makes that one.
      *
+     * @param config the config.yaml the caller read, which the TUI reads off its event thread too
      * @param accountOverrides {@code <ns>=<account>} selections, as {@code --account} takes them
      */
-    public static String credentialProblem(Inherited inherited, List<String> accountOverrides,
+    public static String credentialProblem(SpawnConfig config, Inherited inherited, List<String> accountOverrides,
                                            Map<String, ImageDef> defs, ToolDefLoader loader) {
-        var config = SpawnConfig.load();
         try {
             var selection = selection(inherited, AccountSelection.parse(accountOverrides));
             var served = ToolProxyResolver.proxyToolSetups(config, loader);

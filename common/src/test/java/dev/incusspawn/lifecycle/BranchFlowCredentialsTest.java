@@ -47,7 +47,7 @@ class BranchFlowCredentialsTest {
     private static String problem(FakeIncusDaemon daemon, String source, List<String> overrides,
                                   Map<String, ImageDef> defs) {
         var inherited = BranchFlow.inheritedAccounts(daemon.client(), source, defs);
-        return BranchFlow.credentialProblem(inherited, overrides, defs, new ToolDefLoader());
+        return BranchFlow.credentialProblem(SpawnConfig.load(), inherited, overrides, defs, new ToolDefLoader());
     }
 
     private static FakeIncusDaemon template() {
