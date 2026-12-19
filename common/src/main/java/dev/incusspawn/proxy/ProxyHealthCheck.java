@@ -152,6 +152,43 @@ public final class ProxyHealthCheck {
         return info == null ? -1 : info.pid();
     }
 
+    /**
+     * Where a check reached the proxy, and the PID it reported there, so a flow signals it
+     * without asking again (#3373). {@code address} is null when it could not be determined.
+     * {@code answer} is what the proxy answered the check, or asked again for its drift check
+     * after a cached or waited-for status; null only when the drift check restarted the proxy, or
+     * nothing answered there. {@code started} is when the process with the reported PID started,
+     * read just after that answer, so a PID another process took since a restart is never
+     * signalled; null when the answer named no PID or the process was not found.
+     */
+    public record Reached(String address, ProxyInfo answer, java.time.Instant started) {
+        /** A proxy reached somewhere the check did not say. */
+        public static final Reached UNKNOWN = new Reached(null, null, null);
+
+        /** Where {@code answer} came from, with the start time of the process it names. */
+        static Reached at(String address, ProxyInfo answer) {
+            if (answer == null || answer.pid() <= 0) return new Reached(address, answer, null);
+            return new Reached(address, answer, startOf(answer.pid()));
+        }
+
+        /**
+         * The PID to signal: the reported one while the process that had it still runs, else
+         * what the proxy at {@code address} reports now, one request. -1 when the proxy reported
+         * none, an older proxy's way, so the caller finds it by its port. Only for a known
+         * {@code address}.
+         */
+        public long pidToSignal() {
+            if (answer != null && answer.pid() <= 0) return -1;
+            if (answer != null && started != null && started.equals(startOf(answer.pid()))) return answer.pid();
+            var info = fetchProxyInfo(address, 500);
+            return info == null ? -1 : info.pid();
+        }
+
+        private static java.time.Instant startOf(long pid) {
+            return ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).orElse(null);
+        }
+    }
+
     /** Read-only confirmation after the CLI has persisted a reset and signalled the proxy. */
     public static boolean awaitCredentialProofs(String address, String instance, String generation, String verifierHash) {
         return awaitCredentialProofs(address, healthPort, instance, generation, verifierHash, 5000);
@@ -625,25 +662,39 @@ public final class ProxyHealthCheck {
      * answer; one answered from the cache, or that had to be waited for, is asked again.
      */
     public static boolean checkOrWarn(IncusClient incus, BridgeRead bridge) {
+        return reach(incus, bridge) != null;
+    }
+
+    /**
+     * {@link #checkOrWarn(IncusClient, BridgeRead)}, saying where the proxy was reached and what
+     * it answered there; null when it was not.
+     */
+    public static Reached reachOrWarn(IncusClient incus, BridgeRead bridge) {
+        var reached = reach(incus, bridge);
+        // Only a flow that signals the PID reads its process's start time
+        return reached == null ? null : Reached.at(reached.address(), reached.answer());
+    }
+
+    /** {@link #reachOrWarn} without the start time, which only a signal needs. */
+    private static Reached reach(IncusClient incus, BridgeRead bridge) {
         var health = health(incus, bridge);
         var status = health.status();
         if (status == ProxyStatus.RUNNING) {
             // A cached answer may be an earlier proxy's, on an earlier bridge: then the drift
             // check asks again, at the address this flow's read of the bridge gives
-            if (health.askedNow()) warnIfDrifted(incus, health.address(), health.info());
-            else warnIfDrifted(incus, bridge);
-            return true;
+            return health.askedNow() ? warnIfDrifted(incus, health.address(), health.info())
+                    : warnIfDrifted(incus, bridge);
         }
         if (status == ProxyStatus.WAITING_FOR_DNS) {
-            if (waitForDns(bridge, BuildOutput.bound())) { warnIfDrifted(incus, bridge); return true; }
+            if (waitForDns(bridge, BuildOutput.bound())) return warnIfDrifted(incus, bridge);
             warnRefusal(ProxyStatus.WAITING_FOR_DNS);
-            return false;
+            return null;
         }
         if (serviceRestartCanHelp(status) && tryAutoRestart(incus, bridge, BuildOutput.bound())) {
-            if (waitForDns(bridge, BuildOutput.bound())) { warnIfDrifted(incus, bridge); return true; }
+            if (waitForDns(bridge, BuildOutput.bound())) return warnIfDrifted(incus, bridge);
         }
         warnRefusal(health(incus, bridge).status());
-        return false;
+        return null;
     }
 
     /**
@@ -746,14 +797,14 @@ public final class ProxyHealthCheck {
         return false;
     }
 
-    private static void warnIfDrifted(IncusClient incus, BridgeRead bridge) {
+    private static Reached warnIfDrifted(IncusClient incus, BridgeRead bridge) {
         String address;
         try {
             address = healthAddress(bridge);
         } catch (Exception e) {
-            return;
+            return Reached.UNKNOWN;
         }
-        warnIfDrifted(incus, address);
+        return warnIfDrifted(incus, address, null);
     }
 
     /**
@@ -765,19 +816,20 @@ public final class ProxyHealthCheck {
      */
     public static void restartDriftedBeforeVmStart() {
         if (!dev.incusspawn.Platform.isMacOS()) return;
-        warnIfDrifted(null, healthAddress((String) null));
+        warnIfDrifted(null, healthAddress((String) null), null);
     }
 
-    private static void warnIfDrifted(IncusClient incus, String address) {
-        warnIfDrifted(incus, address, null);
-    }
-
-    /** @param answered what the proxy at {@code address} has just answered, or null to ask it */
-    private static void warnIfDrifted(IncusClient incus, String address, ProxyInfo answered) {
+    /**
+     * @param answered what the proxy at {@code address} has just answered, or null to ask it
+     * @return where the proxy was reached and what it answered, without the answer when the
+     *         proxy was restarted after it
+     */
+    private static Reached warnIfDrifted(IncusClient incus, String address, ProxyInfo answered) {
+        ProxyInfo info = null;
         try {
-            var info = answered != null ? answered : fetchProxyInfo(address);
+            info = answered != null ? answered : fetchProxyInfo(address);
             var report = assessDrift(info);
-            if (report.isEmpty()) return;
+            if (report.isEmpty()) return new Reached(address, info, null);
             // Asked silently: ProxyService.initComplete() reports an error, and the warning says what init does instead
             var initialized = Environment.hasBeenInitialized();
             var warning = driftWarning(info, report, ProxyService.isActive(), initialized);
@@ -789,8 +841,10 @@ public final class ProxyHealthCheck {
                 ProxyService.reinstallIfChanged(incus, info, !initialized);
                 // The cached answer is the old proxy's: the next check asks the restarted one
                 invalidateCache();
+                return new Reached(address, null, null);
             }
         } catch (Exception ignored) {}
+        return new Reached(address, info, null);
     }
 
     /**

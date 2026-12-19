@@ -933,16 +933,52 @@ public final class ProxyService {
     }
 
     /**
+     * {@link #signalAccountRefresh()} for a flow whose health check just {@code reached} the proxy
+     * (#3373): the PID it reported is signalled while the process that had it still runs, so the
+     * branch path opens no Incus connection, reads no bridge and asks {@code /health} nothing more.
+     * Without a {@code reached} address (an airgapped branch checks no proxy), as the plain signal.
+     *
+     * <p>The {@code kill} is waited for, about a millisecond: {@code isx branch --no-start}
+     * exits right after it, and a signal still on another thread would be lost with the process.
+     */
+    public static void signalAccountRefresh(ProxyHealthCheck.Reached reached) {
+        if (reached == null || reached.address() == null) {
+            signalAccountRefresh();
+            return;
+        }
+        accountRefreshSender.accept(reached.pidToSignal());
+    }
+
+    /**
      * What {@link #signalAccountRefresh()} does. The real one signals whatever proxy runs on the
      * developer's machine, so a test reaching any caller -- branch, destroy, clean, an account
      * change -- runs under a test home ({@code TempHome}, {@code IsolatedHome}), which replaces it.
      */
-    private static volatile Runnable accountRefreshSignal = ProxyService::sendAccountRefreshSignal;
+    private static final Runnable SEND_ACCOUNT_REFRESH = ProxyService::sendAccountRefreshSignal;
+    private static volatile Runnable accountRefreshSignal = SEND_ACCOUNT_REFRESH;
+
+    /**
+     * What {@link #signalAccountRefresh(ProxyHealthCheck.Reached)} does with the PID it found, -1
+     * for one to find by its port. Replaced with {@link #accountRefreshSignal}, so finding the PID
+     * runs, and is counted, in a test, and only the signal itself is not sent.
+     */
+    private static volatile java.util.function.LongConsumer accountRefreshSender = ProxyService::sendAccountRefreshSignal;
 
     /** Replace what {@link #signalAccountRefresh()} does, returning what it did before. For tests. */
     public static Runnable replaceAccountRefreshSignal(Runnable signal) {
         var previous = accountRefreshSignal;
         accountRefreshSignal = signal;
+        accountRefreshSender = signal == SEND_ACCOUNT_REFRESH ? ProxyService::sendAccountRefreshSignal : pid -> signal.run();
+        return previous;
+    }
+
+    /**
+     * Replace what {@link #signalAccountRefresh(ProxyHealthCheck.Reached)} sends the PID it found
+     * to, returning what it was before. For a test that checks which PID a flow found.
+     */
+    public static java.util.function.LongConsumer replaceAccountRefreshSender(java.util.function.LongConsumer sender) {
+        var previous = accountRefreshSender;
+        accountRefreshSender = sender;
         return previous;
     }
 
@@ -953,6 +989,12 @@ public final class ProxyService {
         var pid = ProxyHealthCheck.reportedProxyPid();
         if (pid == -1) pid = findProxyPid();
         if (pid != -1) runQuiet("kill", "-USR1", String.valueOf(pid));
+    }
+
+    /** Signal {@code pid}, or the proxy found by its port when it is not positive. */
+    private static void sendAccountRefreshSignal(long pid) {
+        var target = pid > 0 ? pid : findProxyPid();
+        if (target > 0) runQuiet("kill", "-USR1", String.valueOf(target));
     }
 
     private static long findProxyPid() {
