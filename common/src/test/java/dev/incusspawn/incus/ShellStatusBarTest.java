@@ -430,13 +430,14 @@ class ShellStatusBarTest {
         var runs = new AtomicInteger();
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), runs)), context());
         bar.setLeave(ShellStatusBar.Leave.DISCONNECT);
-        bar.setup(80, 24, true);
+        bar.setup(100, 24, true);
         bar.showMenu();
         var out = drained();
-        assertTrue(out.contains("[d] Disconnect, ending this shell  [v] Open in VS Code"), out);
+        assertTrue(out.contains("[d] Disconnect, ending this shell  [v] Open in VS Code  [r] Reset terminal  [c] Copy name"), out);
+        assertTrue(out.contains("[F12] Send F12  [Esc] Close"), out);
 
         bar.handleMenuKey((byte) 'x');
-        assertTrue(drained().contains("Press d/v or Esc"));
+        assertTrue(drained().contains("Press d/v/r/c or Esc"));
         assertFalse(bar.left());
         assertEquals(null, bar.leftThrough());
     }
@@ -450,6 +451,76 @@ class ShellStatusBarTest {
         var out = drained();
         assertTrue(out.contains("[d] Disconnect, ending this shell"), out);
         assertFalse(out.contains("Open in VS Code"), out);
+    }
+
+    @Test
+    void theResetEntryPutsBackWhatAProgramLeftAndKeepsTheSession() throws Exception {
+        var ended = new AtomicInteger();
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        bar.onLeave(ended::incrementAndGet);
+        bar.setup(80, 24, true);
+        // A program died on its full screen, with mouse reports on and the cursor hidden
+        write(bar, "\033[?1049h\033[?1000h\033[?25l");
+        drained();
+        bar.showMenu();
+        drained();
+        bar.handleMenuKey((byte) 'R');
+        var out = drained();
+        assertTrue(out.contains(ShellStatusBar.RESET_MODES_SAVED_SCREEN), out);
+        assertTrue(out.contains("\033[1;22r"), "the bar takes its region back: " + out);
+        assertTrue(out.contains("✓ Terminal reset"), out);
+        assertFalse(bar.isMenuActive());
+        assertFalse(bar.left());
+        assertEquals(0, ended.get(), "the session goes on");
+
+        // The full screen was left: a second reset does not leave it again
+        bar.showMenu();
+        drained();
+        bar.handleMenuKey((byte) 'r');
+        out = drained();
+        assertTrue(out.contains(ShellStatusBar.RESET_MODES), out);
+        assertFalse(out.contains("\033[?1049l"), out);
+    }
+
+    @Test
+    void theResetEntryEndsASequenceTheProgramLeftOpen() throws Exception {
+        bar.setup(80, 24, true);
+        // Without the CAN, the reset would be read as part of the title
+        write(bar, "\033]0;a title never ended");
+        drained();
+        // The key comes before the menu's forced paint, which would end the sequence itself
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'r');
+        var out = drained();
+        assertTrue(out.startsWith("\030" + ShellStatusBar.RESET_MODES), out);
+        assertTrue(out.contains("✓ Terminal reset"), out);
+    }
+
+    @Test
+    void theCopyEntrySendsTheNameToTheClipboardAndSaysOnlyThatItWasSent() throws Exception {
+        bar.setup(80, 24, true);
+        bar.showMenu();
+        drained();
+        bar.handleMenuKey((byte) 'c');
+        var out = drained();
+        assertTrue(out.contains("\033]52;c;ZGV2LTE=\007"), out);
+        assertTrue(out.contains("Sent dev-1 to the terminal's clipboard, if it accepts OSC 52"), out);
+        assertFalse(bar.isMenuActive());
+    }
+
+    @Test
+    void theCopyEntryWaitsForTheChildsSequenceToEnd() throws Exception {
+        bar.setup(80, 24, true);
+        bar.showMenu();
+        write(bar, "\033[3");
+        drained();
+        bar.handleMenuKey((byte) 'c');
+        assertEquals("", drained(), "the clipboard's sequence must not cut the child's");
+        write(bar, "1m");
+        assertTrue(drained().startsWith("1m\033]52;c;ZGV2LTE=\007"));
+        // Sent once
+        write(bar, "x");
+        assertFalse(drained().contains("\033]52;"));
     }
 
     @Test
@@ -524,7 +595,7 @@ class ShellStatusBarTest {
         bar.handleMenuKey((byte) 'x');
         assertEquals(0, runs.get());
         assertTrue(bar.isMenuActive());
-        assertTrue(drained().contains("Press v or Esc"));
+        assertTrue(drained().contains("Press v/r/c or Esc"));
     }
 
     @Test

@@ -24,6 +24,25 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
      */
     public static final char LEAVE_KEY = 'd';
 
+    /** The key of the menu's own entry that puts back the modes a program left on the terminal. */
+    public static final char RESET_KEY = 'r';
+
+    /** The key of the menu's own entry that sends the instance's name to the terminal's clipboard. */
+    public static final char COPY_KEY = 'c';
+
+    /**
+     * What the menu's own entry on {@code key} is for, in either case, or null when the key is
+     * free for a tool's action.
+     */
+    public static String ownEntryFor(char key) {
+        return switch (Character.toLowerCase(key)) {
+            case LEAVE_KEY -> "for leaving the session";
+            case RESET_KEY -> "for resetting the terminal";
+            case COPY_KEY -> "for copying the instance's name";
+            default -> null;
+        };
+    }
+
     /** Where a shell opens when the template names no {@code workdir}. */
     public static final String DEFAULT_WORKDIR = "/home/agentuser";
 
@@ -35,7 +54,7 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
      * ({@code workdir}, or the home directory), falling back to its first repo. Each entry needs a
      * key of its own: one without a single printable ASCII shortcut could not be run, and of two
      * with the same key (in either case) only the first ever would, so those are left out, and so
-     * is one that asks for {@link #LEAVE_KEY}.
+     * is one that asks for a key of the menu's own entries ({@link #ownEntryFor}).
      */
     public static ShellMenu of(List<ToolAction> actions, String workdir, ActionContext context) {
         var effectiveWorkdir = workdir == null || workdir.isBlank() ? DEFAULT_WORKDIR : workdir;
@@ -64,9 +83,10 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
                         line(action.label()), line(action.toolName())));
                 continue;
             }
-            if (Character.toLowerCase(key.get().charAt(0)) == LEAVE_KEY) {
-                Warnings.warn(format("Action '%s' of %s is left out of the shell menu: the key %s is the menu's own, for leaving the session",
-                        line(action.label()), line(action.toolName()), line(key.get())));
+            var ownEntry = ownEntryFor(key.get().charAt(0));
+            if (ownEntry != null) {
+                Warnings.warn(format("Action '%s' of %s is left out of the shell menu: the key %s is the menu's own, %s",
+                        line(action.label()), line(action.toolName()), line(key.get()), line(ownEntry)));
                 continue;
             }
             var previous = byKey.putIfAbsent(Character.toLowerCase(key.get().charAt(0)), action);

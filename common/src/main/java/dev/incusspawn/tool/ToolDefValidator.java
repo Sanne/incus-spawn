@@ -330,18 +330,19 @@ public class ToolDefValidator {
     }
 
     /**
-     * A warning for each shell-menu action whose shortcut is the menu's own key for leaving the
-     * session: the menu leaves it out and warns on every shell, so its author hears of it here once.
+     * A warning for each shell-menu action whose shortcut is a key of the menu's own entries
+     * ({@link ShellMenu#ownEntryFor}): the menu leaves it out and warns on every shell, so its
+     * author hears of it here once.
      */
     static List<String> takesTheShellMenusOwnKey(ToolDef def) {
         var warnings = new ArrayList<String>();
         for (var action : def.getActions()) {
             if (!action.isShellMenu() || !YamlToolAction.TYPE_URL.equals(action.getType())) continue;
             var shortcut = action.getShortcut();
-            if (shortcut != null && shortcut.length() == 1
-                    && Character.toLowerCase(shortcut.charAt(0)) == ShellMenu.LEAVE_KEY) {
+            var ownEntry = shortcut != null && shortcut.length() == 1 ? ShellMenu.ownEntryFor(shortcut.charAt(0)) : null;
+            if (ownEntry != null) {
                 warnings.add(OutputFormat.oneLine("action '" + action.getLabel() + "' in '" + def.getName()
-                        + "' has the shortcut " + shortcut + ", the shell menu's own key for leaving the session,"
+                        + "' has the shortcut " + shortcut + ", the shell menu's own key " + ownEntry + ","
                         + " so the menu leaves it out: choose another key"));
             }
         }

@@ -396,7 +396,7 @@ F12 opens a quick-action menu populated from tool actions with `shell_menu: true
 Actions run on a virtual thread, so a slow URL launcher never holds up keystrokes, and through `ToolAction.executeWithoutPrompting`, which returns an error where `execute` would ask the user something (VS Code's missing Remote-SSH extension) and by default refuses, so a new action is safe until it says it never prompts.
 A prompt would be drawn over the session and its Enter would go to the shell.
 The TUI's F9 menu runs its in-process actions (url, clipboard) through it too, since the TUI still owns the terminal there (#982); only `isx run` and a `command` action deferred until the TUI has quit call `execute`, and may prompt.
-The menu has one entry of its own, on `ShellMenu.LEAVE_KEY`, which leaves the session from the host's side: it closes isx's end of the connection, as a closed terminal does, so it works when the guest is hung or a program holds the terminal.
+The menu's first entry of its own, on `ShellMenu.LEAVE_KEY`, leaves the session from the host's side: it closes isx's end of the connection, as a closed terminal does, so it works when the guest is hung or a program holds the terminal.
 Incus then ends the exec's command, so a zmx or tmux client dies and its session stays, while a plain shell is hung up.
 The entry is therefore labelled Detach or Disconnect (`InteractiveShell.leave`), from what `innerScript` will run.
 That script only learns in the guest whether the multiplexer is there, so every case isx cannot tell from the host is a Disconnect: a session asked for by name on an instance where neither zmx nor tmux auto-attaches, and a multiplexer a person started by hand.
@@ -408,9 +408,17 @@ Any other program is left with 1047, since 1049 would move the cursor to a posit
 A reconnect keeps that knowledge, since the cut connection reset nothing on the host terminal and a reattach need not enter the full screen again.
 The entry is drawn before the tools' actions, so a narrow terminal cuts an action short and never the words that say whether the shell ends.
 The commands say which entry was taken in their closing lines (`ShellFarewell`), never that the shell ended, which a Disconnect of a session isx could not see does not do.
-No tool's action may take the key (`ShellMenu.of` leaves it out with a warning).
-What it gives up: with this entry every bar has a menu, so F12 is always the bar's, and a program in the guest that binds the plain key (mc) no longer gets it; a modified F12 still reaches the guest.
+No tool's action may take the key, nor the keys of the two entries below: `ShellMenu.ownEntryFor` names them for `ShellMenu.of`, which leaves such an action out with a warning, and for the validator.
+What it gives up: with this entry every bar has a menu, so F12 is always the bar's, and a program in the guest that binds the plain key (mc) gets it only as a second press, which closes the open menu and goes through with its repeats and release (`EscapeSequenceParser.giveF12Back`); a modified F12 still reaches the guest.
 A bar that offers neither the entry nor an action (`ShellStatusBar` without `setLeave`) does not intercept F12 at all.
+Two more entries of its own follow the tools' actions, so a narrow terminal cuts them before an action the template chose to offer (#3364).
+`ShellMenu.RESET_KEY` writes `RESET_MODES` (1049 or 1047 as above) for a session that goes on, after a CAN when the child's output stopped inside a sequence, and then reads the output afresh.
+It is for a program that exited and left the terminal broken.
+Pressed over a running tmux, it moves tmux's frame to the normal screen, where it draws into the scrollback, and turns off the mouse and cursor-key modes tmux still believes are on, until tmux redraws.
+The bar cannot skip it there, since only the guest's script learns whether the session is tmux or zmx, which passes a program's modes straight through; the docs tell a person in tmux to detach and attach again.
+It resets only the host terminal: a program that turned off echo on the guest's pty left that there, and only `stty sane` in the guest puts it back.
+`ShellMenu.COPY_KEY` sends the instance's name with OSC 52, written at a boundary like a paint.
+Nothing answers OSC 52, so the bar says what it sent and never that it arrived.
 A `url` action may name the macOS app its URL ends up in (`macos_app`, a bundle identifier), because on a Mac that app may show its window behind the terminal.
 JetBrains Gateway does: `open` hands Toolbox the `jetbrains-gateway://` URL, and Gateway shows its connection dialog without becoming the active app, so the person has to find it by hand.
 After the URL opens, isx runs `open -b <id>`, which activates the app and starts it when it is not running, at the times `Platform.ACTIVATE_AT` lists, on a background thread so neither F9, F12 nor the TUI waits.

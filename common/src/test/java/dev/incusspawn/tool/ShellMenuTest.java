@@ -206,13 +206,15 @@ class ShellMenuTest {
     }
 
     @Test
-    void theMenusOwnKeyIsNoToolsToTake() {
-        // The bar's Detach is on it: an action there would be shown beside it and never run
+    void theMenusOwnKeysAreNoToolsToTake() {
+        // The bar's own entries are on them: an action there would be shown beside one and never run
         var ok = action("tool", "ok", "url", true, null, "v");
         var lower = action("tool", "lower", "url", true, null, "d");
         var upper = action("tool", "upper", "url", true, null, "D");
+        var reset = action("tool", "reset", "url", true, null, "R");
+        var copy = action("tool", "copy", "url", true, null, "c");
         assertEquals('d', ShellMenu.LEAVE_KEY);
-        assertEquals(List.of(ok), ShellMenu.of(List.of(lower, ok, upper), null, null).actions());
+        assertEquals(List.of(ok), ShellMenu.of(List.of(lower, ok, upper, reset, copy), null, null).actions());
     }
 
     @Test

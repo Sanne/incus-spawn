@@ -86,6 +86,41 @@ class StatusBarInputRelayTest {
     }
 
     @Test
+    void f12InTheOpenMenuClosesItAndReachesTheShell() throws Exception {
+        // mc binds F12: pressing it twice gets one to the program
+        var bar = bar(List.of(action()));
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        assertTrue(bar.isMenuActive());
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        assertFalse(bar.isMenuActive());
+        assertFalse(parser.isMenuMode());
+        assertArrayEquals(F12, shell.received.toByteArray());
+        // The next F12 opens the menu again
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        assertTrue(bar.isMenuActive());
+        assertArrayEquals(F12, shell.received.toByteArray());
+    }
+
+    @Test
+    void aKittyF12SentThroughKeepsItsRelease() throws Exception {
+        var bar = bar(List.of(action()));
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        var press = "\033[24~".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var release = "\033[24;1:3~".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        // The first press and release open the menu and are the bar's
+        IncusApi.relayInput(press, press.length, parser, bar, shell);
+        IncusApi.relayInput(release, release.length, parser, bar, shell);
+        assertArrayEquals(new byte[0], shell.received.toByteArray());
+        // The second press is sent through, and so its release follows it
+        IncusApi.relayInput(press, press.length, parser, bar, shell);
+        IncusApi.relayInput(release, release.length, parser, bar, shell);
+        assertEquals("\033[24~\033[24;1:3~", shell.received.toString(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    @Test
     void aKeyTypedRightAfterEscReachesTheShell() throws Exception {
         // Esc and the next key in one read (fast typing, or Alt+key): Esc closes the menu, and
         // the key is the shell's, not swallowed with it.

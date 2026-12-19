@@ -2425,7 +2425,8 @@ class IncusApi {
 
     /**
      * Forward one read of typed input to the shell, except what the status bar takes: F12, which
-     * toggles its menu, and the keys typed while the menu is open.
+     * opens its menu, and the keys typed while the menu is open. F12 in the open menu closes it
+     * and goes to the shell, so a program that binds the key still gets it.
      */
     static void relayInput(byte[] data, int len, EscapeSequenceParser parser,
                                    ShellStatusBar statusBar, IncusTransport.WsConnection ws) throws IOException {
@@ -2460,8 +2461,11 @@ class IncusApi {
             }
             if (result.f12Detected()) {
                 if (statusBar.isMenuActive()) {
+                    // F12 twice: the menu closes and the press is the shell's, with its repeats and release
                     statusBar.hideMenu();
                     parser.setMenuMode(false);
+                    var f12 = parser.giveF12Back();
+                    ws.sendData(f12, 0, f12.length);
                 } else {
                     statusBar.showMenu();
                     if (statusBar.isMenuActive()) {
