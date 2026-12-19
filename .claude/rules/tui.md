@@ -94,6 +94,7 @@ An unknown key is never Shift+Tab (`ShiftTabBindings.isShiftTab` is Tab with Shi
 The TUI is often left open for days, so it follows Incus rather than waiting for `r`.
 `InstanceEventWatcher` (`tui/`) holds one `/1.0/events?type=lifecycle` subscription (`IncusClient.openLifecycleEvents()`) for the whole `runTuiLoop()` session, on a daemon thread.
 Relevant instance actions (`RELEVANT_ACTIONS`: created/deleted/renamed/updated/started/stopped/...; deliberately *not* `instance-exec`, `-console`, `-file-*`, which shells and proxy probes emit constantly) set `liveRefreshRequested`; start-type actions also schedule follow-ups at +3s/+10s (`START_FOLLOW_UP_DELAYS_MS`) because the IPv4 arrives after the start event and nothing announces it.
+A profile's update, rename or delete (`PROFILE_CHANGES`) does too, and like an event for the branch dialog's source it keeps the branch from taking the dialog's read (`Tui.branchSourceIfCurrent`, design/instances.md "Replacing a template that others copy from").
 Every successful (re)connect fires a resync request -- events while unsubscribed are lost, and that includes the window before the first connect.
 Reconnects back off from 2s, doubling; while `isConnected()` is false the TUI polls every `FALLBACK_POLL_MS` (60s) instead.
 **The watcher gives up rather than keep knocking**.

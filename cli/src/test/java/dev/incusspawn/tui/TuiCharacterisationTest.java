@@ -139,7 +139,7 @@ class TuiCharacterisationTest {
         // The proxy check reads the host's proxy, and may start a DNS repair: not this test's to run.
         var tui = new Tui() {
             @Override
-            boolean showProxyError() {
+            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
                 return false;
             }
 

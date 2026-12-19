@@ -123,15 +123,33 @@ public final class ProxyHealthCheck {
      * {@link #checkOrWarn} judges drift from the same answer rather than asking again.
      * {@code address} and {@code info} are null unless the proxy answered. {@code askedNow} is
      * false for an answer from the 2 s cache, which another check may have asked of a proxy since
-     * replaced, so drift is judged from {@code info} only when this call asked.
+     * replaced, so drift is judged from a cached {@code info} only while {@link #sameProxyRuns}.
+     * {@code started} is when the process {@code info} names started, read just after it answered,
+     * and only for a check whose answer may be reused or signalled ({@link #timed}); else null.
      */
-    private record Health(ProxyStatus status, String address, ProxyInfo info, boolean askedNow) {
+    private record Health(ProxyStatus status, String address, ProxyInfo info, boolean askedNow,
+                          java.time.Instant started) {
         Health(ProxyStatus status, String address, ProxyInfo info) {
-            this(status, address, info, true);
+            this(status, address, info, true, null);
+        }
+
+        /** With the start time of the process {@code info} names: one read of the process table. */
+        Health timed() {
+            if (started != null || info == null || info.pid() <= 0) return this;
+            return new Health(status, address, info, askedNow, Reached.startOf(info.pid()));
         }
 
         Health fromCache() {
-            return new Health(status, address, info, false);
+            return new Health(status, address, info, false, started);
+        }
+
+        /**
+         * Whether the process that gave {@code info} still runs, the same one: no other isx has
+         * restarted the proxy since, so its answer still says what it runs (#3378). A local read
+         * of the process table, never a request; false for a proxy that reports no PID.
+         */
+        boolean sameProxyRuns() {
+            return started != null && started.equals(Reached.startOf(info.pid()));
         }
     }
 
@@ -184,7 +202,7 @@ public final class ProxyHealthCheck {
             return info == null ? -1 : info.pid();
         }
 
-        private static java.time.Instant startOf(long pid) {
+        static java.time.Instant startOf(long pid) {
             return ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).orElse(null);
         }
     }
@@ -237,16 +255,28 @@ public final class ProxyHealthCheck {
     private static final long CACHE_TTL_MS = 2000;
 
     public static ProxyStatus check(IncusClient incus) {
-        return health(incus, BridgeRead.of(incus)).status();
+        return health(incus, BridgeRead.of(incus), false).status();
     }
 
-    private static Health health(IncusClient incus, BridgeRead bridge) {
+    /**
+     * {@link #check(IncusClient)} from a flow's one read of the bridge, which its later steps
+     * share, for a flow whose drift check follows within the cache's lifetime and may take this
+     * answer: it also reads the start time of the proxy that answered, such as the TUI's check at
+     * a branch's confirm.
+     */
+    public static ProxyStatus check(IncusClient incus, BridgeRead bridge) {
+        return health(incus, bridge, true).status();
+    }
+
+    /** @param timed whether the answer may be reused or signalled, so its process's start time is read */
+    private static Health health(IncusClient incus, BridgeRead bridge, boolean timed) {
         var entry = cache;
         if (entry != null && entry.client == incus
                 && (System.currentTimeMillis() - entry.timestamp) < CACHE_TTL_MS) {
             return entry.health.fromCache();
         }
         var result = checkUncached(incus, bridge);
+        if (timed) result = result.timed();
         cache = new CacheEntry(incus, result, System.currentTimeMillis());
         return result;
     }
@@ -659,10 +689,11 @@ public final class ProxyHealthCheck {
     /**
      * {@link #checkOrWarn(IncusClient)} from a flow's one read of the bridge, which the flow's
      * other steps share. A proxy that answered this call at once is judged for drift from that
-     * answer; one answered from the cache, or that had to be waited for, is asked again.
+     * answer, and so is one from the cache while the process that gave it still runs; any other
+     * cached answer, or one that had to be waited for, is asked again.
      */
     public static boolean checkOrWarn(IncusClient incus, BridgeRead bridge) {
-        return reach(incus, bridge) != null;
+        return reach(incus, bridge, false) != null;
     }
 
     /**
@@ -670,20 +701,31 @@ public final class ProxyHealthCheck {
      * it answered there; null when it was not.
      */
     public static Reached reachOrWarn(IncusClient incus, BridgeRead bridge) {
-        var reached = reach(incus, bridge);
-        // Only a flow that signals the PID reads its process's start time
-        return reached == null ? null : Reached.at(reached.address(), reached.answer());
+        var reached = reach(incus, bridge, true);
+        // Only a flow that signals the PID reads its process's start time, once: the check's own
+        // when the answer is the check's, else the answer the drift check asked for
+        if (reached == null || reached.started() != null) return reached;
+        return Reached.at(reached.address(), reached.answer());
     }
 
-    /** {@link #reachOrWarn} without the start time, which only a signal needs. */
-    private static Reached reach(IncusClient incus, BridgeRead bridge) {
-        var health = health(incus, bridge);
+    /**
+     * {@link #reachOrWarn}, with the start time only when {@code timed} and the answer is the
+     * health check's own, which reads it once.
+     */
+    private static Reached reach(IncusClient incus, BridgeRead bridge, boolean timed) {
+        var health = health(incus, bridge, timed);
         var status = health.status();
         if (status == ProxyStatus.RUNNING) {
             // A cached answer may be an earlier proxy's, on an earlier bridge: then the drift
-            // check asks again, at the address this flow's read of the bridge gives
-            return health.askedNow() ? warnIfDrifted(incus, health.address(), health.info())
-                    : warnIfDrifted(incus, bridge);
+            // check asks again, at the address this flow's read of the bridge gives. One the same
+            // process still running gave there is its answer now, such as the TUI's check at a
+            // branch's confirm
+            if (health.askedNow() || health.sameProxyRuns() && health.address().equals(addressOrNull(bridge))) {
+                var reached = warnIfDrifted(incus, health.address(), health.info());
+                return reached.answer() == health.info() && health.started() != null
+                        ? new Reached(reached.address(), reached.answer(), health.started()) : reached;
+            }
+            return warnIfDrifted(incus, bridge);
         }
         if (status == ProxyStatus.WAITING_FOR_DNS) {
             if (waitForDns(bridge, BuildOutput.bound())) return warnIfDrifted(incus, bridge);
@@ -693,7 +735,7 @@ public final class ProxyHealthCheck {
         if (serviceRestartCanHelp(status) && tryAutoRestart(incus, bridge, BuildOutput.bound())) {
             if (waitForDns(bridge, BuildOutput.bound())) return warnIfDrifted(incus, bridge);
         }
-        warnRefusal(health(incus, bridge).status());
+        warnRefusal(health(incus, bridge, false).status());
         return null;
     }
 
@@ -795,6 +837,15 @@ public final class ProxyHealthCheck {
         out.warn("The proxy did not set up its DNS overrides within 60 seconds.",
                 "Until it does, requests from instances reach their services without the credentials the proxy adds.");
         return false;
+    }
+
+    /** {@link #healthAddress(BridgeRead)}, or null when it cannot be determined. */
+    private static String addressOrNull(BridgeRead bridge) {
+        try {
+            return healthAddress(bridge);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Reached warnIfDrifted(IncusClient incus, BridgeRead bridge) {

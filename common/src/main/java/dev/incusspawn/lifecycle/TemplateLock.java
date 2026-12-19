@@ -7,7 +7,11 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceNames;
 import dev.incusspawn.util.HostLock;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -149,7 +153,38 @@ public final class TemplateLock {
             incus.deleteIfExists(template);
             incus.rename(built, template);
             afterSwap.run();
+            markSwapped(template);
             return true;
+        }
+    }
+
+    /**
+     * A mark of {@code template}'s last swap, which changes with every {@link #replace}: a caller
+     * that read the template earlier compares it, under {@link #reading}, to know whether that read
+     * is still of the template now in place, with no Incus request (#3378). Its lock file's
+     * modification time; null when it cannot be read, which matches nothing.
+     */
+    public static String swapMark(String template) {
+        if (!InstanceNames.isValid(template)) return null;
+        var file = lockFile(template);
+        // Made as a reader makes it, so the next reader making it does not move the mark
+        if (!Files.exists(file)) tryReading(template).ifPresent(Held::close);
+        try {
+            return Files.getLastModifiedTime(file).toString();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Moves {@link #swapMark} on, before the swap's lock is released. A lock file that cannot be
+     * touched leaves the mark where it was, and a reader then relies on Incus's event for the swap.
+     */
+    private static void markSwapped(String template) {
+        try {
+            Files.setLastModifiedTime(lockFile(template), FileTime.from(Instant.now()));
+        } catch (IOException | RuntimeException e) {
+            // Best effort, as the degraded lock it may come from
         }
     }
 }

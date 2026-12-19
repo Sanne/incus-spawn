@@ -43,6 +43,61 @@ class ProxyHealthCheckTest {
     }
 
     @Test
+    void aCachedAnswerOfAProxyStillRunningIsItsAnswerForDrift() throws Exception {
+        // The process that answered still runs with the start time it had then: no other isx
+        // replaced it, so the TUI's check at a branch's confirm is the branch's answer (#3378)
+        var incus = new dev.incusspawn.incus.FakeIncusDaemon()
+                .network("incusbr0", java.util.Map.of("ipv4.address", "127.0.0.1/24")).client();
+        try (var health = HealthEndpoint.reportingPid(ProcessHandle.current().pid())) {
+            long started = System.nanoTime();
+            // The check whose answer may be reused, as the TUI's at a branch's confirm
+            assertEquals(ProxyHealthCheck.ProxyStatus.RUNNING,
+                    ProxyHealthCheck.check(incus, dev.incusspawn.incus.BridgeRead.of(incus)));
+            assertTrue(ProxyHealthCheck.checkOrWarn(incus));
+            assumeTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1500),
+                    "both checks ran within the cache's lifetime");
+            assertEquals(1, health.asked(), "the cached answer is the running proxy's");
+        }
+    }
+
+    @Test
+    void aCachedAnswerFromAnotherBridgeAddressIsNotThisFlowsAnswer() throws Exception {
+        // The bridge moved within the cache's lifetime: the proxy is asked where this flow's read
+        // of the bridge says it is, never judged by its answer at the old address
+        assumeTrue(dev.incusspawn.Platform.isLinux(), "macOS asks the proxy on loopback, whatever the bridge");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .network("incusbr0", java.util.Map.of("ipv4.address", "127.0.0.1/24"));
+        var incus = daemon.client();
+        try (var health = HealthEndpoint.reportingPid(ProcessHandle.current().pid())) {
+            long started = System.nanoTime();
+            assertNotNull(ProxyHealthCheck.reachOrWarn(incus, dev.incusspawn.incus.BridgeRead.of(incus)));
+            daemon.network("incusbr0", java.util.Map.of("ipv4.address", "127.0.0.2/24"));
+            var reached = ProxyHealthCheck.reachOrWarn(incus, dev.incusspawn.incus.BridgeRead.of(incus));
+            assumeTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1500),
+                    "both checks ran within the cache's lifetime");
+            assertEquals("127.0.0.2", reached.address());
+            assertNull(reached.answer(), "nothing answers at the new address");
+        }
+    }
+
+    @Test
+    void aCachedAnswerNamingAProcessNoLongerRunningIsAskedAgainForDrift() throws Exception {
+        // The proxy that answered has gone: another isx replaced it, and the new one is asked
+        var gone = new ProcessBuilder("true").start();
+        gone.waitFor();
+        var incus = new dev.incusspawn.incus.FakeIncusDaemon()
+                .network("incusbr0", java.util.Map.of("ipv4.address", "127.0.0.1/24")).client();
+        try (var health = HealthEndpoint.reportingPid(gone.pid())) {
+            long started = System.nanoTime();
+            ProxyHealthCheck.check(incus, dev.incusspawn.incus.BridgeRead.of(incus));
+            assertTrue(ProxyHealthCheck.checkOrWarn(incus));
+            assumeTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1500),
+                    "both checks ran within the cache's lifetime");
+            assertEquals(2, health.asked(), "a cache hit for a gone process asks the proxy again");
+        }
+    }
+
+    @Test
     void aReachedProxyIsSignalledByTheAnswersPidWithoutAskingAgain() throws Exception {
         var self = ProcessHandle.current().pid();
         try (var health = HealthEndpoint.reportingPid(self)) {
