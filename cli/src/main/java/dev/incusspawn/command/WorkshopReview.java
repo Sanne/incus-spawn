@@ -1,0 +1,956 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.SchemaModeline;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.TemplateReach;
+import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
+import dev.incusspawn.util.TerminalText;
+import dev.incusspawn.workshop.DestinationPolicy;
+import dev.incusspawn.workshop.OverlayValidator;
+import dev.incusspawn.workshop.OverlayValidator.EntryValidation;
+import dev.incusspawn.workshop.OverlayValidator.OverlayValidationResult;
+import dev.incusspawn.workshop.StagingApplier;
+import dev.incusspawn.workshop.StagingApplier.ApplyResult;
+import dev.incusspawn.workshop.StagingStore;
+import dev.incusspawn.workshop.WorkshopManifest;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
+import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.incusspawn.util.TerminalText.concat;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
+import static dev.incusspawn.util.TerminalText.styled;
+
+/**
+ * The host's review of what an agent proposed in an {@code isx workshop} session (#3336): its
+ * read requests first, then its staged files in the order they would be written, each with its
+ * diff or whole text, what it reaches on the host and what the check found, then one choice of
+ * what to do with them.
+ *
+ * <p>Everything a session holds was written by the agent, so every name, summary, path, reason
+ * and line of YAML reaches the terminal through {@link TerminalText#line}. A person applies only
+ * what they were shown: the apply refuses an entry the agent staged again since
+ * ({@link StagingApplier#applyReviewed}), and the review shows the session again.
+ *
+ * <p>{@code isx workshop review} runs it, and so can a caller that holds the terminal, such as the
+ * workshop launcher once its agent exits; {@code offerReturn} adds its "return to the workshop"
+ * answer, which ends the review with {@link Outcome#RETURN}.
+ */
+class WorkshopReview {
+
+    /** How a review ended. */
+    enum Outcome {
+        /** No session had anything waiting. */
+        NOTHING_TO_REVIEW,
+        /** The review could not start: the session named is unknown or unreadable. */
+        FAILED,
+        /** The files were written and their templates built. */
+        APPLIED,
+        /** The files were written, and building their templates failed. */
+        BUILD_FAILED,
+        /** The files were written, without a build. */
+        SAVED,
+        /** The proposals were removed from the session. */
+        DISCARDED,
+        /** The person left the proposals staged, or no terminal was there to ask. */
+        LEFT,
+        /** The person asked to go back to the workshop ({@code offerReturn}). */
+        RETURN
+    }
+
+    /** The widest line under an entry's heading, its indent of six columns left of the frame. */
+    static final int ENTRY_WIDTH = InitCommand.BOX_WIDTH - 6;
+
+    /** The widest line of YAML or diff shown before it continues on the next line, after its two-column gutter. */
+    static final int CONTENT_WIDTH = ENTRY_WIDTH - 2;
+
+    /** The widest detail of a warning or an error, under its mark. */
+    static final int DETAIL_WIDTH = InitCommand.BOX_WIDTH - 10;
+
+    private final StagingStore store;
+    private final Prompts prompts;
+    private final boolean offerReturn;
+    /** Read requests the person chose to decide later in this review, by kind and name. */
+    private final Set<String> deferredReads = new HashSet<>();
+
+    /**
+     * @param prompts     where answers are read, or null without a terminal: the review is then
+     *                    shown and nothing is asked
+     * @param offerReturn whether to offer going back to a running workshop
+     */
+    WorkshopReview(StagingStore store, Prompts prompts, boolean offerReturn) {
+        this.store = store;
+        this.prompts = prompts;
+        this.offerReturn = offerReturn;
+    }
+
+    // ── seams a test replaces ────────────────────────────────────────────────
+
+    SpawnConfig config() {
+        return SpawnConfig.load();
+    }
+
+    /** The host's trusted definitions, read afresh: never kept across a long review. */
+    Map<String, ImageDef> liveDefs(SpawnConfig config) {
+        return ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+    }
+
+    ToolDefLoader tools(SpawnConfig config) {
+        return ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+    }
+
+    Iterable<ToolSetup> cdiTools() {
+        return ToolDefLoader.CDI_TOOLS;
+    }
+
+    DestinationPolicy policy(SpawnConfig config) {
+        return DestinationPolicy.of(config);
+    }
+
+    /** Opens {@code file} in the person's editor; its exit code. */
+    int edit(Path file) throws IOException, InterruptedException {
+        return TemplatesCommand.launchEditor(file);
+    }
+
+    /**
+     * The definitions {@code isx build} reads here: the trusted layers and the working directory's
+     * {@code .incus-spawn/}, whose definition of a name takes the place of the trusted one.
+     */
+    Map<String, ImageDef> buildDefs() {
+        return ImageDef.loadAllWithConflicts().defs();
+    }
+
+    /** The tools {@code isx build} here would take from the working directory's {@code .incus-spawn/tools/}. */
+    Set<String> projectTools() {
+        return RuntimeServices.toolDefLoader().projectToolNames();
+    }
+
+    /** {@code name} and every tool it requires, through the tools {@code isx build} here reads. */
+    Set<String> withRequires(String name) {
+        var all = new LinkedHashSet<String>();
+        var pending = new java.util.ArrayDeque<String>();
+        pending.add(name);
+        while (!pending.isEmpty()) {
+            var next = pending.poll();
+            if (!all.add(next)) continue;
+            ToolSetup tool = RuntimeServices.toolDefLoader().find(next);
+            if (tool == null) {
+                for (var java : cdiTools()) if (java.name().equals(next)) tool = java;
+            }
+            if (tool != null) pending.addAll(tool.requires());
+        }
+        return all;
+    }
+
+    /**
+     * What {@code isx build} here would build {@code names} from that the review did not show: a
+     * template of their chains, parents included, whose definition is the working directory's
+     * {@code .incus-spawn/} copy, and a tool of those chains, or one it requires, that the project defines.
+     */
+    private List<String> shadowedHere(List<String> names) {
+        var trusted = liveDefs(config());
+        var here = buildDefs();
+        var tools = projectTools();
+        var shadowed = new LinkedHashSet<String>();
+        for (var name : names) {
+            var built = here.get(name);
+            if (built == null) continue;
+            var chain = new ArrayList<ImageDef>();
+            chain.add(built);
+            chain.addAll(ImageDef.ancestors(built, here));
+            for (var def : chain) {
+                var approved = trusted.get(def.getName());
+                if (approved == null || !java.util.Objects.equals(approved.getSource(), def.getSource())) {
+                    shadowed.add("template " + def.getName());
+                }
+                if (def.getTools() == null) continue;
+                for (var tool : def.getTools()) {
+                    if (tool == null || tool.getName() == null) continue;
+                    for (var used : withRequires(tool.getName())) {
+                        if (tools.contains(used)) shadowed.add("tool " + used);
+                    }
+                }
+            }
+        }
+        return List.copyOf(shadowed);
+    }
+
+    /** Builds {@code templates}, which asks for an account they lack first; whether it succeeded. */
+    boolean build(List<String> templates) {
+        var build = new BuildCommand();
+        build.names = new ArrayList<>(templates);
+        try {
+            return build.doExecute().getResultValue() == 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            BuildOutput.abandonStep();
+            BuildOutput.error(TerminalText.lines(messageOf(e)));
+            return false;
+        } finally {
+            BuildOutput.abandonStep();
+        }
+    }
+
+    /** {@code path} as a person reads it: under the home directory, from {@code ~}. */
+    static TerminalText shown(Path path) {
+        var absolute = path.toAbsolutePath().normalize();
+        var home = dev.incusspawn.Environment.home().toAbsolutePath().normalize();
+        return absolute.startsWith(home) && !absolute.equals(home)
+                ? line("~/" + home.relativize(absolute))
+                : line(absolute);
+    }
+
+    /**
+     * A failure's message with every path under the home shown from {@code ~}, as {@link #shown} shows
+     * one: such a path is one word the frame cannot break, and the home's own part tells nothing.
+     */
+    static String messageOf(Throwable e) {
+        var message = String.valueOf(e.getMessage());
+        var home = dev.incusspawn.Environment.home().toAbsolutePath().normalize();
+        var homes = new java.util.LinkedHashSet<String>();
+        try {
+            homes.add(home.toRealPath().toString());
+        } catch (IOException | RuntimeException unresolved) {
+            // The home as named is still shortened
+        }
+        homes.add(home.toString());
+        for (var prefix : homes) {
+            if (prefix.equals("/")) continue;
+            message = message.replace(prefix + "/", "~/");
+        }
+        return message;
+    }
+
+    /** The path a read request names, as {@link #shown}; the agent's text as it is when it is no path of this host. */
+    static TerminalText shownRequested(String path) {
+        try {
+            return shown(Path.of(path));
+        } catch (java.nio.file.InvalidPathException notAPath) {
+            return line(path);
+        }
+    }
+
+    /** {@code text} under an entry's heading, broken at spaces to the frame. */
+    private static void stepWrapped(TerminalText text) {
+        for (var piece : Lines.wrap(text.text(), ENTRY_WIDTH)) BuildOutput.step(line(piece));
+    }
+
+    /** A warning whose message and details are broken at spaces to the frame. */
+    private static void warnWrapped(TerminalText message, TerminalText... details) {
+        var all = new ArrayList<TerminalText>();
+        all.add(message);
+        all.addAll(List.of(details));
+        var said = wrapped(all);
+        BuildOutput.warn(said[0], java.util.Arrays.copyOfRange(said, 1, said.length));
+    }
+
+    /** {@code text} as a warning's or an error's details, broken at spaces to the frame. */
+    private static TerminalText[] wrapped(List<TerminalText> texts) {
+        var out = new ArrayList<TerminalText>();
+        for (var text : texts) for (var piece : Lines.wrap(text.text(), DETAIL_WIDTH)) out.add(line(piece));
+        return out.toArray(TerminalText[]::new);
+    }
+
+    // ── choosing the session ─────────────────────────────────────────────────
+
+    /** Reviews {@code requested}, or the session waiting for review when it is null. */
+    Outcome review(String requested) throws IOException {
+        String id;
+        if (requested != null) {
+            id = requested;
+            WorkshopManifest found = null;
+            try {
+                found = store.load(requested).orElse(null);
+            } catch (IllegalArgumentException invalid) {
+                // An ID that is not a session's is reported as an unknown session below
+            } catch (IOException | RuntimeException unreadable) {
+                BuildOutput.error(format("workshop session %s could not be read: %s", line(requested),
+                        TerminalText.lines(messageOf(unreadable))));
+                return Outcome.FAILED;
+            }
+            if (found == null) {
+                BuildOutput.error(format("there is no workshop session named '%s'.", line(requested)),
+                        literal("Run 'isx workshop review' to review the session waiting for review."));
+                return Outcome.FAILED;
+            }
+        } else {
+            var waiting = waitingSessions();
+            if (waiting.isEmpty()) {
+                BuildOutput.step("Nothing is waiting for review in any workshop session.");
+                return Outcome.NOTHING_TO_REVIEW;
+            }
+            if (waiting.size() == 1) {
+                id = waiting.getFirst().metadata().sessionId();
+            } else {
+                id = chooseSession(waiting);
+                // Without a terminal nothing was asked: the error named the sessions to choose from
+                if (id == null) return prompts == null ? Outcome.FAILED : Outcome.LEFT;
+            }
+        }
+        return reviewSession(id);
+    }
+
+    /** The sessions holding proposals or read requests; one that cannot be read is warned of. */
+    private List<WorkshopManifest> waitingSessions() throws IOException {
+        var waiting = new ArrayList<WorkshopManifest>();
+        for (var id : store.listSessions()) {
+            try {
+                store.load(id).filter(WorkshopManifest::hasPendingWork).ifPresent(waiting::add);
+            } catch (IOException | RuntimeException e) {
+                BuildOutput.warn(format("Workshop session %s could not be read: %s", line(id),
+                        TerminalText.lines(messageOf(e))));
+            }
+        }
+        return waiting;
+    }
+
+    private String chooseSession(List<WorkshopManifest> waiting) {
+        if (prompts == null) {
+            var details = new ArrayList<TerminalText>();
+            details.add(literal("Name the one to review:"));
+            waiting.forEach(m -> details.add(format("isx workshop review %s", line(m.metadata().sessionId()))));
+            BuildOutput.error(literal("several workshop sessions are waiting for review."), details.toArray(TerminalText[]::new));
+            return null;
+        }
+        var options = waiting.stream().map(m -> describeSession(m).text()).toList();
+        while (true) {
+            var answer = prompts.choose("Which workshop session should be reviewed?", options, null, "leave them for later");
+            if (answer == null || answer.isBlank()) return null;
+            var picked = parseNumber(answer, options.size());
+            if (picked > 0) return waiting.get(picked - 1).metadata().sessionId();
+            prompts.say("Please answer a number from 1 to " + options.size() + ".");
+        }
+    }
+
+    /** {@code <id>: 2 proposals, 1 read request}, and the instance it came from when known. */
+    private static TerminalText describeSession(WorkshopManifest manifest) {
+        var parts = new ArrayList<String>();
+        var staged = manifest.stagedEntries().size();
+        var reads = manifest.pendingReadRequests().size();
+        if (staged > 0) parts.add(staged + (staged == 1 ? " proposal" : " proposals"));
+        if (reads > 0) parts.add(reads + (reads == 1 ? " read request" : " read requests"));
+        var instance = manifest.metadata().instanceName();
+        var counts = line(String.join(", ", parts));
+        return instance == null || instance.isBlank()
+                ? format("%s: %s", line(manifest.metadata().sessionId()), counts)
+                : format("%s: %s, from %s", line(manifest.metadata().sessionId()), counts, line(instance));
+    }
+
+    // ── one session ──────────────────────────────────────────────────────────
+
+    /** What one pass of the review read and showed: every apply is held to exactly this. */
+    private record Round(
+            List<StagedEntry> ordered,
+            OverlayValidationResult validation,
+            Map<String, DestinationPolicy.TrustedDestination> destinations) {}
+
+    private Outcome reviewSession(String id) throws IOException {
+        var first = true;
+        while (true) {
+            var manifest = store.loadRequired(id);
+            if (first) {
+                for (var piece : Lines.wrap(format("Workshop session %s", describeSession(manifest)).text())) {
+                    BuildOutput.step(line(piece));
+                }
+                first = false;
+            }
+            if (reviewReads(id, manifest)) manifest = store.loadRequired(id);
+            if (manifest.stagedEntries().isEmpty()) {
+                BuildOutput.step("Nothing is staged in this session.");
+                return Outcome.LEFT;
+            }
+            var round = show(manifest);
+            if (prompts == null) {
+                BuildOutput.note(format("Run 'isx workshop review %s' at a terminal to apply or discard them.", line(id)));
+                return Outcome.LEFT;
+            }
+            var outcome = act(id, round);
+            if (outcome != null) return outcome;
+        }
+    }
+
+    /**
+     * Asks about each read request not deferred in this review: allow that file, allow every
+     * template's file for the session, deny it, or decide later. Whether anything was asked.
+     */
+    private boolean reviewReads(String id, WorkshopManifest manifest) throws IOException {
+        var open = manifest.pendingReadRequests().stream()
+                .filter(r -> !deferredReads.contains(readKey(r)))
+                .toList();
+        if (open.isEmpty()) return false;
+        var tier = manifest.readTier();
+        for (var request : open) {
+            try (var group = BuildOutput.group(literal("Read request"), line(request.name()))) {
+                stepWrapped(format("The agent asked to read the %s definition of %s, which this session may not read yet.",
+                        line(request.layer()), line(request.name())));
+                if (request.path() != null && !request.path().isBlank()) {
+                    stepWrapped(format("File: %s", shownRequested(request.path())));
+                }
+                if (!request.reason().isBlank()) stepWrapped(format("The agent says: %s", line(request.reason())));
+            }
+            if (prompts == null) continue;
+            var options = new ArrayList<String>();
+            options.add("Allow this file");
+            var offersFull = tier != ReadTier.FULL;
+            if (offersFull) options.add("Allow every template's file for this session");
+            options.add("Deny it");
+            var answer = askNumber("May the agent read it?", options, "decide later");
+            if (answer <= 0) {
+                deferredReads.add(readKey(request));
+                continue;
+            }
+            var choice = options.get(answer - 1);
+            if (choice.startsWith("Allow this")) {
+                try {
+                    store.approveRead(id, request.kind(), request.name(), request.path());
+                } catch (IllegalArgumentException refused) {
+                    // A limit of the allowlist, or a path too long to keep: the request stays waiting
+                    BuildOutput.error(format("reading %s was not allowed: %s", line(request.name()),
+                            TerminalText.lines(messageOf(refused))));
+                    deferredReads.add(readKey(request));
+                    continue;
+                }
+                BuildOutput.ok(format("The agent may read %s", line(request.name())));
+            } else if (choice.startsWith("Allow every")) {
+                store.setReadTier(id, ReadTier.FULL);
+                tier = ReadTier.FULL;
+                // The one shown is allowed as asked. The tier covers every other template's file, so the
+                // other waiting requests are only cleared: a path the person was not shown never enters
+                // the allowlist.
+                for (var waiting : store.loadRequired(id).pendingReadRequests()) {
+                    var shown = readKey(waiting).equals(readKey(request));
+                    try {
+                        if (shown) store.approveRead(id, request.kind(), request.name(), request.path());
+                        else store.denyRead(id, waiting.kind(), waiting.name());
+                    } catch (IllegalArgumentException refused) {
+                        // A limit of the allowlist: the tier already lets the agent read it
+                        store.denyRead(id, waiting.kind(), waiting.name());
+                    }
+                }
+                BuildOutput.ok("The agent may read every template's file in this session");
+                return true;
+            } else {
+                store.denyRead(id, request.kind(), request.name());
+                BuildOutput.ok(format("Denied reading %s", line(request.name())));
+            }
+        }
+        return prompts != null;
+    }
+
+    private static String readKey(PendingReadRequest request) {
+        return request.kind().wireName() + ":" + request.name();
+    }
+
+    /** Validates the session's batch against the host's definitions as they are now, and shows each file. */
+    private Round show(WorkshopManifest manifest) {
+        var config = config();
+        var live = liveDefs(config);
+        var policy = policy(config);
+        var validation = OverlayValidator.validate(manifest.stagedEntries(), live, config, tools(config), cdiTools());
+        var ordered = StagingApplier.topologicalOrder(manifest.stagedEntries(), validation.overlaidDefs(), live);
+        var destinations = new LinkedHashMap<String, DestinationPolicy.TrustedDestination>();
+        var widening = new ArrayList<String>();
+        for (var entry : ordered) {
+            DestinationPolicy.TrustedDestination destination = null;
+            String outside = null;
+            try {
+                destination = policy.verifyTargetConfined(entry.kind(), entry.targetPath());
+                destinations.put(entry.id(), destination);
+            } catch (RuntimeException e) {
+                outside = messageOf(e);
+            }
+            var checked = validation.forEntry(entry.id()).orElse(null);
+            try (var group = BuildOutput.group(concat(operationLabel(entry.operation()), literal(" "), line(entry.name())),
+                    destination == null ? literal("outside the directories a workshop may write")
+                            : destination.layer() == DestinationPolicy.Layer.USER ? literal("in your templates")
+                            : literal("in a checkout of your templates"))) {
+                stepWrapped(format("File: %s", shown(entry.targetPath())));
+                if (outside != null) findingLines(format("Applying it is refused: %s", line(outside)));
+                if (!entry.summary().isBlank()) stepWrapped(format("The agent says: %s", line(entry.summary())));
+                showContent(entry, validation);
+                if (checked != null) {
+                    if (showReach(checked)) widening.add(entry.name());
+                    showFindings(checked);
+                }
+            }
+        }
+        var global = validation.globalFindings();
+        for (var finding : global) {
+            var said = wrapped(List.of(TerminalText.lines(finding.message())));
+            var rest = java.util.Arrays.copyOfRange(said, 1, said.length);
+            if (finding.isError()) BuildOutput.error(said[0], rest);
+            else BuildOutput.warn(said[0], rest);
+        }
+        if (!widening.isEmpty()) {
+            warnWrapped(format("%s reach more of the host than before: %s",
+                            literal(widening.size() == 1 ? "One proposal makes its template" : "These proposals make their templates"),
+                            line(String.join(", ", widening))),
+                    literal("Read each 'Host reach' above before you apply them."));
+        }
+        if (validation.hasErrors()) {
+            warnWrapped(literal("The proposals have errors, so they cannot be applied as they are."),
+                    literal("Edit a file with e, pick the files without errors with p, or ask the agent to fix them."));
+        }
+        return new Round(ordered, validation, destinations);
+    }
+
+    private static TerminalText operationLabel(Operation operation) {
+        return switch (operation) {
+            case CREATE -> literal("NEW");
+            case EDIT -> literal("EDIT");
+            case DELETE -> literal("DELETE");
+        };
+    }
+
+    /** A new file whole, an edit as a diff against the file it replaces, a delete as what takes its place. */
+    private static void showContent(StagedEntry entry, OverlayValidationResult validation) {
+        switch (entry.operation()) {
+            case CREATE -> {
+                BuildOutput.step("The new file:");
+                var lines = entry.candidateYaml().lines().toList();
+                // The schema line isx itself puts first is left out: a comment for editors, which every new file gets
+                var from = !lines.isEmpty() && lines.getFirst().equals(SchemaModeline.TEMPLATE.line()) ? 1 : 0;
+                for (var text : lines.subList(from, lines.size())) showContentLine(' ', text);
+            }
+            case EDIT -> {
+                var base = baseOf(entry);
+                if (base == null) {
+                    findingLines(literal("The file it changes is gone from the host, so here is the whole proposal:"));
+                    for (var text : entry.candidateYaml().lines().toList()) showContentLine(' ', text);
+                    return;
+                }
+                var diff = LineDiff.of(base, entry.candidateYaml());
+                if (diff.isEmpty()) {
+                    BuildOutput.step("It leaves the file as it is.");
+                    return;
+                }
+                BuildOutput.step(entry.overridesBuiltIn() && entry.baseSha256() == null
+                        ? "Changes to the built-in template, saved as your own copy:"
+                        : "Changes to the file:");
+                for (var change : diff) showContentLine(change.mark(), change.text());
+            }
+            case DELETE -> {
+                BuildOutput.step("It deletes this file.");
+                var exposed = validation.overlaidDefs().get(entry.name());
+                if (exposed != null) {
+                    stepWrapped(format("Then the definition from %s is used for %s.",
+                            line(exposed.getSource()), line(entry.name())));
+                }
+            }
+        }
+    }
+
+    /** The text an edit is compared against: the file on the host, or the built-in a new override copies. */
+    private static String baseOf(StagedEntry entry) {
+        try {
+            if (entry.overridesBuiltIn() && entry.baseSha256() == null) {
+                var filename = ImageDef.builtinFilenameFor(entry.name());
+                if (filename == null) return null;
+                try (InputStream in = ImageDef.class.getClassLoader().getResourceAsStream("images/" + filename)) {
+                    return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
+            }
+            return HostFile.readStringIfPresent(entry.targetPath()).orElse(null);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * One line of a file or a diff, its mark in the gutter, cut into pieces of {@link
+     * #CONTENT_WIDTH} that each keep the mark, so a long line neither leaves its frame nor hides
+     * its end.
+     */
+    private static void showContentLine(char mark, String text) {
+        var safe = line(text).text();
+        var gutter = switch (mark) {
+            case '+' -> styled(BuildOutput.GREEN, literal("+ "));
+            case '-' -> styled(BuildOutput.RED, literal("- "));
+            case '@' -> styled(BuildOutput.CYAN, literal("@@ "));
+            default -> literal("│ ");
+        };
+        if (mark == '@') {
+            BuildOutput.step(concat(gutter, styled(BuildOutput.CYAN, line(safe)), styled(BuildOutput.CYAN, literal(" @@"))));
+            return;
+        }
+        var cps = safe.codePoints().toArray();
+        if (cps.length == 0) {
+            BuildOutput.step(gutter);
+            return;
+        }
+        for (int from = 0; from < cps.length; from += CONTENT_WIDTH) {
+            var piece = new String(cps, from, Math.min(CONTENT_WIDTH, cps.length - from));
+            BuildOutput.step(concat(gutter, line(piece)));
+        }
+    }
+
+    /** What the template reaches on the host after the change, the new reach in warning colour; whether it widens. */
+    private static boolean showReach(EntryValidation checked) {
+        var delta = checked.reachDelta();
+        if (delta.after().isEmpty() && delta.removed().isEmpty()) return false;
+        BuildOutput.step(delta.hasNewReach()
+                ? styled(BuildOutput.YELLOW, literal("Host reach, more than before:"))
+                : literal("Host reach:"));
+        for (var reach : delta.added()) reachLine(literal("+ "), concat(literal("new: "), describe(reach)), true);
+        for (var reach : delta.unchanged()) reachLine(literal("│ "), describe(reach), false);
+        for (var reach : delta.removed()) reachLine(literal("- "), concat(literal("removed: "), describe(reach)), false);
+        return delta.hasNewReach();
+    }
+
+    /** One reach, broken at spaces to the frame, each piece behind {@code mark}; new reach in warning colour. */
+    private static void reachLine(TerminalText mark, TerminalText text, boolean isNew) {
+        for (var piece : Lines.wrap(text.text(), CONTENT_WIDTH)) {
+            var shownPiece = concat(mark, line(piece));
+            BuildOutput.step(isNew ? styled(BuildOutput.YELLOW, shownPiece) : shownPiece);
+        }
+    }
+
+    private static TerminalText describe(TemplateReach reach) {
+        return format("%s: %s", line(reach.field()), line(reach.detail()));
+    }
+
+    private static void showFindings(EntryValidation checked) {
+        for (var finding : checked.errors()) findingLines(format("Error: %s", line(finding.message())));
+        for (var finding : checked.warnings()) findingLines(line(finding.message()));
+        for (var missing : checked.missingCredentials()) {
+            findingLines(format("It needs the %s account, which is not set up: '%s' sets it up.",
+                    line(missing.credential()), line(missing.command())));
+        }
+    }
+
+    /** A finding under its entry, broken at spaces to the frame: its first piece marked, the rest beneath it. */
+    private static void findingLines(TerminalText text) {
+        // One warning: its lines after the first sit under its text, past the mark
+        BuildOutput.stepWarn(TerminalText.lines(String.join("\n", Lines.wrap(text.text(), DETAIL_WIDTH))));
+    }
+
+    // ── what to do with them ─────────────────────────────────────────────────
+
+    /** Asks what to do with the round's files and does it; null to show the session again. */
+    private Outcome act(String id, Round round) throws IOException {
+        var answers = new ArrayList<String>(List.of("a", "s", "p", "e", "d"));
+        BuildOutput.gap();
+        prompts.say("a  Apply the files and build their templates");
+        prompts.say("s  Save the files only, without building");
+        prompts.say("p  Pick the files to apply");
+        prompts.say("e  Edit a file in your editor");
+        prompts.say("d  Discard the proposals");
+        if (offerReturn) {
+            prompts.say("r  Return to the workshop");
+            answers.add("r");
+        }
+        prompts.say("");
+        while (true) {
+            var answer = prompts.ask(Prompts.choiceEnterDoes("leave them staged"));
+            if (answer == null || answer.isBlank()) {
+                BuildOutput.step(format("The proposals stay staged. 'isx workshop review %s' shows them again.", line(id)));
+                return Outcome.LEFT;
+            }
+            var key = answer.strip().toLowerCase(java.util.Locale.ROOT);
+            switch (key) {
+                case "a" -> { return apply(id, round.ordered(), round, true); }
+                case "s" -> { return apply(id, round.ordered(), round, false); }
+                case "p" -> { return pick(id, round); }
+                case "e" -> {
+                    if (editOne(id, round)) return null;
+                    // The editor was interrupted: the review ends rather than going on interrupted
+                    BuildOutput.step(format("The proposals stay staged. 'isx workshop review %s' shows them again.", line(id)));
+                    return Outcome.LEFT;
+                }
+                case "d" -> { return discard(id, round); }
+                case "r" -> {
+                    if (offerReturn) return Outcome.RETURN;
+                }
+                default -> { }
+            }
+            prompts.say("Please answer " + String.join(", ", answers.subList(0, answers.size() - 1))
+                    + " or " + answers.getLast() + ".");
+        }
+    }
+
+    /**
+     * Writes {@code chosen}, exactly as shown, under the lock every apply holds, with the host's
+     * definitions read again under it; then builds when asked. The outcome, or null to show the
+     * session again after a refusal.
+     */
+    private Outcome apply(String id, List<StagedEntry> chosen, Round round, boolean thenBuild) throws IOException {
+        ApplyResult result;
+        try {
+            result = StagingApplier.applyReviewed(store, id, chosen, () -> {
+                var config = config();
+                return new StagingApplier.HostView(policy(config), liveDefs(config), config, tools(config), cdiTools());
+            });
+        } catch (StagingApplier.PartialApplyException e) {
+            BuildOutput.error(TerminalText.lines(messageOf(e)));
+            return null;
+        } catch (IOException | HostLock.HostLockException | IllegalArgumentException e) {
+            // Before any write: the lock, the session or a file read for the checks (a failed write is a PartialApplyException)
+            BuildOutput.error(literal("the files were not written:"), wrapped(List.of(TerminalText.lines(messageOf(e)))));
+            return null;
+        }
+        switch (result) {
+            case ApplyResult.ValidationFailed failed -> {
+                var details = new ArrayList<TerminalText>();
+                failed.validation().allErrors().forEach(f -> details.add(line(f.message())));
+                details.add(literal("Every file is as it was."));
+                BuildOutput.error(literal("the proposals did not pass the check:"), wrapped(details));
+                return null;
+            }
+            case ApplyResult.Conflict conflict -> {
+                var details = new ArrayList<TerminalText>();
+                for (var c : conflict.conflicts()) details.add(format("%s: %s", line(c.entry().name()), line(c.reason())));
+                details.add(literal("Every file is as it was. The session is shown again as it is now; ask the agent to stage a file again if its file changed."));
+                BuildOutput.error(literal("a file or a proposal changed since it was shown:"), wrapped(details));
+                return null;
+            }
+            case ApplyResult.Applied applied -> {
+                reportApplied(applied, round);
+                if (!thenBuild) return Outcome.SAVED;
+                var names = new ArrayList<String>();
+                for (var change : applied.changes()) {
+                    if (change.operation() != Operation.DELETE && change.entry().kind() == DefinitionKind.TEMPLATE) {
+                        names.add(change.entry().name());
+                    }
+                }
+                if (names.isEmpty()) return Outcome.APPLIED;
+                var shadowed = shadowedHere(names);
+                if (!shadowed.isEmpty()) {
+                    // isx build reads the working directory's .incus-spawn/ too, whose definition of the
+                    // name would be built in place of the file the person approved
+                    warnWrapped(format("The files are written, but they were not built: the project in this directory has its own %s, which a build here would use in place of what you approved.",
+                                    line(String.join(", ", shadowed))),
+                            format("Run 'isx build %s' from another directory to build the files you approved.",
+                                    line(String.join(" ", names))));
+                    return Outcome.BUILD_FAILED;
+                }
+                if (build(names)) return Outcome.APPLIED;
+                BuildOutput.note(format("The files are written. 'isx build %s' builds them again.", line(String.join(" ", names))));
+                return Outcome.BUILD_FAILED;
+            }
+        }
+    }
+
+    private static void reportApplied(ApplyResult.Applied applied, Round round) {
+        var checkouts = new LinkedHashSet<Path>();
+        for (var change : applied.changes()) {
+            if (change.operation() == Operation.DELETE) {
+                BuildOutput.ok(format("Deleted %s", line(change.entry().name())));
+            } else {
+                BuildOutput.ok(format("Wrote %s", line(change.entry().name())));
+            }
+            var destination = round.destinations().get(change.entry().id());
+            if (destination != null && destination.layer() == DestinationPolicy.Layer.SEARCH_PATH) {
+                var root = gitRoot(change.targetPath().getParent());
+                if (root != null) checkouts.add(root);
+            }
+        }
+        if (applied.warning() != null) BuildOutput.warn(TerminalText.lines(applied.warning()));
+        for (var root : checkouts) {
+            for (var piece : Lines.wrap(format("The changes in %s are ready for 'git diff' and 'git commit'.", shown(root)).text())) {
+                BuildOutput.step(line(piece));
+            }
+        }
+    }
+
+    /** The Git checkout holding {@code dir}, or null. */
+    static Path gitRoot(Path dir) {
+        for (var at = dir == null ? null : dir.toAbsolutePath().normalize(); at != null; at = at.getParent()) {
+            if (Files.exists(at.resolve(".git"))) return at;
+        }
+        return null;
+    }
+
+    /** Applies the files a person picks, checked as a set of their own first. */
+    private Outcome pick(String id, Round round) throws IOException {
+        var options = round.ordered().stream().map(e -> concat(operationLabel(e.operation()), literal(" "),
+                line(e.name()), literal("\n"), shown(e.targetPath())).text()).toList();
+        var answer = prompts.chooseSeveral("Which files should be applied?", options, "go back");
+        var picked = several(answer, options.size());
+        if (picked.isEmpty()) return null;
+        var subset = picked.stream().map(i -> round.ordered().get(i)).toList();
+        // Said back, since a number past the list or a word is not taken
+        for (var piece : Lines.wrap(format("Picked: %s", line(String.join(", ",
+                subset.stream().map(StagedEntry::name).toList()))).text())) {
+            BuildOutput.step(line(piece));
+        }
+        var config = config();
+        var check = OverlayValidator.validate(subset, liveDefs(config), config, tools(config), cdiTools());
+        if (check.hasErrors()) {
+            BuildOutput.error(literal("these files cannot be applied without the others:"),
+                    wrapped(check.allErrors().stream().map(f -> line(f.message())).toList()));
+            return null;
+        }
+        for (var entry : check.entries()) {
+            for (var reach : entry.reachDelta().added()) {
+                warnWrapped(format("%s reaches more of the host: %s", line(entry.entry().name()), describe(reach)));
+            }
+        }
+        BuildOutput.gap();
+        prompts.say("a  Apply them and build their templates");
+        prompts.say("s  Save them only, without building");
+        prompts.say("");
+        while (true) {
+            var choice = prompts.ask(Prompts.choiceEnterDoes("go back"));
+            if (choice == null || choice.isBlank()) return null;
+            switch (choice.strip().toLowerCase(java.util.Locale.ROOT)) {
+                case "a" -> { return apply(id, subset, round, true); }
+                case "s" -> { return apply(id, subset, round, false); }
+                default -> prompts.say("Please answer a or s.");
+            }
+        }
+    }
+
+    /**
+     * Opens one new or changed file in the person's editor and stages what they saved; false when
+     * the editor was interrupted, which ends the review.
+     */
+    private boolean editOne(String id, Round round) throws IOException {
+        var editable = round.ordered().stream().filter(e -> e.operation() != Operation.DELETE).toList();
+        if (editable.isEmpty()) {
+            BuildOutput.step("Every proposal deletes a file, so there is no file to edit.");
+            return true;
+        }
+        StagedEntry entry;
+        if (editable.size() == 1) {
+            entry = editable.getFirst();
+        } else {
+            var options = editable.stream().map(e -> concat(operationLabel(e.operation()), literal(" "), line(e.name())).text()).toList();
+            var answer = askNumber("Which file should open in your editor?", options, "go back");
+            if (answer <= 0) return true;
+            entry = editable.get(answer - 1);
+        }
+        var file = store.sessionDir(id).resolve("edit-" + entry.name() + ".yaml");
+        try {
+            HostFile.at(file).remadeWhenLost().notFollowingLinks().ownerOnly().replace(entry.candidateYaml());
+            int code;
+            try {
+                code = edit(file);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                BuildOutput.warn(literal("The editor was stopped, so the proposal is unchanged."));
+                return false;
+            } catch (IOException e) {
+                BuildOutput.warn(format("The editor did not start, so the proposal is unchanged: %s",
+                        TerminalText.lines(messageOf(e))));
+                return true;
+            }
+            if (code != 0) {
+                BuildOutput.warn(format("The editor exited with code %s, so the proposal is unchanged.", number(code)));
+                return true;
+            }
+            var edited = HostFile.readStringIfPresent(file).orElse(null);
+            if (edited == null || edited.equals(entry.candidateYaml())) {
+                BuildOutput.step(format("The proposal for %s is unchanged.", line(entry.name())));
+                return true;
+            }
+            try {
+                store.updateCandidateYaml(id, entry, edited);
+            } catch (IOException | RuntimeException e) {
+                // Refused, or the session could not be locked, read or written: the text is kept either way
+                BuildOutput.error(literal("your edit was not saved:"), wrapped(List.of(line(messageOf(e)))));
+                keepEdit(id, entry, edited);
+                return true;
+            }
+            BuildOutput.ok(format("Saved your edit of %s; it is checked again below", line(entry.name())));
+            return true;
+        } finally {
+            HostFile.delete(file).madeHere().ifPresent();
+        }
+    }
+
+    /**
+     * What the person typed, which the session refused, kept beside the staging directory rather
+     * than in the session's, which ends with the session, so nothing they wrote is lost.
+     */
+    private void keepEdit(String id, StagedEntry entry, String edited) {
+        var kept = store.stagingRoot().toAbsolutePath().getParent().resolve("workshop-edits")
+                .resolve(id + "-" + entry.name() + ".yaml");
+        try {
+            Files.createDirectories(kept.getParent());
+            HostFile.at(kept).remadeWhenLost().notFollowingLinks().ownerOnly().replace(edited);
+        } catch (IOException | RuntimeException e) {
+            BuildOutput.warn(format("Your text could not be kept: %s", TerminalText.lines(messageOf(e))));
+            return;
+        }
+        stepWrapped(format("Your text is kept in %s, to copy from in a new edit.", shown(kept)));
+    }
+
+    private Outcome discard(String id, Round round) throws IOException {
+        var count = round.ordered().size();
+        var question = count == 1 ? "Discard this proposal?" : "Discard these " + count + " proposals?";
+        if (!BaseCommand.askYesNo(prompts, question, false)) return null;
+        var left = store.unstageAll(id, round.ordered());
+        BuildOutput.ok("Discarded the proposals");
+        var shownIds = round.ordered().stream().map(StagedEntry::id).collect(java.util.stream.Collectors.toSet());
+        var restaged = left.stagedEntries().stream().filter(e -> shownIds.contains(e.id())).map(StagedEntry::name).toList();
+        if (!restaged.isEmpty()) {
+            warnWrapped(format("The agent staged these again after they were shown, so they stay: %s",
+                    line(String.join(", ", restaged))));
+        }
+        return Outcome.DISCARDED;
+    }
+
+    // ── answers ──────────────────────────────────────────────────────────────
+
+    /** {@link Prompts#choose}, asked again until a number in range: 0 for Enter or end of input. */
+    private int askNumber(String question, List<String> options, String enterDoes) {
+        while (true) {
+            var answer = prompts.choose(question, options, null, enterDoes);
+            if (answer == null || answer.isBlank()) return 0;
+            var picked = parseNumber(answer, options.size());
+            if (picked > 0) return picked;
+            prompts.say("Please answer a number from 1 to " + options.size() + ".");
+        }
+    }
+
+    /** {@code answer} as a number from 1 to {@code max}, else -1. */
+    static int parseNumber(String answer, int max) {
+        try {
+            var n = Integer.parseInt(answer.strip());
+            return n >= 1 && n <= max ? n : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** The indexes, from 0, that {@code 1,3} or {@code all} names, in the options' order; empty for Enter. */
+    static List<Integer> several(String answer, int max) {
+        if (answer == null || answer.isBlank()) return List.of();
+        var picked = new java.util.TreeSet<Integer>();
+        if (answer.strip().equalsIgnoreCase("all")) {
+            for (int i = 0; i < max; i++) picked.add(i);
+        } else {
+            for (var part : answer.split(",")) {
+                var n = parseNumber(part, max);
+                if (n > 0) picked.add(n - 1);
+            }
+        }
+        return List.copyOf(picked);
+    }
+}

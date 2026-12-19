@@ -186,8 +186,8 @@ public final class StagingApplier {
         return List.copyOf(ordered);
     }
 
-    /** Apply every staged entry in {@code manifest}. */
-    public static ApplyResult applyAll(
+    /** Apply every staged entry in {@code manifest}, with no lock and no record in the session: tests only. */
+    static ApplyResult applyAll(
             WorkshopManifest manifest,
             DestinationPolicy policy,
             Map<String, ImageDef> liveDefs,
@@ -202,9 +202,9 @@ public final class StagingApplier {
     /**
      * Apply a chosen subset of entries (identified by {@link StagedEntry#id()}) from
      * {@code manifest}. Re-validates the subset as an overlay and checks every base SHA-256 before
-     * touching disk.
+     * touching disk. Like {@link #applyAll}, it neither locks nor records: tests only.
      */
-    public static ApplyResult applySubset(
+    static ApplyResult applySubset(
             WorkshopManifest manifest,
             Collection<String> selectedIds,
             DestinationPolicy policy,
@@ -496,9 +496,11 @@ public final class StagingApplier {
 
     /**
      * Apply the chosen subset and, on success, remove the applied entries from the persisted
-     * session manifest in {@code store}.
+     * session manifest in {@code store}. It checks neither what a person was shown nor holds the
+     * apply lock, so only this package's tests call it; everything else applies through
+     * {@link #applyReviewed}.
      */
-    public static ApplyResult applyAndCommit(
+    static ApplyResult applyAndCommit(
             StagingStore store,
             String sessionId,
             Collection<String> selectedIds,
@@ -510,6 +512,70 @@ public final class StagingApplier {
     ) throws IOException {
         return applyAndCommit(store, sessionId, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools,
                 HOST_DISK, store::removeAppliedEntriesLocked);
+    }
+
+    /** What an apply is checked against: the host's configuration and trusted definitions as they are now. */
+    public record HostView(
+            DestinationPolicy policy,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools
+    ) {
+        public HostView {
+            Objects.requireNonNull(policy, "policy");
+            Objects.requireNonNull(liveDefs, "liveDefs");
+            Objects.requireNonNull(config, "config");
+            Objects.requireNonNull(toolDefLoader, "toolDefLoader");
+            Objects.requireNonNull(cdiTools, "cdiTools");
+        }
+    }
+
+    /** Reads the {@link HostView} an apply checks against; called once, under the apply lock. */
+    @FunctionalInterface
+    public interface HostReader {
+        HostView read() throws IOException;
+    }
+
+    /**
+     * The one public apply: exactly the entries a person was shown, {@code reviewed}, as they were
+     * read for the review. It holds {@link StagingStore#applyLock} throughout and reads the host
+     * through {@code host} under it, so the freshness checks see what every earlier apply wrote.
+     * An entry the session no longer holds as it was shown, because the agent staged it again or
+     * withdrew it meanwhile, is a {@link ApplyResult.Conflict} and nothing is written, so a person
+     * never approves one version and applies another.
+     */
+    public static ApplyResult applyReviewed(
+            StagingStore store,
+            String sessionId,
+            List<StagedEntry> reviewed,
+            HostReader host
+    ) throws IOException {
+        Objects.requireNonNull(reviewed, "reviewed");
+        Objects.requireNonNull(host, "host");
+        var ids = reviewed.stream().map(StagedEntry::id).toList();
+        try (var applying = store.applyLock()) {
+            var view = host.read();
+            return applyAndCommit(store, sessionId, ids, view.policy(), view.liveDefs(), view.config(),
+                    view.toolDefLoader(), view.cdiTools(), HOST_DISK, store::removeAppliedEntriesLocked, reviewed);
+        }
+    }
+
+    /** {@link #applyAndCommit} through {@code disk}, with no check of what a person was shown. */
+    static ApplyResult applyAndCommit(
+            StagingStore store,
+            String sessionId,
+            Collection<String> selectedIds,
+            DestinationPolicy policy,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools,
+            Disk disk,
+            Removal removal
+    ) throws IOException {
+        return applyAndCommit(store, sessionId, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools,
+                disk, removal, null);
     }
 
     /**
@@ -530,10 +596,15 @@ public final class StagingApplier {
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools,
             Disk disk,
-            Removal removal
+            Removal removal,
+            List<StagedEntry> reviewed
     ) throws IOException {
         try (var ignored = store.lock(sessionId)) {
             var manifest = store.loadRequired(sessionId);
+            if (reviewed != null) {
+                var changed = changedSinceReview(manifest, reviewed);
+                if (!changed.isEmpty()) return new ApplyResult.Conflict(changed);
+            }
             ApplyResult result;
             try {
                 result = applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, disk,
@@ -550,6 +621,22 @@ public final class StagingApplier {
             }
             return result;
         }
+    }
+
+    /** Each of {@code reviewed} that {@code manifest} no longer holds exactly as it was shown. */
+    private static List<FileConflict> changedSinceReview(WorkshopManifest manifest, List<StagedEntry> reviewed) {
+        var changed = new ArrayList<FileConflict>();
+        for (var shown : reviewed) {
+            var now = manifest.findEntry(shown.id());
+            if (now.isEmpty()) {
+                changed.add(new FileConflict(shown, shown.targetPath(),
+                        "The agent withdrew this proposal after it was shown"));
+            } else if (!now.get().equals(shown)) {
+                changed.add(new FileConflict(shown, shown.targetPath(),
+                        "The agent changed this proposal after it was shown"));
+            }
+        }
+        return changed;
     }
 
     private static String recordApplied(StagingStore store, String sessionId, List<AppliedChange> applied,
@@ -591,9 +678,7 @@ public final class StagingApplier {
         }
         var currentSha = DestinationPolicy.sha256Hex(current.get());
         if (!currentSha.equals(entry.baseSha256())) {
-            conflicts.add(new FileConflict(entry, target,
-                    "File was modified on host since staging (expected SHA-256 "
-                            + entry.baseSha256() + ", found " + currentSha + ")"));
+            conflicts.add(new FileConflict(entry, target, "File was modified on host since staging"));
             return null;
         }
         return current.get();

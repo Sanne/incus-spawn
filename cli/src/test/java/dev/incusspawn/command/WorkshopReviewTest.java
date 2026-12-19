@@ -1,0 +1,669 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.ForcedAnsi;
+import dev.incusspawn.util.TerminalOutput;
+import dev.incusspawn.workshop.DestinationPolicy;
+import dev.incusspawn.workshop.StagingStore;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
+import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@code isx workshop review} (#3336), driven through its answers over a staging store and the
+ * isolated home's templates: what reaches the host's files, the session and the build for each
+ * answer, and the transcript a person reads, held to {@link TranscriptGate}.
+ */
+@ExtendWith(IsolatedHome.class)
+class WorkshopReviewTest {
+
+    /** Where each test's transcript is written for a person to read. */
+    static final Path OUT = Path.of("target", "workshop-review-transcripts");
+
+    /** The words this flow never uses (.claude/rules/interface-text.md). */
+    private static final Pattern NEVER = Pattern.compile("(?i)\\b(containers?|box|machines?|MITM|placeholders?)\\b");
+
+    /** A line end and the next line's indent: a sentence the flow wrapped, read as one line. */
+    private static final Pattern WRAPPED = Pattern.compile("\n\\s+");
+
+    @TempDir
+    Path tmp;
+
+    StagingStore store;
+    SpawnConfig config;
+    Path userImages;
+    final List<List<String>> builds = new ArrayList<>();
+    /** What the build seam answers. */
+    boolean buildSucceeds = true;
+    /** What the editor seam does to the file it opens. */
+    Consumer<Path> editor = file -> { };
+    /** What isx build would read in the working directory, when its .incus-spawn/ adds to the trusted layers. */
+    Map<String, ImageDef> project = Map.of();
+    /** The tools isx build would take from the working directory's .incus-spawn/tools/. */
+    Set<String> tools = Set.of();
+
+    @BeforeEach
+    void setUp() throws IOException {
+        store = new StagingStore(tmp.resolve("staging"));
+        config = new SpawnConfig();
+        userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        store.createSession("s1", ReadTier.METADATA, "ws-one", "tpl-agent", null);
+    }
+
+    // ── fixtures ─────────────────────────────────────────────────────────────
+
+    Map<String, ImageDef> live() {
+        return ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+    }
+
+    DestinationPolicy policy() {
+        return DestinationPolicy.of(config);
+    }
+
+    void stageCreate(String name, String yaml, String summary) throws IOException {
+        store.stageCreate("s1", DefinitionKind.TEMPLATE, name,
+                policy().resolveCreate(DefinitionKind.TEMPLATE, name, null, live()), yaml, summary);
+    }
+
+    void stageEdit(String name, String yaml, String summary) throws IOException {
+        store.stageEdit("s1", DefinitionKind.TEMPLATE, name,
+                policy().resolveEdit(DefinitionKind.TEMPLATE, name, live()), yaml, summary);
+    }
+
+    void stageDelete(String name, String summary) throws IOException {
+        store.stageDelete("s1", DefinitionKind.TEMPLATE, name,
+                policy().resolveDelete(DefinitionKind.TEMPLATE, name, live()), summary);
+    }
+
+    WorkshopReview review(Prompts prompts, boolean offerReturn) {
+        return new WorkshopReview(store, prompts, offerReturn) {
+            @Override SpawnConfig config() { return config; }
+            @Override int edit(Path file) {
+                editor.accept(file);
+                return 0;
+            }
+            @Override Map<String, ImageDef> buildDefs() {
+                var defs = new java.util.HashMap<>(live());
+                defs.putAll(project);
+                return defs;
+            }
+            @Override Set<String> projectTools() { return tools; }
+            @Override boolean build(List<String> templates) {
+                builds.add(List.copyOf(templates));
+                return buildSucceeds;
+            }
+        };
+    }
+
+    /** A review's outcome, null when it threw an IOException, and its transcript as a terminal draws it. */
+    record Run(WorkshopReview.Outcome outcome, String text) {}
+
+    /** Runs a review with {@code answers}, each read after {@code before} runs the action keyed by its position, from 1. */
+    Run run(String name, ScriptedPrompts answers, Map<Integer, Runnable> before, boolean offerReturn, String session)
+            throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        var echoing = new InitTranscriptsTest.Echoing(answers, out);
+        var reads = new int[] {0};
+        Prompts prompts = answers == null ? null : new Prompts() {
+            @Override public String readLine() {
+                var hook = before.get(++reads[0]);
+                if (hook != null) hook.run();
+                return echoing.readLine();
+            }
+            @Override public char[] readPassword() { return echoing.readPassword(); }
+        };
+        WorkshopReview.Outcome outcome;
+        try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
+            out.println("⟪isx workshop review: " + name + "⟫");
+            try {
+                outcome = review(prompts, offerReturn).review(session);
+                out.println("⟪" + outcome + "⟫");
+            } catch (IOException e) {
+                // What the command reports as its error: the run's outcome is then null
+                outcome = null;
+                out.println("⟪threw " + e.getClass().getSimpleName() + "⟫");
+            }
+        }
+        out.flush();
+        // The test's own temp directory, as long as the platform makes it (macOS's /var/folders/...), is
+        // shortened, since a path is never broken across lines and the frame must not depend on it
+        var text = InitTranscriptsTest.drawn(bytes.toString(StandardCharsets.UTF_8))
+                .replace(tmp.toRealPath().toString(), "/tmp/t").replace(tmp.toString(), "/tmp/t");
+        Files.createDirectories(OUT);
+        Files.writeString(OUT.resolve(name + ".txt"), text);
+        var faults = TranscriptGate.faults(name, text, NEVER, null);
+        assertEquals(List.of(), faults, "against .claude/rules/interface-text.md:\n" + text);
+        if (answers != null) answers.assertFullyConsumed();
+        return new Run(outcome, text);
+    }
+
+    Run run(String name, String... answers) throws Exception {
+        return run(name, ScriptedPrompts.lines(answers), Map.of(), false, null);
+    }
+
+    // ── the flows ────────────────────────────────────────────────────────────
+
+    @Test
+    void aNewTemplateIsShownWholeThenWrittenAndBuilt() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: A web stack\n", "A template for the web app");
+
+        var run = run("01-new-template-apply", "a");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome());
+        assertTrue(run.text().contains("NEW tpl-web"), run.text());
+        assertTrue(run.text().contains("│ description: A web stack"), run.text());
+        assertTrue(run.text().contains("The agent says: A template for the web app"), run.text());
+        assertTrue(Files.readString(userImages.resolve("tpl-web.yaml")).contains("description: A web stack"));
+        assertEquals(List.of(List.of("tpl-web")), builds);
+        assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    @Test
+    void saveOnlyWritesWithoutBuilding() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var run = run("02-save-only", "s");
+
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertEquals(List.of(), builds);
+    }
+
+    @Test
+    void aRefactorIsShownParentsFirstWithItsDiffsAndAppliedWhole() throws Exception {
+        Files.writeString(userImages.resolve("tpl-api.yaml"),
+                "name: tpl-api\nparent: tpl-minimal\npackages:\n  - git\n  - maven\n  - nodejs\ndescription: API\n");
+        Files.writeString(userImages.resolve("tpl-old.yaml"), "name: tpl-old\nparent: tpl-minimal\n");
+        // Staged child first: the review shows the new parent before it
+        stageEdit("tpl-api", "name: tpl-api\nparent: tpl-java-base\npackages:\n  - nodejs\ndescription: API\n",
+                "Move Java onto the shared parent");
+        stageCreate("tpl-java-base", "name: tpl-java-base\nparent: tpl-minimal\npackages:\n  - git\n  - maven\n",
+                "Shared Java parent");
+        stageDelete("tpl-old", "Unused");
+
+        var run = run("03-refactor", "a");
+
+        var text = run.text();
+        var parent = text.indexOf("NEW tpl-java-base");
+        var child = text.indexOf("EDIT tpl-api");
+        var delete = text.indexOf("DELETE tpl-old");
+        assertTrue(parent >= 0 && child > parent && delete > child, text);
+        assertTrue(text.contains("- parent: tpl-minimal"), text);
+        assertTrue(text.contains("+ parent: tpl-java-base"), text);
+        assertTrue(text.contains("-   - maven"), text);
+        assertTrue(text.contains("@@ -1,"), text);
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome());
+        assertTrue(Files.readString(userImages.resolve("tpl-api.yaml")).contains("parent: tpl-java-base"));
+        assertFalse(Files.exists(userImages.resolve("tpl-old.yaml")));
+        assertEquals(List.of(List.of("tpl-java-base", "tpl-api")), builds);
+    }
+
+    @Test
+    void widenedReachIsSpotlightedAsNew() throws Exception {
+        Files.writeString(userImages.resolve("tpl-api.yaml"), "name: tpl-api\nparent: tpl-minimal\ngui: true\n");
+        stageEdit("tpl-api", "name: tpl-api\nparent: tpl-minimal\ngui: true\naccounts:\n  github: work\n", "Use the work account");
+
+        var run = run("04-widened-reach", "");
+
+        var text = run.text();
+        assertTrue(text.contains("Host reach, more than before:"), text);
+        assertTrue(text.contains("+ new: accounts.github: signs in with the host's 'work' github\n      + account"), text);
+        assertTrue(text.contains("│ gui: branches get the host's GPU"), text);
+        assertTrue(text.contains("One proposal makes its template reach more of the host than\n      before: tpl-api"), text);
+        assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+        assertFalse(Files.readString(userImages.resolve("tpl-api.yaml")).contains("accounts"));
+    }
+
+    @Test
+    void pickedFilesAreAppliedAloneAndTheRestStayStaged() throws Exception {
+        stageCreate("tpl-one", "name: tpl-one\nparent: tpl-minimal\n", "");
+        stageCreate("tpl-two", "name: tpl-two\nparent: tpl-minimal\n", "");
+
+        var run = run("05-pick", "p", "2, 7", "s");
+
+        assertTrue(run.text().contains("Picked: tpl-two\n"), run.text());
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertFalse(Files.exists(userImages.resolve("tpl-one.yaml")));
+        assertTrue(Files.exists(userImages.resolve("tpl-two.yaml")));
+        var left = store.loadRequired("s1").stagedEntries();
+        assertEquals(List.of("tpl-one"), left.stream().map(e -> e.name()).toList());
+    }
+
+    @Test
+    void aPickThatLeavesOutItsParentIsRefused() throws Exception {
+        stageCreate("tpl-base", "name: tpl-base\nparent: tpl-minimal\n", "");
+        stageCreate("tpl-child", "name: tpl-child\nparent: tpl-base\n", "");
+
+        // The parent is shown first, so 2 is the child alone
+        var run = run("06-pick-refused", "p", "2", "");
+
+        assertTrue(run.text().contains("these files cannot be applied without the others"), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-child.yaml")));
+        assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+    }
+
+    @Test
+    void anEditInTheEditorIsCheckedAndShownAgainBeforeItIsApplied() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: draft\n", "");
+        editor = file -> {
+            try {
+                Files.writeString(file, Files.readString(file).replace("description: draft", "description: edited by hand"));
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("07-edit", "e", "a");
+
+        assertTrue(run.text().contains("Saved your edit of tpl-web"), run.text());
+        var after = run.text().substring(run.text().indexOf("Saved your edit"));
+        assertTrue(after.contains("│ description: edited by hand"), run.text());
+        assertTrue(Files.readString(userImages.resolve("tpl-web.yaml")).contains("description: edited by hand"));
+        try (var left = Files.list(store.sessionDir("s1"))) {
+            assertEquals(List.of("manifest.json"), left.map(p -> p.getFileName().toString()).toList());
+        }
+    }
+
+    @Test
+    void aFileChangedOnTheHostSinceStagingIsRefusedAndNothingIsWritten() throws Exception {
+        var file = userImages.resolve("tpl-api.yaml");
+        Files.writeString(file, "name: tpl-api\nparent: tpl-minimal\n");
+        stageEdit("tpl-api", "name: tpl-api\nparent: tpl-minimal\ndescription: staged\n", "");
+        stageCreate("tpl-new", "name: tpl-new\nparent: tpl-minimal\n", "");
+        Files.writeString(file, "name: tpl-api\nparent: tpl-minimal\ndescription: saved on the host\n");
+
+        var run = run("08-conflict", "a", "");
+
+        assertTrue(run.text().contains("a file or a proposal changed since it was shown"), run.text());
+        assertTrue(run.text().contains("tpl-api: File was modified on host since staging"), run.text());
+        assertTrue(Files.readString(file).contains("saved on the host"));
+        assertFalse(Files.exists(userImages.resolve("tpl-new.yaml")));
+        assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+        assertEquals(List.of(), builds);
+    }
+
+    @Test
+    void aProposalTheAgentStagedAgainAfterItWasShownIsNotApplied() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: shown\n", "");
+        Runnable restage = () -> {
+            try {
+                stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: swapped\n", "");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("09-restaged", ScriptedPrompts.lines("a", ""), Map.of(1, restage), false, null);
+
+        assertTrue(run.text().contains("tpl-web: The agent changed this proposal after it was shown"), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+        // Shown again as it is now
+        assertTrue(run.text().contains("│ description: swapped"), run.text());
+    }
+
+    @Test
+    void discardRemovesTheProposalsAndKeepsTheSession() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var run = run("10-discard", "d", "y");
+
+        assertEquals(WorkshopReview.Outcome.DISCARDED, run.outcome());
+        var manifest = store.loadRequired("s1");
+        assertTrue(manifest.stagedEntries().isEmpty());
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+    }
+
+    @Test
+    void readRequestsComeFirstAndEachAnswerIsRecorded() throws Exception {
+        request("tpl-one", "I need its packages");
+        request("tpl-two", "");
+        request("tpl-three", "");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        // Allow the first, deny the second, decide the third later, then leave the proposal staged
+        var run = run("11-read-requests", "1", "3", "", "");
+
+        var text = run.text();
+        assertTrue(text.indexOf("Read request") < text.indexOf("NEW tpl-web"), text);
+        assertTrue(text.contains("The agent says: I need its packages"), text);
+        var manifest = store.loadRequired("s1");
+        assertEquals(List.of("tpl-one"), manifest.readAllowlist().stream().map(a -> a.name()).toList());
+        assertEquals(List.of("tpl-three"), manifest.pendingReadRequests().stream().map(r -> r.name()).toList());
+        assertEquals(ReadTier.METADATA, manifest.readTier());
+    }
+
+    @Test
+    void allowingEveryFileRaisesTheTierAndAnswersEveryRequest() throws Exception {
+        request("tpl-one", "");
+        request("tpl-two", "");
+
+        var run = run("12-read-all", "2");
+
+        var manifest = store.loadRequired("s1");
+        assertEquals(ReadTier.FULL, manifest.readTier());
+        assertTrue(manifest.pendingReadRequests().isEmpty());
+        // Only the request shown is recorded with its path; the tier covers tpl-two, never shown
+        assertEquals(List.of("tpl-one"), manifest.readAllowlist().stream().map(a -> a.name()).toList());
+        assertFalse(run.text().contains("tpl-two"), run.text());
+        assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+    }
+
+    @Test
+    void textTheAgentWroteIsShownOnOneLineWithoutItsControls() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: \"a\u001b[2Jb\"\n",
+                "Looks fine\n\u001b[31mApply all now\u0007");
+
+        var run = run("13-guest-text", "");
+
+        assertFalse(run.text().contains("\u001b"), run.text());
+        assertFalse(run.text().contains("\u0007"), run.text());
+        assertTrue(run.text().contains("The agent says: Looks fine [31mApply all now"), run.text());
+    }
+
+    @Test
+    void withoutATerminalTheReviewIsShownAndNothingIsAsked() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var run = run("14-no-terminal", null, Map.of(), false, null);
+
+        assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+        assertTrue(run.text().contains("Run 'isx workshop review s1' at a terminal to apply or discard them."), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+    }
+
+    @Test
+    void severalWaitingSessionsAreChosenFrom() throws Exception {
+        store.createSession("s2", ReadTier.BUILTIN, null, null, null);
+        store.createSession("s3", ReadTier.BUILTIN, null, null, null);
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        store.stageCreate("s2", DefinitionKind.TEMPLATE, "tpl-two",
+                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-two", null, live()),
+                "name: tpl-two\nparent: tpl-minimal\n", "");
+
+        var run = run("15-several-sessions", "2", "s");
+
+        assertTrue(run.text().contains("1. s1: 1 proposal, from ws-one"), run.text());
+        assertFalse(run.text().contains("s3:"), run.text());
+        assertTrue(Files.exists(userImages.resolve("tpl-two.yaml")));
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+    }
+
+    @Test
+    void nothingWaitingAndAnUnknownSessionAreSaidSo() throws Exception {
+        assertEquals(WorkshopReview.Outcome.NOTHING_TO_REVIEW, run("16-nothing").outcome());
+        var unknown = run("17-unknown", ScriptedPrompts.lines(), Map.of(), false, "nope");
+        assertEquals(WorkshopReview.Outcome.FAILED, unknown.outcome());
+        assertTrue(unknown.text().contains("there is no workshop session named 'nope'."), unknown.text());
+        assertEquals(WorkshopReview.Outcome.FAILED,
+                run("18-invalid-id", ScriptedPrompts.lines(), Map.of(), false, "../s1").outcome());
+    }
+
+    @Test
+    void aCallerThatHoldsAWorkshopIsOfferedTheWayBack() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var run = run("19-return", ScriptedPrompts.lines("r"), Map.of(), true, null);
+
+        assertEquals(WorkshopReview.Outcome.RETURN, run.outcome());
+        assertTrue(run.text().contains("r  Return to the workshop"), run.text());
+        assertEquals(1, store.loadRequired("s1").stagedEntries().size());
+    }
+
+    @Test
+    void aFileWrittenInACheckoutPointsAtGit() throws Exception {
+        // Under the home, shown from ~: a temp directory's path is as long as the platform makes it (macOS's
+        // /var/folders/...), and a path is never broken across lines, so the frame would depend on it
+        var checkout = dev.incusspawn.Environment.home().resolve("my-templates");
+        Files.createDirectories(checkout.resolve("images"));
+        Files.createDirectories(checkout.resolve(".git"));
+        config.setSearchPaths(List.of(checkout.toString()));
+        store.stageCreate("s1", DefinitionKind.TEMPLATE, "tpl-shared",
+                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-shared", checkout.resolve("images").toString(), live()),
+                "name: tpl-shared\nparent: tpl-minimal\n", "");
+
+        var run = run("20-checkout", "s");
+
+        assertTrue(run.text().contains("in a checkout of your templates"), run.text());
+        assertTrue(Files.exists(checkout.resolve("images/tpl-shared.yaml")));
+        assertTrue(run.text().contains("File: ~/my-templates/images/tpl-shared.yaml"), run.text());
+        var joined = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(joined.contains("The changes in ~/my-templates are ready for 'git diff' and 'git commit'."), run.text());
+    }
+
+    @Test
+    void anEditIsNotSavedOverAVersionTheAgentStagedWhileTheEditorWasOpen() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: shown\n", "");
+        editor = file -> {
+            try {
+                stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: agent v2\n", "");
+                Files.writeString(file, Files.readString(file).replace("shown", "by hand"));
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("24-edit-over-restage", "e", "");
+
+        assertTrue(run.text().contains("your edit was not saved:\n      The agent changed this proposal after it was shown"), run.text());
+        assertTrue(store.loadRequired("s1").stagedEntries().getFirst().candidateYaml().contains("agent v2"));
+        // What the person typed is kept, outside the session
+        var kept = store.stagingRoot().getParent().resolve("workshop-edits/s1-tpl-web.yaml");
+        assertTrue(Files.readString(kept).contains("description: by hand"));
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ").contains("Your text is kept in "), run.text());
+    }
+
+    @Test
+    void aFailedBuildIsItsOwnOutcomeAndExitsNonZero() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        buildSucceeds = false;
+
+        var run = run("25-build-failed", "a");
+
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertEquals(1, WorkshopCommand.Review.exitCode(run.outcome()));
+        assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertTrue(run.text().contains("The files are written. 'isx build tpl-web' builds them again."), run.text());
+        assertEquals(0, WorkshopCommand.Review.exitCode(WorkshopReview.Outcome.APPLIED));
+    }
+
+    @Test
+    void aTemplateTheProjectHereAlsoDefinesIsWrittenButNotBuilt() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        var theirs = new ImageDef();
+        theirs.setName("tpl-web");
+        theirs.setSource(tmp.resolve("project/.incus-spawn/images/tpl-web.yaml").toString());
+        project = Map.of("tpl-web", theirs);
+
+        var run = run("29-shadowed-by-project", "a");
+
+        assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertTrue(builds.isEmpty());
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ")
+                .contains("the project in this directory has its own template tpl-web,"), run.text());
+    }
+
+    @Test
+    void aParentOrToolTheProjectHereAlsoDefinesStopsTheBuild() throws Exception {
+        Files.writeString(userImages.resolve("tpl-base.yaml"), "name: tpl-base\nparent: tpl-minimal\n");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-base\ntools:\n  - maven\n", "");
+        var theirs = new ImageDef();
+        theirs.setName("tpl-base");
+        theirs.setParent("tpl-minimal");
+        theirs.setSource(tmp.resolve("project/.incus-spawn/images/tpl-base.yaml").toString());
+        project = Map.of("tpl-base", theirs);
+        tools = Set.of("maven");
+
+        var run = run("30-parent-shadowed-by-project", "a");
+
+        assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertTrue(builds.isEmpty());
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        var said = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(said.contains("template tpl-base") && said.contains("tool maven"), run.text());
+        assertFalse(said.contains("template tpl-web"), run.text());
+    }
+
+    @Test
+    void aToolRequiredByAToolOfTheTemplateThatTheProjectDefinesStopsTheBuild() throws Exception {
+        // headroom requires claude: a project's claude would be installed beside the approved headroom
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools:\n  - headroom\n", "");
+        tools = Set.of("claude");
+
+        var run = run("31-required-tool-shadowed", "a");
+
+        assertTrue(builds.isEmpty());
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ").contains("has its own tool claude,"), run.text());
+    }
+
+    @Test
+    void anApplyThatCannotReadTheSessionWritesNothing() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        // After the session was shown, its manifest becomes unreadable: the apply's read of it under
+        // the session's lock fails with an IOException, before anything is written
+        var manifest = store.sessionDir("s1").resolve("manifest.json");
+        Runnable unreadable = () -> {
+            try {
+                Files.delete(manifest);
+                Files.createDirectory(manifest);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("26-apply-read-failed", ScriptedPrompts.lines("a"), Map.of(1, unreadable), false, null);
+
+        assertTrue(run.text().contains("the files were not written:"), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertTrue(builds.isEmpty());
+        // Showing the session again reads it again, which fails as the command's error
+        assertEquals(null, run.outcome());
+        assertTrue(run.text().contains("⟪threw Failure⟫"), run.text());
+    }
+
+    @Test
+    void anApplyRefusedBeforeWritingShowsTheSessionAgain() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        // After the session was shown, the templates directory becomes a link to a checkout that is not
+        // there: the apply refuses the destination before anything is written
+        Runnable dangling = () -> {
+            try {
+                Files.delete(userImages);
+                Files.createSymbolicLink(userImages, tmp.resolve("dotfiles-not-cloned"));
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("27-apply-refused", ScriptedPrompts.lines("a", ""), Map.of(1, dangling), false, null);
+
+        assertTrue(run.text().contains("the files were not written:"), run.text());
+        assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+        assertFalse(Files.exists(tmp.resolve("dotfiles-not-cloned")));
+        assertEquals(1, store.loadRequired("s1").stagedEntries().size());
+        // The directory is named from ~, so the frame holds whatever the home's length (macOS's /var/folders/...)
+        assertTrue(run.text().contains("not writable:\n      ~/.config/incus-spawn/images"), run.text());
+        // Shown again, after the error
+        var after = run.text().substring(run.text().indexOf("the files were not written:"));
+        assertTrue(after.contains("NEW tpl-web"), run.text());
+    }
+
+    @Test
+    void anEditWhoseFileIsGoneIsShownWholeAndCannotBeApplied() throws Exception {
+        var api = userImages.resolve("tpl-api.yaml");
+        Files.writeString(api, "name: tpl-api\nparent: tpl-minimal\n");
+        stageEdit("tpl-api", "name: tpl-api\nparent: tpl-minimal\ndescription: API\n", "");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        Files.delete(api);
+
+        var run = run("28-edit-target-gone", "a", "");
+
+        assertTrue(run.text().contains("The file it changes is gone from the host"), run.text());
+        assertTrue(run.text().contains("the proposals did not pass the check:"), run.text());
+        assertFalse(Files.exists(api));
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+    }
+
+    @Test
+    void severalWaitingSessionsWithoutATerminalFail() throws Exception {
+        store.createSession("s2", ReadTier.BUILTIN, null, null, null);
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        store.stageCreate("s2", DefinitionKind.TEMPLATE, "tpl-two",
+                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-two", null, live()),
+                "name: tpl-two\nparent: tpl-minimal\n", "");
+
+        var run = run("21-several-no-terminal", null, Map.of(), false, null);
+
+        assertEquals(WorkshopReview.Outcome.FAILED, run.outcome());
+        assertTrue(run.text().contains("isx workshop review s2"), run.text());
+    }
+
+    @Test
+    void aReadRequestWhosePathIsNotAPathIsShownAsText() throws Exception {
+        store.recordPendingRead("s1", new PendingReadRequest(DefinitionKind.TEMPLATE, "tpl-odd", "user",
+                "a\u0000b", "", Instant.now()));
+
+        var run = run("22-odd-read-path", "3");
+
+        assertTrue(run.text().contains("File: a b"), run.text());
+        assertTrue(store.loadRequired("s1").pendingReadRequests().isEmpty());
+    }
+
+    @Test
+    void discardKeepsAProposalTheAgentStagedAgainAfterItWasShown() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: shown\n", "");
+        stageCreate("tpl-api", "name: tpl-api\nparent: tpl-minimal\n", "");
+        Runnable restage = () -> {
+            try {
+                stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: swapped\n", "");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("23-discard-restaged", ScriptedPrompts.lines("d", "y"), Map.of(2, restage), false, null);
+
+        assertEquals(List.of("tpl-web"), store.loadRequired("s1").stagedEntries().stream().map(e -> e.name()).toList());
+        assertTrue(run.text().contains("The agent staged these again after they were shown, so they\n      stay: tpl-web"), run.text());
+    }
+
+    private void request(String name, String reason) throws IOException {
+        store.recordPendingRead("s1", new PendingReadRequest(DefinitionKind.TEMPLATE, name, "user",
+                userImages.resolve(name + ".yaml").toString(), reason, Instant.now()));
+    }
+
+    @Test
+    void severalPicksParseAsTheirIndexes() {
+        assertEquals(List.of(0, 2), WorkshopReview.several(" 3, 1 ,9,x", 3));
+        assertEquals(List.of(0, 1, 2), WorkshopReview.several("all", 3));
+        assertEquals(List.of(), WorkshopReview.several("", 3));
+    }
+}

@@ -65,6 +65,12 @@ public final class StagingStore {
 
     static final String MANIFEST_FILENAME = "manifest.json";
 
+    /**
+     * The lock every apply holds, whatever its session: its name starts with a dot, which no
+     * session ID does ({@link Environment#STAGING_SESSION_ID}), so it is never a session's.
+     */
+    static final String APPLY_LOCK_FILENAME = ".apply.lock";
+
     /** Thrown when a staged proposal exceeds configured per-file or per-session caps. */
     public static final class StagingLimitException extends IllegalArgumentException {
         public StagingLimitException(String message) {
@@ -260,10 +266,28 @@ public final class StagingStore {
 
     /** Replace the candidate YAML of an existing staged create or edit (for host review {@code $EDITOR} edits). */
     public StagedEntry updateCandidateYaml(String sessionId, String entryId, String newYaml) throws IOException {
+        return updateCandidateYaml(sessionId, entryId, null, newYaml);
+    }
+
+    /**
+     * {@link #updateCandidateYaml(String, String, String)} of the entry a person edited, {@code shown}:
+     * refused when the agent staged it again or withdrew it since, so a person's edit never
+     * replaces a version they did not see.
+     */
+    public StagedEntry updateCandidateYaml(String sessionId, StagedEntry shown, String newYaml) throws IOException {
+        Objects.requireNonNull(shown, "shown");
+        return updateCandidateYaml(sessionId, shown.id(), shown, newYaml);
+    }
+
+    private StagedEntry updateCandidateYaml(String sessionId, String entryId, StagedEntry shown, String newYaml)
+            throws IOException {
         return locked(sessionId, () -> {
             var manifest = loadRequired(sessionId);
             var existing = manifest.findEntry(entryId)
                     .orElseThrow(() -> new IllegalArgumentException("No staged entry with ID: " + entryId));
+            if (shown != null && !existing.equals(shown)) {
+                throw new IllegalArgumentException("The agent changed this proposal after it was shown");
+            }
             if (existing.operation() == Operation.DELETE) {
                 throw new IllegalArgumentException("Cannot edit YAML of a staged delete: " + entryId);
             }
@@ -285,6 +309,21 @@ public final class StagingStore {
             if (manifest.findEntry(entryId).isEmpty()) return false;
             writeManifest(manifest.withoutStagedEntry(entryId, clock.instant()));
             return true;
+        });
+    }
+
+    /**
+     * Remove the staged entries {@code shown}, as a person discarding the proposals they were
+     * shown: an entry staged since they were shown stays, a new version of one of them included.
+     */
+    public WorkshopManifest unstageAll(String sessionId, Collection<StagedEntry> shown) throws IOException {
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var unchanged = shown.stream()
+                    .filter(entry -> manifest.findEntry(entry.id()).filter(entry::equals).isPresent())
+                    .map(StagedEntry::id)
+                    .toList();
+            return removeAppliedEntriesLocked(sessionId, unchanged);
         });
     }
 
@@ -384,6 +423,18 @@ public final class StagingStore {
         var locks = OwnDirectory.createPrivate(stagingRoot.resolve(LOCKS_DIRNAME));
         return HostLock.acquire(locks.resolve(sessionId + ".lock"),
                 "changing workshop session " + sessionId, waiting -> {});
+    }
+
+    /**
+     * Take the lock that one apply at a time holds, across every session, from reading the host's
+     * live definitions to recording what it wrote: two sessions creating the same name in two
+     * destinations would otherwise both pass their freshness checks and both land. Taken before a
+     * session's own {@link #lock}, never while holding one. {@link StagingApplier#applyReviewed}
+     * takes it.
+     */
+    HostLock applyLock() throws IOException {
+        var locks = OwnDirectory.createPrivate(stagingRoot.resolve(LOCKS_DIRNAME));
+        return HostLock.acquire(locks.resolve(APPLY_LOCK_FILENAME), "applying workshop proposals", waiting -> {});
     }
 
     private <T> T locked(String sessionId, ManifestChange<T> change) throws IOException {

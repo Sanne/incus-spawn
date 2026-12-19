@@ -450,7 +450,7 @@ public final class OverlayValidator {
                             + "); the override would write a second definition of it";
         }
         if (live == null) {
-            return "Template " + name + " no longer exists on the host, so its edit has nothing to change";
+            return "Template " + name + " no longer exists on the host, so there is no file for its edit to change";
         }
         if (live.getSource() == null || live.isBuiltIn()
                 || !Path.of(live.getSource()).toAbsolutePath().normalize()

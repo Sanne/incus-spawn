@@ -107,7 +107,9 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/UpdateAllCommand.java",
             "src/main/java/dev/incusspawn/command/UpdateBaseCommand.java",
             "src/main/java/dev/incusspawn/command/ValidateCommand.java",
-            "src/main/java/dev/incusspawn/command/VmCommand.java");
+            "src/main/java/dev/incusspawn/command/VmCommand.java",
+            "src/main/java/dev/incusspawn/command/WorkshopCommand.java",
+            "src/main/java/dev/incusspawn/command/WorkshopReview.java");
 
     /**
      * The seam's own two files, whose {@code String} overloads hand on what they are given
