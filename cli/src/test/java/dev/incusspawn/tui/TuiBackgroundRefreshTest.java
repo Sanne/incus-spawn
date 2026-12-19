@@ -46,7 +46,7 @@ class TuiBackgroundRefreshTest {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(100, 24))
                 .shutdownHook(false).noTick().build());
         var tui = new Tui() {
-            @Override boolean showProxyError() { return false; }
+            @Override boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) { return false; }
             @Override String displayVersion() { return "1.2.3"; }
             @Override String currentVersion() { return "1.2.3"; }
             @Override void refreshHealth() { healthChecks.incrementAndGet(); }

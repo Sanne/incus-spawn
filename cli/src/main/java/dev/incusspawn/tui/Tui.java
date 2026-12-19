@@ -27,6 +27,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.git.AutoRemoteService;
 import dev.incusspawn.git.GitRemoteUtils;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.incus.IncusClient;
@@ -202,7 +203,7 @@ public class Tui {
     // run only on `r` (off the UI thread too) and TUI re-entry; the proxy and appliance checks also
     // run on a task's refresh.
     // See design/terminal.md "Keeping a long-lived TUI current".
-    private InstanceEventWatcher eventWatcher;
+    InstanceEventWatcher eventWatcher;
     // `tui-live-refresh: false` in config.yaml: no subscription and no polling -- only `r`,
     // TUI re-entry, and async listing refreshes for the TUI's own background tasks.
     boolean liveRefreshEnabled;
@@ -919,10 +920,7 @@ public class Tui {
         // One subscription for the whole session, including while the TUI is suspended for a
         // shell: an event then just leaves a refresh request, which the full reload on the next
         // TUI entry clears (reloadData drops requests raised before it started).
-        eventWatcher = new InstanceEventWatcher(incus::openLifecycleEvents,
-                this::onInstanceEvent, () -> liveRefreshRequested.set(true),
-                () -> pendingStatusMessage.set("Live updates unavailable: refreshing every "
-                        + FALLBACK_POLL_MS / 1000 + "s instead")).start();
+        watchEvents(incus::openLifecycleEvents);
         try {
             runTuiSessions();
         } finally {
@@ -931,7 +929,22 @@ public class Tui {
         }
     }
 
+    /** Follow {@code opener}'s lifecycle events for the session; a test gives a scripted feed. */
+    void watchEvents(java.util.function.Supplier<dev.incusspawn.incus.IncusEventStream> opener) {
+        eventWatcher = new InstanceEventWatcher(opener, this::onInstanceEvent, () -> {
+                    // Events may have been missed meanwhile, the branch source's among them
+                    branchSourceTouched = true;
+                    liveRefreshRequested.set(true);
+                },
+                () -> pendingStatusMessage.set("Live updates unavailable: refreshing every "
+                        + FALLBACK_POLL_MS / 1000 + "s instead")).start();
+    }
+
     private void onInstanceEvent(InstanceEventWatcher.Change change) {
+        // A profile's devices and config are in the source's read too, and no instance event says it changed
+        // A rename's event names the new name, so one renaming the source away counts as well
+        if (change.isProfile() || "instance-renamed".equals(change.action())
+                || change.name().equals(branchSourceWatched)) branchSourceTouched = true;
         liveRefreshRequested.set(true);
         if (change.isStart()) {
             long now = System.currentTimeMillis();
@@ -1832,9 +1845,10 @@ public class Tui {
      * are a {@code sysctl} process each on macOS.
      */
     private record BranchRead(io.hyperfoil.tools.jjq.value.JqValue source, IncusException failure, SpawnConfig config,
-                              dev.incusspawn.incus.ResourceLimits.VmHost vmHost) {}
+                              dev.incusspawn.incus.ResourceLimits.VmHost vmHost, String swapMark) {}
 
     private void openBranchModal(String sourceName) {
+        watchBranchSource(sourceName);
         openWhenRead(() -> {
             SpawnConfig config = null;
             try {
@@ -1842,14 +1856,16 @@ public class Tui {
             } catch (RuntimeException e) {
                 // The dialog is still worth opening without the account rows
             }
+            // Before the source's read: a swap after it moves the mark, so the branch reads it again
+            var swapMark = dev.incusspawn.lifecycle.TemplateLock.swapMark(sourceName);
             try {
                 // One read of the source serves the defaults and the account rows
                 var source = incus.instanceMetadataOrThrow(sourceName);
                 var vmHost = source != null && IncusClient.machineType(source) == MachineType.VM
                         ? dev.incusspawn.incus.ResourceLimits.VmHost.read() : null;
-                return new BranchRead(source, null, config, vmHost);
+                return new BranchRead(source, null, config, vmHost, swapMark);
             } catch (IncusException e) {
-                return new BranchRead(null, e, config, null);
+                return new BranchRead(null, e, config, null, null);
             }
         }, read -> showBranchModal(sourceName, read));
     }
@@ -1868,6 +1884,8 @@ public class Tui {
             statusMessage = sourceName + " no longer exists";
             return;
         }
+        branchSourceRead = source;
+        branchSourceSwapMark = read.swapMark();
         // BranchFlow's own defaults, so the dialog offers what 'isx branch' would do (#869)
         var defaults = BranchFlow.defaultsFor(sourceName, source, imageDefs);
         var refusal = BranchFlow.vmUnsupportedOnMacOs(sourceName, defaults.machineType());
@@ -1936,6 +1954,43 @@ public class Tui {
         };
     }
 
+    /** The branch dialog's source, as it read it when it opened. */
+    private io.hyperfoil.tools.jjq.value.JqValue branchSourceRead;
+    /** {@link dev.incusspawn.lifecycle.TemplateLock#swapMark} of the source, from just before that read. */
+    private String branchSourceSwapMark;
+    /** The source the open branch dialog read, whose lifecycle events {@link #branchSourceTouched} records. */
+    private volatile String branchSourceWatched;
+    /** Whether an event for {@link #branchSourceWatched} arrived, or may have been missed, since its read. */
+    private volatile boolean branchSourceTouched = true;
+    /** The bridge as the branch dialog's confirm read it for its proxy check, which the branch shares. */
+    BridgeRead branchBridge;
+
+    /** From before the dialog reads {@code sourceName}, so no event after that read is missed. */
+    private void watchBranchSource(String sourceName) {
+        branchSourceRead = null;
+        branchSourceSwapMark = null;
+        branchSourceWatched = sourceName;
+        // Events from before a subscription opens are lost: without one, no read is known current
+        var watcher = eventWatcher;
+        branchSourceTouched = watcher == null || !watcher.isConnected();
+    }
+
+    /**
+     * The dialog's read of {@code source} while it is still current, for the branch's preflight to
+     * take as the CLI takes its own (#3378), else null. Called under the template's
+     * {@code TemplateLock.reading}. Current means no rebuild swapped the template in since that read
+     * ({@code TemplateLock.swapMark} has not moved), and the lifecycle event feed has been connected
+     * since and brought nothing for {@code source} or any profile, such as an update, a start or a stop. An update
+     * whose event is still in transit is the only gap.
+     */
+    io.hyperfoil.tools.jjq.value.JqValue branchSourceIfCurrent(String source) {
+        var watcher = eventWatcher;
+        if (watcher == null || !watcher.isConnected() || branchSourceTouched
+                || !source.equals(branchSourceWatched) || branchSourceSwapMark == null
+                || !branchSourceSwapMark.equals(dev.incusspawn.lifecycle.TemplateLock.swapMark(source))) return null;
+        return branchSourceRead;
+    }
+
     /** Enter in the branch dialog: what must hold before the TUI releases the terminal to create it. */
     private boolean confirmBranch(TuiRunner tui) {
         if (branch.name().isEmpty()) return false;
@@ -1962,8 +2017,11 @@ public class Tui {
             mode = Mode.BROWSE;
             return;
         }
-        if (branch.branchNetworkMode() != NetworkMode.AIRGAP) {
-            if (showProxyError()) return;
+        // Read for the proxy check, then shared with the branch, as isx branch reads it once
+        var bridge = branch.branchNetworkMode() != NetworkMode.AIRGAP ? BridgeRead.of(incus) : null;
+        if (bridge != null) {
+            if (UiThread.allowBlocking("the branch confirm's proxy check, not yet moved off: #3363",
+                    () -> showProxyError(bridge, config))) return;
             // With the accounts chosen above, and the source's as the dialog read them when it
             // opened: no Incus round trip. BranchFlow.preflight re-checks live state.
             var credError = branchInherited == null ? "" : BranchFlow.credentialProblem(
@@ -1981,6 +2039,7 @@ public class Tui {
             return;
         }
         if (vanished(branchSourceName)) return;
+        branchBridge = bridge;
         pendingAction = PendingAction.BRANCH;
         pendingActionTarget = new ActionContext(name, null);
         tui.quit();
@@ -5109,12 +5168,15 @@ public class Tui {
     private volatile boolean proxyRestartInProgress;
     private volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
     private volatile boolean deferredBuildCheckInFlight;
-    private volatile boolean dnsVerified;
+    /** Whether the bridge's DNS overrides were checked this session; package-private for a test that starts after it. */
+    volatile boolean dnsVerified;
 
-    private void tryFixStaleDns() {
+    /** @param config config.yaml as the caller read it, or null to read it here */
+    private void tryFixStaleDns(SpawnConfig config) {
         if (dnsVerified) return;
         dnsVerified = true;
-        var config = SpawnConfig.load();
+        if (config == null) config = SpawnConfig.load();
+        var loaded = config;
         try {
             if (ProxyConfig.isBridgeDnsComplete(incus, config)) return;
         } catch (Exception e) {
@@ -5124,7 +5186,7 @@ public class Tui {
         setStatusMessage("Updating the bridge DNS overrides");
         var thread = new Thread(() -> {
             try {
-                ProxyConfig.writeBridgeDns(incus, config);
+                ProxyConfig.writeBridgeDns(incus, loaded);
                 setStatusMessage("Bridge DNS overrides updated");
             } catch (Exception e) {
                 setStatusMessage("Failed to update the bridge DNS overrides: " + e.getMessage());
@@ -5135,11 +5197,19 @@ public class Tui {
         thread.start();
     }
 
-    // Package-private so the characterisation tests can stand in for the host's proxy (#959).
     boolean showProxyError() {
-        var proxyStatus = ProxyHealthCheck.check(incus);
+        return showProxyError(BridgeRead.of(incus), null);
+    }
+
+    /**
+     * Whether the proxy keeps an action from going ahead, saying why. From the caller's read of the
+     * bridge, and its {@code config} (null to read it here when needed), which it shares with what follows.
+     * Package-private so the characterisation tests can stand in for the host's proxy (#959).
+     */
+    boolean showProxyError(BridgeRead bridge, SpawnConfig config) {
+        var proxyStatus = ProxyHealthCheck.check(incus, bridge);
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) {
-            tryFixStaleDns();
+            tryFixStaleDns(config);
             return false;
         }
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.WAITING_FOR_DNS) {

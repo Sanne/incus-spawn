@@ -46,7 +46,7 @@ class TuiPurposeTest {
                         Metadata.PROFILE, "tpl-minimal"));
         var tui = new Tui() {
             @Override
-            boolean showProxyError() {
+            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
                 return false;
             }
         };

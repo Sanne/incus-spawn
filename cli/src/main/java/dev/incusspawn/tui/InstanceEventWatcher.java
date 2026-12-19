@@ -41,6 +41,14 @@ public final class InstanceEventWatcher implements AutoCloseable {
         public boolean isStart() {
             return STARTS.contains(action);
         }
+
+        /**
+         * Whether a profile changed, which changes the devices and config of every instance using
+         * it with no instance event of its own; {@code name} is then the profile's, when given.
+         */
+        public boolean isProfile() {
+            return PROFILE_CHANGES.contains(action);
+        }
     }
 
     // State changes the instance list shows. Deliberately excludes the chatty read-only and
@@ -51,6 +59,8 @@ public final class InstanceEventWatcher implements AutoCloseable {
             "instance-started", "instance-stopped", "instance-shutdown", "instance-restarted",
             "instance-paused", "instance-resumed", "instance-restored", "instance-migrated",
             "instance-ready", "instance-agent-started");
+    /** A profile's changes that can change an instance's expanded devices and config. */
+    static final Set<String> PROFILE_CHANGES = Set.of("profile-updated", "profile-renamed", "profile-deleted");
     private static final Set<String> STARTS = Set.of(
             "instance-started", "instance-restarted", "instance-resumed");
 
@@ -122,9 +132,10 @@ public final class InstanceEventWatcher implements AutoCloseable {
                     if (closed) break;
                     current = stream;
                 }
+                // Before it reads as connected, so nobody sees the feed up and its missed events unasked for
+                onResync.run();
                 connected = true;
                 connectedAt = System.nanoTime();
-                onResync.run();
                 String message;
                 while ((message = stream.next()) != null) {
                     var change = parse(message);
@@ -174,7 +185,7 @@ public final class InstanceEventWatcher implements AutoCloseable {
         if (!"lifecycle".equals(node.pathText("type", ""))) return null;
         var metadata = node.getField("metadata");
         var action = metadata.pathText("action", "");
-        if (!RELEVANT_ACTIONS.contains(action)) return null;
+        if (!RELEVANT_ACTIONS.contains(action) && !PROFILE_CHANGES.contains(action)) return null;
         var name = metadata.pathText("name", "");
         if (name.isEmpty()) {
             // Older daemons carry the instance only in the source URL.

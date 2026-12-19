@@ -771,6 +771,12 @@ Every path that copies from a template holds it shared, from the lookup until th
 A reader that arrives during the gap waits the two requests out and then finds the new template.
 Readers never hold each other off, so concurrent branches of one template, such as a coordinator's fan-out, cost each other nothing; the lock adds a few file syscalls and no Incus request to the branch path.
 The lock file is `~/.cache/incus-spawn/locks/templates/<name>.lock`, one per name and never deleted, since deleting it would let two processes lock different files.
+Before it releases the lock, a swap sets the lock file's modification time (`TemplateLock.swapMark`).
+The TUI's branch dialog reads the template when it opens, and the branch takes that read only while the mark has not moved (#3378).
+Incus's event for the swap could still be in transit when the person presses Enter, so the event feed alone does not prove the read current.
+A lock file that cannot be touched leaves the mark in place, and the branch then relies on that event.
+A profile's update, rename or delete also makes the branch read the source again, since the read holds the devices and config its profiles give and no instance event says they changed.
+So does any instance's rename, since its event names only the new name.
 Names come from untrusted places (a project-local `name:`, an agent's `template` argument), so only a name Incus would accept for an instance gets a file (any other cannot be a template, and is held by nothing), and `isx mcp` holds only templates the user listed under `templates` in `mcp.yaml`.
 `isx branch` cannot do the same.
 Whether its `--from` names a template is only known from a lookup, which has to be made under the hold, so a mistyped `--from`, or a branch of a plain instance, leaves a lock file behind.

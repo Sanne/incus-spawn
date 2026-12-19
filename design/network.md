@@ -198,6 +198,13 @@ Refusing only wildcard and public addresses was the alternative, rejected becaus
 For `isx shell` and a branch, one `BridgeRead` answers every step that needs the bridge: the health check, the subnet conflict check, resolv.conf, the proxy-only ACL and the branch's configuration.
 Each step read the bridge for itself before, and the drift check asked `/health` a second time.
 The drift check now judges the health check's own answer, unless that answer came from the health check's short-lived cache (`CACHE_TTL_MS`).
+A cached answer is judged too while the process it names still runs with the start time read when it answered, and it answered at the address this flow's read of the bridge gives.
+Only a check whose answer may be reused or signalled reads that start time, once, and passes it on to the signal (`ProxyHealthCheck.check(IncusClient, BridgeRead)`, `reachOrWarn`).
+Another isx may have restarted the proxy since the cache filled, and then the drift check asks the new proxy.
+This lets a TUI branch take the answer of the check made at the dialog's confirm (#3378).
+The cost is a settings change in the two seconds after that answer, which the drift check then does not see until the next command.
+A proxy that reports no PID is asked again on a cache hit.
+The TUI's branch confirm reads the bridge once for its proxy check and hands that read to the branch.
 The TUI's shell still reads the bridge in each step.
 The read is made when a step first asks, so an airgapped flow does not read the bridge at all.
 Only a successful read is kept: after a failure the next step reads again, so a transient failure that the health check or the subnet check absorbs does not fail a branch's configuration after its copy.

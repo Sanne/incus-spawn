@@ -465,6 +465,17 @@ public final class BranchFlow {
     /** {@link #preflight(IncusClient, Request, Map, MissingAccounts)} reusing a source read the caller already made. */
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource) {
+        return preflight(incus, req, defs, missingAccounts, prefetchedSource, null);
+    }
+
+    /**
+     * {@link #preflight(IncusClient, Request, Map, MissingAccounts, JqValue)} sharing the bridge
+     * read the caller's own proxy check made just before, such as the TUI's at a branch's confirm;
+     * null to read it here.
+     */
+    public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
+                                      MissingAccounts missingAccounts, JqValue prefetchedSource,
+                                      BridgeRead callersBridge) {
         // Before any Incus request: the request alone says it asks for KVM
         var refusal = kvmUnsupportedOnMacOs(Boolean.TRUE.equals(req.kvm()));
         if (refusal != null) throw new BranchException(refusal);
@@ -514,7 +525,7 @@ public final class BranchFlow {
         String subnetDiagnostic = null;
         // Read once when first asked, by the health check, the subnet check, the proxy-only ACL
         // and the branch's configuration, so an airgapped branch reads nothing
-        var bridge = BridgeRead.of(incus);
+        var bridge = callersBridge != null ? callersBridge : BridgeRead.of(incus);
         ProxyHealthCheck.Reached proxy = null;
         if (req.networkMode() != NetworkMode.AIRGAP) {
             proxy = proxyHealthCheck.apply(incus, bridge);

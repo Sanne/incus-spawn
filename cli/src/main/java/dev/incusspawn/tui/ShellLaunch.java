@@ -90,7 +90,10 @@ final class ShellLaunch {
         // The bound output: the TUI has released the terminal for the branch and the shell after it.
         // The shell draws over what the branch printed; the TUI's binding keeps its warnings in the log.
         try (var held = TemplateLock.reading(source, BuildOutput.bound())) {
-            preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs);
+            // The dialog's read of the source, as isx branch passes its own, unless a swap or an
+            // event says the source changed since: then preflight reads it
+            var known = tui.branchSourceIfCurrent(source);
+            preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs, null, known, tui.branchBridge);
             try (var block = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(source))) {
                 prefetched = BranchFlow.create(tui.incus, preflight);
                 held.close();

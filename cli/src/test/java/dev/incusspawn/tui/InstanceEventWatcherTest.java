@@ -41,6 +41,18 @@ class InstanceEventWatcherTest {
     }
 
     @Test
+    void aProfileChangeIsAChangeOfItsOwn() {
+        var change = InstanceEventWatcher.parse(
+                "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"profile-updated\","
+                        + "\"source\":\"/1.0/profiles/default\"}}");
+        assertTrue(change.isProfile());
+        assertFalse(InstanceEventWatcher.parse(event("instance-updated", "dev-1")).isProfile());
+        assertNull(InstanceEventWatcher.parse(
+                "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"profile-created\","
+                        + "\"source\":\"/1.0/profiles/new\"}}"), "a new profile is on no instance yet");
+    }
+
+    @Test
     void fallsBackToSourceUrlForTheName() {
         var change = InstanceEventWatcher.parse(
                 "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"instance-renamed\","

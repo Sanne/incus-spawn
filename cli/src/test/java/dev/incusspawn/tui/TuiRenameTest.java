@@ -52,7 +52,7 @@ class TuiRenameTest {
         SshKeyManager.addHostEntry("alpha", "10.166.11.42");
         var tui = new Tui() {
             @Override
-            boolean showProxyError() {
+            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
                 return false;
             }
         };
