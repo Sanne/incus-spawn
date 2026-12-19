@@ -366,6 +366,10 @@ In a tmux session, detach and attach again instead, since `r` moves tmux's scree
 The menu's `c` copies the instance's name to your clipboard, for pasting into an isx command or `ssh` in another terminal.
 It needs an OSC 52-capable terminal, and isx cannot tell whether yours accepted it.
 
+When you run isx inside tmux, the menu's `s` opens a second shell into the instance in a new tmux pane below.
+That shell is a plain login shell outside any zmx or tmux session, so it never mirrors the first one.
+It ends when you close its pane, and leaves nothing running in the instance.
+
 F12 belongs to the menu.
 To send F12 to a program in the instance, press it twice: the second press closes the menu and goes to the program.
 

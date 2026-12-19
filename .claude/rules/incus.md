@@ -301,7 +301,8 @@ Why the menu takes the `STATIC_IP` stamp rather than asking `/state` is in desig
 `ShellMenuTest`, `ActionResolverRequestBudgetTest` and `InstancePrepTest` pin the requests.
 Everything the bar writes goes through its one buffered stream inside the render lock, each fixup wrapped in a single DECSC/DECRC pair (never nested: DECSC has one slot), and only where `OutputBoundary` says the child's output is between sequences and characters -- frame fixups, menu, flashes and resizes alike, except that a user-awaited paint is forced after `FORCED_PAINT_DELAY_MS` (a quiet child sends no next frame) and a mid-sequence resize skips its clear.
 Timers act only if still current, under the lock.
-The menu offers only `url` actions, run off the stdin thread, and three entries of its own, on `ShellMenu.LEAVE_KEY`, `RESET_KEY` and `COPY_KEY`, which no tool's action may take (`ShellMenu.ownEntryFor`).
+The menu offers only `url` actions, run off the stdin thread, and four entries of its own, on `ShellMenu.LEAVE_KEY`, `RESET_KEY`, `COPY_KEY` and `SPLIT_KEY`, which no tool's action may take (`ShellMenu.ownEntryFor`).
+`SPLIT_KEY` is offered only inside the host's tmux (`ShellStatusBar.offerSecondShell`), and its pane must run `isx shell --no-attach` (`TmuxSplit`), never a command that joins the first shell's session.
 F12 in the open menu closes it and sends that press to the shell (`IncusApi.relayInput`, `giveF12Back`).
 The reset and the clipboard's OSC 52 go through the bar's stream like every other write: the reset after a CAN when the child stopped mid-sequence, the OSC 52 only at a boundary (`pendingWrite`).
 The leave entry ends the session by closing isx's side of the connection; `execPty` must return it as ended, never as a lost connection, or the shell reconnects.

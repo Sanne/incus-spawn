@@ -524,6 +524,61 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void theSecondShellEntryIsOfferedOnlyWhereTheHostCanSplit() {
+        bar.setup(100, 24, true);
+        bar.showMenu();
+        assertFalse(drained().contains("Second shell"), "outside tmux there is no split to open");
+        bar.handleMenuKey((byte) 's');
+        assertTrue(bar.isMenuActive(), "the key does nothing where the entry is not offered");
+        assertTrue(drained().contains("Press r/c or Esc"));
+    }
+
+    @Test
+    void theSecondShellEntryOpensItOffTheInputThreadAndSaysHowItWent() throws Exception {
+        var opens = new AtomicInteger();
+        var release = new CountDownLatch(1);
+        bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
+        bar.setLeave(ShellStatusBar.Leave.DISCONNECT);
+        bar.offerSecondShell(() -> {
+            opens.incrementAndGet();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        });
+        bar.setup(120, 24, true);
+        bar.showMenu();
+        var out = drained();
+        // After the template's actions, which keep the room on a narrow terminal
+        assertTrue(out.contains("[v] Open in VS Code  [s] Second shell  [r] Reset terminal  [c] Copy name"), out);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> bar.handleMenuKey((byte) 'S'));
+        assertFalse(bar.isMenuActive());
+        release.countDown();
+        dev.incusspawn.util.Eventually.await("the flash", Duration.ofSeconds(2),
+                () -> terminal.toString(StandardCharsets.UTF_8).contains("✓ Second shell opened in a split"));
+        assertEquals(1, opens.get());
+        assertFalse(bar.left(), "the first shell goes on");
+
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'x');
+        assertTrue(drained().contains("Press d/v/s/r/c or Esc"));
+    }
+
+    @Test
+    void aSecondShellThatDidNotOpenSaysWhy() throws Exception {
+        bar.offerSecondShell(() -> "tmux did not split the pane: no space for new pane");
+        bar.setup(100, 24, true);
+        bar.showMenu();
+        drained();
+        bar.handleMenuKey((byte) 's');
+        dev.incusspawn.util.Eventually.await("the error", Duration.ofSeconds(2),
+                () -> terminal.toString(StandardCharsets.UTF_8).contains("✗ tmux did not split the pane: no space for new pane"));
+    }
+
+    @Test
     void leavingAProgramsSavedScreenPutsTheCursorBackWhereThePersonsScreenHadIt() throws Exception {
         bar.setLeave(ShellStatusBar.Leave.DETACH);
         bar.onLeave(() -> { });

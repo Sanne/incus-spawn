@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.function.Supplier;
 
 public class ShellStatusBar {
 
@@ -114,6 +115,8 @@ public class ShellStatusBar {
     /** Ends the connection the session is on; set for each connection before its input is read. */
     private volatile Runnable leaveHook;
     private volatile boolean left;
+    /** Opens a second shell beside the session, null when or why it did not; null offers no such entry. */
+    private volatile Supplier<String> secondShell;
     // Pre-encoded steady-state repaint of the bar's rows (the region and the cursor's save and
     // restore are written around it), invalidated under lock whenever size, menu, flash, or
     // context changes.
@@ -165,6 +168,17 @@ public class ShellStatusBar {
     public void setLeave(Leave leave) {
         synchronized (lock) {
             this.leave = leave;
+            this.cachedRepaint = null;
+        }
+    }
+
+    /**
+     * Offers a second shell under {@link ShellMenu#SPLIT_KEY}, which {@code open} opens: null when
+     * it did, else why not, for the bar to show. Null offers no such entry.
+     */
+    public void offerSecondShell(Supplier<String> open) {
+        synchronized (lock) {
+            this.secondShell = open;
             this.cachedRepaint = null;
         }
     }
@@ -695,6 +709,12 @@ public class ShellStatusBar {
             if (hook != null) hook.run();
             return;
         }
+        var split = secondShell;
+        if (split != null && Character.toLowerCase(ch) == ShellMenu.SPLIT_KEY) {
+            hideMenu();
+            openSecondShell(split);
+            return;
+        }
         if (Character.toLowerCase(ch) == ShellMenu.RESET_KEY) {
             hideMenu();
             resetTerminal();
@@ -719,6 +739,7 @@ public class ShellStatusBar {
         for (var action : menuActions) {
             action.shortcut().ifPresent(s -> sb.append(s).append("/"));
         }
+        if (split != null) sb.append(ShellMenu.SPLIT_KEY).append("/");
         sb.append(ShellMenu.RESET_KEY).append("/").append(ShellMenu.COPY_KEY);
         sb.append(" or Esc");
         synchronized (lock) {
@@ -766,6 +787,18 @@ public class ShellStatusBar {
     /** OSC 52 setting the clipboard to {@code text}. */
     static String clipboardSequence(String text) {
         return "\033]52;c;" + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)) + "\007";
+    }
+
+    /**
+     * Opens the second shell off the stdin thread, as an action runs, and says how it went: the
+     * new pane is where the person goes next, so success needs only a short flash.
+     */
+    Thread openSecondShell(Supplier<String> open) {
+        return Thread.ofVirtual().start(() -> {
+            var why = open.get();
+            if (why == null) showFlash("✓ Second shell opened in a split", false);
+            else showFlash("✗ " + why, true);
+        });
     }
 
     /**
@@ -891,6 +924,7 @@ public class ShellStatusBar {
             }
         }
         // Last, so the actions a template chose to offer keep the room on a narrow terminal
+        if (secondShell != null) actionsLine.append("[").append(ShellMenu.SPLIT_KEY).append("] Second shell  ");
         actionsLine.append("[").append(ShellMenu.RESET_KEY).append("] Reset terminal  ");
         actionsLine.append("[").append(ShellMenu.COPY_KEY).append("] Copy name");
         appendLine(sb, bottomRow, actionsLine.toString(), true);

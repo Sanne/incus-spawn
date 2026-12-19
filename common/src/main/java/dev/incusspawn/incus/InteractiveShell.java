@@ -4,6 +4,7 @@ import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.number;
 
 import dev.incusspawn.incus.IncusClient.ShellPrep;
+import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
@@ -12,6 +13,7 @@ import dev.incusspawn.util.TerminalStreams;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * The interactive shell into an instance: the PTY session and its reconnects, the host terminal's
@@ -48,6 +50,9 @@ final class InteractiveShell {
         return session(container, user, prep, menu, System.getenv("TMUX") != null, System.getenv("TERM"));
     }
 
+    /** What a session with a bridge subnet conflict shows in the host tmux's {@code status-right}. */
+    private static final String SUBNET_WARNING = "#[bg=yellow,fg=black,bold] ⚠ Bridge subnet conflict — run 'isx init' #[default]";
+
     /**
      * The session on the terminal {@link #interactiveShell} checked is there; a seam for tests,
      * which pass {@code inTmux} so a test run in tmux does not rename its window, and the host's
@@ -69,8 +74,7 @@ final class InteractiveShell {
                 // Set only when the old one was read (empty when unset), so the finally below can put it back
                 savedStatusRight = hostExecCapture("tmux", "show-option", "-v", "status-right");
                 if (savedStatusRight != null) {
-                    hostExecQuiet("tmux", "set-option", "status-right",
-                            "#[bg=yellow,fg=black,bold] ⚠ Bridge subnet conflict — run 'isx init' #[default]");
+                    hostExecQuiet("tmux", "set-option", "status-right", SUBNET_WARNING);
                 }
             }
         }
@@ -102,7 +106,11 @@ final class InteractiveShell {
             var env = Map.of("HOME", homeDir);
 
             var statusBar = statusBar(container, term, menu);
-            if (statusBar != null) statusBar.setLeave(leave(prep, inTmux));
+            if (statusBar != null) {
+                statusBar.setLeave(leave(prep, inTmux));
+                // Only the host's tmux can split the terminal the session is in
+                if (inTmux) statusBar.offerSecondShell(secondShell(container, System.getenv("TMUX_PANE")));
+            }
 
             var clearScreen = clearsScreen(prep, inTmux);
             reconnecting(() -> {
@@ -114,10 +122,13 @@ final class InteractiveShell {
             if (left != null) TerminalStreams.out().println();
             return left;
         } finally {
-            if (inTmux && savedWindowName != null) {
+            // A second shell split from this one (ShellMenu.SPLIT_KEY) read this session's title
+            // and warning as the old values: it puts back nothing, or ending after this one would
+            // leave them on the window for good
+            if (inTmux && savedWindowName != null && !savedWindowName.equals(title)) {
                 hostExecQuiet("tmux", "rename-window", savedWindowName);
             }
-            if (savedStatusRight != null) {
+            if (savedStatusRight != null && !SUBNET_WARNING.equals(savedStatusRight)) {
                 if (savedStatusRight.isEmpty()) {
                     hostExecQuiet("tmux", "set-option", "-u", "status-right");
                 } else {
@@ -137,6 +148,14 @@ final class InteractiveShell {
         var statusBar = new ShellStatusBar(container, TerminalStreams.out());
         statusBar.setMenuActions(menu.actions(), menu.context());
         return statusBar;
+    }
+
+    /**
+     * The bar's second shell: a split of the host's tmux {@code pane}, running the isx a Host
+     * block runs ({@link SshKeyManager#isxPath()}), resolved when the person asks for it.
+     */
+    static Supplier<String> secondShell(String container, String pane) {
+        return () -> TmuxSplit.run(TmuxSplit.command(SshKeyManager.isxPath(), container, pane));
     }
 
     /**

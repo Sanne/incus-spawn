@@ -138,7 +138,7 @@ class ShellMenuTest {
     @Test
     void actionsWithoutAnIdAreAllOffered() {
         var docs = action("tool", null, "url", true, null, "k");
-        var site = action("tool", null, "url", true, null, "s");
+        var site = action("tool", null, "url", true, null, "w");
         assertEquals(List.of(docs, site), ShellMenu.of(List.of(docs, site), null, null).actions());
     }
 
@@ -213,8 +213,10 @@ class ShellMenuTest {
         var upper = action("tool", "upper", "url", true, null, "D");
         var reset = action("tool", "reset", "url", true, null, "R");
         var copy = action("tool", "copy", "url", true, null, "c");
+        // Reserved outside tmux too, where the entry is not offered, so a key means one thing
+        var split = action("tool", "split", "url", true, null, "S");
         assertEquals('d', ShellMenu.LEAVE_KEY);
-        assertEquals(List.of(ok), ShellMenu.of(List.of(lower, ok, upper, reset, copy), null, null).actions());
+        assertEquals(List.of(ok), ShellMenu.of(List.of(lower, ok, upper, reset, copy, split), null, null).actions());
     }
 
     @Test
