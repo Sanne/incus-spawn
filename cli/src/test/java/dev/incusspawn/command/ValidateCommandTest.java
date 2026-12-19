@@ -98,6 +98,14 @@ class ValidateCommandTest {
     }
 
     @Test
+    void aConfigYamlWithAMistypedWorkshopIsAWarning() throws Exception {
+        var run = run(file("config.yaml", "workshop:\n  template-dir: x\n").toString(), null, null);
+        assertEquals(0, run.exit());
+        assertTrue(run.findings().getFirst().startsWith("warning"), run.findings().toString());
+        assertTrue(run.findings().getFirst().contains("workshop"), run.findings().toString());
+    }
+
+    @Test
     void aRepositoryOnADomainTheProxyAlreadyInterceptsIsAWarning() throws Exception {
         var run = run(file("config.yaml", """
                 maven-repositories:
