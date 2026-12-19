@@ -36,7 +36,7 @@ class BranchKeepsRawLxcTest {
         var request = new BranchFlow.Request("tpl-dev", "dev-1", false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
         try {
             BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
         } finally {

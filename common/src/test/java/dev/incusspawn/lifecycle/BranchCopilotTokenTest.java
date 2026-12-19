@@ -52,7 +52,7 @@ class BranchCopilotTokenTest {
                 null, null, null, null, accountOverrides, false, Map.of());
         var out = new RecordingOutput();
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
         try (var ignored = BuildOutput.bind(out)) {
             BranchFlow.preflight(daemon.client(), request, defs, missingAccounts);
         } finally {

@@ -421,10 +421,14 @@ The `gcloud` invocation is bounded at 15 seconds and an empty token is rejected 
 **PID in `/health`**: the CLI signals the proxy (SIGUSR1: re-read the instance list) after every branch, destroy and `isx account set`.
 Finding its PID by the listening port meant `fuser`, which scans the open files of every process on the host -- a measured 90 ms of every branch.
 The proxy now reports `pid` in `/health`, and `ProxyService.signalAccountRefresh()` asks for it at signalling time (never a remembered value, so a restarted proxy cannot be signalled by a stale PID), falling back to `fuser` for proxies that predate it.
+A branch signals the PID its own health check was just told instead (`ProxyHealthCheck.Reached`, #3373), since asking again cost it a new Incus connection, a bridge read and a second `/health`.
+It keeps the reported process's start time from that check and signals the PID only while the process holding it has that start time, so a PID taken since by another process is never signalled; otherwise it asks `/health` at the address the check reached.
+The branch still waits for that `kill`, about a millisecond, since `isx branch --no-start` exits right after it and a signal sent from another thread would be lost with the process.
 `isx proxy stop` finds a proxy started by hand the same way (`ProxyService.stopManualProxy`, #155).
 `fuser` alone has no `port/tcp` form on macOS and is missing where psmisc is not installed, so it left that proxy running and said "Proxy is not running."
 The signal goes to whatever proxy runs on the machine, so unit tests must never send it.
 The one seam is in `signalAccountRefresh()` itself, and the test home extensions (`TempHome`, `IsolatedHome`) replace it with a counter for the classes that use them -- so one opt-in covers every caller a test reaches, rather than each caller needing a hook of its own (#871).
+For a branch the same replacement stops only the send, so the PID it found, and every request made to find it, are counted by the branch's request budget.
 Containers reach `/health` too, so the PID goes only to host callers (`MitmProxy.isHostCaller`: loopback, or a source equal to the bridge address the endpoint listens on -- a container's source is its own address, which `security.ipv4_filtering` stops it spoofing).
 
 **Incus unreachable in `/health`** (#2386): while the proxy cannot read the instance list, it injects no credentials, since a failed listing clears every proof.

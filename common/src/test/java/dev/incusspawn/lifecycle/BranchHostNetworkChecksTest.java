@@ -29,7 +29,7 @@ class BranchHostNetworkChecksTest {
         var original = BranchFlow.proxyHealthCheck;
         BranchFlow.proxyHealthCheck = (i, bridge) -> {
             order.add("health check");
-            return false; // refuses the branch, which ends the preflight here
+            return null; // refuses the branch, which ends the preflight here
         };
         try (var checks = Mockito.mockStatic(HostNetworkChecks.class, Mockito.CALLS_REAL_METHODS)) {
             checks.when(HostNetworkChecks::start).thenAnswer(call -> {
