@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.command.BaseImageAge;
@@ -18,6 +19,7 @@ import dev.tamboui.widgets.block.Borders;
 import dev.tamboui.widgets.paragraph.Paragraph;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 
 import static dev.incusspawn.tui.UsageFormat.gib;
@@ -128,23 +130,23 @@ public final class InstanceDetailView {
         long epochSecond = clock.get().toEpochSecond(java.time.ZoneOffset.UTC);
         var contentLines = cachedLines;
         if (contentLines == null
-                || !java.util.Objects.equals(cachedSelected, selected)
-                || !java.util.Objects.equals(cachedAccounts, detailAccountUses)
-                || !java.util.Objects.equals(cachedRegistered, registeredWith)
-                || !java.util.Objects.equals(cachedBaseImage, baseImage)
-                || !java.util.Objects.equals(cachedMcpScope, mcpScope)
-                || !java.util.Objects.equals(cachedGithub, github)
-                || !java.util.Objects.equals(cachedSummary, summary)
+                || !Objects.equals(cachedSelected, selected)
+                || !Objects.equals(cachedAccounts, detailAccountUses)
+                || !Objects.equals(cachedRegistered, registeredWith)
+                || !Objects.equals(cachedBaseImage, baseImage)
+                || !Objects.equals(cachedMcpScope, mcpScope)
+                || !Objects.equals(cachedGithub, github)
+                || !Objects.equals(cachedSummary, summary)
                 || cachedWrapWidth != wrapWidth
                 || cachedMerging != merging
                 || cachedFilesRead != filesRead
-                || !java.util.Objects.equals(cachedSpinner, spinner)
+                || !Objects.equals(cachedSpinner, spinner)
                 || cachedEpochSecond != epochSecond) {
             contentLines = buildInstanceDetailLines(selected, detailAccountUses, registeredWith, baseImage, mcpScope,
                     github, summary, wrapWidth, spinner);
             cachedLines = contentLines;
-            if (!java.util.Objects.equals(cachedSelected, selected)) {
-                cachedAutoAttaches = dev.incusspawn.incus.IncusClient.ShellPrep.autoAttachesSession(selected.buildSourceJson());
+            if (!Objects.equals(cachedSelected, selected)) {
+                cachedAutoAttaches = IncusClient.ShellPrep.autoAttachesSession(selected.buildSourceJson());
             }
             cachedSelected = selected;
             cachedAccounts = detailAccountUses;
