@@ -67,6 +67,33 @@ A migration that outlasts sudo's timestamp makes the firewall step ask again, af
 A redirect not written, or an instance left on the old subnet, fails the remedy instead of reporting it done.
 macOS gets no such finding: the bridge lives in the VM, whose routes the Mac's are not, and its wording is #1202's.
 
+## The host's write tuning is offered, never applied unasked
+
+On a Linux host, doctor reads `vm.dirty_expire_centisecs` and `vm.dirty_writeback_centisecs` from `/proc/sys/vm`, which needs no root (`HostWriteTuningCheck`, #3370).
+When both hold the kernel's defaults, it notes that most short-lived files of builds and agents are written to disk and then deleted, and offers the sysctl half of docs/dev/MIGRATIONS.md "Host write tuning".
+The tuning was advice a person applied by hand, and most never found it, least of all on the slower machines it helps most, such as an Ubuntu host whose pool is a loop file on ext4.
+The measurement behind it is write volume, about 540 GB a day on a mostly idle laptop (design/storage.md "How the pool is backed"), so the note claims fewer writes, never a speed gain.
+
+It is a `NOTE` with an offer, not a `WARN`: the host is not broken, so the exit code and the issue count stay as they were.
+Doctor asks the notes' offers after the problems' fixes, under "What isx can change".
+Before the question it says what a yes gives up: the settings apply to every program on the host, and a crash or a dead battery can lose up to 10 minutes of changes a program did not flush, against 30 seconds by default.
+Enter, n and end of input are No.
+A yes writes `/etc/sysctl.d/91-isx-writeback.conf` through `RootFile` and applies it with `sudo sysctl -p`, as `isx init` writes `99-incus-spawn.conf`.
+A file of its own means deleting it undoes exactly this and nothing else.
+
+A no is kept as `host-write-tuning: {offer: false}` in `config.yaml` (`HostWriteTuning`), and the answer says that deleting the section brings the offer back.
+A host where a person or another tool set either value gets no finding, and neither does one whose live values match isx's file.
+When isx's file is in place but a live value differs, doctor names the value and the program that likely sets it, such as TLP switching between mains and battery, and does not offer again, since writing the file again would not hold.
+When both live values are still the kernel's, the file was written but never applied, so doctor says it applies at the next boot or with `sudo sysctl -p` rather than blaming another program.
+Inside a container the values are the outermost host's, so doctor stays silent there, and macOS gets no finding, since the Mac is not what writes the pool.
+
+The `/etc/fstab` half (`noatime,commit=300` on btrfs) is not offered.
+It applies to btrfs hosts alone, and a wrong line there can stop a machine from booting, so it stays written advice.
+
+What this gives up:
+- A slow machine with little memory may stall longer when the kernel does force writes out, since more unwritten data is held back; this was not measured on such a machine.
+- Whether builds get faster was not measured either.
+
 ## Support bundles: redaction by construction
 
 `isx doctor --bundle` exists so that diagnosing a remote failure is an attachment rather than an hour of screen-sharing.

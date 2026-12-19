@@ -137,7 +137,15 @@ public class DoctorCommand extends BaseCommand {
 
     /** A remediation a check can offer. {@code destructive} marks one that stops instances or deletes data; its description says which. */
     interface Action { void run() throws Exception; }
-    record Remediation(String description, boolean destructive, Action action) {}
+    /**
+     * {@code before} is said ahead of the question, such as what a yes gives up; {@code declined}
+     * runs on a no, such as keeping it so the offer is not made again.
+     */
+    record Remediation(String description, boolean destructive, Action action, List<String> before, Action declined) {
+        Remediation(String description, boolean destructive, Action action) {
+            this(description, destructive, action, List.of(), null);
+        }
+    }
 
     record Finding(Status status, String label, String detail, Remediation remediation) {
         static Finding ok(String label, String detail) { return new Finding(Status.OK, label, detail, null); }
@@ -171,7 +179,7 @@ public class DoctorCommand extends BaseCommand {
 
             // The report is the command's answer, at the step indent of the lines around it
             BuildOutput.results().println();
-            BuildOutput.results().print(formatFindings(findings).indent(BuildOutput.STEP_INDENT.length()));
+            BuildOutput.results().print(formatFindings(findings, !(bundle || explain)).indent(BuildOutput.STEP_INDENT.length()));
 
             if (bundle || explain) {
                 return reportBundle(findings) ? exitFor(findings) : CommandResult.valueOf(1);
@@ -181,6 +189,12 @@ public class DoctorCommand extends BaseCommand {
                     .filter(f -> f.status().isProblem() && f.remediation() != null)
                     .toList();
 
+            // A note with something to run is advice isx can apply, never a problem (#3370)
+            var offers = findings.stream()
+                    .filter(f -> f.status() == Status.NOTE && f.remediation() != null && f.remediation().action() != null)
+                    .toList();
+            var prompts = actionable.isEmpty() && offers.isEmpty() ? null : Prompts.terminal();
+
             if (actionable.isEmpty()) {
                 boolean anyProblem = findings.stream().anyMatch(f -> f.status().isProblem());
                 if (anyProblem) {
@@ -188,19 +202,20 @@ public class DoctorCommand extends BaseCommand {
                     BuildOutput.results().println();
                     BuildOutput.step("isx cannot offer a fix for the issues above. Their details say what is wrong.");
                 }
-                else block.success("All checks passed");
+                offer(offers, prompts);
+                if (!anyProblem) block.success("All checks passed");
                 return exitFor(findings);
             }
 
-            var prompts = Prompts.terminal();
             try (var group = BuildOutput.group("What to do about " + actionable.size() + (actionable.size() == 1 ? " issue" : " issues"), null)) {
-                var offers = offered(actionable);
+                var fixes = offered(actionable);
                 for (int i = 0; i < actionable.size(); i++) {
                     var f = actionable.get(i);
                     BuildOutput.step(f.status().symbol + " " + f.label());
-                    applyOrSuggest(offers.get(i), prompts);
+                    applyOrSuggest(fixes.get(i), prompts);
                 }
             }
+            offer(offers, prompts);
             return exitFor(findings);
         }
     }
@@ -283,6 +298,17 @@ public class DoctorCommand extends BaseCommand {
         return offers;
     }
 
+    /** Offers what the notes among the findings can apply, after the problems' fixes. */
+    static void offer(List<Finding> offers, Prompts prompts) {
+        if (offers.isEmpty()) return;
+        try (var group = BuildOutput.group("What isx can change", null)) {
+            for (var f : offers) {
+                BuildOutput.step(f.status().symbol + " " + f.label());
+                applyOrSuggest(f.remediation(), prompts);
+            }
+        }
+    }
+
     /** Prompt to apply a remediation (TTY), or print the suggestion when non-interactive. */
     static void applyOrSuggest(Remediation r, Prompts prompts) {
         if (r.action() == null) {
@@ -293,8 +319,18 @@ public class DoctorCommand extends BaseCommand {
             BuildOutput.stepNote(r.description() + ": isx offers to do this when you run 'isx doctor' in a terminal");
             return;
         }
+        for (var sentence : r.before()) {
+            for (var line : Lines.wrap(sentence)) prompts.say(line);
+        }
         if (!askYesNo(prompts, r.description() + ". Do it now?", false)) {
             BuildOutput.stepNote("Not done");
+            if (r.declined() != null) {
+                try {
+                    r.declined().run();
+                } catch (Exception e) {
+                    BuildOutput.warn("Could not keep your answer: " + failure(e));
+                }
+            }
             return;
         }
         try {
@@ -356,6 +392,8 @@ public class DoctorCommand extends BaseCommand {
         // Layer 1b: when isx runs inside an instance, the credentials it was given
         findings.addAll(checkInstanceCredentials());
         findings.addAll(checkInstanceGitIdentity());
+        var writeTuning = checkWriteTuning();
+        if (writeTuning != null) findings.add(writeTuning);
 
         // Layer 2: Incus daemon
         boolean incusUp;
@@ -397,6 +435,30 @@ public class DoctorCommand extends BaseCommand {
         if (deepChecks()) {
             findings.addAll(checkInstances());
         }
+    }
+
+    /**
+     * The host's write tuning (#3370), or null when there is nothing to say: inside a container the
+     * values are the outermost host's, which nothing isx runs here can write.
+     */
+    private Finding checkWriteTuning() {
+        if (HostSetup.inContainer(Path.of(HostSetup.UID_MAP),
+                HostSetup.CONTAINER_MARKERS.stream().map(Path::of).toArray(Path[]::new))) return null;
+        return HostWriteTuningCheck.finding(HostWriteTuningCheck.read(), writeTuningOffered(),
+                HostWriteTuningCheck::apply, DoctorCommand::declineWriteTuning);
+    }
+
+    /** False once a person declined; an unreadable config.yaml offers, and its own finding says why. */
+    private static boolean writeTuningOffered() {
+        return SpawnConfig.load().hostWriteTuning(w -> {}).offer();
+    }
+
+    /** Keeps a person's no in config.yaml, so the offer is not made again. */
+    static void declineWriteTuning() {
+        var config = SpawnConfig.load();
+        config.useHostWriteTuning(dev.incusspawn.config.HostWriteTuning.DECLINED);
+        config.save();
+        BuildOutput.stepNote(HostWriteTuningCheck.DECLINED);
     }
 
     /**
@@ -1776,6 +1838,9 @@ public class DoctorCommand extends BaseCommand {
     }
 
     private static void restartVm() {
+        // Only macOS checks offer it; the guard keeps the VM's code out of the Linux image, whose
+        // analysis cannot tell this action from the others a remediation holds
+        if (!Platform.isMacOS()) throw new IllegalStateException("isx runs no VM on Linux");
         try (var ignored = BuildOutput.header("Restarting VM")) {
             if (!VmManager.restart()) throw new RuntimeException("VM failed to start");
         }
@@ -3016,7 +3081,7 @@ public class DoctorCommand extends BaseCommand {
         SupportBundle material;
         try {
             config = spawnConfig();
-            material = SupportBundle.collect(config, formatFindings(findings), findingsToJson(findings));
+            material = SupportBundle.collect(config, formatFindings(findings, false), findingsToJson(findings));
         } catch (Exception e) {
             BuildOutput.error("could not collect the support material: " + failure(e));
             return false;
@@ -3070,12 +3135,19 @@ public class DoctorCommand extends BaseCommand {
     }
 
     static String formatFindings(List<Finding> findings) {
+        return formatFindings(findings, true);
+    }
+
+    /** {@code offeredLater}: a note with something to run is offered after the list, so its text is left out here. */
+    static String formatFindings(List<Finding> findings, boolean offeredLater) {
         var sb = new StringBuilder();
         for (var f : findings) {
             var detail = f.detail() == null || f.detail().isBlank() ? "" : " " + f.detail();
             sb.append(f.status().symbol).append(" ").append(f.label()).append(detail).append("\n");
-            // Only an issue's remediation is offered after the list, so a note's is shown here
-            if (f.status() == Status.NOTE && f.remediation() != null) {
+            // A note's advice is shown here; a note with something to run is offered under
+            // "What isx can change" after the list, with this text, so it is not repeated here
+            if (f.status() == Status.NOTE && f.remediation() != null
+                    && (!offeredLater || f.remediation().action() == null)) {
                 sb.append("    ").append(f.remediation().description()).append("\n");
             }
         }

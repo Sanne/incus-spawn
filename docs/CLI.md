@@ -1055,6 +1055,11 @@ Each finding carries a mark:
 | `✗` | Broken |
 | `·` | A note, which does not affect the exit code |
 
+On a Linux host at the kernel's defaults, doctor offers to hold changes in memory for up to 10 minutes before writing them.
+That applies to every program on the host, and writes less to disk.
+A crash can then lose what a program did not flush in those minutes.
+[Host write tuning](CONFIGURATION.md#host-write-tuning) says how a no is kept.
+
 A fix in a base image reaches only instances built after it.
 So doctor notes the templates on an older base image than a rebuild would use, and the instances branched from them.
 That is a note, not an issue to address, unless the older release lacks a known fix a rebuild would bring, such as the network watchdog one.
