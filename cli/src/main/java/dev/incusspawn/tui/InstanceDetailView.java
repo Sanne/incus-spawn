@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.command.BaseImageAge;
@@ -18,6 +19,7 @@ import dev.tamboui.widgets.block.Borders;
 import dev.tamboui.widgets.paragraph.Paragraph;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 
 import static dev.incusspawn.tui.UsageFormat.gib;
@@ -32,7 +34,7 @@ import static dev.incusspawn.tui.Tui.isRunning;
 public final class InstanceDetailView {
 
     /** What a key did: a scroll key, one the view does not own, or one the TUI must act on. */
-    enum Outcome { HANDLED, UNHANDLED, CLOSE, ACCOUNTS, PURPOSE, SHELL, JOIN_TASK, DEFAULT_ACTION }
+    enum Outcome { HANDLED, UNHANDLED, CLOSE, ACCOUNTS, PURPOSE, SHELL, SHELL_NEW_SESSION, JOIN_TASK, DEFAULT_ACTION }
 
     private final ModalRenderer modal;
     private final TuiTheme theme;
@@ -65,6 +67,9 @@ public final class InstanceDetailView {
         }
         if (key.isKey(KeyCode.F2)) {
             return key.hasShift() ? Outcome.JOIN_TASK : Outcome.SHELL;
+        }
+        if (key.isChar('n') && !key.hasCtrl()) {
+            return Outcome.SHELL_NEW_SESSION;
         }
         if (key.isKey(KeyCode.ENTER)) {
             return Outcome.DEFAULT_ACTION;
@@ -99,6 +104,7 @@ public final class InstanceDetailView {
 
     private List<Line> cachedLines;
     private InstanceInfo cachedSelected;
+    private boolean cachedAutoAttaches;
     private List<dev.incusspawn.config.AccountUsage.Use> cachedAccounts;
     private List<String> cachedRegistered;
     private BaseImageAge.Assessment cachedBaseImage;
@@ -124,21 +130,24 @@ public final class InstanceDetailView {
         long epochSecond = clock.get().toEpochSecond(java.time.ZoneOffset.UTC);
         var contentLines = cachedLines;
         if (contentLines == null
-                || !java.util.Objects.equals(cachedSelected, selected)
-                || !java.util.Objects.equals(cachedAccounts, detailAccountUses)
-                || !java.util.Objects.equals(cachedRegistered, registeredWith)
-                || !java.util.Objects.equals(cachedBaseImage, baseImage)
-                || !java.util.Objects.equals(cachedMcpScope, mcpScope)
-                || !java.util.Objects.equals(cachedGithub, github)
-                || !java.util.Objects.equals(cachedSummary, summary)
+                || !Objects.equals(cachedSelected, selected)
+                || !Objects.equals(cachedAccounts, detailAccountUses)
+                || !Objects.equals(cachedRegistered, registeredWith)
+                || !Objects.equals(cachedBaseImage, baseImage)
+                || !Objects.equals(cachedMcpScope, mcpScope)
+                || !Objects.equals(cachedGithub, github)
+                || !Objects.equals(cachedSummary, summary)
                 || cachedWrapWidth != wrapWidth
                 || cachedMerging != merging
                 || cachedFilesRead != filesRead
-                || !java.util.Objects.equals(cachedSpinner, spinner)
+                || !Objects.equals(cachedSpinner, spinner)
                 || cachedEpochSecond != epochSecond) {
             contentLines = buildInstanceDetailLines(selected, detailAccountUses, registeredWith, baseImage, mcpScope,
                     github, summary, wrapWidth, spinner);
             cachedLines = contentLines;
+            if (!Objects.equals(cachedSelected, selected)) {
+                cachedAutoAttaches = IncusClient.ShellPrep.autoAttachesSession(selected.buildSourceJson());
+            }
             cachedSelected = selected;
             cachedAccounts = detailAccountUses;
             cachedRegistered = registeredWith;
@@ -152,12 +161,7 @@ public final class InstanceDetailView {
             cachedSpinner = spinner;
             cachedEpochSecond = epochSecond;
         }
-        var hintSpans = new ArrayList<Span>();
-        modal.addKey(hintSpans, "F2", "Shell");
-        if (selected.mcp() != null) modal.addKey(hintSpans, "⇧F2", "Join task");
-        modal.addKey(hintSpans, "a", "Accounts");
-        modal.addKey(hintSpans, "p", "Purpose");
-        modal.addKey(hintSpans, "F3/Esc", "Close");
+        var hintSpans = detailHints(cachedAutoAttaches, selected.mcp() != null, screen.width() - 8);
 
         // As wide as the widest line, the key hints included (without the padding after the last),
         // so a narrow view does not cut them off.
@@ -191,6 +195,30 @@ public final class InstanceDetailView {
         instanceDetailScrollOffset = modal.renderScrollableContent(frame, rows.get(0), contentLines, instanceDetailScrollOffset);
 
         frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(1));
+    }
+
+    /**
+     * The dialog's bottom key row. Pair {@code n New shell} with {@code F2 Shell} when the instance
+     * auto-attaches to zmx or tmux; drop only the {@code n} hint when it would otherwise clip
+     * {@code F3/Esc Close} on a narrow terminal.
+     */
+    private List<Span> detailHints(boolean showNewShell, boolean showJoinTask, int maxInnerWidth) {
+        var spans = buildDetailHints(showNewShell, showJoinTask);
+        if (showNewShell && ModalRenderer.hintWidth(spans) > maxInnerWidth) {
+            return buildDetailHints(false, showJoinTask);
+        }
+        return spans;
+    }
+
+    private List<Span> buildDetailHints(boolean showNewShell, boolean showJoinTask) {
+        var spans = new ArrayList<Span>();
+        modal.addKey(spans, "F2", "Shell");
+        if (showNewShell) modal.addKey(spans, "n", "New shell");
+        if (showJoinTask) modal.addKey(spans, "⇧F2", "Join task");
+        modal.addKey(spans, "a", "Accounts");
+        modal.addKey(spans, "p", "Purpose");
+        modal.addKey(spans, "F3/Esc", "Close");
+        return spans;
     }
 
     /**

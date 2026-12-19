@@ -379,6 +379,10 @@ Its multiplexer is the one that auto-attaches, else zmx, else tmux; with neither
 A template's `shell-command` runs in the session asked for, in zmx as before, and outside any session with `--no-attach`.
 A name is held to `ShellSession.NAME` (1 to 32 of `[A-Za-z0-9_-]`, never a leading `-`, which zmx and tmux would read as an option) and checked before anything reaches Incus, so the script needs no quoting and the host link (`isx-<name>.<session>`, design/host-resources.md) stays unambiguous.
 Alternatives: only `--no-attach` loses persistence, the reason zmx is installed; a host-chosen name needs a second path where the host cannot see the sockets (macOS, tmux); Ctrl or Alt+F2 are unreliable across terminals, while `n` already means "new" on a template row.
+In the TUI, the instance context line and F3 details hint `n New shell` only when `IncusClient.ShellPrep.autoAttachesSession` reads zmx or tmux auto-attach from the instance's `BuildSource` stamp, since without auto-attach F2 already opens an independent shell and 80-column screens have no room for a redundant hint.
+F3 still handles `n` on every instance, and drops only the `n` hint when it would clip `F3/Esc Close` on a narrow terminal.
+The context line likewise drops its `n` hint when it would push `Space Mark` past the screen's width, since at 80 columns that line is the only place Space is hinted.
+`AboutModal` lists `n` right under `F2/2` as a second shell that does not mirror F2's, and again below as a new template that builds on the selected one, each saying what the person gets rather than naming a session or a tab.
 
 **Ctrl+Z in an action leaves a shell that `fg` resumes it from** (#2333).
 An action or a template's `shell-command` used to run as `su -c "<command> || exec bash --login"`, or as `bash -c` inside zmx.

@@ -4,6 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.ai.AiHelpClient;
 import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.command.InstanceListing;
+import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
@@ -877,6 +878,56 @@ class TuiCharacterisationTest {
         press(tui, TAB, KeyEvent.ofChar('n'));
         assertEquals(Tui.PendingAction.SHELL_NEW_SESSION, tui.pendingAction());
         assertFalse(runner.isRunning());
+    }
+
+    /** {@code n} in F3 instance details opens a shell in a new session too, and the context line hints it when zmx or tmux auto-attaches. */
+    @Test
+    void nInInstanceDetailsOpensANewSessionAndContextLineHintsAutoAttachInstances() {
+        var tui = tui();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F3));
+        assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode());
+        press(tui, KeyEvent.ofChar('n'));
+        assertEquals(Tui.PendingAction.SHELL_NEW_SESSION, tui.pendingAction());
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        assertFalse(runner.isRunning());
+
+        var zmxConfig = branch("tpl-minimal", 30);
+        zmxConfig.put(Metadata.BUILD_SOURCE, new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("zmx", new BuildSource.ToolInstance("zmx", Map.of("auto_attach", "true"))),
+                Map.of()).toJson());
+        var zmxOffConfig = branch("tpl-minimal", 30);
+        zmxOffConfig.put(Metadata.BUILD_SOURCE, new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("zmx", new BuildSource.ToolInstance("zmx", Map.of("auto_attach", "false"))),
+                Map.of()).toJson());
+        var autoTui = tui(false, new FakeIncusDaemon()
+                .instance("zmx-on", "container", "Running", zmxConfig)
+                .instance("zmx-off", "container", "Running", zmxOffConfig));
+        press(autoTui, TAB);
+        var offScreen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, autoTui::render));
+        assertFalse(offScreen.contains("n New shell"), offScreen);
+        press(autoTui, DOWN);
+        var onScreen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, autoTui::render));
+        assertTrue(onScreen.contains("zmx-on  from tpl-minimal  [proxy]  n New shell  Space Mark"), onScreen);
+    }
+
+    /** At 80 columns the context line is the only place Space is hinted, so {@code n New shell} gives way to it. */
+    @Test
+    void newShellHintGivesWayToSpaceMarkAt80Columns() {
+        var config = branch("tpl-isx-agent", 30);
+        config.put(Metadata.STATIC_IP, "10.166.11.123");
+        config.put(Metadata.BUILD_SOURCE, new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("zmx", new BuildSource.ToolInstance("zmx", Map.of("auto_attach", "true"))),
+                Map.of()).toJson());
+        var autoTui = tui(false, new FakeIncusDaemon().instance("isx-review-3389", "container", "Running", config));
+        press(autoTui, TAB);
+        var narrow = TuiSnapshot.toText(TuiSnapshot.render(80, 24, autoTui::render));
+        assertTrue(narrow.contains("isx-review-3389  from tpl-isx-agent  10.166.11.123  [proxy]  Space Mark"), narrow);
+        assertFalse(narrow.contains("New shell"), narrow);
+        var wide = TuiSnapshot.toText(TuiSnapshot.render(100, 24, autoTui::render));
+        assertTrue(wide.contains("10.166.11.123  [proxy]  n New shell  Space Mark"), wide);
     }
 
     /** A running instance an isx mcp session made, whose guest lists {@code tasks} ({@code TaskScripts.joinable}). */

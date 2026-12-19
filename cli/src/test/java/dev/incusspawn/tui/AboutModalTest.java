@@ -59,7 +59,7 @@ class AboutModalTest {
     @Test
     void aSeventyColumnPaneShowsTheNumberRowRuleAndTheOptionKeyPathsWhole() {
         var tall = dialog(true);
-        assertShowsWhole(TuiSnapshot.toText(TuiSnapshot.render(70, 60, f -> tall.render(f, f.area()))));
+        assertShowsWhole(TuiSnapshot.toText(TuiSnapshot.render(70, 64, f -> tall.render(f, f.area()))));
         var shortPane = dialog(true);
         var scrolled = new StringBuilder();
         for (int i = 0; i < 60; i++) {
@@ -80,7 +80,9 @@ class AboutModalTest {
                 "Left Option key: Esc+",
                 "Ghostty       macos-option-as-alt = true in the config",
                 "Jump to bottom",
-                "Join its task")) {
+                "Join its task",
+                "Second shell that does not mirror F2's",
+                "New template that builds on the selected one")) {
             assertTrue(text.contains(expected), "missing or clipped: " + expected + "\n" + text);
         }
     }

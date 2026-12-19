@@ -48,6 +48,15 @@ Agents copy with OSC 52, which isx forwards to your host terminal but cannot app
 In tmux set `set -g set-clipboard on` and `set -as terminal-features '*:clipboard'` (tmux 3.2 or newer).
 Both settings go in every tmux between the agent and your terminal, on the host and in the instance: a tmux without them drops the copy silently.
 
+### Why does opening a second shell show the same terminal?
+
+Press `n` on the instance in the TUI to open a separate shell session.
+From the command line, pass `--session <name>` to `isx shell` for another persistent session, or `--no-attach` for a plain login shell.
+
+Templates that auto-attach zmx or tmux send every plain `isx shell` and TUI Shell (F2) to the same session, named `isx`.
+Sharing that session keeps your agent and terminal alive across disconnects, and makes a second terminal mirror the first screen.
+See [`isx shell`](CLI.md#isx-shell) and [Terminal Session Persistence (zmx)](TOOLS.md#terminal-session-persistence-zmx) for the session options.
+
 ### What do I do when an agent in an instance reports an authentication error?
 
 Run `isx doctor` on the host, and do not log in inside the instance, even when the agent asks you to.
