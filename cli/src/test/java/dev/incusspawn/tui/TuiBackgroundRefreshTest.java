@@ -436,4 +436,62 @@ class TuiBackgroundRefreshTest {
         tui.handleEvent(TickEvent.of(2), runner);
         assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode(), "the details opened meanwhile stay");
     }
+
+    /**
+     * Enter in the accounts dialog reads config.yaml and the instance off the UI thread: the dialog
+     * stays and says it is checking, Esc still closes it, and a refusal is shown in it (#3354).
+     */
+    @Test
+    void theAccountsDialogChecksAChangeOffTheUiThread() throws Exception {
+        var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");
+        java.nio.file.Files.createDirectories(config.getParent());
+        java.nio.file.Files.writeString(config, """
+                claude:
+                  accounts:
+                    oauth:
+                      type: oauth
+                      oauthToken: "sk-ant-oat01-test"
+                    api:
+                      type: api-key
+                      apiKey: "sk-ant-api03-test"
+                  default: oauth
+                """);
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                        Metadata.ACCOUNT_IDENTITY_PREFIX + "claude", "oauth"));
+        var reads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.dialogReader = reads::add;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofChar('a'), runner);
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode());
+
+        // Pin the API key account, which this OAuth-built instance cannot honour
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        daemon.clearRequests();
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        assertEquals(List.of(), daemon.requests(), "Enter asks Incus nothing on the UI thread");
+        assertEquals(1, reads.size(), "the check's read is handed to the reader");
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode(), "the dialog stays while it is checked");
+        assertTrue(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains(AccountsModal.CHECKING));
+
+        reads.removeFirst().run();
+        assertFalse(daemon.requests().isEmpty(), "the reader asks Incus");
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode(), "a refusal is shown in the dialog");
+        var screen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render));
+        assertTrue(screen.contains("was built for claude 'oauth'"), screen);
+
+        // Esc closes it while a check is out, and the late answer opens nothing
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(3), runner);
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+    }
 }
