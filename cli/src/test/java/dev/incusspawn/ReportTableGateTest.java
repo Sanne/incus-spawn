@@ -19,18 +19,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ReportTableGateTest {
 
-    /** A padded conversion ({@code %-20s}, {@code "%-" + width}) or a rule drawn with repeated dashes. */
-    private static final Pattern HAND_LAID = Pattern.compile("%-\\d*s|\"%-\"|\"[-─=]\"\\s*\\.repeat\\(");
+    /** A padded conversion ({@code %-20s}, {@code "%-" + width}), a rule drawn with repeated dashes, or a hand-padded label. */
+    private static final Pattern HAND_LAID = Pattern.compile("%-\\d*s|\"%-\"|\"[-─=]\"\\s*\\.repeat\\(|\"\\s{2,}[^\"]+: {3,}\"");
 
     /**
-     * Files that pad by hand, each with what it lays out: {@code isx init}'s frames, which are
-     * its own, and pairs of a label and a value, which {@code Report} has no helper for yet.
+     * Files that pad by hand, each with what it lays out: only {@code isx init}'s frames, which
+     * are its own. Every table uses {@code Report.table(...)} and every label-value block uses
+     * {@code Report.fields()}.
      */
     private static final Map<String, String> PADS_BY_HAND = Map.of(
-            "InitCommand.java", "isx init's banner and step boxes, drawn through BuildOutput.frame",
-            "CleanCommand.java", "what each cache holds, a path and its size",
-            "ResetCommand.java", "what a reset deletes, a path and its size",
-            "ProxyCommand.java", "isx proxy status and the foreground proxy's banner, label and value pairs");
+            "InitCommand.java", "isx init's banner and step boxes, drawn through BuildOutput.frame");
 
     @Test
     void noCommandPadsATableByHand() throws IOException {
@@ -52,6 +50,7 @@ class ReportTableGateTest {
         assertTrue(HAND_LAID.matcher("out.printf(\"%-20s  %s%n\", name, status);").find());
         assertTrue(HAND_LAID.matcher("var fmt = \"%-\" + width + \"s\";").find());
         assertTrue(HAND_LAID.matcher("out.println(\"-\".repeat(width));").find());
+        assertTrue(HAND_LAID.matcher("line(out, \"  Source:        \" + source);").find());
     }
 
     @Test

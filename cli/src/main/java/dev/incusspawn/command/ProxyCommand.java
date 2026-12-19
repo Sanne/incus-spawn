@@ -116,19 +116,6 @@ public class ProxyCommand extends BaseCommand {
             });
         }
 
-        /** How far a field of the report sits under its state. */
-        private static final String FIELD_INDENT = "  ";
-
-        /** A field of the report: {@code "  Version:         1.2 (abc)"}. */
-        static String field(String label, Object value) {
-            return FIELD_INDENT + String.format("%-17s", label + ":") + value;
-        }
-
-        /** A line of the report that stands out under its state, such as a drift: {@code "  >>> ..."}. */
-        private static String flagged(String style, String text) {
-            return FIELD_INDENT + BuildOutput.styled(style, ">>> " + text);
-        }
-
         /**
          * Report a proxy that answers, on {@code out}: its state, then what it says of itself and
          * who runs it, one field a line. Another user's drift and auth error are theirs to act on,
@@ -139,40 +126,41 @@ public class ProxyCommand extends BaseCommand {
                                  PrintStream out) {
             out.println(status == ProxyHealthCheck.ProxyStatus.RUNNING
                     ? "Proxy is running." : "Proxy is running (waiting for DNS configuration).");
-            var urgent = BuildOutput.BOLD + BuildOutput.RED;
-            if (holder != null) holder.lines().forEach(line -> out.println(flagged(urgent, line)));
+            var fields = Report.fields().indent(2);
+            if (holder != null) holder.lines().forEach(line -> fields.flag(Report.Tone.BAD, line));
             var ownInfo = holder != null && holder.otherUser() ? null : proxyInfo;
             if (ownInfo != null) {
                 if (!ownInfo.isLegacy()) {
-                    out.println(field("Version", ownInfo.displayVersion() + " (" + ownInfo.gitSha() + ")"));
+                    fields.field("Version", ownInfo.displayVersion() + " (" + ownInfo.gitSha() + ")");
                     if (ownInfo.runtime() != null && !ownInfo.runtime().isEmpty()) {
-                        out.println(field("Runtime", ownInfo.runtime()));
+                        fields.field("Runtime", ownInfo.runtime());
                     }
                 }
-                out.println(field("DNS overrides", ownInfo.dnsConfigured() ? "active" : "pending"));
+                fields.field("DNS overrides", ownInfo.dnsConfigured() ? "active" : "pending");
                 var drift = ProxyHealthCheck.assessDrift(ownInfo);
-                for (var d : drift.drifts()) out.println(flagged(BuildOutput.BOLD + BuildOutput.YELLOW, d));
+                for (var d : drift.drifts()) fields.flag(Report.Tone.CAUTION, d);
                 // Under the drift it explains, past its ">>> "
-                if (drift.futileReason() != null) out.println(FIELD_INDENT.repeat(3) + drift.futileReason());
-                if (ownInfo.hasAuthError()) out.println(flagged(urgent, "Auth error: " + ownInfo.authError()));
+                if (drift.futileReason() != null) fields.flagDetail(drift.futileReason());
+                if (ownInfo.hasAuthError()) fields.flag(Report.Tone.BAD, "Auth error: " + ownInfo.authError());
                 if (ownInfo.hasIncusError()) {
-                    out.println(flagged(urgent, "Credentials are not injected: the proxy cannot read the instance list from Incus."));
+                    fields.flag(Report.Tone.BAD, "Credentials are not injected: the proxy cannot read the instance list from Incus.");
                     // The reason spans lines (its advice); each under the flag, spaced like the drift's
                     ownInfo.incusError().lines().filter(line -> !line.isBlank())
-                            .forEach(line -> out.println(FIELD_INDENT.repeat(3) + OutputFormat.oneLine(line.strip())));
+                            .forEach(line -> fields.flagDetail(line.strip()));
                 }
                 if (ownInfo.hasConfigUnreadable()) {
-                    out.println(flagged(urgent, ProxyHealthCheck.CONFIG_UNREADABLE + ":"));
-                    out.println(FIELD_INDENT.repeat(3) + OutputFormat.oneLine(ownInfo.configUnreadable()));
-                    out.println(FIELD_INDENT.repeat(3) + "The proxy reads the file again when it changes.");
+                    fields.flag(Report.Tone.BAD, ProxyHealthCheck.CONFIG_UNREADABLE + ":");
+                    fields.flagDetail(ownInfo.configUnreadable());
+                    fields.flagDetail("The proxy reads the file again when it changes.");
                 }
             }
-            out.println(field("Health endpoint", "http://" + healthIp + ":" + ProxyConfig.DEFAULT_HEALTH_PORT + "/health"));
-            out.println(field("MITM port", ProxyConfig.DEFAULT_MITM_PORT));
-            out.println(field("Managed by", holder != null
+            fields.field("Health endpoint", "http://" + healthIp + ":" + ProxyConfig.DEFAULT_HEALTH_PORT + "/health");
+            fields.field("MITM port", ProxyConfig.DEFAULT_MITM_PORT);
+            fields.field("Managed by", holder != null
                     ? (holder.otherUser() ? "user " + holder.user() : "manual (not the proxy service)")
                     : serviceActive ? (macOS ? "launchd (dev.incusspawn.proxy)" : "systemd (incus-spawn-proxy.service)")
-                    : "manual (foreground process)"));
+                    : "manual (foreground process)");
+            fields.print(out);
             return exitCode(status, holder);
         }
 
@@ -643,11 +631,12 @@ public class ProxyCommand extends BaseCommand {
             } catch (Exception ignored) {}
 
             var out = BuildOutput.results();
-            var row = "%-15s%s%n";
-            out.printf(row, "Gateway IP:", gatewayIp);
-            out.printf(row, "MITM port:", ProxyConfig.DEFAULT_MITM_PORT);
-            out.printf(row, "Version:", build.displayVersion() + " (" + build.gitSha() + ")");
-            out.printf(row, "Runtime:", build.runtime());
+            Report.fields()
+                    .field("Gateway IP", gatewayIp)
+                    .field("MITM port", ProxyConfig.DEFAULT_MITM_PORT)
+                    .field("Version", build.displayVersion() + " (" + build.gitSha() + ")")
+                    .field("Runtime", build.runtime())
+                    .print(out);
             out.println();
 
             return LogFollower.follow(List.of("tail", "-f", logFile().toString()), "Failed to tail log file");

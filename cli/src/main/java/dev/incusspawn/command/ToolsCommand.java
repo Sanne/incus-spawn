@@ -184,37 +184,29 @@ public class ToolsCommand extends BaseCommand {
 
         /** The {@code table} format: the tool's details, one per line. */
         static void print(PrintStream out, ToolSetup tool, String source) {
-            line(out, tool.name());
-            line(out, "  Description:  " + tool.description());
-            line(out, "  Source:        " + source);
+            out.println(Report.heading(tool.name()));
+            var fields = Report.fields().indent(2)
+                    .field("Description", tool.description())
+                    .field("Source", source);
             if (tool.feature() != null) {
-                line(out, "  Feature gate:  " + tool.feature());
+                fields.field("Feature gate", tool.feature());
             }
             var architectures = architectures(tool);
             if (architectures.size() < dev.incusspawn.config.BaseImagePin.ARCHES.size()) {
-                line(out, "  Architectures: " + (architectures.isEmpty() ? "none" : String.join(", ", architectures)));
+                fields.field("Architectures", architectures.isEmpty() ? "none" : String.join(", ", architectures));
             }
+            if (!tool.requires().isEmpty()) {
+                fields.field("Requires", String.join(", ", tool.requires()));
+            }
+            if (!tool.packages().isEmpty()) {
+                fields.field("Packages", String.join(", ", tool.packages()));
+            }
+            fields.print(out);
 
-            printRequires(out, tool);
-            printPackages(out, tool);
             printParameters(out, tool);
             printActions(out, tool);
             printDownloads(out, tool);
             printProxy(out, tool);
-        }
-
-        private static void printRequires(PrintStream out, ToolSetup tool) {
-            var requires = tool.requires();
-            if (!requires.isEmpty()) {
-                line(out, "  Requires:      " + String.join(", ", requires));
-            }
-        }
-
-        private static void printPackages(PrintStream out, ToolSetup tool) {
-            var packages = tool.packages();
-            if (!packages.isEmpty()) {
-                line(out, "  Packages:      " + String.join(", ", packages));
-            }
         }
 
         private static void printParameters(PrintStream out, ToolSetup tool) {

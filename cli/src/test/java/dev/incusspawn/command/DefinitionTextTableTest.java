@@ -60,7 +60,7 @@ class DefinitionTextTableTest {
         // the download's arch matches no architecture, so an Architectures line too.
         assertSafe(output, 16);
         assertTrue(output.contains("  Architectures: none"), output);
-        assertTrue(output.contains("  Description:  a [2J 2J b c d e f"), output);
+        assertTrue(output.contains("  Description:   a [2J 2J b c d e f"), output);
         assertTrue(output.contains("      first second [2J"), output);
         assertTrue(output.contains("    Open now [2J (url )"), output);
     }

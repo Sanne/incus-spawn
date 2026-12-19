@@ -116,23 +116,41 @@ class AccountCommandRenderTest {
     @Test
     void listMarksTheDefaultCountsItsFollowersAndNamesWhoIsPinned() {
         assertEquals(List.of(
-                "github",
-                "  me   default",
-                "                2 instances follow it",
-                "  bot           commits as bot@x",
-                "                pinned to it: review-1, review-2",
-                "  Problem: 'gone' is not configured, but old-box is pinned to it",
+                "NAMESPACE  ACCOUNT  DEFAULT  PROBLEM         DETAILS",
+                "github     me       yes                      2 instances follow it",
+                "           bot                               commits as bot@x",
+                "                                             pinned to it: review-1, review-2",
+                "           gone              not configured  pinned to it: old-box",
                 "",
                 "Instances not pinned to an account use the default; changing it moves them all.",
                 "Name them with: isx account list --verbose"), list(GITHUB, "", false, 80));
+    }
+
+    /** Multiple namespaces share one table, so columns align across the whole listing. */
+    @Test
+    void listAlignsColumnsAcrossNamespacesAndOmitsProblemWhenHealthy() {
+        var namespaces = List.of(
+                new AccountCommand.NamespaceListing("claude", List.of(
+                        new AccountCommand.AccountLine("old-personal", "Claude Pro/Max OAuth token", true, "",
+                                List.of(), List.of("a", "b"))), Map.of()),
+                new AccountCommand.NamespaceListing("bob", List.of(
+                        new AccountCommand.AccountLine("default", "", true, "",
+                                List.of(), List.of("a", "b"))), Map.of()));
+        assertEquals(List.of(
+                "NAMESPACE  ACCOUNT       DEFAULT  DETAILS",
+                "claude     old-personal  yes      Claude Pro/Max OAuth token",
+                "                                  2 instances follow it",
+                "bob        default       yes      2 instances follow it",
+                "",
+                "Instances not pinned to an account use the default; changing it moves them all.",
+                "Name them with: isx account list --verbose"), list(namespaces, "", false, 80));
     }
 
     /** The followers of a default are nearly every instance, so only --verbose names them. */
     @Test
     void verboseNamesTheFollowers() {
         var out = list(GITHUB, "", true, 80);
-        assertEquals("  me   default", out.get(1));
-        assertEquals("                following it: scratch, other", out.get(2));
+        assertEquals("github     me       yes                      following it: scratch, other", out.get(1));
         assertFalse(String.join("\n", out).contains("--verbose"), out.toString());
     }
 
@@ -142,8 +160,8 @@ class AccountCommandRenderTest {
         var out = list(List.of(new AccountCommand.NamespaceListing("claude", List.of(
                 new AccountCommand.AccountLine("api", "Anthropic API key", false, "", pins, List.of())), Map.of())),
                 "", false, 70);
-        assertEquals("       pinned to it: instance-number-0, instance-number-1,", out.get(2));
-        assertEquals("                     instance-number-2, instance-number-3,", out.get(3));
+        assertEquals("                             pinned to it: instance-number-0,", out.get(2));
+        assertEquals("                                           instance-number-1,", out.get(3));
         assertTrue(out.stream().allMatch(l -> l.length() <= 70), String.join("\n", out));
     }
 
@@ -153,7 +171,7 @@ class AccountCommandRenderTest {
                 new AccountCommand.NamespaceListing("github", List.of(
                         new AccountCommand.AccountLine("me", "", true, "", List.of(), List.of())), Map.of())),
                 "connection refused", false, 80);
-        assertEquals("  me  default", out.get(1));
+        assertEquals("github     me       yes", out.get(1));
         assertTrue(out.get(out.size() - 1).contains("connection refused"), String.join("\n", out));
     }
 

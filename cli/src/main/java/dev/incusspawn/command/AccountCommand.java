@@ -308,36 +308,45 @@ public class AccountCommand extends BaseCommand {
      */
     static List<String> renderList(List<NamespaceListing> namespaces, String pinsUnavailable, boolean verbose,
                                    IntSupplier width, boolean cut) {
-        var out = new ArrayList<String>();
+        var table = Report.table("NAMESPACE", "ACCOUNT", "DEFAULT", "PROBLEM", "DETAILS")
+                .optional("PROBLEM")
+                .detailUnder("DETAILS");
         boolean followed = false;
         for (var ns : namespaces) {
             if (ns.accounts().isEmpty() && ns.danglingPins().isEmpty()) continue;
-            if (!out.isEmpty()) out.add("");
-            out.add(Report.heading(ns.namespace()));
-            // The default's marker stands beside the name, where a long description cannot move it
-            var table = Report.table().indent(2).detailUnder(2);
+            boolean first = true;
             for (var a : ns.accounts()) {
                 followed |= !a.following().isEmpty();
-                table.row(a.name(), Report.cell(a.isDefault() ? "default" : "", Report.Tone.STRONG), a.description(),
-                        Report.cell(a.problem(), Report.Tone.CAUTION));
+                table.row(first ? ns.namespace() : "", a.name(),
+                        Report.cell(a.isDefault() ? "yes" : "", Report.Tone.STRONG),
+                        Report.cell(a.problem(), Report.Tone.CAUTION),
+                        a.description());
+                first = false;
                 if (!a.following().isEmpty()) {
                     if (verbose) table.detail("following it:", a.following());
-                    else table.detail("", List.of(Report.count(a.following().size(), "instance follows it", "instances follow it")));
+                    else table.detail(Report.Tone.QUIET,
+                            Report.count(a.following().size(), "instance follows it", "instances follow it"));
                 }
                 if (!a.pinnedBy().isEmpty()) table.detail("pinned to it:", a.pinnedBy());
             }
-            out.addAll(table.lines(width, cut));
-            ns.danglingPins().forEach((account, instances) -> out.add("  " + Report.styled(Report.Tone.CAUTION,
-                    "Problem: '" + account + "' is not configured, but " + String.join(", ", instances)
-                            + (instances.size() == 1 ? " is" : " are") + " pinned to it")));
+            for (var entry : ns.danglingPins().entrySet()) {
+                table.row(first ? ns.namespace() : "", entry.getKey(), "",
+                        Report.cell("not configured", Report.Tone.CAUTION), "");
+                first = false;
+                table.detail("pinned to it:", entry.getValue());
+            }
         }
-        if (out.isEmpty()) {
+        var out = new ArrayList<String>();
+        if (table.isEmpty()) {
             out.add("No accounts configured. Run 'isx account add' to add one.");
-        } else if (followed) {
-            out.add("");
-            out.add(Report.styled(Report.Tone.QUIET,
-                    "Instances not pinned to an account use the default; changing it moves them all."));
-            if (!verbose) out.add(Report.styled(Report.Tone.QUIET, "Name them with: isx account list --verbose"));
+        } else {
+            out.addAll(table.lines(width, cut));
+            if (followed) {
+                out.add("");
+                out.add(Report.styled(Report.Tone.QUIET,
+                        "Instances not pinned to an account use the default; changing it moves them all."));
+                if (!verbose) out.add(Report.styled(Report.Tone.QUIET, "Name them with: isx account list --verbose"));
+            }
         }
         if (!pinsUnavailable.isEmpty()) {
             out.add("(Could not read which instances use each account: " + pinsUnavailable + ")");
@@ -764,42 +773,45 @@ public class AccountCommand extends BaseCommand {
 
     static List<String> renderShow(String instance, String template, List<AccountUsage.Use> uses,
                                    Map<String, String> staleIdentities) {
+        return renderShow(instance, template, uses, staleIdentities, Report.widthOnce(), Report.onTerminal());
+    }
+
+    static List<String> renderShow(String instance, String template, List<AccountUsage.Use> uses,
+                                   Map<String, String> staleIdentities, IntSupplier width, boolean wrap) {
         var out = new ArrayList<String>();
         var isTemplate = template.equals(instance);
-        out.add(isTemplate ? instance + " (template):" : instance + " (branched from " + template + "):");
+        out.add(Report.heading(isTemplate ? instance + " (template):" : instance + " (branched from " + template + "):"));
         if (uses.isEmpty()) {
             out.add("  No credential accounts are configured. Run 'isx account add' to add one.");
             return out;
         }
         // A block per credential: the account and what it is on the first line, then in words
         // where it comes from -- and so what would change it -- then anything that needs action.
-        int nsWidth = uses.stream().mapToInt(u -> u.namespace().length()).max().orElse(0);
-        var indent = " ".repeat(2 + nsWidth + 2);
+        var fields = Report.fields().indent(2);
         for (var use : uses) {
-            out.add("");
-            out.add(("  " + pad(use.namespace(), nsWidth) + "  " + label(use)
-                    + (use.description().isEmpty() ? "" : " -- " + use.description())).stripTrailing());
-            out.add(indent + AccountUsage.explainSource(use, template, isTemplate));
+            fields.blank();
+            fields.entry(use.namespace(), label(use) + (use.description().isEmpty() ? "" : " -- " + use.description()));
+            fields.note(AccountUsage.explainSource(use, template, isTemplate));
             if (!use.problem().isEmpty()) {
-                out.add(indent + "Problem: " + sentence(use.problem()) + " Requests using it fail until"
+                fields.note(Report.Tone.CAUTION, "Problem: " + sentence(use.problem()) + " Requests using it fail until"
                         + " it is configured again, or 'isx account unset " + instance + " "
                         + use.namespace() + "' switches the instance to the global default.");
             } else if (!use.refusal().isEmpty()) {
-                out.add(indent + "Problem: its " + use.namespace() + " requests are refused. " + sentence(use.refusal()));
+                fields.note(Report.Tone.CAUTION, "Problem: its " + use.namespace() + " requests are refused. " + sentence(use.refusal()));
             } else if (!use.templateProblem().isEmpty()) {
                 // Never suggest following a template to an account that is gone.
-                out.add(indent + "Problem: " + template + " chooses '" + use.templateAccount()
+                fields.note(Report.Tone.CAUTION, "Problem: " + template + " chooses '" + use.templateAccount()
                         + "', which is not configured -- branching from it fails until its"
                         + " definition names an account that is.");
             } else if (use.differsFromTemplate() && isTemplate) {
                 // A template's pins are what its build stamped from its own definition, so the
                 // way to follow an edited definition is the build, which also re-bakes.
-                out.add(indent + "Its definition now chooses '" + use.templateAccount()
+                fields.note("Its definition now chooses '" + use.templateAccount()
                         + "', but it was built with '" + label(use) + "'. To apply: isx build " + instance);
             } else if (use.differsFromTemplate()) {
                 var fromTemplate = use.pinned() && use.origin().kind() == dev.incusspawn.config.AccountOrigin.Kind.TEMPLATE
                         && use.origin().source().equals(template);
-                out.add(indent + (fromTemplate || !use.pinned()
+                fields.note((fromTemplate || !use.pinned()
                         ? "Template " + template + " has since changed its accounts: to choose '"
                         : "Template " + template + " would choose '")
                         + use.templateAccount() + "'. To use that: isx account set " + instance + " "
@@ -807,10 +819,11 @@ public class AccountCommand extends BaseCommand {
             }
             var identity = staleIdentities.get(use.namespace());
             if (identity != null) {
-                out.add(indent + "The git identity inside is updated to '" + identity
+                fields.note("The git identity inside is updated to '" + identity
                         + "' when the instance next starts or opens a shell.");
             }
         }
+        out.addAll(fields.lines(width, wrap));
         return out;
     }
 
@@ -822,10 +835,6 @@ public class AccountCommand extends BaseCommand {
 
     private static String label(AccountUsage.Use use) {
         return use.account().isEmpty() ? "(none)" : use.account();
-    }
-
-    private static String pad(String s, int width) {
-        return s.length() >= width ? s : s + " ".repeat(width - s.length());
     }
 
     // ── set ─────────────────────────────────────────────────────────────────────

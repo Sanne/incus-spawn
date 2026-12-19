@@ -144,22 +144,27 @@ None of them read the terminal's width, and `isx account` printed every instance
   On a terminal the last column is cut with `…` at the terminal's width, and a list is wrapped to it.
   Through a pipe nothing is cut, so `isx list | grep` sees whole rows, and a list wraps at 100 columns.
 - **A list belongs under its row, wrapped under its first item** (`Table.detail`, `Report.wrap`).
-  The label is quiet and the names are not.
+  The label is quiet and the names are not; a single note can take a tone of its own, such as quiet for a follower count.
+  When `detailUnder` names the last column and the row above left it empty, the first detail starts inline on that row instead of floating below blank space.
+- **Every table carries headers, and label-value blocks use `Report.fields()`.**
+  `Report.table(firstHeader, moreHeaders...)` requires at least one non-blank header and rejects rows with more cells than headers, so no query command can fall back to headerless per-section mini-tables whose columns drift apart.
+  Single-item details, status blocks and path/size summaries (`isx proxy status`, `isx proxy logs`, `isx tools show`, `isx account show`, `isx clean`, `isx reset`, `isx update-base`) use `Report.fields()`, which fits labels to the widest one, passes values through `OutputFormat.oneLine`, and wraps notes under the value column on a terminal.
 - **The common case is counted and the exceptions are named** (`Report.count`).
   `isx account` names the instances pinned to an account and counts those following a default, which are nearly all of them.
   `--verbose` names them, and `plain` and `json` always hold every name.
 
 **What this gives up.**
 A cut last column hides the end of a long description on a narrow terminal; `plain` and `json` hold it whole.
+Putting `NAMESPACE` and `DEFAULT` in one banded table for `isx account` costs columns on the left compared to per-namespace headings, so a long Vertex description cuts sooner on a narrow terminal, in exchange for one alignment across the whole report and no `default  default` stutter.
 The width is counted in code points, so a table of wide characters, such as CJK text, is cut a little late.
 The terminal's width costs a process (`stty size`), so `Report` asks for it only when a line is longer than 80 columns.
 A terminal narrower than that wraps such a report itself.
 
 **Adding a report.**
-Build a `Report.table(...)`, add a `row` per record, and `print` it to `BuildOutput.results()`.
-Give a cell a tone with `Report.cell`, title a block with `Report.heading`, and never pad with a format string.
-`ReportTableGateTest` fails a command class that pads a table by hand.
-It names the files that still do: `isx init`'s frames, which are its own, and pairs of a label and a value (`isx proxy status`, `isx clean`, `isx reset`), which `Report` has no helper for yet.
+Build a `Report.table(headers...)` for a listing or `Report.fields()` for a label-value block, and `print` it to `BuildOutput.results()`.
+Give a cell a tone with `Report.cell`, title a block with `Report.heading`, and never pad with a format string or hand-counted spaces.
+`ReportTableGateTest` fails a command class that pads a table or label by hand.
+It exempts only `isx init`'s boxed step frames, which are its own.
 `table` may change in any release, so a script reads `plain` or `json` ("Output for scripts" below).
 
 ## One layout for a question with several choices
