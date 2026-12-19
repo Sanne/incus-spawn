@@ -1124,6 +1124,26 @@ class TuiCharacterisationTest {
     }
 
     @Test
+    void aBranchIsMadeAsTheDialogStandsWhenItsConfigReadLands() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        press(tui, ENTER);
+        tui.dialogReader = reads::add;
+        typeText(tui, "-x");
+        press(tui, ENTER);
+        // Typed while Enter's read of config.yaml is still out: the dialog stays open and takes it
+        assertEquals(Tui.Mode.BRANCH, tui.mode());
+        typeText(tui, "y");
+        assertEquals(1, reads.size());
+        reads.getFirst().run();
+        // The tick applies what the read found
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        assertEquals(Tui.PendingAction.BRANCH, tui.pendingAction());
+        assertEquals(tui.branch.name(), tui.pendingActionTarget().name(), "the name the dialog shows, not the one Enter saw");
+        assertTrue(tui.pendingActionTarget().name().endsWith("-xy"), tui.pendingActionTarget().name());
+    }
+
+    @Test
     void buildingFromTheMenuQuitsTheRunnerAndLeavesTheBuildPending() {
         var tui = tui();
         press(tui, KeyEvent.ofKey(KeyCode.F5), ENTER);

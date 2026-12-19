@@ -1382,7 +1382,7 @@ public class Tui {
             return true;
         }
         if (!key.hasCtrl() && key.isChar('?')) {
-            openHelpChat(SpawnConfig.load(), tui);
+            openWhenRead(SpawnConfig::load, config -> openHelpChat(config, tui));
             return true;
         }
 
@@ -1804,8 +1804,13 @@ public class Tui {
     }
 
     private void openNewTemplateModal(String parentName) {
+        // config.yaml names the search paths: read off the UI thread like every dialog's reads
+        openWhenRead(() -> SpawnConfig.load().getSearchPaths(), searchPaths -> showNewTemplateModal(parentName, searchPaths));
+    }
+
+    private void showNewTemplateModal(String parentName, List<String> searchPaths) {
         var locations = new ArrayList<NewTemplateModal.TemplateLocation>();
-        for (var sp : SpawnConfig.load().getSearchPaths()) {
+        for (var sp : searchPaths) {
             var expanded = dev.incusspawn.config.HostResourceSetup.expandHostTilde(sp);
             var dir = java.nio.file.Path.of(expanded).resolve("images");
             locations.add(new NewTemplateModal.TemplateLocation(sp + "/images/", dir));
@@ -1912,44 +1917,52 @@ public class Tui {
 
     /** Enter in the branch dialog: what must hold before the TUI releases the terminal to create it. */
     private boolean confirmBranch(TuiRunner tui) {
+        if (branch.name().isEmpty()) return false;
+        // config.yaml as it is now, read off the UI thread; the dialog stays open meanwhile, and
+        // what it holds when the read lands is what is checked and branched
+        openWhenRead(SpawnConfig::load, config -> confirmBranch(config, tui));
+        return true;
+    }
+
+    /** The branch dialog's Enter, with config.yaml read: every check on the dialog as it is now, then the branch. */
+    private void confirmBranch(SpawnConfig config, TuiRunner tui) {
         var name = branch.name();
-        if (name.isEmpty()) return false;
+        if (name.isEmpty()) return;
         var validation = validateInstanceName(name);
         if (validation != null) {
             statusMessage = validation;
             mode = Mode.BROWSE;
-            return true;
+            return;
         }
         // As preflight would, but before the terminal is handed back, like the credential check below
         var refusal = BranchFlow.kvmUnsupportedOnMacOs(branch.kvm());
         if (refusal != null) {
             refuseAtLength(refusal);
             mode = Mode.BROWSE;
-            return true;
+            return;
         }
         if (branch.branchNetworkMode() != NetworkMode.AIRGAP) {
-            if (showProxyError()) return true;
-            // With the accounts chosen above, from what the dialog read when it opened: no
-            // Incus round trip on the event thread. BranchFlow.preflight re-checks live state.
+            if (showProxyError()) return;
+            // With the accounts chosen above, and the source's as the dialog read them when it
+            // opened: no Incus round trip. BranchFlow.preflight re-checks live state.
             var credError = branchInherited == null ? "" : BranchFlow.credentialProblem(
-                    branchInherited, branch.accountOverrides(), imageDefs, toolDefLoader);
+                    config, branchInherited, branch.accountOverrides(), imageDefs, toolDefLoader);
             if (!credError.isEmpty()) {
                 refuseAtLength(credError);
                 mode = Mode.BROWSE;
-                return true;
+                return;
             }
         }
         var purposeProblem = branch.purpose().isEmpty() ? null : Metadata.purposeProblem(branch.purpose());
         if (purposeProblem != null) {
             statusMessage = refusal(purposeProblem);
             mode = Mode.BROWSE;
-            return true;
+            return;
         }
-        if (vanished(branchSourceName)) return true;
+        if (vanished(branchSourceName)) return;
         pendingAction = PendingAction.BRANCH;
         pendingActionTarget = new ActionContext(name, null);
         tui.quit();
-        return true;
     }
 
     /**
@@ -2833,7 +2846,7 @@ public class Tui {
         switch (about.handleKey(key)) {
             case HANDLED -> {}
             case CLOSE -> mode = Mode.BROWSE;
-            case HELP_CHAT -> openHelpChat(SpawnConfig.load(), tui);
+            case HELP_CHAT -> openWhenRead(SpawnConfig::load, config -> openHelpChat(config, tui));
         }
         return true;
     }
@@ -3435,6 +3448,11 @@ public class Tui {
 
     PendingAction pendingAction() {
         return pendingAction;
+    }
+
+    /** The instance or template a pending action is for, for a test to read. */
+    ActionContext pendingActionTarget() {
+        return pendingActionTarget;
     }
 
     /** The command a pending {@link PendingAction#SHELL_WITH_COMMAND} runs, for a test to read. */
