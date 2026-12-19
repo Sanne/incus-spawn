@@ -4,6 +4,45 @@ Maintainer notes on changes an existing host needs by hand, because `isx init` o
 Each section says how to tell whether a host is affected, what to change, and how to verify it.
 This page is not published; once a migration is common enough for users, it moves to `docs/`.
 
+## Containers made before swap was allowed
+
+A container branched by an isx before issue 3372 keeps the memory ceiling it was given and cannot swap.
+isx does not change an existing instance's limits, so a person moves one by hand when it runs short of memory (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap").
+
+### How to tell
+
+```shell
+incus config get <name> limits.memory        # a whole number of GB, such as 9GB, is the old default
+incus config get <name> limits.memory.swap   # empty means the container cannot swap
+```
+
+A ceiling given with `isx branch --memory` shows as typed, so keep it if it is yours.
+Swap as a size needs Incus's `instance_memory_swap_bytes` API extension; without it, as on Ubuntu 24.04's Incus 6.0, a size is refused and there is nothing to move:
+
+```shell
+incus query /1.0 | grep -c instance_memory_swap_bytes   # 1 means the size form is supported
+```
+
+### What to change
+
+The new default ceiling is `ResourceLimits.CONTAINER_MEMORY_SHARE` of the host's `MemTotal`, as whole MiB, and the swap is the host's `MemTotal` in MiB.
+For a container on the old default, set both; for a ceiling you chose, set only the swap:
+
+```shell
+host_mib=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
+incus config set <name> limits.memory=$(( host_mib * 8 / 10 ))MiB limits.memory.swap=${host_mib}MiB
+```
+
+Both apply at once to a running container (checked on Incus 6.23), with no restart.
+
+### How to verify
+
+```shell
+incus exec <name> -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max
+```
+
+The first line is the ceiling in bytes and the second the swap in bytes; a second line of `0` means the container still cannot swap.
+
 ## Codex coordinators built without the MCP bridge
 
 Codex coordinator registration requires `/usr/local/lib/isx/mcp-bridge.cjs` in the instance.

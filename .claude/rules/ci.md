@@ -390,6 +390,7 @@ Test scripts live in `.github/scripts/`; a script pushed into a guest cannot use
   Only the first run in a proxy sees both, so the native job grades its container run alone.
   `maven-central-watch.yml` downloads one artifact from Central daily without the mirror, and opens an issue only after three days in a row of refusals.
   Sourcing the script defines its helpers without running checks, which `TestInstanceScriptTest` uses.
+  Before it, the "Test container" step checks the branch's `memory.max` is `ResourceLimits.CONTAINER_MEMORY_SHARE` of the runner's RAM to the MiB and its `memory.swap.max` the runner's RAM (#3372), on Ubuntu's Incus.
   After it, the "Test container" step writes a file to `/tmp`, runs `incus restart` and checks the file is still there, waiting at most 60 s for `local-fs.target`.
 - **`test-airgap.sh`**: runs on the host.
   Branches `tpl-minimal` with `--airgap` and asserts on the *expanded* devices (no `nic` at all), the `network-mode` stamp, and from inside that the started branch has no interface but loopback and cannot reach the internet.

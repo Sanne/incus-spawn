@@ -1399,6 +1399,13 @@ jobs:
       - name: Test container
         run: |
           sg incus-admin -c "isx branch test-container --from tpl-minimal"
+          # A container's ceiling is 80% of the host's RAM and it may swap up to the host's RAM (#3372):
+          # Incus gives it no swap at all unless limits.memory.swap is a size
+          host_bytes=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 1024 ))
+          { read -r memory_max; read -r swap_max; } < <(sg incus-admin -c "incus exec test-container -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max")
+          echo "memory.max=$memory_max memory.swap.max=$swap_max host=$host_bytes"
+          test "$memory_max" -eq $(( host_bytes * 8 / 10 / 1048576 * 1048576 ))
+          test "$swap_max" -eq $(( host_bytes / 1048576 * 1048576 ))
           echo "Waiting for container network..."
           sg incus-admin -c "incus exec test-container -- bash -c '
             systemctl start systemd-networkd 2>/dev/null

@@ -612,10 +612,10 @@ Every copy keeps the stamp, so a branch of a branch is told the same.
 The declaration enters `contentFingerprint()` only when set, so a changed figure asks for the rebuild that stamps it, and a tool without one keeps its fingerprint.
 
 A branch reads the stamp from the source `BranchFlow.preflight` already read (`defaultsFor`), so it loads no definition and makes no request for it.
-A VM's default RAM is the default, or the figure rounded up to a whole GiB when that is more, at most 60% of the host's RAM, the container default's share (`ResourceLimits.defaultVmMemoryLimit(long)`).
+A VM's default RAM is the default, or the figure rounded up to a whole GiB when that is more, at most `ResourceLimits.VM_MEMORY_SHARE` of the host's RAM (`ResourceLimits.defaultVmMemoryLimit(long)`).
 A host whose RAM cannot be read gets no raise, since there is no share to cap it at.
 A VM build is sized the same way before its first start, since a tool's build steps run under it.
-A container's limit is a ceiling of 60% of the host, so it is not raised.
+A container's limit is a ceiling on most of the host's RAM (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap"), so it is not raised.
 When the memory given is below the figure, by an explicit `--memory` or a default the host held lower, one warning names the tools that ask for the most and the `--memory` to pass, and says the figure is an estimate.
 
 Chosen: a resident and a peak amount per tool, summed with the largest peak, computed at build and stamped.

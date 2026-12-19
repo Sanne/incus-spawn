@@ -140,6 +140,17 @@ public final class InstanceLifecycle {
         return instance;
     }
 
+    /**
+     * The {@code limits.memory.swap} a branch given {@code memory} gets: the host's RAM for a
+     * container with a memory limit, null for a VM, whose RAM size has no swap (#3372), and null
+     * on an Incus that takes no size for the key ({@link ResourceLimits#SWAP_BYTES_EXTENSION}).
+     */
+    private static String swapFor(IncusClient incus, JqValue instance, String memory) {
+        if (memory == null || memory.isBlank() || IncusClient.machineType(instance) == MachineType.VM) return null;
+        var swap = ResourceLimits.containerSwapLimit();
+        return swap != null && incus.takesSwapSize() ? swap : null;
+    }
+
     private static JqValue configureBranchOnce(IncusClient incus, String name, BranchSettings settings,
                                                BridgeAddress bridge) {
         var mode = settings.networkMode();
@@ -156,6 +167,8 @@ public final class InstanceLifecycle {
         var cpu = settings.cpu();
         update.config("limits.cpu", cpu != null && !cpu.isEmpty() ? cpu : null);
         update.config("limits.memory", settings.memory());
+        // Null clears a swap size copied from a forked source, as an unset CPU limit clears its
+        update.config(ResourceLimits.SWAP_KEY, swapFor(incus, instance, settings.memory()));
         update.device("root", "size", settings.disk());
 
         String nicDevice = null;

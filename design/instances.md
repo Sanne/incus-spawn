@@ -235,18 +235,39 @@ The measurements are in docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and
 Detected at branch time from host resources (`ResourceLimits`):
 
 - **CPU**: VMs get `available_cores - 2` (host keeps 2 cores), no more than 8, and on a hybrid host no more than its top tier's physical cores, minimum 1 (#1238, see docs/dev/PERFORMANCE-NOTES.md "VM boot: where the wait goes"); containers are not pinned
-- **Memory**: containers 60% of total RAM; VMs 25% of total RAM, capped at 16 GiB, at least 4 GiB (but never more than the container default, on hosts too small for that floor)
+- **Memory**: containers a ceiling of `ResourceLimits.CONTAINER_MEMORY_SHARE` of total RAM, to the MiB, with swap allowed up to total RAM; VMs 25% of total RAM, capped at 16 GiB, at least 4 GiB (but never more than `ResourceLimits.VM_MEMORY_SHARE` of it, on hosts too small for that floor)
 - **Disk**: 100GB root disk (a ceiling: CoW storage is thin-provisioned)
 
 Overridable with `isx branch --cpu/--memory/--disk` and via the TUI branch modal (for VMs, all three fields are shown).
 
 **Why VMs get a separate, smaller memory default.**
 `limits.memory` means two different things.
-On a container it is a cgroup ceiling: nothing is reserved, and 60% per container just stops one runaway from taking the host down.
+On a container it is a cgroup ceiling: nothing is reserved, and the ceiling just stops one runaway from taking the host down.
 On a VM it is the guest's RAM size.
 QEMU allocates lazily, but the guest kernel treats all of it as its own and grows its page cache into it, so after one large build a VM holds most of its `limits.memory` on the host.
-Two VMs at 60% each overcommit the host.
+Two VMs at the container's share each overcommit the host.
 Idle vCPUs cost almost nothing, so the CPU default is not held to the same standard.
+
+**A container's ceiling is most of the host's RAM, and it may swap** (#3372, decided by Sanne).
+The ceiling is `ResourceLimits.CONTAINER_MEMORY_SHARE` of the bytes the host reports, written as whole MiB (`ResourceLimits.adaptiveMemoryLimit`), never rounded to a GiB or written in decimal `GB`, which Incus reads as 1000s.
+On a small host such as an 8 GB laptop, a project's build and tests then have room, and a JVM's default heap, a quarter of the ceiling, grows with it.
+Incus gives a container with a hard `limits.memory` a swap limit of 0 unless `limits.memory.swap` is a size; unset, `true` and `false` all give 0 (measured on Incus 6.23).
+So every container given a memory limit, by default or by `--memory`, also gets `limits.memory.swap` set to the host's RAM (`ResourceLimits.containerSwapLimit`), and the host's own swap is the real bound.
+Both keys go in the write `configureBranch()` already makes, at no extra request.
+The ceiling stays hard: `limits.memory.enforce=soft` would only slow a runaway, and stopping a runaway is what the ceiling is for.
+What it gives up: a runaway can fill the host's swap as well as its ceiling, which makes a desktop that swaps to a slow disk sluggish where the runaway's process used to be killed.
+One instance at its ceiling leaves less of the host's RAM for the desktop.
+Several instances at their ceiling overcommit the host sooner, though a ceiling reserves nothing, so that was already so.
+On a host whose RAM cannot be read, a container gets a fixed ceiling and no swap key, since there is no size to give.
+An Incus without the `instance_memory_swap_bytes` API extension, such as Incus 6.0 in Ubuntu 24.04, refuses a size for the key, so there a container gets the ceiling and no swap key (`IncusClient.takesSwapSize`, read from the `/1.0` a connect already holds, and remembered only once the daemon answered).
+
+The values apply to new instances only (Sanne's decision on #3372).
+A branch's own write sets them, so a branch or fork made from now on has them, a branch of a template built earlier included, and no template needs a rebuild.
+An instance made before keeps its ceiling and gets no swap: isx does not rewrite it at a start, and `isx doctor` does not report it.
+Chosen: new instances only, so isx never changes the limits of an instance someone is using.
+Alternatives: rewriting an instance at its next start, which would also change a ceiling a person chose, unless isx guessed which values were its own default.
+A person moves an instance by hand, as docs/dev/MIGRATIONS.md "Containers made before swap was allowed" says.
+A VM's two shares, its floor on a small host and the raise to its tools' need, stay at `ResourceLimits.VM_MEMORY_SHARE`: a VM's `limits.memory` is its RAM size, held by QEMU once touched, so it did not follow the container's ceiling.
 
 **Free page reporting.**
 VMs also get virtio-balloon free page reporting, set through `raw.qemu.conf` (`[device "qemu_balloon"] free-page-reporting = "on"`, which Incus merges into its own balloon device).
