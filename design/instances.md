@@ -464,10 +464,10 @@ Any other program is left with 1047, since 1049 would move the cursor to a posit
 A reconnect keeps that knowledge, since the cut connection reset nothing on the host terminal and a reattach need not enter the full screen again.
 The entry is drawn before the tools' actions, so a narrow terminal cuts an action short and never the words that say whether the shell ends.
 The commands say which entry was taken in their closing lines (`ShellFarewell`), never that the shell ended, which a Disconnect of a session isx could not see does not do.
-No tool's action may take the key, nor the keys of the two entries below: `ShellMenu.ownEntryFor` names them for `ShellMenu.of`, which leaves such an action out with a warning, and for the validator.
+No tool's action may take the key, nor the keys of the three entries below: `ShellMenu.ownEntryFor` names them for `ShellMenu.of`, which leaves such an action out with a warning, and for the validator.
 What it gives up: with this entry every bar has a menu, so F12 is always the bar's, and a program in the guest that binds the plain key (mc) gets it only as a second press, which closes the open menu and goes through with its repeats and release (`EscapeSequenceParser.giveF12Back`); a modified F12 still reaches the guest.
 A bar that offers neither the entry nor an action (`ShellStatusBar` without `setLeave`) does not intercept F12 at all.
-Two more entries of its own follow the tools' actions, so a narrow terminal cuts them before an action the template chose to offer (#3364).
+Three more entries of its own follow the tools' actions, so a narrow terminal cuts them before an action the template chose to offer (#3364).
 `ShellMenu.RESET_KEY` writes `RESET_MODES` (1049 or 1047 as above) for a session that goes on, after a CAN when the child's output stopped inside a sequence, and then reads the output afresh.
 It is for a program that exited and left the terminal broken.
 Pressed over a running tmux, it moves tmux's frame to the normal screen, where it draws into the scrollback, and turns off the mouse and cursor-key modes tmux still believes are on, until tmux redraws.
@@ -475,6 +475,17 @@ The bar cannot skip it there, since only the guest's script learns whether the s
 It resets only the host terminal: a program that turned off echo on the guest's pty left that there, and only `stty sane` in the guest puts it back.
 `ShellMenu.COPY_KEY` sends the instance's name with OSC 52, written at a boundary like a paint.
 Nothing answers OSC 52, so the bar says what it sent and never that it arrived.
+`ShellMenu.SPLIT_KEY` opens a second shell in a split of the host's tmux, and is offered only when isx runs inside tmux.
+Its key is reserved everywhere, so a tool's key means the same in every terminal.
+The pane runs `isx shell <name> --no-attach` (`TmuxSplit`), a plain login shell whatever session the first one is in.
+So the two panes never show one session twice, and closing the pane leaves nothing running in the guest.
+The alternative was a session of its own that outlives the pane; it would leave a shell nobody sees on the instance, for a split a person meant to close.
+tmux gets the pane's command as separate arguments, so the person's `default-shell` never parses it, which needs tmux 3.0 or later.
+It splits the session's own pane (`TMUX_PANE`) in tmux's default direction, a pane below at full width, where the menu keeps its room.
+The pane's isx is the one a Host block runs (`SshKeyManager.isxPath`), and when that isx fails, the pane waits for Enter so its error can be read.
+Both shells rename the same tmux window, and the second reads the first one's title as the name to put back.
+So a session whose saved name and `status-right` are its own title and warning puts nothing back, and the first shell's restore stands whichever ends last.
+Comparing with what tmux shows at exit was the alternative; it costs two tmux calls on every exit and keeps a name the guest set under `allow-rename` on the window for good.
 A `url` action may name the macOS app its URL ends up in (`macos_app`, a bundle identifier), because on a Mac that app may show its window behind the terminal.
 JetBrains Gateway does: `open` hands Toolbox the `jetbrains-gateway://` URL, and Gateway shows its connection dialog without becoming the active app, so the person has to find it by hand.
 After the URL opens, isx runs `open -b <id>`, which activates the app and starts it when it is not running, at the times `Platform.ACTIVATE_AT` lists, on a background thread so neither F9, F12 nor the TUI waits.

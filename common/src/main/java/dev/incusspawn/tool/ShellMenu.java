@@ -31,6 +31,13 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
     public static final char COPY_KEY = 'c';
 
     /**
+     * The key of the menu's own entry that opens a second shell in a split of the host's tmux. It
+     * is offered only inside tmux, and reserved everywhere, so a tool's key means the same thing
+     * whichever terminal the person is in.
+     */
+    public static final char SPLIT_KEY = 's';
+
+    /**
      * What the menu's own entry on {@code key} is for, in either case, or null when the key is
      * free for a tool's action.
      */
@@ -39,6 +46,7 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
             case LEAVE_KEY -> "for leaving the session";
             case RESET_KEY -> "for resetting the terminal";
             case COPY_KEY -> "for copying the instance's name";
+            case SPLIT_KEY -> "for a second shell in a split";
             default -> null;
         };
     }
