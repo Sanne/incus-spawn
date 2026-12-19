@@ -81,8 +81,8 @@ class AboutModalTest {
                 "Ghostty       macos-option-as-alt = true in the config",
                 "Jump to bottom",
                 "Join its task",
-                "New shell in its own session",
-                "On Templates: new template…")) {
+                "Second shell that does not mirror F2's",
+                "New template that builds on the selected one")) {
             assertTrue(text.contains(expected), "missing or clipped: " + expected + "\n" + text);
         }
     }

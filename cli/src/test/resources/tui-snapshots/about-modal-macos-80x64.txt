@@ -23,7 +23,7 @@
   │   ←/→     Switch view               h/l          Same                    │
   │   F1/1    This dialog                                                    │
   │   F2/2    Shell into instance       ⇧F2/Alt+2    Join its task           │
-  │   n       New shell in its own session                                   │
+  │   n       Second shell that does not mirror F2's                         │
   │   F3/3    View details                                                   │
   │   F4/4    Branch                                                         │
   │   F5/5    Build menu                                                     │
@@ -41,7 +41,7 @@
   │   C       Clean pool storage                                             │
   │   r       Refresh                                                        │
   │   w       Warnings                                                       │
-  │   n       On Templates: new template…                                    │
+  │   n       New template that builds on the selected one                   │
   │   /       Search / filter                                                │
   │   g/Home  Jump to top               G/End        Jump to bottom          │
   │                                                                          │
