@@ -7,8 +7,8 @@
 #                              <sha-git-remote-isx> <sha-completions>
 #
 # Every asset of the formula moves to <version> with its sum. What a release added since a
-# formula was written is added to it: the isx-proxy resource (the CLI and proxy split) and the
-# isx-vm resource, the launcher that runs the VM in place of vfkit (#2031), whose dependency goes.
+# formula was written is added to it: the isx-proxy resource (the CLI and proxy split). The isx-vm
+# resource must already be there: a formula without it fails, since no asset takes its sum.
 # The macOS minimum is rewritten from MACOS_MIN, ahead of the first depends_on.
 set -euo pipefail
 
@@ -50,33 +50,15 @@ add_resource() {
   grep -q "resource(\"$1\").stage" "$FORMULA" || die "$FORMULA has no git-remote-isx resource to put $1 before"
 }
 add_resource isx-proxy isx-proxy-macos-aarch64 isx-proxy "$SHA_PROXY"
-add_resource isx-vm isx-vm-macos-aarch64 isx-vm "$SHA_VM"
 
-# isx-vm runs the VM, so vfkit is no longer needed (#2031). brew upgrade leaves an installed vfkit
-# alone, and brew autoremove takes it away once nothing else depends on it.
-sed -i.bak '/^  depends_on "vfkit"$/d' "$FORMULA" && rm -f "$FORMULA.bak"
-
-# brew upgrade prints the caveats, and nothing else tells a Mac that ran vfkit that its VM stays on
-# vfkit until it restarts, or that an older isx still open can remove the new VM's sockets (#2552).
-# Added once, before the Documentation line; #2378 removes it with the vfkit-era code.
-UPGRADE_MARK="Upgrading from isx 0.5.3 or earlier"
-if ! grep -q "$UPGRADE_MARK" "$FORMULA"; then
-  awk -v mark="$UPGRADE_MARK" '
-    /^      Documentation: / && !done {
-      print "      " mark ", whose VM ran under vfkit:"
-      print "        quit the isx TUI and every isx mcp, then run"
-      print "        isx proxy restart"
-      print "        isx vm restart"
-      print "      Afterwards brew autoremove removes vfkit. Details:"
-      print "      https://isx.run/docs/faq#how-do-i-upgrade-a-mac-whose-vm-ran-with-vfkit"
-      print ""
-      done=1
-    }
-    {print}
-    END {exit !done}
-  ' "$FORMULA" > "$FORMULA.tmp" || die "no Documentation line in the caveats of $FORMULA to put the upgrade note before"
-  mv "$FORMULA.tmp" "$FORMULA"
-fi
+# The caveat releases from 0.6.0 added for a Mac whose VM ran under vfkit (#2552) goes with the
+# vfkit-era code (#2378): this isx no longer moves such a VM, and the FAQ entry it links is gone.
+# The note runs from its mark to the blank line after it, which goes too.
+awk '
+  /^      Upgrading from isx 0\.5\.3 or earlier, whose VM ran under vfkit:$/ {skip=1}
+  skip { if ($0 == "") skip=0; next }
+  {print}
+' "$FORMULA" > "$FORMULA.tmp" && mv "$FORMULA.tmp" "$FORMULA"
 
 awk -v min="$MACOS_MIN" '
   /^  depends_on macos:/ {next}

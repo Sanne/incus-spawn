@@ -13,9 +13,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The formula rewrite of release.yml's tap step ({@code .github/scripts/update-homebrew-formula.sh}),
- * on copies of both of the tap's formulas as they were before the launcher (#2031): the release
- * that first ships {@code isx-vm} must add it as a resource and drop {@code depends_on "vfkit"},
- * and every later one must move it with the others.
+ * on copies of both of the tap's formulas: every release moves each asset, {@code isx-vm} included,
+ * to its version and sum.
  */
 class HomebrewFormulaUpdateTest {
 
@@ -50,69 +49,50 @@ class HomebrewFormulaUpdateTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"incus-spawn.rb", "incus-spawn-dev.rb"})
-    void theFirstReleaseWithTheLauncherAddsItAndDropsVfkit(String name) throws Exception {
-        assertTrue(Files.readString(FIXTURES.resolve(name)).contains("depends_on \"vfkit\""), "the fixture predates the launcher");
+    void aReleaseMovesEveryAssetWithItsSum(String name) throws Exception {
         var file = formula(name);
-
-        update(file, "0.6.0", 'a');
-
-        var text = Files.readString(file);
-        assertFalse(text.contains("depends_on \"vfkit\""), text);
-        assertTrue(text.contains("""
-                  resource "isx-vm" do
-                    url "https://github.com/Sanne/incus-spawn/releases/download/v0.6.0/isx-vm-macos-aarch64"
-                    sha256 "%s"
-                  end
-                """.formatted(sum('c'))), text);
-        assertTrue(text.contains("""
-                    resource("isx-vm").stage do
-                      bin.install "isx-vm-macos-aarch64" => "isx-vm"
-                    end
-                """), text);
-        assertTrue(text.contains("version \"0.6.0\""), text);
-        assertTrue(text.contains("sha256 \"" + sum('a') + "\""), "the CLI's sum: " + text);
-        assertTrue(text.contains("sha256 \"" + sum('b') + "\""), "the proxy's sum: " + text);
-        assertTrue(text.contains("depends_on macos: :sequoia"), text);
-        assertEquals(0, count(text, "/v0.5."), "an asset left at the old version: " + text);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"incus-spawn.rb", "incus-spawn-dev.rb"})
-    void aLaterReleaseMovesTheLauncherWithTheOthers(String name) throws Exception {
-        var file = formula(name);
-        update(file, "0.6.0", 'a');
-        update(file, "0.6.1", 'k');
+        update(file, "0.7.0", 'a');
 
         var text = Files.readString(file);
         assertEquals(1, count(text, "resource \"isx-vm\""), text);
         assertEquals(1, count(text, "resource(\"isx-vm\").stage"), text);
-        assertTrue(text.contains("v0.6.1/isx-vm-macos-aarch64\"\n    sha256 \"" + sum('m') + "\""), text);
-        assertEquals(0, count(text, "v0.6.0"), text);
-        assertEquals(0, count(text, sum('c')), text);
+        assertTrue(text.contains("version \"0.7.0\""), text);
+        assertTrue(text.contains("sha256 \"" + sum('a') + "\""), "the CLI's sum: " + text);
+        assertTrue(text.contains("v0.7.0/isx-proxy-macos-aarch64\"\n    sha256 \"" + sum('b') + "\""), text);
+        assertTrue(text.contains("v0.7.0/isx-vm-macos-aarch64\"\n    sha256 \"" + sum('c') + "\""), text);
+        assertTrue(text.contains("depends_on macos: :sequoia"), text);
+        assertEquals(0, count(text, "/v0.5."), "an asset left at the old version: " + text);
+        assertEquals(0, count(text, "/v0.6."), "an asset left at the old version: " + text);
     }
 
     /**
-     * brew upgrade prints the caveats, the one place a Mac that ran vfkit hears that its VM moves
-     * to isx-vm only on a restart, after the older isx processes are gone (#2552). Added once, in
-     * the heredoc, however many releases rewrite the formula.
+     * The caveat releases from 0.6.0 added for a Mac whose VM ran under vfkit (#2552) goes with the
+     * vfkit-era code (#2378): the FAQ entry it links is gone, and the rest of the caveats stay.
      */
+    private static final String VFKIT_NOTE = """
+                  Upgrading from isx 0.5.3 or earlier, whose VM ran under vfkit:
+                    quit the isx TUI and every isx mcp, then run
+                    isx proxy restart
+                    isx vm restart
+                  Afterwards brew autoremove removes vfkit. Details:
+                  https://isx.run/docs/faq#how-do-i-upgrade-a-mac-whose-vm-ran-with-vfkit
+
+            """;
+
+    private static String caveats(String formula) {
+        return formula.substring(formula.indexOf("<<~EOS"), formula.indexOf("    EOS"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"incus-spawn.rb", "incus-spawn-dev.rb"})
-    void theCaveatsTellAnUpgradeToRestartTheVmOnce(String name) throws Exception {
+    void theVfkitUpgradeNoteIsRemovedAndTheCaveatsKept(String name) throws Exception {
         var file = formula(name);
-        update(file, "0.6.0", 'a');
-        update(file, "0.6.1", 'k');
+        var before = Files.readString(file);
+        update(file, "0.7.0", 'a');
 
         var text = Files.readString(file);
-        var caveats = text.substring(text.indexOf("<<~EOS"), text.indexOf("    EOS"));
-        assertEquals(1, count(caveats, "Upgrading from isx 0.5.3 or earlier"), text);
-        assertTrue(caveats.contains("""
-                      Upgrading from isx 0.5.3 or earlier, whose VM ran under vfkit:
-                        quit the isx TUI and every isx mcp, then run
-                        isx proxy restart
-                        isx vm restart
-                """), text);
-        assertTrue(caveats.indexOf("isx vm restart") < caveats.indexOf("Documentation:"), text);
+        assertFalse(text.contains("vfkit"), text);
+        assertEquals(caveats(before.replace(VFKIT_NOTE, "")), caveats(text));
     }
 
     /**
