@@ -207,6 +207,10 @@ final class IncusInstanceBackend implements InstanceBackend {
         if (stamps.containsKey(Metadata.MCP_CALLER)) {
             throw new IllegalArgumentException("an instance made through isx mcp may not call isx mcp");
         }
+        // Nor a workshop instance (#3337): only the host's isx workshop makes one
+        if (stamps.containsKey(Metadata.WORKSHOP_SESSION)) {
+            throw new IllegalArgumentException("an instance made through isx mcp may not be a workshop instance");
+        }
         var request = BranchFlow.Request.defaults(template, name, networkMode).withExtraConfig(stamps);
         BranchFlow.Preflight preflight;
         try {

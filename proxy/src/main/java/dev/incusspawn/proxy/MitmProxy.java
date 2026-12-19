@@ -159,6 +159,8 @@ public class MitmProxy {
 
     /** {@code isx mcp} for coordinator instances, at {@link ProxyConfig#MCP_DOMAIN} (#915). */
     private volatile McpBridge mcpBridge;
+    /** The workshop server for {@code isx workshop} instances, at {@link ProxyConfig#MCP_DOMAIN}'s {@code /workshop} (#3337). */
+    private volatile McpBridge workshopBridge;
     /** The names of {@code host-routes:}, forwarded to controllers on this host (#936). */
     private final HostRouteRelay hostRouteRelay;
     /** {@code exposed-host-ports:}, relayed raw to this host's loopback (#2117). */
@@ -173,6 +175,14 @@ public class MitmProxy {
         this.mcpCommand = command;
     }
 
+    /** What serves one workshop instance's session; tests replace the {@code isx} it runs. */
+    private java.util.function.Function<String, List<String>> workshopCommand = McpBridge::isxWorkshop;
+
+    /** Tests only: serve workshop sessions with {@code command} instead of {@code isx mcp --workshop}. */
+    void useWorkshopCommand(java.util.function.Function<String, List<String>> command) {
+        this.workshopCommand = command;
+    }
+
     /** Tests only: handed each MCP session once its process has started. */
     private java.util.function.Consumer<McpBridge.Session> mcpSessionStarted = session -> {};
 
@@ -181,6 +191,19 @@ public class MitmProxy {
         this.mcpSessionStarted = observer;
         var bridge = mcpBridge;
         if (bridge != null) bridge.sessionStarted = observer;
+        var workshop = workshopBridge;
+        if (workshop != null) workshop.sessionStarted = observer;
+    }
+
+    /** Tests only: run the workshop bridge's keepalive tick now, on the event loop. */
+    Future<Void> sweepWorkshopSessions() {
+        var bridge = workshopBridge;
+        var done = io.vertx.core.Promise.<Void>promise();
+        vertx.runOnContext(v -> {
+            if (bridge != null) bridge.sweep();
+            done.complete();
+        });
+        return done.future();
     }
 
     /**
@@ -1131,6 +1154,11 @@ public class MitmProxy {
                     mcpBridge.sessionStarted = mcpSessionStarted;
                     mcpBridge.start();
                 }
+                if (workshopBridge == null) {
+                    workshopBridge = new McpBridge(vertx, McpBridge.Route.WORKSHOP, () -> instanceRegistry, workshopCommand);
+                    workshopBridge.sessionStarted = mcpSessionStarted;
+                    workshopBridge.start();
+                }
             }
         }
 
@@ -1383,6 +1411,8 @@ public class MitmProxy {
             clientsClosing.forEach((what, closing) -> awaitClose(what, closing, deadline));
             var bridge = mcpBridge;
             if (bridge != null) stopStep("MCP bridge", bridge::stop);
+            var workshop = workshopBridge;
+            if (workshop != null) stopStep("Workshop bridge", workshop::stop);
             stopStep("Host route relay", hostRouteRelay::stop);
             stopStep("Host port relay", hostPortRelay::stop);
             stopStep("Event log", () -> apiActivity.closeEvents(deadline));
@@ -1528,7 +1558,9 @@ public class MitmProxy {
             } else if (mcp) {
                 // Answered here, never relayed: it names no host outside this machine. Checked
                 // by Host or SNI before provider routes so a mismatched SNI cannot reach them.
-                mcpBridge.handle(clientReq, address, byTokenAlone, identified -> begin(flow, identified));
+                // Each route has its bridge, whose own stamp admits a caller (#3337)
+                var bridge = McpBridge.WORKSHOP_PATH.equals(clientReq.path()) ? workshopBridge : mcpBridge;
+                bridge.handle(clientReq, address, byTokenAlone, identified -> begin(flow, identified));
             } else if (chatGptRoute) {
                 // ChatGPT's own route (#1332): it identifies its caller by address and proof itself, by proof alone on macOS (#2497)
                 // On macOS its flow is the instance's the proof names, counted once it does

@@ -634,6 +634,38 @@ class InstanceRegistryTest {
         assertNull(registry.identifyWithLineage("10.166.11.2", secret, false));
     }
 
+    /**
+     * #3337: the workshop session an instance holds rides its identification, as the grant does,
+     * by address and secret or, on macOS, by the secret alone; a malformed stamp grants nothing.
+     */
+    @Test
+    void anIdentifiedCallerCarriesItsWorkshopSession() {
+        var secret = InstanceSecret.generate();
+        var other = InstanceSecret.generate();
+        var session = dev.incusspawn.incus.Metadata.newWorkshopSession();
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("workshop-1", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.5",
+                        SECRET_KEY, InstanceSecret.sha256(secret), dev.incusspawn.incus.Metadata.WORKSHOP_SESSION, session))
+                .instance("forged", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.6",
+                        SECRET_KEY, InstanceSecret.sha256(other), dev.incusspawn.incus.Metadata.WORKSHOP_SESSION, "not-a-session"));
+        var registry = new InstanceRegistry(daemon.client());
+        assertTrue(registry.refresh());
+
+        var byAddress = registry.identifyWithLineage("10.0.0.5", secret, false);
+        assertEquals(session, byAddress.workshopSession());
+        assertTrue(byAddress.workshop());
+        assertFalse(byAddress.mcpCaller(), "a workshop session is not the coordinator's grant");
+        assertEquals(session, registry.identifyWithLineage("10.166.11.2", secret, true).workshopSession(), "by secret alone");
+        assertNull(registry.identifyWithLineage("10.166.11.2", secret, false), "the address check holds on Linux");
+        assertNull(registry.identifyWithLineage("10.0.0.5", other, false), "another instance's secret");
+        assertEquals(session, registry.workshopSession("workshop-1"));
+
+        var forged = registry.identifyWithLineage("10.0.0.6", other, false);
+        assertNull(forged.workshopSession(), "a malformed stamp");
+        assertFalse(forged.workshop());
+        assertNull(registry.workshopSession("forged"));
+    }
+
     @Test
     void anIdentifiedCallerCarriesTheIncarnationOfTheListingThatNamedIt() {
         // Its traffic is charged to that incarnation, never to one a later listing pairs with the name

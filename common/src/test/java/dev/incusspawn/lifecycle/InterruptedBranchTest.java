@@ -103,6 +103,32 @@ class InterruptedBranchTest {
         assertFalse(config.has(Metadata.BUILD_NAME), config.toString());
     }
 
+    /**
+     * #3337: a workshop instance's session reaches the host's workshop server. A copy of it, from
+     * the copy request on and once configured, is no workshop instance, or two instances would
+     * share one session's staging.
+     */
+    @Test
+    void aCopyNeverCarriesItsSourcesWorkshopSession() {
+        var session = Metadata.newWorkshopSession();
+        var interrupted = new FakeIncusDaemon()
+                .container("workshop-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, session))
+                .refuseWritesContaining("limits.memory");
+        var request = new BranchFlow.Request("workshop-1", "dev-1", false, false, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), false, Map.of());
+        assertThrows(RuntimeException.class,
+                () -> BranchFlow.create(interrupted.client(), BranchFlow.preflight(interrupted.client(), request, Map.of())));
+        var config = interrupted.instance("dev-1").path("config");
+        assertFalse(config.has(Metadata.WORKSHOP_SESSION), config.toString());
+        assertEquals(session, interrupted.instance("workshop-1").path("config").path(Metadata.WORKSHOP_SESSION).asText());
+
+        var daemon = new FakeIncusDaemon()
+                .container("workshop-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, session));
+        BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of()));
+        var configured = daemon.instance("dev-1").path("config");
+        assertFalse(configured.has(Metadata.WORKSHOP_SESSION), configured.toString());
+    }
+
     @Test
     void aConfiguredCopyKeepsOnlyTheOwnerItsCallerStamps() {
         var daemon = new FakeIncusDaemon()
