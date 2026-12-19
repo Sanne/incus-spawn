@@ -779,14 +779,14 @@ That list leaves out a project's `.incus-spawn/tools/` because the flag is named
 A project's templates' names, descriptions and tool lists do go in, through `ImageDef.loadAll`: the flag asks for templates, all of them (#1454).
 Both lines follow from what the flag names, not from how far a layer is trusted: the help assistant has no tools, so a project's text in its prompt cannot act; it can shape an answer, commands and links included, which the user still reads before acting on it.
 `HelpContext.definitions()` is built once per opening of the dialog, so the size shown is exactly what gets sent.
-**Prompt caching:** every question carries the whole README, the `docs/` pages, DESIGN.md and its `design/` pages (~2.1 MB, more than double the ~990 KB measured on #1675; kept because answers are markedly less complete without the design rationale, and a fixed two-step retriever still missed sections in blind A/B testing and falsely reported them absent).
+**Prompt caching:** every question carries the whole README, the `docs/` pages, DESIGN.md and its `design/` pages (kept because answers are markedly less complete without the design rationale, and a fixed two-step retriever missed sections and reported them absent).
 So `HelpContext.systemBlocks()` returns the prompt as two blocks -- the fixed documentation, then the attached definitions -- and `AiHelpClient.cachedSystem()` puts a 5-minute `cache_control` breakpoint on each for Anthropic and Vertex.
 A follow-up question within five minutes then reads the documentation from the cache at 0.05x the input price (the first question pays 1.25x to write it; OpenAI caches the same stable prefix without being asked).
 Both Claude targets pin `claude-sonnet-5-5`, whose cache reads cost half Sonnet 5's at the same input and output prices (#1675).
 The Claude API and Vertex name it alike, but each has its own constant because the two have diverged before.
-Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning_effort` (with `ai-help-openai` bumped from `gpt-6-luna` to `gpt-6-sol`), and Gemini's `thinkingLevel`.
-On #1675, `low` reached the first text on Sonnet 5.5 in 2.6 s at the median against 7.4 s at `high` when the bundled docs were half their current size.
-As the prompt passed 2 MB, raising effort to `medium` and moving OpenAI to `gpt-6-sol` traded a bit of thinking time and token cost for fewer omissions and broken citations (measured on OpenAI: `gpt-6-sol` at `medium` was both more complete and faster than `gpt-6-luna`, at 4.2 s warm median TTFT against 7.0 s).
+Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning_effort` (on `gpt-6-sol` in place of `gpt-6-luna`), and Gemini's `thinkingLevel`.
+When the bundled docs were half their current size on #1675, `low` kept Sonnet 5.5 fast without losing accuracy.
+Once the bundle passed 2 MB, raising effort to `medium` and moving OpenAI to `gpt-6-sol` traded a bit of thinking time and token cost for fewer omissions and broken citations (docs/dev/PERFORMANCE-NOTES.md "AI Help models and effort on the ~2.1 MB bundle").
 Opus and Carbon were left out because a cold one-shot write over the full bundle would cost several times as much per question.
 Caches are scoped per model, so a change of pin pays one fresh write.
 The attachment has its own breakpoint so ticking it still reuses the cached documentation, and its content is sorted so it is byte-identical between questions.

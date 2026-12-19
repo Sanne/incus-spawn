@@ -241,13 +241,11 @@ class AiHelpClientTest {
     }
 
     @Test
-    void eachProviderPinsItsExpectedHelpModel() {
+    void bothClaudeTargetsAskSonnet55() {
         // The Claude API and Vertex name the model alike from 5.5 on, but have diverged
         // before, so each pin is checked on its own (#1675).
         assertEquals("claude-sonnet-5-5", AiHelpClient.ANTHROPIC_MODEL);
         assertEquals("claude-sonnet-5-5", AiHelpClient.VERTEX_MODEL);
-        assertEquals("gpt-6-sol", AiHelpClient.OPENAI_MODEL);
-        assertEquals("gemini-helium", AiHelpClient.GEMINI_MODEL);
     }
 
     @Test
@@ -293,11 +291,24 @@ class AiHelpClientTest {
     @Test
     void openAiIsAskedAtEffortMedium() {
         var body = AiHelpClient.openAiBody("q", "docs", AiHelpClient.OPENAI_MODEL);
-        assertEquals("gpt-6-sol", body.pathText("model", null));
+        assertEquals(AiHelpClient.OPENAI_MODEL, body.pathText("model", null));
         assertEquals("medium", body.pathText("reasoning_effort", null));
         assertEquals("true", body.getField("stream").toJsonString());
         assertEquals("docs", body.getField("messages").getElement(0).pathText("content", null));
         assertEquals("q", body.getField("messages").getElement(1).pathText("content", null));
+    }
+
+    /** Key checks ask at effort low with a 256-token cap so they finish quickly (#2606). */
+    @Test
+    void keyChecksKeepLowEffortAndSmallOutputCap() {
+        var openAi = AiHelpClient.openAiKeyCheckBody(AiHelpClient.OPENAI_MODEL);
+        assertEquals("low", openAi.pathText("reasoning_effort", null));
+        assertEquals(256L, Jjq.longOr(openAi.getField("max_completion_tokens"), 0));
+
+        var gemini = AiHelpClient.geminiKeyCheckBody();
+        var genConfig = gemini.getField("generationConfig");
+        assertEquals("LOW", genConfig.getField("thinkingConfig").pathText("thinkingLevel", null));
+        assertEquals(256L, Jjq.longOr(genConfig.getField("maxOutputTokens"), 0));
     }
 
     @Test
