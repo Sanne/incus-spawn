@@ -719,8 +719,9 @@ Templates and tools can add their own lines to the primer with `agent_note`:
 name: tpl-openjdk
 parent: tpl-minimal
 agent_note: |
-  The build needs a boot JDK of 26/27/28. This box ships 26 at $JAVA_HOME and
-  deliberately omits 25.
+  Check DEFAULT_ACCEPTABLE_BOOT_VERSIONS in make/conf/version-numbers.conf for
+  the boot JDK versions this checkout accepts. $JAVA_HOME is Fedora's latest
+  JDK, and older JDKs are deliberately omitted.
 ```
 
 A tool's note, and any `skills` it ships, are added to every template that installs the tool.

@@ -92,9 +92,8 @@ packages:
   - giflib-devel
   - lcms2-devel
   - libffi-devel
-  # hsdis (JIT disassembly) backends
+  # Capstone JIT disassembler
   - capstone-devel
-  - binutils-devel
   # Faster incremental rebuilds
   - ccache
   # make docs
@@ -124,7 +123,7 @@ The lines that are particular to the JDK:
   Its parent, `tpl-minimal`, installs no other JDK.
 - The toolchain group: the compilers and tools the JDK build runs.
 - The client libraries: the headers for the desktop, sound, printing, image and colour libraries that `configure` checks for.
-- `capstone-devel` and `binutils-devel`: backends for hsdis, which shows the code the JIT compilers produce.
+- `capstone-devel`: the Capstone disassembler, which shows the code the JIT compilers produce.
 - `ccache`, `graphviz` and `pandoc`: faster rebuilds, and the tools `make docs` uses.
 - `gdb`, `perf` and `strace`: a debugger and profilers for the JVM itself.
 - `agent_note`: a line for the agent's primer, which it reads in every session, so it runs `configure` the right way the first time ([When to write a note](../AGENTS.md#when-to-write-a-note)).
@@ -191,11 +190,12 @@ What it adds:
 
 - jtreg, so the agent can run the JDK's regression tests with `make test`.
 - GoogleTest, for the HotSpot C++ unit tests.
+- JMH JARs in `/opt/jmh`, so you can pass `--with-jmh=/opt/jmh` and run the JDK's in-tree microbenchmarks with `make test TEST="micro:..."`.
 - The Skara command line tools that OpenJDK's workflow uses, such as `git jcheck` and `git webrev`.
-- A primer for Claude Code that says how the machine's build is wired, `configure` line included.
+- An `agent_note` with the box's build footguns, and three on-demand skills from [Sanne/skills](https://github.com/Sanne/skills) (`openjdk-configure`, `openjdk-test` and `openjdk-contribute`).
 - `gh`, tmux, Starship and Podman.
 
-The first four come from the same repository rather than isx, which is why the template above leaves them out.
+The first four tools come from the same repository rather than isx, which is why the template above leaves them out.
 Because it includes `gh`, give the agent its own GitHub account first, as [Before you start](#before-you-start) says.
 
 To use it, clone the repository and add it to `searchPaths` in `~/.config/incus-spawn/config.yaml`, as [its README](https://github.com/Sanne/incus-spawn-templates#setup) shows.
