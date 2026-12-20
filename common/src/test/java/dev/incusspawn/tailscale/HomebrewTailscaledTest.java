@@ -189,4 +189,17 @@ class HomebrewTailscaledTest {
             assertEquals(2, app.count("/"), "an app installed since is asked");
         }
     }
+
+    @Test
+    void anAppStoreAppInstalledWhileIsxRunsLeavesTheSocketToAnswer() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(socket));
+        Files.writeString(Files.createDirectories(noApp().resolve("Contents/_MASReceipt")).resolve("receipt"), "receipt");
+        var e = assertThrows(TailscaleUnavailable.class, client::status);
+        assertEquals(Reason.UNREACHABLE, e.reason(), "not \"not installed\": the app is there");
+        assertTrue(e.getMessage().contains("restart isx"), e.getMessage());
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            assertEquals(HOST, client.status().dnsName());
+        }
+    }
 }
