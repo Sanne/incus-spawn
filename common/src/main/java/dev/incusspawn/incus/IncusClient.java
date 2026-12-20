@@ -255,16 +255,31 @@ public class IncusClient {
         return sb.toString();
     }
 
-    public record ExecResult(int exitCode, String stdout, String stderr) {
+    /**
+     * How a command ended: {@code noExit} says why, in Incus's words, when it has no exit code
+     * ({@code exitCode} -1), and is null otherwise or when no reason is known (#3414).
+     */
+    public record ExecResult(int exitCode, String stdout, String stderr, String noExit) {
+        public ExecResult(int exitCode, String stdout, String stderr) {
+            this(exitCode, stdout, stderr, null);
+        }
+
         public boolean success() {
             return exitCode == 0;
         }
 
         public ExecResult assertSuccess(String context) {
             if (!success()) {
-                throw new IncusException(context + ": " + stderr.strip());
+                var printed = stderr.strip();
+                throw new IncusException(context + ": " + (noExit == null ? printed
+                        : printed.isEmpty() ? noExit : printed + " " + noExit));
             }
             return this;
+        }
+
+        /** {@code message} with how the command ended: its exit code, or why it has none. */
+        public String failure(String message) {
+            return noExit == null ? message + " (exit code " + exitCode + ")" : message + ": " + noExit;
         }
     }
 

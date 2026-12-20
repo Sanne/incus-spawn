@@ -91,14 +91,19 @@ public final class GuestExec {
     /** How a guest command ended. */
     public sealed interface Outcome {
         /** It exited with {@code code}; the streams are empty unless the output stage captured them. */
-        record Exited(int code, String stdout, String stderr) implements Outcome {
+        record Exited(int code, String stdout, String stderr, String noExit) implements Outcome {
+            /** One that exited, or ended with no exit code and no known reason. */
+            public Exited(int code, String stdout, String stderr) {
+                this(code, stdout, stderr, null);
+            }
+
             public boolean success() {
                 return code == 0;
             }
 
             /** The same as the {@link IncusClient.ExecResult} code that reads one. */
             public IncusClient.ExecResult result() {
-                return new IncusClient.ExecResult(code, stdout, stderr);
+                return new IncusClient.ExecResult(code, stdout, stderr, noExit);
             }
         }
 
@@ -265,7 +270,7 @@ public final class GuestExec {
                     var out = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();
                     var err = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();
                     int code = incus.guestExec(instance, command, u, g, cwd, env, null, out, err, limit, maxBytes);
-                    yield new Outcome.Exited(code, text(out), text(err));
+                    yield new Outcome.Exited(code, text(out), text(err), code == -1 ? IncusApi.lastExecFailure() : null);
                 }
             };
         }
@@ -281,11 +286,12 @@ public final class GuestExec {
         }
 
         private static Outcome.Exited exited(IncusClient.ExecResult result) {
-            return new Outcome.Exited(result.exitCode(), result.stdout(), result.stderr());
+            return new Outcome.Exited(result.exitCode(), result.stdout(), result.stderr(), result.noExit());
         }
 
+        /** A streamed command's end, with Incus's reason when it has no exit code. */
         private static Outcome.Exited exitedWith(int code) {
-            return new Outcome.Exited(code, "", "");
+            return new Outcome.Exited(code, "", "", code == -1 ? IncusApi.lastExecFailure() : null);
         }
     }
 }

@@ -1083,18 +1083,13 @@ class IncusApi {
     IncusClient.ExecResult execCapture(String instance, List<String> command,
                                        Integer uid, Integer gid, String cwd,
                                        Map<String, String> env) {
-        return retryOnNotRunning(() ->
-                execCaptureWebSocket(instance, command, uid, gid, cwd, env));
-    }
-
-    private IncusClient.ExecResult execCaptureWebSocket(String instance, List<String> command,
-                                                        Integer uid, Integer gid, String cwd,
-                                                        Map<String, String> env) {
-        var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
         var stdoutBuf = new CapturedOutput();
         var stderrBuf = new CapturedOutput();
-        int exitCode = execWebSocket(exec, stdoutBuf, stderrBuf, null);
-        return new IncusClient.ExecResult(exitCode, stdoutBuf.text(), stderrBuf.text());
+        // A command that never attached printed nothing, so a retry writes to the same buffers
+        int exitCode = retryOnAttachFailure(null, () -> retryOnNotRunning(() -> execWebSocket(
+                postExec(instance, command, uid, gid, cwd, env, false, 0, 0), stdoutBuf, stderrBuf, null)));
+        return new IncusClient.ExecResult(exitCode, stdoutBuf.text(), stderrBuf.text(),
+                exitCode == -1 ? lastExecFailure() : null);
     }
 
     /**
@@ -1112,7 +1107,8 @@ class IncusApi {
         int exitCode = bounded(instance, stdout, stderr, maxBytes,
                 (out, err) -> runWithin(instance, command, uid, gid, cwd, env, out, err, limit));
         return new IncusClient.ExecResult(exitCode,
-                stdout.toString(StandardCharsets.UTF_8), stderr.toString(StandardCharsets.UTF_8));
+                stdout.toString(StandardCharsets.UTF_8), stderr.toString(StandardCharsets.UTF_8),
+                exitCode == -1 ? lastExecFailure() : null);
     }
 
     /**
@@ -1214,14 +1210,14 @@ class IncusApi {
                           InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit) {
         // Once, so a retry does not extend it
         long deadline = System.nanoTime() + limit.toNanos();
-        return retryOnNotRunning(() -> {
+        return retryOnAttachFailure(stdin, () -> System.nanoTime() - deadline < 0, () -> retryOnNotRunning(() -> {
             var watcher = operations();
             var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
             // Registered before its sockets open: the command starts only once they have
             try (var end = watcher != null ? watcher.register(exec.opId()) : null) {
                 return execWebSocket(exec, stdout, stderr, stdin, deadline, end);
             }
-        });
+        }));
     }
 
     /**
@@ -1235,8 +1231,8 @@ class IncusApi {
                   Duration limit, int maxBytes) {
         java.util.function.BiFunction<OutputStream, OutputStream, Integer> run = limit != null
                 ? (out, err) -> runWithin(instance, command, uid, gid, cwd, env, stdin, out, err, limit)
-                : (out, err) -> retryOnNotRunning(() -> execWebSocket(
-                        postExec(instance, command, uid, gid, cwd, env, false, 0, 0), out, err, stdin));
+                : (out, err) -> retryOnAttachFailure(stdin, () -> retryOnNotRunning(() -> execWebSocket(
+                        postExec(instance, command, uid, gid, cwd, env, false, 0, 0), out, err, stdin)));
         return maxBytes > 0 ? bounded(instance, stdout, stderr, maxBytes, run) : run.apply(stdout, stderr);
     }
 
@@ -1284,7 +1280,8 @@ class IncusApi {
                    Integer uid, Integer gid, String cwd, Map<String, String> env,
                    OutputStream stdout, OutputStream stderr,
                    boolean pty, int width, int height) {
-        return retryOnNotRunning(() -> {
+        // No stdin is forwarded, so a command that never attached can be run again
+        return retryOnAttachFailure(null, () -> retryOnNotRunning(() -> {
             var exec = postExec(instance, command, uid, gid, cwd, env, pty, width, height);
             if (!pty) {
                 return execWebSocket(exec, stdout, stderr, null);
@@ -1341,7 +1338,7 @@ class IncusApi {
                 // before returning so no background write can touch stdout after execStream returns.
                 joinQuietly(teardown, dataThread);
             }
-        });
+        }));
     }
 
     static final long WS_PING_INTERVAL_MS = 15_000;
@@ -1697,6 +1694,52 @@ class IncusApi {
                 throw e;
             }
         }
+    }
+
+    /**
+     * Incus's reasons for ending an exec's operation when it could not attach the command to the
+     * instance (#3414): {@code Timed out attaching to the instance} (Incus 7.8 and later, after 30 s)
+     * and {@code Failed to retrieve PID of executing child process} (earlier). liblxc stalls so now
+     * and then, likelier on a busy host just after a start, and the next exec attaches. In both
+     * cases Incus kills the attached child before it runs the command, so the command never ran.
+     */
+    private static final List<String> ATTACH_FAILURES = List.of(
+            "Timed out attaching to the instance", "Failed to retrieve PID of executing child process");
+
+    /** How many more times an exec that failed to attach is run. */
+    static final int ATTACH_RETRIES = 2;
+    private static final long ATTACH_RETRY_DELAY_MS = 250;
+
+    private static int retryOnAttachFailure(InputStream stdin, java.util.function.IntSupplier exec) {
+        return retryOnAttachFailure(stdin, () -> true, exec);
+    }
+
+    /**
+     * {@code exec}, run again up to {@link #ATTACH_RETRIES} times while it ends with no exit code
+     * because Incus could not attach it ({@link #ATTACH_FAILURES}) and {@code mayRetry} holds. The
+     * command never ran, so running it again is safe for any command, but only with no {@code stdin}:
+     * the forwarder may have read some of it into the exec that failed.
+     */
+    private static int retryOnAttachFailure(InputStream stdin, java.util.function.BooleanSupplier mayRetry,
+                                            java.util.function.IntSupplier exec) {
+        for (int attempt = 0; ; attempt++) {
+            int exit = exec.getAsInt();
+            if (exit != -1 || stdin != null || attempt >= ATTACH_RETRIES || !attachFailed() || !mayRetry.getAsBoolean()) {
+                return exit;
+            }
+            try {
+                Thread.sleep(ATTACH_RETRY_DELAY_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return exit;
+            }
+        }
+    }
+
+    /** Whether this thread's last exec has no exit code because Incus could not attach it. */
+    private static boolean attachFailed() {
+        var failure = LAST_EXEC_FAILURE.get();
+        return failure != null && ATTACH_FAILURES.stream().anyMatch(reason -> failure.contains("Incus said: " + reason));
     }
 
     private static boolean isTransientExecError(IncusException e) {

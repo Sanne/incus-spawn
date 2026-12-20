@@ -166,10 +166,8 @@ public class Container {
 
     /** Run a command as root with inherited IO (visible output). Fails on non-zero exit. */
     public void runInteractive(String failureMessage, String... command) {
-        int exitCode = guest().root(command).terminal().orThrow().exitCode();
-        if (exitCode != 0) {
-            throw new IncusException(failureMessage + " (exit code " + exitCode + ")");
-        }
+        var result = guest().root(command).terminal().orThrow();
+        if (!result.success()) throw new IncusException(result.failure(failureMessage));
     }
 
     /** Run a command as root, suppressing output. On failure, reports the captured output before throwing. */
@@ -180,7 +178,7 @@ public class Container {
     /** Throws {@link #failed} for a result that did not succeed. */
     private void requireSuccess(IncusClient.ExecResult result, String failureMessage) {
         if (!result.success()) {
-            throw failed(out, TerminalText.literal("The failed command printed:"), failureMessage + " (exit code " + result.exitCode() + ")", result);
+            throw failed(out, TerminalText.literal("The failed command printed:"), result.failure(failureMessage), result);
         }
     }
 
@@ -249,10 +247,8 @@ public class Container {
 
     /** Run a shell snippet as a specific user with a login shell. Fails on non-zero exit. */
     public void runAsUser(String user, String script, String failureMessage) {
-        int exitCode = guest().loginShell(user, script).terminal().orThrow().exitCode();
-        if (exitCode != 0) {
-            throw new IncusException(failureMessage + " (exit code " + exitCode + ")");
-        }
+        var result = guest().loginShell(user, script).terminal().orThrow();
+        if (!result.success()) throw new IncusException(result.failure(failureMessage));
     }
 
     /** Run a shell snippet as a specific user, suppressing output. On failure, reports the captured output before throwing. */

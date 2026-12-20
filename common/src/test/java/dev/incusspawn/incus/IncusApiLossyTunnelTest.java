@@ -61,6 +61,8 @@ class IncusApiLossyTunnelTest {
         return new IncusApi(new UnixSocketTransport(server.socketPath()), IncusApi.WS_PING_INTERVAL_MS, clock);
     }
 
+    private static final String EXEC_PATH = "/1.0/instances/c1/exec";
+
     private IncusClient.ExecResult exec(IncusApi api) {
         return api.execCapture("c1", List.of("true"), null, null, null, null);
     }
@@ -175,6 +177,50 @@ class IncusApiLossyTunnelTest {
                 + " Incus said: forkexec failed.", IncusApi.lastExecFailure(),
                 "Incus's reason is kept for the caller that has to say why (#2711)");
         assertEquals(0, server.requestCount("GET /1.0/instances/c1"), "it costs no read of the instance");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Timed out attaching to the instance", "Failed to retrieve PID of executing child process"})
+    @Timeout(10)
+    void anExecIncusCouldNotAttachIsRunAgain(String reason) {
+        // liblxc stalls now and then just after a start; the command never ran, and the next exec attaches (#3414)
+        server.attachErr = reason;
+        server.attachFailures.set(1);
+        server.stdout = "out";
+        assertEquals(new IncusClient.ExecResult(0, "out", ""), exec(api()));
+        assertEquals(2, server.requestCount("POST " + EXEC_PATH), "one more post after the failed attach");
+    }
+
+    @Test
+    @Timeout(10)
+    void anExecThatNeverAttachesSaysWhyIncusGaveUp() {
+        server.attachFailures.set(IncusApi.ATTACH_RETRIES + 1);
+        var result = exec(api());
+        assertEquals(-1, result.exitCode());
+        assertEquals(IncusApi.ATTACH_RETRIES + 1, server.requestCount("POST " + EXEC_PATH));
+        var e = assertThrows(IncusException.class, () -> result.assertSuccess("Failed to prepare the build"));
+        assertEquals("Failed to prepare the build: The exit code of a command in c1 is unknown: Incus ended its"
+                + " operation as Failure. Incus said: Timed out attaching to the instance.", e.getMessage(),
+                "the reason is what a person reads, never an empty message");
+    }
+
+    @Test
+    @Timeout(10)
+    void anExecThatFailedForAnotherReasonIsNotRunAgain() {
+        server.finalStatus = "Failure";
+        assertEquals(-1, exec(api()).exitCode());
+        assertEquals(1, server.requestCount("POST " + EXEC_PATH), "the command may have run");
+    }
+
+    @Test
+    @Timeout(10)
+    void anExecWithStdinIsNotRunAgain() {
+        server.attachFailures.set(1);
+        int exit = api().execGuest("c1", List.of("cat"), null, null, null, Map.of(),
+                new java.io.ByteArrayInputStream("input".getBytes(StandardCharsets.UTF_8)),
+                new ByteArrayOutputStream(), new ByteArrayOutputStream(), null, 0);
+        assertEquals(-1, exit);
+        assertEquals(1, server.requestCount("POST " + EXEC_PATH), "its input may be spent");
     }
 
     @Test
