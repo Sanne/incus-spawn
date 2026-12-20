@@ -306,6 +306,7 @@ public class CertificateAuthority {
         files.put(anchorFile(caFingerprint), ca.caCertPem().strip());
         var blocklist = new TreeMap<String, String>();
         if (config.hostCa().propagate()) {
+            HOST_SCANS.incrementAndGet();
             var caKey = publicKeyOf(ca.caCert());
             var blockedKeys = new HashSet<String>();
             for (var cert : hostBlocklist()) {
@@ -633,10 +634,26 @@ public class CertificateAuthority {
      * was built against. Host anchors that changed since are reconciled on first use, as
      * a superseded CA is, and do not make an image foreign.
      */
-    public record CaTrust(String current, String superseded) {
+    public record CaTrust(String current, String superseded, TrustAnchors anchors) {
+
+        /** Fingerprints alone, without the set: what classifying images needs. */
+        public CaTrust(String current, String superseded) {
+            this(current, superseded, null);
+        }
 
         public static CaTrust snapshot() {
             return new CaTrust(currentCaFingerprint(), supersededCaFingerprint());
+        }
+
+        /**
+         * {@link #snapshot()} together with the whole set under {@code config}, from one load of the
+         * CA, so a branch compares its instance's stamp with what its preflight read (#3382). No set
+         * while this host has no CA: only {@link #fixContainerCaIfNeeded} may make one, after the start.
+         */
+        public static CaTrust withAnchors(SpawnConfig config) {
+            if (!exists()) return new CaTrust("", supersededCaFingerprint());
+            var anchors = collectTrustAnchors(config);
+            return new CaTrust(anchors.caFingerprint(), supersededCaFingerprint(), anchors);
         }
 
         public CaStatus classify(String storedFingerprint) {
@@ -699,17 +716,17 @@ public class CertificateAuthority {
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
                                                  Consumer<String> warn) {
-        return fixContainerCaIfNeeded(incus, container, instance, null, warn);
+        return fixContainerCaIfNeeded(incus, container, instance, (TrustAnchors) null, warn);
     }
 
     /**
-     * {@link #fixContainerCaIfNeeded(IncusClient, String, JqValue, Consumer)}, comparing against the
-     * set under a config.yaml the caller already read, such as a branch's preflight (#3374), or a
-     * read of its own when {@code config} is null. A set to install is collected afresh under the
-     * lock, from a read of its own.
+     * {@link #fixContainerCaIfNeeded(IncusClient, String, JqValue, Consumer)}, comparing against a
+     * set the caller already collected, such as a branch's preflight (#3382), or one collected here
+     * when {@code current} is null. A stamp that matches it costs no read of the CA, config.yaml or
+     * the host's anchors. A set to install is collected afresh under the lock, from a read of its own.
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
-                                                 SpawnConfig config, Consumer<String> warn) {
+                                                 TrustAnchors current, Consumer<String> warn) {
         try {
             // Unlocked, and from the caller's read when it has one: a stamp is written only once the
             // guest holds its set, and marked pending before anything there changes, so a match means
@@ -718,7 +735,7 @@ public class CertificateAuthority {
                     ? instance.getField("config").pathText(Metadata.CA_FINGERPRINT, "")
                     : incus.configGet(container, Metadata.CA_FINGERPRINT);
             if (storedFp.isEmpty()) return false;
-            var current = config != null ? collectTrustAnchors(config) : collectTrustAnchors();
+            if (current == null) current = collectTrustAnchors();
             if (current.stamp().equals(storedFp)) return false;
 
             try (var lock = lockTrust(container)) {
@@ -825,7 +842,26 @@ public class CertificateAuthority {
         return MessageDigest.getInstance("SHA-1").digest(subjectPublicKey);
     }
 
+    /**
+     * How many times this process has loaded the CA from its files, and scanned the host's anchors
+     * for {@code host-ca.propagate}: a branch does each once (#3382), which
+     * {@code BranchReadsCaOnceTest} counts here.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger LOADS = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger HOST_SCANS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** {@link #LOADS}: how many times this process has loaded the CA from its files. */
+    public static int loads() {
+        return LOADS.get();
+    }
+
+    /** {@link #HOST_SCANS}: how many times this process has scanned the host's anchors. */
+    public static int hostScans() {
+        return HOST_SCANS.get();
+    }
+
     private static CertificateAuthority load() throws Exception {
+        LOADS.incrementAndGet();
         var key = loadPrivateKey(caKeyFile());
         X509Certificate cert;
         try {

@@ -226,7 +226,7 @@ class BranchSetupWarningsTest {
         var warnings = new ArrayList<String>();
         try (var ignored = BuildOutput.bind(Output.copying(RecordingOutput.QUIET, Output.diagnosticsTo(warnings::add)))) {
             BranchFlow.proxyHealthCheck = (incus, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
-            BranchFlow.caTrust = () -> new CertificateAuthority.CaTrust("current", "superseded");
+            BranchFlow.caTrust = config -> new CertificateAuthority.CaTrust("current", "superseded");
             BranchFlow.preflight(daemon.client(), request, Map.of());
         } finally {
             BranchFlow.proxyHealthCheck = originalProxy;

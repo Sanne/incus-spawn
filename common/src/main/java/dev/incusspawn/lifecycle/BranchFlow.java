@@ -76,8 +76,12 @@ public final class BranchFlow {
     /** Whether a host path exists, which KVM passthrough asks; replaced by tests, so a host can lack /dev/kvm anywhere. */
     static java.util.function.Predicate<String> hostPathExists = path -> java.nio.file.Files.exists(Path.of(path));
 
-    /** The CA fingerprints a template is checked against; replaced by tests, which hold no CA. */
-    static java.util.function.Supplier<CertificateAuthority.CaTrust> caTrust = CertificateAuthority.CaTrust::snapshot;
+    /**
+     * The CA fingerprints a template is checked against, with the trust set under the given config
+     * that the CA check after the start compares the branch's stamp with; replaced by tests, which hold no CA.
+     */
+    static java.util.function.Function<SpawnConfig, CertificateAuthority.CaTrust> caTrust =
+            CertificateAuthority.CaTrust::withAnchors;
 
     /** Whether isx runs on macOS; replaced by tests, so the macOS refusals are tested anywhere. */
     static java.util.function.BooleanSupplier macOS = dev.incusspawn.Platform::isMacOS;
@@ -369,6 +373,9 @@ public final class BranchFlow {
      * @param tools the loader preflight scanned the tool directories with, which the branch's action
      *              resolver reuses (#3374); both are set by {@link #preflight}, null only from the
      *              short constructor
+     * @param caTrust the host's CA and trust set as preflight read them, which the CA check after
+     *                the start compares the branch's stamp with (#3382); null for an airgapped
+     *                branch, which has no such check, and from the short constructor
      */
     public record Preflight(Request request, Map<String, ImageDef> defs,
                             Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
@@ -376,14 +383,15 @@ public final class BranchFlow {
                             JqValue sourceInstance, String template, Defaults defaults,
                             IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage,
                             String subnetDiagnostic, BridgeRead bridge, ProxyHealthCheck.Reached proxy,
-                            Map<String, ToolSetup> served, ToolDefLoader tools) {
+                            Map<String, ToolSetup> served, ToolDefLoader tools,
+                            CertificateAuthority.CaTrust caTrust) {
         public Preflight(Request request, Map<String, ImageDef> defs,
                          Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                          dev.incusspawn.config.SpawnConfig settings,
                          JqValue sourceInstance, String template, Defaults defaults,
                          IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {
             this(request, defs, accounts, accountOrigins, settings, sourceInstance, template, defaults,
-                    proxyOnlyNic, poolUsage, null, null, null, null, null);
+                    proxyOnlyNic, poolUsage, null, null, null, null, null, null);
         }
 
         /** The bridge as preflight read it, or a read of its own for one made without it. */
@@ -546,6 +554,8 @@ public final class BranchFlow {
         // and the branch's configuration, so an airgapped branch reads nothing
         var bridge = callersBridge != null ? callersBridge : BridgeRead.of(incus);
         ProxyHealthCheck.Reached proxy = null;
+        // The host's trust, read once here: the CA check after the start compares with it (#3382)
+        CertificateAuthority.CaTrust trust = null;
         if (req.networkMode() != NetworkMode.AIRGAP) {
             proxy = proxyHealthCheck.apply(incus, bridge);
             if (proxy == null) {
@@ -553,7 +563,8 @@ public final class BranchFlow {
                         + "run 'isx doctor' to diagnose.", true);
             }
             subnetDiagnostic = hostChecks.warn(bridge);
-            checkCaMismatch(incus, sourceInstance, req.source());
+            trust = caTrust.apply(config);
+            checkCaMismatch(incus, sourceInstance, req.source(), trust);
             credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                     loader.allToolSetups(), served);
             // Without anyone to ask, refused here as ever; else asked once nothing else refuses it
@@ -600,6 +611,9 @@ public final class BranchFlow {
             var asked = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
             config = asked.config();
             served = asked.served();
+            // A person's answer can take minutes, in which the host's CAs may change: the check
+            // after the start then reads the set afresh rather than compare with this one
+            if (trust != null) trust = new CertificateAuthority.CaTrust(trust.current(), trust.superseded());
         }
         // Once nothing else refuses the branch, and with what was just set up: an airgapped one
         // reaches no account, so it is not checked
@@ -609,7 +623,7 @@ public final class BranchFlow {
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
                 sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage,
-                subnetDiagnostic, bridge, proxy, served, loader);
+                subnetDiagnostic, bridge, proxy, served, loader, trust);
     }
 
     /**
@@ -892,7 +906,7 @@ public final class BranchFlow {
         if (booted == null) booted = started;
 
         if (networkMode != NetworkMode.AIRGAP) {
-            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, preflight.settings(),
+            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, trustSet(preflight),
                     warning -> BuildOutput.warn(lines(warning)));
             // setupRuntime's script already wrote the nameserver when the branch recorded its gateway
             if (RuntimeSetup.resolvConfFix(prefetched.staticGateway()) == null) {
@@ -1146,11 +1160,20 @@ public final class BranchFlow {
         ProxyService.signalAccountRefresh(reached);
     }
 
-    private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, String source) {
+    /** The trust set preflight read, or one read now for a preflight that has none. */
+    private static CertificateAuthority.TrustAnchors trustSet(Preflight preflight) {
+        var read = preflight.caTrust() != null ? preflight.caTrust().anchors() : null;
+        if (read != null) return read;
+        return preflight.settings() != null ? CertificateAuthority.collectTrustAnchors(preflight.settings())
+                : CertificateAuthority.collectTrustAnchors();
+    }
+
+    private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, String source,
+                                        CertificateAuthority.CaTrust trust) {
         // A source read that failed must not read as a trusted CA: ask Incus again, which throws
         boolean missing = dev.incusspawn.config.Jjq.isMissing(sourceInstance);
         var config = missing ? null : sourceInstance.path("config");
-        var status = caTrust.get().classify(missing ? incus.configGet(source, Metadata.CA_FINGERPRINT)
+        var status = trust.classify(missing ? incus.configGet(source, Metadata.CA_FINGERPRINT)
                 : config.path(Metadata.CA_FINGERPRINT).asText(""));
         if (status != CaStatus.FOREIGN && status != CaStatus.REPAIRABLE) return;
         var profile = missing ? incus.configGet(source, Metadata.PROFILE) : config.path(Metadata.PROFILE).asText("");
