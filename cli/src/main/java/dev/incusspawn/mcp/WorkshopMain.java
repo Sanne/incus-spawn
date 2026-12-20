@@ -20,8 +20,8 @@ final class WorkshopMain {
             You run in an isx workshop: a disposable isx instance where you help the user write isx \
             templates, the YAML files isx builds instances from. Through these tools you read isx's \
             documentation and schemas, the built-in templates and tools, and as much of the user's own \
-            templates and tools as the user allowed. You propose changes with stage_template and \
-            stage_delete_template, and the user reviews and applies them on the host; nothing you stage \
+            templates and tools as the user allowed. You propose changes with stage_template, stage_tool, \
+            stage_delete_template and stage_delete_tool, and the user reviews and applies them on the host; nothing you stage \
             changes the host before that. Verify packages and commands in this instance before you stage \
             them. The craft-template prompt holds the method.""";
 
