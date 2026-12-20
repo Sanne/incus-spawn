@@ -47,13 +47,15 @@ final class StandaloneApp {
     }
 
     /**
-     * The client of {@code app}, which is looked for again before each request sends a token. When
+     * The client of {@code app}, which is looked for again before each request sends a token. With no
+     * app there, a tailscaled at the first of {@code sockets} is asked. When
      * a tailscaled answers at the first of {@code sockets}, it is asked instead whenever the app's
      * files cannot be read or its port takes no connection, as Tailscale's own CLI falls back to
      * its socket (its {@code safesocket.portAndTokenFromSameUserProof}).
      */
     static LocalApiClient client(Path app, Path dir, List<Path> sockets) {
         return new LocalApiClient(() -> {
+            if (!Files.isDirectory(app)) return LocalApiClient.firstSocket(sockets);
             if (!isInstalled(app)) throw new TailscaleUnavailable(Reason.NOT_INSTALLED, null);
             Endpoint appEndpoint;
             try {

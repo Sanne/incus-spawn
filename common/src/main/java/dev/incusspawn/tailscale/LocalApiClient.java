@@ -103,11 +103,7 @@ final class LocalApiClient implements TailscaleClient {
     }
 
     static LocalApiClient linux() {
-        return atSockets(LINUX_SOCKETS);
-    }
-
-    static LocalApiClient atSockets(List<Path> sockets) {
-        return new LocalApiClient(sockets, QUICK, ISSUE);
+        return new LocalApiClient(LINUX_SOCKETS, QUICK, ISSUE);
     }
 
     /** The first of {@code sockets} present, or not installed when none is. */

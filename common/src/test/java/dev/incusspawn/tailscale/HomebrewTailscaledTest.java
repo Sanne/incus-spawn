@@ -7,10 +7,13 @@ import org.junit.jupiter.api.io.TempDir;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
+import java.util.Set;
 
 import static dev.incusspawn.tailscale.TailscaleFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /** Homebrew's tailscaled on macOS, through a fake LocalAPI at its socket and no Tailscale.app. */
 class HomebrewTailscaledTest {
@@ -147,6 +150,43 @@ class HomebrewTailscaledTest {
             var client = TailscaleClient.forMac(noApp(), library(app.port()), List.of(tmp.resolve("tailscaled.socket")));
             client.status();
             assertEquals(1, app.connections(), "one connection: the request, with no port check before it");
+        }
+    }
+
+    @Test
+    void homebrewsStateDirectoryDoesNotHideItsSocket() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        var dir = Files.createDirectories(noLibrary());
+        Files.setPosixFilePermissions(dir, Set.of());
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            assumeFalse(Files.isReadable(dir), "root reads every directory");
+            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            assertEquals(HOST, client.status().dnsName(), "tailscaled keeps its state there, for root alone");
+        } finally {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
+    void aMoveBetweenTheAppAndHomebrewIsFollowed() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        try (var brew = new FakeLocalApi(socket).answer(STATUS, 200, status());
+             var app = new FakeLocalApi("fixture-proof").answer(STATUS, 200, status())) {
+            var dir = library(app.port());
+            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            client.status();
+            var trash = tmp.resolve("Trash.app");
+            Files.move(noApp(), trash);
+            client.status();
+            assertEquals(1, app.count("/"), "a removed app is not asked");
+            assertEquals(1, brew.count("/"), "Homebrew's tailscaled answers once the app is gone");
+
+            var without = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            Files.move(trash, noApp());
+            without.status();
+            assertEquals(2, app.count("/"), "an app installed since is asked");
         }
     }
 }
