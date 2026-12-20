@@ -639,8 +639,9 @@ class InstanceLifecycleRequestBudgetTest {
         var config = after.path("config");
         assertFalse(config.has("limits.cpu"), "an unset CPU limit must clear the template's");
         assertEquals("8GiB", config.path("limits.memory").asText());
-        assertEquals(ResourceLimits.containerSwapLimit(), config.path(ResourceLimits.SWAP_KEY).asText(),
-                "a container may swap up to the host's RAM (#3372)");
+        assertEquals(ResourceLimits.containerSwapLimit(),
+                config.has(ResourceLimits.SWAP_KEY) ? config.path(ResourceLimits.SWAP_KEY).asText() : null,
+                "a container may swap up to the host's RAM, and on macOS gets no swap size (#3372)");
         assertEquals(Metadata.TYPE_CLONE, config.path(Metadata.TYPE).asText());
         assertEquals("tpl-java", config.path(Metadata.PARENT).asText());
         assertEquals("10.166.11.2", config.path(Metadata.STATIC_IP).asText());

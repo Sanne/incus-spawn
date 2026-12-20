@@ -142,8 +142,9 @@ public final class InstanceLifecycle {
 
     /**
      * The {@code limits.memory.swap} a branch given {@code memory} gets: the host's RAM for a
-     * container with a memory limit, null for a VM, whose RAM size has no swap (#3372), and null
-     * on an Incus that takes no size for the key ({@link ResourceLimits#SWAP_BYTES_EXTENSION}).
+     * container with a memory limit, null for a VM, whose RAM size has no swap (#3372), null where
+     * {@link ResourceLimits#containerSwapLimit()} gives none, as on macOS, and null on an Incus
+     * that takes no size for the key ({@link ResourceLimits#SWAP_BYTES_EXTENSION}).
      */
     private static String swapFor(IncusClient incus, JqValue instance, String memory) {
         if (memory == null || memory.isBlank() || IncusClient.machineType(instance) == MachineType.VM) return null;

@@ -20,6 +20,7 @@ set -uo pipefail
 #    VmNetwork.discoverHostBridgeIp() looks; ifconfig (net-tools) then finds the host's address.
 #  - the Keychain: /usr/bin/security answers the admin domain's trust settings with one CA trusted
 #    for SSL, which is the only thing that makes the proxy trust the stand-in for api.github.com.
+#  - the Mac's RAM: a sysctl first on isx's PATH answers hw.memsize, as a 16 GiB Mac does.
 #  - GitHub's API: .github/scripts/echo-server.py answers /user as the account whose token reached
 #    it, so the checks see which account each caller was served. /etc/hosts points
 #    api.github.com at it, for the proxy on the host alone; the instances reach it through the proxy.
@@ -214,6 +215,14 @@ for pair in "isx:$CLI_JAR" "isx-proxy:$PROXY_JAR"; do
     printf '#!/bin/sh\nexec java -Duser.home=%s -jar %s "$@"\n' "$HOME_DIR" "${pair#*:}" > "$WORK/bin/${pair%%:*}"
     chmod 755 "$WORK/bin/${pair%%:*}"
 done
+# The Mac's RAM, which Linux's sysctl does not know. Without it isx has no figure to work a
+# container's limits out from, and a limit the appliance's Incus refuses would pass here (#3372).
+cat > "$WORK/bin/sysctl" <<EOF
+#!/bin/sh
+[ "\$*" = "-n hw.memsize" ] && { echo 17179869184; exit 0; }
+exec $(command -v sysctl) "\$@"
+EOF
+chmod 755 "$WORK/bin/sysctl"
 
 ip tuntap add dev "$TAP" mode tap user "$RUN_AS" || die "could not create $TAP"
 ip addr add "$HOST_IP/24" dev "$TAP"
