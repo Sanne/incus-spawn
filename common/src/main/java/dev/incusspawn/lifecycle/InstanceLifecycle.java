@@ -932,7 +932,7 @@ public final class InstanceLifecycle {
                 + (ssh ? RuntimeSetup.sshStartScript() : "");
         var answer = new String[1];
         var booted = withCurrentProofs(incus, name, secret, current -> {
-            answer[0] = HostSideStart.retryOnce(name, out, startAgain, () -> incus.waitForReady(name, machineType,
+            answer[0] = HostSideStart.retryOnce(incus, name, out, startAgain, () -> incus.waitForReady(name, machineType,
                     guestScript, InstanceSecret.guestEnv(current, mcpCaller, Metadata.isWorkshopInstance(instance),
                             declared.join().placeholders())));
             return recordSecretBoot(incus, name, machineType, current.proofGeneration());
