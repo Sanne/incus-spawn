@@ -61,7 +61,7 @@ Key jobs:
 - **`unit-tests-macos`**: `mvn test` on the Mac Mini or `macos-15` (a standard arm64 runner), as `mac-route` picks, so a test that assumes Linux tools or kernel behaviour fails the PR instead of every Mac (#970).
   It is arm64 only, by decision (#974); the reasoning is in design/testing.md "Testing".
   Its Git tests are paced by process starts there: `GitPreparationTest` runs its tests concurrently and `releasesFixture` is built once per JVM, which shortened the job.
-  Its timeout and its fallback's are 30 minutes, since green runs on `macos-15` took 16 to 19 minutes and a 20-minute limit cancelled passing runs (#1839).
+  Its timeout and its fallback's are 45 minutes, since green runs on `macos-15` took 16 to 19 minutes, a 20-minute limit cancelled passing runs (#1839), and a retried checkout can take about 15 more (#3417).
   On GitHub's runners alone it sets `ISX_TEST_MUTATE_SYSTEM_KEYCHAIN=1`, which enables `KeychainTrustMacTest`: it adds CAs to the runner's System keychain, which only a discarded runner may do (#1467), so the Mini never runs it and `macos-keychain-trust.yml` runs it too (#2298).
   Test failures are counted from the surefire reports after the run, so a failure in `common` does not skip `cli` and `proxy` (`-fae` would: they depend on it), and the reports are uploaded when it fails, since few contributors have a Mac to reproduce on
 - **GraalVM version**: every `setup-graalvm` step, `release.yml`'s matrix, `install.sh`'s `GRAALVM_BASE` and its macOS `GRAALVM_LINE`, and both modules' `quarkus.native.builder-image` name one Oracle GraalVM line (`InstallScriptGraalVmTest`, design/native-image.md "One GraalVM line").
@@ -192,6 +192,12 @@ A new action is added as a member, its file to the item's `files`, and its commi
 **An artifact a later job or the release needs is uploaded through `.github/actions/upload-artifact-retry`**, which tries once more when the first attempt fails (#1672, design/testing.md "Testing").
 Diagnostic uploads (`if: always()` or `failure()`) call `actions/upload-artifact` directly.
 `WorkflowArtifactUploadRetryTest` fails when a deliverable upload bypasses the action, or the action stops retrying.
+
+**Every `actions/checkout` step is followed by a pause and a retry** (#3417, design/testing.md "Testing"): the first attempt has an `id` and `continue-on-error: true`, and a `sleep` step and a second `actions/checkout` with the same `uses` and `with` run only when `steps.<id>.outcome == 'failure'`, after the step's own `if:` when it has one.
+A local action cannot hold them, since it is not on the runner before the checkout.
+`release.yml`'s git checkouts fetch in a retry loop that pauses between tries.
+A job that checks out gets a `timeout-minutes` both attempts fit in, which the test sets.
+`WorkflowCheckoutRetryTest` fails a checkout without its retry or a job limit too short for it, and a test counting a job's checkouts counts first attempts (`WorkflowCheckout.isFirstAttempt`).
 
 **A workflow sets up GraalVM through `.github/actions/setup-graalvm-retry`, never `graalvm/setup-graalvm` directly**, which restores the install from a cache and tries once more, after a pause, when Oracle's download fails, from an earlier month's cache entry when this month has none (#2873, #3013, design/testing.md "Testing").
 In `release.yml` it is given `cache: 'false'`, so a release never builds with a cached GraalVM.

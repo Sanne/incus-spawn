@@ -30,6 +30,16 @@ jobs:
       cache_key: ${{ steps.cache_key.outputs.key }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute cache key
@@ -135,6 +145,16 @@ jobs:
       cache_key: ${{ steps.cache_key.outputs.key }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute cache key

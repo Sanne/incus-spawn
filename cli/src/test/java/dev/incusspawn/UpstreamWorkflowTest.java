@@ -59,7 +59,7 @@ class UpstreamWorkflowTest {
 
     private static List<JqValue> checkouts(Path file, String job) throws IOException {
         return steps(file, job).stream()
-                .filter(step -> step.pathText("uses", "").startsWith("actions/checkout@")).toList();
+                .filter(WorkflowCheckout::isFirstAttempt).toList();
     }
 
     private static JqValue checkout(Path file, String job) throws IOException {

@@ -66,14 +66,41 @@ jobs:
       email: ${{ steps.app.outputs.email }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
         with:
           persist-credentials: false
           # main's whole history on a sibling's leg, against which its engine pin is checked; this
           # repository's own leg stays shallow, so its prepared bundles do not carry all of main.
           fetch-depth: ${{ matrix.repo == github.repository && 1 || 0 }}
 
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ matrix.repo == github.repository && 1 || 0 }}
+
       - name: Check out the watched sibling
+        id: checkout-target
+        continue-on-error: true
         if: matrix.repo != github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repo }}
+          path: _target
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: matrix.repo != github.repository && steps.checkout-target.outcome == 'failure'
+        run: sleep 15
+
+      - name: Check out the watched sibling (retry)
+        if: matrix.repo != github.repository && steps.checkout-target.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ matrix.repo }}
@@ -96,7 +123,21 @@ jobs:
           echo "$ref" > "$RUNNER_TEMP/plan/engine.ref"
 
       - name: Check out that engine
+        id: checkout-engine
+        continue-on-error: true
         if: matrix.repo != github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pin.outputs.ref }}
+          path: _engine
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: matrix.repo != github.repository && steps.checkout-engine.outcome == 'failure'
+        run: sleep 15
+
+      - name: Check out that engine (retry)
+        if: matrix.repo != github.repository && steps.checkout-engine.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pin.outputs.ref }}
@@ -226,13 +267,41 @@ jobs:
           - { repo: Sanne/incus-spawn-images, name: incus-spawn-images }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
         with:
           persist-credentials: false
           # publish compares a bump against the open PR's merge base, which a shallow clone lacks.
           fetch-depth: 0
 
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Check out the watched sibling
+        id: checkout-target
+        continue-on-error: true
         if: matrix.repo != github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repo }}
+          path: _target
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Wait before retrying the checkout
+        if: matrix.repo != github.repository && steps.checkout-target.outcome == 'failure'
+        run: sleep 15
+
+      - name: Check out the watched sibling (retry)
+        if: matrix.repo != github.repository && steps.checkout-target.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ matrix.repo }}
@@ -266,7 +335,21 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Check out that engine
+        id: checkout-engine
+        continue-on-error: true
         if: matrix.repo != github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pin.outputs.ref }}
+          path: _engine
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: matrix.repo != github.repository && steps.checkout-engine.outcome == 'failure'
+        run: sleep 15
+
+      - name: Check out that engine (retry)
+        if: matrix.repo != github.repository && steps.checkout-engine.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pin.outputs.ref }}
@@ -319,6 +402,18 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
