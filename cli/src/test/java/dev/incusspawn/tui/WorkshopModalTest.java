@@ -312,6 +312,24 @@ class WorkshopModalTest {
     }
 
     @Test
+    void aSessionThatCannotBeReadFromTheListLeavesTheListWithWhy() throws Exception {
+        store.createSession("s2", ReadTier.BUILTIN, "workshop-s2", "tpl-agent", null);
+        stageCreate("s1", "tpl-one", "name: tpl-one\nparent: tpl-minimal\n", "");
+        stageCreate("s2", "tpl-two", "name: tpl-two\nparent: tpl-minimal\n", "");
+        open();
+        Files.writeString(store.sessionDir("s2").resolve("manifest.json"), "{ not json");
+
+        press(KeyEvent.ofKey(KeyCode.DOWN), KeyEvent.ofKey(KeyCode.ENTER));
+
+        assertNull(modal.session());
+        var screen = screen(80, 24);
+        assertTrue(screen.contains("Workshop sessions") && screen.contains("could not be read"), screen);
+        // The list still works: the other session opens
+        press(KeyEvent.ofKey(KeyCode.UP), KeyEvent.ofKey(KeyCode.ENTER));
+        assertEquals("s1", modal.session().id());
+    }
+
+    @Test
     void nothingWaitingIsSaidSo() {
         open();
 

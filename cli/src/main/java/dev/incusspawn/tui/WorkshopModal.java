@@ -174,6 +174,8 @@ final class WorkshopModal {
                 if (shown != null) session = shown;
                 readFailedFor = why == null ? null : id;
                 if (why != null && !said.contains(new Said(Kind.ERROR, why))) say(Kind.ERROR, why);
+                // A session never shown has nothing to fall back on: the list shows why, and Enter tries again
+                if (session == null) sessionId = null;
             });
         });
     }
