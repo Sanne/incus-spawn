@@ -80,6 +80,16 @@ final class LossyIncusServer implements AutoCloseable {
     volatile int exitCode = 0;
     /** How the operation ends: Success carries {@link #exitCode}; Failure or Cancelled carry none. */
     volatile String finalStatus = "Success";
+    /** Incus's reason for a {@link #finalStatus} other than Success. */
+    volatile String failureErr = "forkexec failed";
+    /**
+     * This many of the next execs fail to attach, as Incus's do when liblxc stalls (#3414): the
+     * command never runs, writes nothing, and the operation ends as Failure with {@link #attachErr}.
+     */
+    final java.util.concurrent.atomic.AtomicInteger attachFailures = new java.util.concurrent.atomic.AtomicInteger();
+    volatile String attachErr = "Timed out attaching to the instance";
+    // Whether the current operation is one of attachFailures
+    private volatile boolean opAttachFails;
     /** How long the "command" runs after all fds connect, before it writes output and exits. */
     volatile long runMillis = 0;
     /**
@@ -361,6 +371,17 @@ final class LossyIncusServer implements AutoCloseable {
         execFds.clear();
         commandStarted.set(false);
         operationDone = new CountDownLatch(1);
+        opAttachFails = attachFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0;
+    }
+
+    /** How the current operation ends: Success, Failure or Cancelled. */
+    private String opStatus() {
+        return opAttachFails ? "Failure" : finalStatus;
+    }
+
+    /** Incus's reason when the current operation did not succeed. */
+    private String opErr() {
+        return opAttachFails ? attachErr : failureErr;
     }
 
     private static String execBody() {
@@ -400,9 +421,9 @@ final class LossyIncusServer implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        if (!finalStatus.equals("Success")) {
+        if (!opStatus().equals("Success")) {
             return "{\"type\":\"sync\",\"status_code\":200,\"metadata\":{\"id\":\"op1\",\"status\":\""
-                    + finalStatus + "\",\"err\":\"forkexec failed\",\"metadata\":{}}}";
+                    + opStatus() + "\",\"err\":\"" + opErr() + "\",\"metadata\":{}}}";
         }
         return "{\"type\":\"sync\",\"status_code\":200,\"metadata\":{\"id\":\"op1\",\"status\":\"Success\","
                 + "\"metadata\":{\"return\":" + exitCode + "}}}";
@@ -478,9 +499,9 @@ final class LossyIncusServer implements AutoCloseable {
 
     /** Tell every operation-event subscription that op1 ended, as Incus does. */
     private void announceEnd() {
-        var event = finalStatus.equals("Success")
+        var event = opStatus().equals("Success")
                 ? "{\"type\":\"operation\",\"metadata\":{\"id\":\"op1\",\"status\":\"Success\",\"metadata\":{\"return\":" + exitCode + "}}}"
-                : "{\"type\":\"operation\",\"metadata\":{\"id\":\"op1\",\"status\":\"" + finalStatus + "\",\"err\":\"forkexec failed\",\"metadata\":{}}}";
+                : "{\"type\":\"operation\",\"metadata\":{\"id\":\"op1\",\"status\":\"" + opStatus() + "\",\"err\":\"" + opErr() + "\",\"metadata\":{}}}";
         for (var peer : eventPeers) {
             try {
                 peer.send(0x1, event.getBytes(StandardCharsets.UTF_8));
@@ -516,6 +537,12 @@ final class LossyIncusServer implements AutoCloseable {
                 return;
             }
             awaitPings(runsUntilPinged);
+            if (opAttachFails) { // the command never ran: Incus ends the fds with nothing on them
+                for (var fd : List.of("1", "2", "control")) execFds.get(fd).closeWithFrame();
+                operationDone.countDown();
+                announceEnd();
+                return;
+            }
             sendFiller(stdoutFiller);
             execFds.get("1").send(0x2, stdout.getBytes(StandardCharsets.UTF_8));
             execFds.get("2").send(0x2, stderr.getBytes(StandardCharsets.UTF_8));

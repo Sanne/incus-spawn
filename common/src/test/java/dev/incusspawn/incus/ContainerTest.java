@@ -1,9 +1,13 @@
 package dev.incusspawn.incus;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.util.Map;
 import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -288,5 +292,38 @@ class ContainerTest {
         var owned = java.nio.file.Files.readAllLines(dir.resolve("chown.log"));
         assertTrue(owned.contains(tree.toString()), owned.toString());
         assertTrue(owned.stream().noneMatch(p -> p.startsWith(mount.toString())), owned.toString());
+    }
+
+    private static final String ATTACH_TIMEOUT = "Timed out attaching to the instance";
+
+    private static Container buildContainer(FakeIncusDaemon daemon) {
+        return Container.forBuildSteps(new IncusClient(new IncusApi(daemon.container("test", Map.of()))), "test");
+    }
+
+    // Incus could not attach the command three times running: the step says what Incus said (#3414)
+    @Test
+    @Timeout(10)
+    void aStepIncusNeverAttachedNamesItsReason() {
+        var daemon = new FakeIncusDaemon().execAttachFails("dnf", IncusApi.ATTACH_RETRIES + 1, ATTACH_TIMEOUT)
+                .execAttachFails("useradd", IncusApi.ATTACH_RETRIES + 1, ATTACH_TIMEOUT)
+                .execAttachFails("mkdir", IncusApi.ATTACH_RETRIES + 1, ATTACH_TIMEOUT);
+        var container = buildContainer(daemon);
+        var reason = ": The exit code of a command in test is unknown: Incus ended its operation as Failure."
+                + " Incus said: " + ATTACH_TIMEOUT + ".";
+
+        var interactive = assertThrows(IncusException.class, () -> container.runInteractive("Failed to install", "dnf", "install"));
+        assertEquals("Failed to install" + reason, interactive.getMessage());
+        var asUser = assertThrows(IncusException.class, () -> container.runAsUser("agentuser", "useradd x", "Failed to add a user"));
+        assertEquals("Failed to add a user" + reason, asUser.getMessage());
+        var quiet = assertThrows(IncusException.class, () -> container.runQuiet("Failed to make a directory", "mkdir", "/x"));
+        assertEquals("Failed to make a directory" + reason, quiet.getMessage());
+    }
+
+    // The next exec attaches, so a step that hit one stall succeeds
+    @Test
+    @Timeout(10)
+    void aStepIncusCouldNotAttachOnceSucceeds() {
+        var daemon = new FakeIncusDaemon().execAttachFails("dnf", 1, "Failed to retrieve PID of executing child process");
+        buildContainer(daemon).runInteractive("Failed to install", "dnf", "install");
     }
 }

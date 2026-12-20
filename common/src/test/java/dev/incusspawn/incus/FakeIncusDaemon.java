@@ -138,6 +138,8 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final Map<String, String> execOutputs = new LinkedHashMap<>();
     /** What a served exec exits with, by a string its command line contains; the first match wins, else 0. */
     private final Map<String, Integer> execExits = new LinkedHashMap<>();
+    // Command-line needle -> reasons, one per exec still to fail to attach (#3414)
+    private final Map<String, java.util.ArrayDeque<String>> execAttachFailures = new LinkedHashMap<>();
     private final Map<String, String> execStderrs = new LinkedHashMap<>();
     /** The exit code of each served exec's operation, by its id. */
     private final Map<String, Integer> execReturns = new LinkedHashMap<>();
@@ -641,7 +643,7 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     private synchronized void announceEnd(String id, int exit) {
-        var failure = execFailure(exit);
+        var failure = failedOperations.getOrDefault(id, execFailure(exit));
         var operation = JqObject.ofEntries("id", id, "class", "websocket",
                 "status", failure == null ? "Success" : "Failure", "status_code", failure == null ? 200 : 400,
                 "metadata", JqObject.of("return", exit));
@@ -787,6 +789,18 @@ public final class FakeIncusDaemon implements IncusTransport {
             case 126 -> "Command not executable";
             default -> null;
         };
+    }
+
+    /**
+     * The next {@code times} served execs whose command line contains {@code needle} fail to
+     * attach, as Incus's do when liblxc stalls (#3414): nothing runs or prints, and the operation
+     * ends as Failure with {@code reason}.
+     */
+    public synchronized FakeIncusDaemon execAttachFails(String needle, int times, String reason) {
+        servesExecs = true;
+        var reasons = execAttachFailures.computeIfAbsent(needle, k -> new java.util.ArrayDeque<>());
+        for (int i = 0; i < times; i++) reasons.add(reason);
+        return this;
     }
 
     /** A served exec whose command line contains {@code needle} exits with {@code code}. */
@@ -1086,6 +1100,15 @@ public final class FakeIncusDaemon implements IncusTransport {
                 .ifPresent(e -> execStdout.put(id + "-2", e.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         execStdinSecrets.add(id + "-0");
         execConnected.put(id, new java.util.HashSet<>());
+        var attach = execAttachFailures.entrySet().stream()
+                .filter(e -> !e.getValue().isEmpty() && commandLine.contains(e.getKey())).findFirst();
+        if (attach.isPresent()) {
+            // The command never runs: no output, and its operation ends as Failure
+            execStdout.remove(id + "-1");
+            execStdout.remove(id + "-2");
+            failedOperations.put(id, attach.get().getValue().poll());
+            return async(id, JqObject.ofEntries("id", id, "metadata", JqObject.of("fds", fds)));
+        }
         execExits.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst()
                 .ifPresent(e -> execReturns.put(id, e.getValue()));
         if (execHangs.stream().anyMatch(commandLine::contains)) hangingExecs.add(id);

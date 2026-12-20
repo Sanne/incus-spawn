@@ -127,3 +127,28 @@ There is no constructor, so a new `Container` names one of the two.
 **What it gives up.**
 A `Container` has one limit for every command, not one per command: a re-derive whose step must wait longer than the others raises the limit of them all.
 A limit bounds how long isx waits, not what the guest keeps running: a command the guest's root moved out of the exec's reach outlives the kill.
+
+## A guest command Incus could not attach is run again
+
+Right after a container starts, Incus sometimes fails to attach a command to it (#3414).
+It ends the exec's operation as failed, with `Timed out attaching to the instance` after 30 s on Incus 7.8 and later, or `Failed to retrieve PID of executing child process` on earlier ones.
+The stall is inside liblxc, and it is likelier on a busy host, with several builds, branches or agents starting at once.
+Running the next exec into the same container then works.
+
+**isx runs such an exec again, up to `IncusApi.ATTACH_RETRIES` more times, after a short pause.**
+From Incus 7.8 the attached child waits on a gate pipe before it runs the command, and both errors close the gate unwritten (`driver_lxc.go`, `forkexec_run_command`).
+So there the command never ran, and running it again is safe for any command.
+Before 7.8 the PID error almost always means liblxc's attach failed, so forkexec exited without writing a PID and the command never ran.
+It also follows a forkexec that died after the attach succeeded and before it wrote the PID, and then the command may have started.
+That window is a few instructions wide, and isx cannot tell the two apart from the error.
+Only an exec with no stdin is run again, since the forwarder may have read some of the input into the exec that failed; every build step is of that kind.
+A bounded exec is run again only while its limit has not passed, and the retries share that one limit.
+Any other reason Incus gives for a failed operation is not retried, since the command may have run.
+
+**An exec left with no exit code says why.**
+`ExecResult.noExit` and `GuestExec.Outcome.Exited.noExit` carry Incus's reason, so `assertSuccess` and `Container`'s failed steps name it rather than printing an empty message or `exit code -1`.
+
+**What it gives up.**
+On Incus 7.8 each failed attach still costs its 30 s, so a build that hits one is that much slower.
+An exec with stdin that fails to attach is still a failure, now one that names its cause.
+On Incus before 7.8, a command that started in that narrow window is run a second time.
