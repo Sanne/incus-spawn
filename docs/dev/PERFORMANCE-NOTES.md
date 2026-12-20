@@ -3042,3 +3042,12 @@ Measured through Claude Code 2.1.353 (`--system-prompt-file`, `--tools ''`, `--s
 
 At `medium`, Sonnet 5.5 thought only on the five trap or multi-page design questions (`q18`, `q19`, `q21`, `q22`, `q23`) and stayed near 2.9 s TTFT on the rest.
 No answer reached half of the 4,096-token cap, so `messagesBody` kept `max_tokens` at 4096.
+
+## The cache sweep for names kept case apart (issue #3225)
+
+Measured 2026-12-20 on a Linux box (NVMe, btrfs, warm page cache), with a synthetic Maven cache of 160,000 files in 40,000 version directories, 15,000 of them `*.Final`.
+The walk the proxy makes before it listens took 0.47 s.
+Deleting the 15,000 directories (75,000 entries) took 0.94 s, which is why the sweep only renames them before listening and deletes them afterwards.
+On a disk that folds case, a Mac's, the sweep does not walk: it renames each top-level entry of the root, a handful.
+Not measured: a cold page cache, or a real Mac.
+

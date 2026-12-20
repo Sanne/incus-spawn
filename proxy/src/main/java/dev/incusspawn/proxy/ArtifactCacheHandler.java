@@ -3396,51 +3396,112 @@ class ArtifactCacheHandler {
 
     /** Marks a cache root every name of which went through {@link DerivedName#caseApart}. */
     static final String CASE_APART_MARKER = ".case-apart";
+    /** Where a sweep moves what it takes out of a root, to be deleted once the proxy listens. */
+    static final String CASE_APART_TRASH = ".case-apart-trash";
 
     /**
-     * Deletes, once per cache root, every entry named before cached names went through
-     * {@link DerivedName#caseApart} and holding a character it changes (#3225). On a Mac's disk such
-     * an entry, {@code JSONStream/}, would otherwise answer for the lower-case name a request now
-     * maps to, {@code jsonstream/}, which is another package. Runs before the proxy listens, so no
-     * request is served from one; a root it could not sweep is swept again at the next start.
+     * Takes out of each cache root, once, what was stored there before cached names went through
+     * {@link DerivedName#caseApart} and could now be served under another name (#3225), and returns
+     * the trash directories to delete. Runs before the proxy listens, so no request is served from
+     * one; it only moves entries aside, and {@link #deleteTrash} deletes them once the proxy
+     * listens. A root it could not sweep is swept again at the next start.
      */
-    static void deleteCaseFoldedLegacyEntries() {
+    static List<Path> takeOutCaseFoldedLegacyEntries() {
+        var trash = new ArrayList<Path>();
         for (var root : List.of(npmCacheDir(), mavenCacheDir(), gradleCacheDir())) {
             try {
-                deleteCaseFoldedLegacyEntries(root);
+                var taken = takeOutCaseFoldedLegacyEntries(root);
+                if (taken != null) trash.add(taken);
             } catch (IOException e) {
-                ProxyLog.warn("Could not delete cached files named before names kept case apart in " + root
+                ProxyLog.warn("Could not take out cached files named before names kept case apart in " + root
                         + ": " + e.getMessage() + ". Their copies may be served for a name that differs only in case.");
             }
         }
+        return trash;
     }
 
-    static void deleteCaseFoldedLegacyEntries(Path root) throws IOException {
-        var marker = root.resolve(CASE_APART_MARKER);
-        if (Files.exists(marker)) return;
-        if (Files.isDirectory(root)) {
-            var legacy = new ArrayList<Path>();
-            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+    /**
+     * Moves into {@code root}'s trash what a request could now be served wrongly from, then marks
+     * the root; returns the trash, or null when there is none to delete. A root that is a link is
+     * swept where it leads.
+     * <ul>
+     *   <li>On a disk that folds case, such as a Mac's, every entry: there {@code JSONStream/}
+     *       answers for {@code jsonstream/}, and a lower-case entry may hold what was stored for
+     *       the other case, its digest and ETag included, which a hit or an offline serve would
+     *       trust. Nothing stored before tells the two apart, so all of it goes.
+     *   <li>On a disk that tells case apart, only the entries whose name
+     *       {@link DerivedName#caseApart} changes: no request reaches them any more.
+     * </ul>
+     */
+    static Path takeOutCaseFoldedLegacyEntries(Path root) throws IOException {
+        return takeOutCaseFoldedLegacyEntries(root, null);
+    }
+
+    /** As {@link #takeOutCaseFoldedLegacyEntries(Path)}, with {@code foldsCase} null to ask the disk. */
+    static Path takeOutCaseFoldedLegacyEntries(Path root, Boolean foldsCase) throws IOException {
+        if (!Files.exists(root)) {
+            Files.createDirectories(root);
+            HostFile.at(root.resolve(CASE_APART_MARKER)).durable().followingLinks().readable().createOnce(out -> {});
+            return null;
+        }
+        var real = root.toRealPath();
+        var trash = real.resolve(CASE_APART_TRASH);
+        if (Files.exists(real.resolve(CASE_APART_MARKER))) return Files.exists(trash) ? trash : null;
+        if (!Files.isDirectory(real)) throw new IOException(root + " is not a directory");
+        var taken = new ArrayList<Path>();
+        if (foldsCase != null ? foldsCase : foldsCase(real)) {
+            try (var entries = Files.list(real)) {
+                entries.filter(entry -> !entry.equals(trash)).forEach(taken::add);
+            }
+        } else {
+            Files.walkFileTree(real, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (dir.equals(root) || keepsCaseApart(dir)) return FileVisitResult.CONTINUE;
-                    legacy.add(dir);
+                    if (dir.equals(real)) return FileVisitResult.CONTINUE;
+                    if (dir.equals(trash)) return FileVisitResult.SKIP_SUBTREE;
+                    if (keepsCaseApart(dir)) return FileVisitResult.CONTINUE;
+                    taken.add(dir);
                     return FileVisitResult.SKIP_SUBTREE;
                 }
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (!keepsCaseApart(file)) legacy.add(file);
+                    if (!keepsCaseApart(file)) taken.add(file);
                     return FileVisitResult.CONTINUE;
                 }
             });
-            for (var entry : legacy) {
-                ProxyLog.info("Deleting a cached copy named before names kept case apart: " + entry);
-                HostFile.delete(entry).under(root).tree();
+        }
+        if (!taken.isEmpty()) {
+            ProxyLog.info("Taking out " + taken.size() + " cached entries of " + root
+                    + " stored before names kept case apart");
+            Files.createDirectories(trash);
+            int n = 0;
+            for (var entry : taken) {
+                Files.move(entry, trash.resolve(Integer.toString(n++)));
             }
         }
-        Files.createDirectories(root);
-        HostFile.at(marker).durable().notFollowingLinks().readable().createOnce(out -> {});
+        HostFile.at(real.resolve(CASE_APART_MARKER)).durable().notFollowingLinks().readable().createOnce(out -> {});
+        return Files.exists(trash) ? trash : null;
+    }
+
+    /** Whether the disk {@code dir} is on finds a file by a name in another case, as a Mac's does by default. */
+    static boolean foldsCase(Path dir) throws IOException {
+        var probe = dir.resolve(".case-probe");
+        HostFile.at(probe).remadeWhenLost().notFollowingLinks().readable().replace(out -> {});
+        try {
+            return Files.exists(dir.resolve(".CASE-PROBE"));
+        } finally {
+            HostFile.delete(probe).madeHere().ifPresent();
+        }
+    }
+
+    /** Deletes what {@link #takeOutCaseFoldedLegacyEntries()} took out, off the event loop. */
+    void deleteTrash(List<Path> trash) {
+        if (trash.isEmpty()) return;
+        vertx.executeBlocking(() -> {
+            for (var dir : trash) HostFile.delete(dir).under(dir.getParent()).tree();
+            return null;
+        }, false).onFailure(err -> ProxyLog.warn("Failed to delete cached files taken out: " + err.getMessage()));
     }
 
     private static boolean keepsCaseApart(Path entry) {

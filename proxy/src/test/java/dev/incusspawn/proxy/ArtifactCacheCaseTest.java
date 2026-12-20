@@ -70,36 +70,70 @@ class ArtifactCacheCaseTest {
     }
 
     @Test
-    void entriesNamedBeforeTheEncodingAreDeletedOnce(@TempDir Path root) throws IOException {
-        // On a Mac these would answer for jsonstream/ and its tarball
+    void onADiskThatTellsCaseApartOnlyEntriesNamedTheOldWayAreTakenOut(@TempDir Path root) throws IOException {
         var legacyTarball = write(root.resolve("JSONStream/-/JSONStream-1.0.3.tgz"));
-        var legacyEtag = write(root.resolve("JSONStream/.etag"));
         var legacyArtifact = write(root.resolve("repo.maven.apache.org/maven2/com/zaxxer/HikariCP/5.1.0/HikariCP-5.1.0.jar"));
         var kept = write(root.resolve("express/-/express-4.18.2.tgz"));
         var keptEtag = write(root.resolve("express/.etag"));
 
-        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries(root);
+        var trash = ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, false);
 
         assertFalse(Files.exists(legacyTarball.getParent().getParent()));
-        assertFalse(Files.exists(legacyEtag));
         assertFalse(Files.exists(legacyArtifact.getParent().getParent()));
         assertTrue(Files.exists(root.resolve("repo.maven.apache.org/maven2/com/zaxxer")));
         assertTrue(Files.exists(kept));
         assertTrue(Files.exists(keptEtag));
+        assertEquals(root.toRealPath().resolve(ArtifactCacheHandler.CASE_APART_TRASH), trash);   // a Mac's /var is a link
 
         // Once marked, the encoded names written since stay
         var encoded = write(root.resolve("^j^s^o^n^stream/-/^j^s^o^n^stream-1.0.3.tgz"));
-        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries(root);
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, false);
         assertTrue(Files.exists(encoded));
+    }
+
+    @Test
+    void onADiskThatFoldsCaseEveryEntryIsTakenOut(@TempDir Path root) throws IOException {
+        // On a Mac, jsonstream/ may hold what JSONStream's requests stored, its ETag and digest included
+        var lowerCase = write(root.resolve("jsonstream/-/jsonstream-1.0.3.tgz"));
+        var etag = write(root.resolve("jsonstream/.etag"));
+
+        var trash = ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, true);
+
+        assertFalse(Files.exists(lowerCase));
+        assertFalse(Files.exists(etag));
+        assertTrue(Files.isDirectory(trash));
+        assertTrue(Files.exists(root.resolve(ArtifactCacheHandler.CASE_APART_MARKER)));
+    }
+
+    @Test
+    void aLinkedRootIsSweptWhereItLeads(@TempDir Path home) throws IOException {
+        var elsewhere = home.resolve("other-disk/npm");
+        var legacy = write(elsewhere.resolve("JSONStream/-/JSONStream-1.0.3.tgz"));
+        var root = Files.createSymbolicLink(home.resolve("npm"), elsewhere);
+
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, false);
+
+        assertFalse(Files.exists(legacy));
+        assertTrue(Files.exists(elsewhere.resolve(ArtifactCacheHandler.CASE_APART_MARKER)));
     }
 
     @Test
     void aMissingRootIsMarkedSoItsLaterEntriesStay(@TempDir Path home) throws IOException {
         var root = home.resolve("npm");
-        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries(root);
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, true);
         var encoded = write(root.resolve("^j^s^o^n^stream/.etag"));
-        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries(root);
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, true);
         assertTrue(Files.exists(encoded));
+    }
+
+    @Test
+    void thisDiskTellsCaseApart(@TempDir Path dir) throws IOException {
+        // Linux CI's disks do; the probe leaves nothing behind
+        org.junit.jupiter.api.Assumptions.assumeFalse(System.getProperty("os.name").startsWith("Mac"));
+        assertFalse(ArtifactCacheHandler.foldsCase(dir));
+        try (var left = Files.list(dir)) {
+            assertEquals(0, left.count());
+        }
     }
 
     private static Path write(Path file) throws IOException {
