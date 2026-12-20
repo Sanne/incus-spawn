@@ -185,6 +185,9 @@ final class LossyIncusServer implements AutoCloseable {
     private final AtomicBoolean commandStarted = new AtomicBoolean();
 
     LossyIncusServer() throws IOException {
+        // The tests on this server count the process's open connections, so none another test
+        // parked in the global pool may be reaped during them (#3427).
+        ConnectionPool.global().closeIdle();
         dir = Files.createTempDirectory("lossy");
         sock = dir.resolve("i.sock"); // short: macOS caps sun_path at 104 bytes
         server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
@@ -205,10 +208,9 @@ final class LossyIncusServer implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        // Close the parked pooled connections for this socket, so they neither leak into the
-        // next test's connection accounting nor linger against a deleted path.
-        var pool = ConnectionPool.global();
-        for (KeepAliveConnection c; (c = pool.borrow(socketPath())) != null; ) c.close();
+        // Close the parked pooled connections, so they neither leak into the next test's
+        // connection accounting nor linger against a deleted path.
+        ConnectionPool.global().closeIdle();
         try { server.close(); } catch (IOException ignored) {}
         for (var c : accepted) {
             try { c.close(); } catch (IOException ignored) {}

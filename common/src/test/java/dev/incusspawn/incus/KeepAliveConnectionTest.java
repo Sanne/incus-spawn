@@ -304,6 +304,7 @@ class KeepAliveConnectionTest {
                     break;
                 }
             }
+            ConnectionPool.global().closeIdle(); // or one parked by another test is reaped mid-count
             int openBefore = UnixSocketTransport.openConnectionCount();
             var ex = assertThrows(IOException.class,
                     () -> KeepAliveConnection.open(wedgedSock.toString(), 1),
