@@ -338,6 +338,9 @@ public interface Output {
 
         public void stepProgress(Supplier<TerminalText> detail) { out.stepProgress(detail); }
 
+        /** What the live step is doing now, a fixed text. */
+        public void stepProgress(TerminalText detail) { out.stepProgress(() -> detail); }
+
         public void stepDone() { out.stepDone(); }
 
         public void stepDone(TerminalText detail) { out.stepDone(detail); }

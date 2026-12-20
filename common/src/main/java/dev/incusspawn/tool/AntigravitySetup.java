@@ -9,7 +9,8 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.GoogleAccounts;
 import dev.incusspawn.proxy.GooglePlaceholders;
 import dev.incusspawn.proxy.ProofToken;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqBoolean;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -325,8 +326,14 @@ public class AntigravitySetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
+        install(c, resolvedParams, accountSelection, ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                        Output.Group tools) {
         installCli(c);
-        configure(c, googleSignIn(accountSelection));
+        configure(c, googleSignIn(accountSelection), tools);
     }
 
     /** Unpacks the pinned tarball, staged through a read-only disk on a VM, where a push is slow. */
@@ -360,7 +367,13 @@ public class AntigravitySetup implements ToolSetup {
      */
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
-        configure(c, googleSignIn(accountSelection));
+        reconfigure(c, resolvedParams, accountSelection, ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configure(c, googleSignIn(accountSelection), tools);
     }
 
     /** Both hooks run {@link #configure} for the build's account, which is all the gemini re-derive does. */
@@ -449,8 +462,8 @@ public class AntigravitySetup implements ToolSetup {
      * the script goes, and so does a token file holding isx look-alikes, which would show a stale
      * sign-in in agy's header.
      */
-    private static void configure(Container c, boolean googleSignIn) {
-        BuildOutput.stepProgress(googleSignIn ? "configuring for a Google account" : "configuring");
+    private static void configure(Container c, boolean googleSignIn, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal(googleSignIn ? "configuring for a Google account" : "configuring"));
         applyMode(c, googleSignIn);
     }
 

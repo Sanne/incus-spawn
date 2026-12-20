@@ -9,7 +9,8 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.proxy.GoogleAccounts;
 import dev.incusspawn.proxy.GoogleSessionStore;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -279,13 +280,25 @@ public class GeminiSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
+        install(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                        Output.Group tools) {
         NpmGlobalInstall.install(c, "Gemini CLI", "@google/gemini-cli");
-        configureSettings(c, resolvedParams);
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams) {
-        configureSettings(c, resolvedParams);
+        reconfigure(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
@@ -339,8 +352,8 @@ public class GeminiSetup implements ToolSetup {
                 + "\nchown -R agentuser:agentuser " + EXTENSION_DIR;
     }
 
-    private void configureSettings(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, Map<String, String> resolvedParams, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal("configuring"));
         removeLoginNotice(c);
         // One exec for both directories; the recursive chown below covers the extension too.
         c.sh("mkdir -p /home/agentuser/.gemini/policies\n" + extensionScript())

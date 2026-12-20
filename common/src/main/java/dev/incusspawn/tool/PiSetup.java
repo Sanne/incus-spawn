@@ -5,7 +5,8 @@ import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.proxy.ProofToken;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -468,13 +469,25 @@ public class PiSetup implements ToolSetup {
 
     @Override
     public void install(Container c, java.util.Map<String, String> resolvedParams) {
+        install(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, java.util.Map<String, String> resolvedParams, java.util.Map<String, String> accountSelection,
+                        Output.Group tools) {
         installBinary(c);
-        configureSettings(c, resolvedParams);
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
     public void reconfigure(Container c, java.util.Map<String, String> resolvedParams) {
-        configureSettings(c, resolvedParams);
+        reconfigure(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, java.util.Map<String, String> resolvedParams, java.util.Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configureSettings(c, resolvedParams, tools);
     }
 
     private void installBinary(Container c) {
@@ -488,8 +501,8 @@ public class PiSetup implements ToolSetup {
     @Override
     public String environmentContextPath() { return CONTEXT_PATH; }
 
-    private void configureSettings(Container c, java.util.Map<String, String> resolvedParams) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, java.util.Map<String, String> resolvedParams, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal("configuring"));
         var provider = piProvider(provider(resolvedParams));
         var model = defaultModel(provider, resolvedParams.get("model"));
         var modelLine = model == null ? "" : "  \"defaultModel\": \"" + model + "\",\n";

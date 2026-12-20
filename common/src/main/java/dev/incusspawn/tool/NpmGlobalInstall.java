@@ -10,6 +10,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
 import java.time.Duration;
@@ -91,7 +92,7 @@ public final class NpmGlobalInstall {
 
     /** Installs a self-contained npm CLI, failing the build step if npm fails. */
     static void install(Container c, String displayName, String npmPackage) {
-        var npm = npmInstall(c, npmPackage, new Retries());
+        var npm = npmInstall(c, npmPackage, new Retries(c.out()));
         if (!npm.success()) {
             throw npmFailed(c, displayName, npm);
         }
@@ -102,7 +103,7 @@ public final class NpmGlobalInstall {
      * then checks that agentuser's login PATH finds it.
      */
     static void install(Container c, PlatformSplitCli cli) {
-        var retries = new Retries();
+        var retries = new Retries(c.out());
         var npm = npmInstall(c, cli.npmPackage(), retries);
         if (!npm.success()) {
             throw npmFailed(c, cli.displayName(), npm);
@@ -139,7 +140,7 @@ public final class NpmGlobalInstall {
      */
     public static List<String> repairAfterUpdate(Container c) {
         var problems = new ArrayList<String>();
-        var retries = new Retries();
+        var retries = new Retries(c.out());
         for (var cli : PLATFORM_SPLIT_CLIS) {
             var check = checkPlatformPackage(c, cli);
             if (check.missing() == null) continue;
@@ -174,12 +175,19 @@ public final class NpmGlobalInstall {
     /** The waits one install, or one repair pass, has left for the registry to catch up with a release. */
     private static final class Retries {
         private final Iterator<Duration> delays = REGISTRY_RETRY_DELAYS.iterator();
+        /** The output of the container's live step, where a wait is shown. */
+        private final Output out;
+
+        Retries(Output out) {
+            this.out = out;
+        }
 
         /** Waits the next delay, showing why on the live step; false when none is left. */
         boolean waitBefore(TerminalText why) {
             if (!delays.hasNext()) return false;
             var delay = delays.next();
-            BuildOutput.stepProgress(format("%s, retrying in %ss", why, number(delay.toSeconds())));
+            var shown = format("%s, retrying in %ss", why, number(delay.toSeconds()));
+            out.stepProgress(() -> shown);
             try {
                 pause.sleep(delay);
             } catch (InterruptedException e) {
@@ -214,7 +222,7 @@ public final class NpmGlobalInstall {
      * resolved yet. {@link #repairAfterUpdate} checks what it dropped without failing.
      */
     public static IncusClient.ExecResult update(Container c) {
-        return npm(c, new Retries(), "what npm update -g resolved", "sh", "-c", UPDATE_SCRIPT);
+        return npm(c, new Retries(c.out()), "what npm update -g resolved", "sh", "-c", UPDATE_SCRIPT);
     }
 
     /**

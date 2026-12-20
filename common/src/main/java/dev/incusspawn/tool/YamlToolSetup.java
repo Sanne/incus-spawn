@@ -9,7 +9,7 @@ import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.MachineType;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.Subprocess;
 
@@ -203,6 +203,12 @@ public class YamlToolSetup implements ToolSetup {
 
     @Override
     public void install(Container container, java.util.Map<String, String> resolvedParams) {
+        install(container, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(container));
+    }
+
+    @Override
+    public void install(Container container, java.util.Map<String, String> resolvedParams,
+                        java.util.Map<String, String> accountSelection, Output.Group tools) {
         // Packages are installed in bulk by BuildCommand before tool.install() is called.
 
         // The build refused this before creating anything; should one reach it anyway, the packages
@@ -219,12 +225,12 @@ public class YamlToolSetup implements ToolSetup {
             if (dl.getArch() != null && !dl.getArch().equals(containerArch)) {
                 continue;
             }
-            BuildOutput.stepProgress(format("downloading %s", line(fileName(dl.getUrl()))));
+            tools.stepProgress(format("downloading %s", line(fileName(dl.getUrl()))));
             processDownload(dl, container);
         }
 
         // 2. Shell commands as root, then 3. as agentuser (with parameter substitution)
-        runScripts(container, "", def.getRun(), def.getRunAsUser(), resolvedParams);
+        runScripts(container, "", def.getRun(), def.getRunAsUser(), resolvedParams, tools);
 
         // 4. Files (with parameter substitution in path and content), each replaced or, with
         // merge: json, deep-merged into the JSON already there, then given its owner and mode
@@ -232,10 +238,10 @@ public class YamlToolSetup implements ToolSetup {
             var path = ParameterSubstitutor.substitute(file.getPath(), resolvedParams);
             var content = ParameterSubstitutor.substitute(file.getContent(), resolvedParams);
             if (file.mergesJson()) {
-                BuildOutput.stepProgress(format("merging into %s", line(path)));
+                tools.stepProgress(format("merging into %s", line(path)));
                 content = JsonFileMerge.contentFor(container, def.getName(), path, content);
             } else {
-                BuildOutput.stepProgress(format("writing %s", line(path)));
+                tools.stepProgress(format("writing %s", line(path)));
             }
             container.writeFile(path, content);
             if (file.getOwner() != null && !file.getOwner().isEmpty()) {
@@ -261,26 +267,33 @@ public class YamlToolSetup implements ToolSetup {
      */
     @Override
     public void reconfigure(Container container, java.util.Map<String, String> resolvedParams) {
+        reconfigure(container, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(container));
+    }
+
+    @Override
+    public void reconfigure(Container container, java.util.Map<String, String> resolvedParams,
+                            java.util.Map<String, String> accountSelection, Output.Group tools) {
         var steps = def.getReconfigure();
         if (steps == null) {
-            install(container, resolvedParams);
+            install(container, resolvedParams, accountSelection, tools);
             return;
         }
-        runScripts(container, "reconfigure.", steps.getRun(), steps.getRunAsUser(), resolvedParams);
+        runScripts(container, "reconfigure.", steps.getRun(), steps.getRunAsUser(), resolvedParams, tools);
     }
 
     /** {@code run} as root, then {@code runAsUser} as agentuser, each substituted; {@code section} prefixes their keys in the build log. */
     private void runScripts(Container container, String section, java.util.List<String> run,
-                            java.util.List<String> runAsUser, java.util.Map<String, String> resolvedParams) {
+                            java.util.List<String> runAsUser, java.util.Map<String, String> resolvedParams,
+                            Output.Group tools) {
         for (var script : run) {
             var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(line(firstLine(substituted)));
+            tools.stepProgress(line(firstLine(substituted)));
             container.runDeclared("tool '" + def.getName() + "' " + section + "run", substituted,
                     "Failed to run setup for " + def.getName());
         }
         for (var script : runAsUser) {
             var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(line(firstLine(substituted)));
+            tools.stepProgress(line(firstLine(substituted)));
             container.runDeclaredAsUser("tool '" + def.getName() + "' " + section + "run_as_user", "agentuser", substituted,
                     "Failed to run user setup for " + def.getName());
         }

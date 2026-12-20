@@ -88,9 +88,9 @@ final class McpServerRegistration {
                 var names = taken.stream().map(McpServer::name).collect(Collectors.toSet());
                 var stale = recorded.getOrDefault(client.agent(), Set.of()).stream()
                         .filter(name -> !names.contains(name)).toList();
-                BuildOutput.stepStart(format("Registering with %s", line(client.agent())));
+                group.stepStart(format("Registering with %s", line(client.agent())));
                 client.apply(container, taken, stale);
-                BuildOutput.stepDone();
+                group.stepDone();
                 for (var server : taken) record.add(client.agent() + " " + server.name());
             }
         }

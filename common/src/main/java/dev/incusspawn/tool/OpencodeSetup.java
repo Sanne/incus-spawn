@@ -8,7 +8,8 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.proxy.ProofToken;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -293,14 +294,26 @@ public class OpencodeSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
+        install(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                        Output.Group tools) {
         NpmGlobalInstall.install(c, "opencode", NPM_PACKAGE);
         linkBinary(c);
-        configureSettings(c, resolvedParams);
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams) {
-        configureSettings(c, resolvedParams);
+        reconfigure(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configureSettings(c, resolvedParams, tools);
     }
 
     /**
@@ -332,8 +345,8 @@ public class OpencodeSetup implements ToolSetup {
             rm -rf "$scratch"
             exit $rc""".formatted(NPM_PACKAGE);
 
-    private void configureSettings(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, Map<String, String> resolvedParams, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal("configuring"));
         c.writeFile(CONFIG_PATH, configJson(resolvedParams));
         // Only opencode's own directory, and ~/.config itself, which writeFile may have created:
         // the rest of ~/.config belongs to other tools and host resources. Use Container.chown so

@@ -8,6 +8,7 @@ import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.PinnedSkills;
 import dev.incusspawn.tool.SkillsCache;
@@ -125,7 +126,7 @@ final class SkillInstaller {
 
                 for (var source : resolvedNames) {
                     var resolved = source.resolved();
-                    BuildOutput.stepStart(line(resolved));
+                    skillsGroup.stepStart(line(resolved));
                     Path staging = null;
                     try {
                         Map<String, Path> skills;
@@ -146,10 +147,10 @@ final class SkillInstaller {
                         for (var skill : skills.entrySet()) {
                             container.filePushRecursive(skill.getValue().toString(), SKILLS_DIR);
                         }
-                        BuildOutput.stepDone();
+                        skillsGroup.stepDone();
                     } catch (IOException | InterruptedException e) {
                         if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                        BuildOutput.stepBreak();
+                        skillsGroup.stepBreak();
                         BuildOutput.error(format("could not fetch skill '%s': %s", line(resolved), lines(BaseCommand.failure(e))));
                         throw new BuildFailedException();
                     } finally {
@@ -161,7 +162,7 @@ final class SkillInstaller {
                 var installedFrom = new LinkedHashMap<String, PinnedSkills.Pack>();
                 for (var pack : packs.entrySet()) {
                     if (http == null) http = newSkillHttpClient();
-                    installPack(container, pack.getKey(), pack.getValue(), installedFrom, pinnedSkills, http);
+                    installPack(skillsGroup, container, pack.getKey(), pack.getValue(), installedFrom, pinnedSkills, http);
                 }
             } finally {
                 if (http != null) http.close();
@@ -212,22 +213,22 @@ final class SkillInstaller {
      * Installs each skill of a pinned pack as its whole directory, after removing what an
      * earlier pin left there, so a file the new release dropped does not linger.
      */
-    private static void installPack(Container container, PinnedSkills.Pack pack, Set<String> names,
+    private static void installPack(Output.Group skillsGroup, Container container, PinnedSkills.Pack pack, Set<String> names,
             Map<String, PinnedSkills.Pack> installedFrom, PinnedSkills pinnedSkills, HttpClient http) {
-        BuildOutput.stepStart(line(pack.describe()));
+        skillsGroup.stepStart(line(pack.describe()));
         Map<String, Path> fetched;
         try {
             fetched = pinnedSkills.fetch(pack, names.contains(ALL) ? List.of() : names, http);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.stepBreak();
+            skillsGroup.stepBreak();
             BuildOutput.error(format("could not fetch skills from %s: %s", line(pack.describe()), lines(BaseCommand.failure(e))));
             throw new BuildFailedException();
         }
         // A name merged with an install-everything declaration of the same pack is still required.
         for (var name : names) {
             if (!name.equals(ALL) && !fetched.containsKey(name)) {
-                BuildOutput.stepBreak();
+                skillsGroup.stepBreak();
                 var shown = line(name);
                 BuildOutput.error(format("could not fetch skill '%s' from %s: no %s/SKILL.md at commit %s",
                         shown, line(pack.describe()), shown, line(pack.commit())));
@@ -239,7 +240,7 @@ final class SkillInstaller {
             var earlier = installedFrom.putIfAbsent(skill.getKey(), pack);
             if (earlier != null) {
                 if (sameContent(earlier, pack)) continue;
-                BuildOutput.stepBreak();
+                skillsGroup.stepBreak();
                 BuildOutput.error(format("skill '%s' is declared from both %s (%s) and %s (%s)", line(skill.getKey()),
                                 line(earlier.describe()), line(earlier.commit()), line(pack.describe()), line(pack.commit())),
                         TerminalText.literal("Pin both declarations to the same release, or drop one."));
@@ -254,7 +255,7 @@ final class SkillInstaller {
             container.exec(rm.toArray(String[]::new)).assertSuccess("Failed to replace skills in " + SKILLS_DIR);
             for (var dir : toPush.values()) container.filePushRecursive(dir.toString(), SKILLS_DIR);
         }
-        BuildOutput.stepDone(line(String.join(", ", fetched.keySet())));
+        skillsGroup.stepDone(line(String.join(", ", fetched.keySet())));
     }
 
     private static boolean sameContent(PinnedSkills.Pack a, PinnedSkills.Pack b) {
