@@ -290,7 +290,8 @@ public class Tui {
     private record DetailFiles(long read, String instance, boolean coordinator, SpawnConfig config,
                                Map<String, String> stamps,
                                List<String> registeredWith,
-                               Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates) {}
+                               Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates,
+                               String rexTailscaleUrl) {}
 
     /** Result of a light refresh, produced off the UI thread. Exactly one of instances/error is set. */
     private record LiveSnapshot(long generation, List<InstanceInfo> instances,
@@ -1637,6 +1638,7 @@ public class Tui {
             detailAccountUses = List.of();
             detailMcpScope = null;
             detailRegisteredWith = List.of();
+            instanceDetail.rexTailscaleUrl = null;
             instanceDetail.filesRead = false;
             // This read covers an account change that ended while the details were closed
             detailAccountsStale.set(false);
@@ -3205,6 +3207,7 @@ public class Tui {
         long read = detailFilesReads.incrementAndGet();
         var name = selected.name();
         boolean coordinator = selected.mcpCaller() && selected.metadata() != null;
+        var instanceConfig = selected.metadata() == null ? null : selected.metadata().path("config");
         detailFilesReader.execute(UiThread.leaving(() -> {
             SpawnConfig config = null;
             Map<String, String> stamps = null;
@@ -3237,7 +3240,14 @@ public class Tui {
                     trusted = null;
                 }
             }
-            var files = new DetailFiles(read, name, coordinator, config, stamps, registeredWith, trusted, templates);
+            // Its Rex over Tailscale (#3394): what the proxy published, a file on the host too
+            String rexUrl = null;
+            try {
+                if (instanceConfig != null) rexUrl = dev.incusspawn.lifecycle.RexIntegration.tailscaleUrl(instanceConfig).orElse(null);
+            } catch (RuntimeException e) {
+                // The details go without the URL
+            }
+            var files = new DetailFiles(read, name, coordinator, config, stamps, registeredWith, trusted, templates, rexUrl);
             // Each read runs on its own thread: an older one that ends later never replaces a newer one
             pendingDetailFiles.accumulateAndGet(files,
                     (held, now) -> held == null || now.read() > held.read() ? now : held);
@@ -3255,6 +3265,7 @@ public class Tui {
         detailAccountUses = accountUsesFor(selected, files.config(), files.stamps());
         detailMcpScope = mcpScopeFor(selected, files);
         detailRegisteredWith = files.registeredWith();
+        instanceDetail.rexTailscaleUrl = files.rexTailscaleUrl();
         // A refresh since the read began shows a coordinator the read did not cover: read its files
         // rather than call them unreadable, and leave MCP control out until then
         boolean coordinatorNow = selected.mcpCaller() && selected.metadata() != null;

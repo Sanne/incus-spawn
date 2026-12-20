@@ -5,6 +5,7 @@ import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusEventStream;
+import dev.incusspawn.tailscale.RexBridgeState;
 import dev.incusspawn.tailscale.TailscaleBridgeSetup;
 import dev.incusspawn.tailscale.TailscaleCertificate;
 import dev.incusspawn.tailscale.TailscaleClient;
@@ -22,6 +23,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
@@ -178,6 +180,21 @@ final class RexTailscaleBridge {
     /** What was said once and not repeated: an unavailable reason, an instance out of range. */
     private final Set<String> said = new HashSet<>();
 
+    /** The status the last look read while Tailscale was up, or null. */
+    private TailscaleStatus lastStatus;
+    /** Where {@link RexBridgeState} is published, or null where nothing is (tests). */
+    private Path stateFile;
+    /** Whether the last ask for the certificate got none: no URL is published until one does. */
+    private boolean certificateRefused;
+    /** The status the certificate was refused under, so a stop or a failed look that forgets the last one clears nothing. */
+    private TailscaleStatus refusedUnder;
+    /** What was last published, so an unchanged check writes nothing; null when nothing is. */
+    private RexBridgeState published;
+    /** Whether the file may hold a state this process did not write: cleared once, at the first check. */
+    private boolean publishedUnknown = true;
+    /** Held by each {@link #publish} through its write. */
+    private final Object publishing = new Object();
+
     private Thread worker;
     private volatile IncusEventStream openEvents;
     private Thread eventReader;
@@ -238,10 +255,63 @@ final class RexTailscaleBridge {
      * relayed by {@link #execRelay} through {@code incus}.
      */
     static RexTailscaleBridge forHost(IncusClient incus, dev.incusspawn.proxy.InstanceRegistry registry) {
-        return new RexTailscaleBridge(TailscaleClient.forHost(), execRelay(incus), registry::rexTargets,
+        var bridge = new RexTailscaleBridge(TailscaleClient.forHost(), execRelay(incus), registry::rexTargets,
                 () -> registry.refreshAfterNow(LISTING_WAIT_MILLIS),
                 () -> BridgeAddress.read(incus).map(BridgeAddress::subnet),
                 incus::openLifecycleEvents, RexTailscaleBridge::inTailscaleRanges, registry::listingUnavailable);
+        bridge.publishTo(dev.incusspawn.Environment.rexBridgeStateFile());
+        return bridge;
+    }
+
+    /** Publish what the bridge serves at {@code file} ({@link RexBridgeState}), for isx to show each instance's URL. */
+    synchronized void publishTo(Path file) {
+        stateFile = file;
+    }
+
+    /**
+     * Publish {@code state}, or delete what was published when it is null: only on a change, so a
+     * periodic check writes nothing. A failure is logged once and tried again at the next check.
+     */
+    private void publish(RexBridgeState state) {
+        // One publish at a time, decided and written together: a check's write that passed the
+        // stopped test before a stop must end before the stop's delete, never after it
+        synchronized (publishing) {
+            publishLocked(state);
+        }
+    }
+
+    private void publishLocked(RexBridgeState state) {
+        Path file;
+        synchronized (this) {
+            file = stateFile;
+            // A check that ends after the stop changes nothing the next proxy would not
+            if (stopped) return;
+            if (file == null || !publishedUnknown && java.util.Objects.equals(published, state)) return;
+        }
+        try {
+            if (state == null) {
+                RexBridgeState.clear(file);
+            } else {
+                state.write(file);
+            }
+            synchronized (this) {
+                published = state;
+                publishedUnknown = false;
+                said.remove("publish");
+            }
+        } catch (IOException | RuntimeException e) {
+            sayOnce("publish", "Rex bridge: could not record what it serves for isx: " + e.getMessage());
+        }
+    }
+
+    /** What the bridge serves for {@code status} and the bridge's subnet, or null when it serves nothing. */
+    private static RexBridgeState stateOf(TailscaleStatus status, CidrUtils.Cidr subnet, RexConfig rex) {
+        if (status == null || subnet == null || !status.ownedByUser() || !status.httpsEnabled()) return null;
+        try {
+            return new RexBridgeState(status.dnsName(), subnet, rex.ports());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -290,6 +360,9 @@ final class RexTailscaleBridge {
         config = rex;
         lookAgain = true;
         certificateAgain = true;
+        // A reload may be what made a certificate possible, so the next new instance is shown its URL
+        certificateRefused = false;
+        refusedUnder = null;
         // A moved bridge restarts the proxy on Linux; read it again anyway, it costs one request
         bridgeSubnet = null;
         wake.release();
@@ -315,6 +388,8 @@ final class RexTailscaleBridge {
             unbound.clear();
             served = null;
         }
+        // The file stays: a restart serves the same again, and deleting it would make every start
+        // in between edit Rex's hosts down to ssh:// and back (design/proxy.md)
         wake.release();
         if (running != null) {
             running.interrupt();
@@ -419,6 +494,7 @@ final class RexTailscaleBridge {
                 stopWatching();
                 closeEverything();
             }
+            publish(null);
             return;
         }
         if (look) lookAtTailscale(rex, nowMillis);
@@ -427,16 +503,31 @@ final class RexTailscaleBridge {
             if (!tailscaleUp) {
                 stopWatching();
                 closeEverything();
-                return;
             }
-            startWatching();
+        }
+        TailscaleStatus status;
+        synchronized (this) {
+            status = tailscaleUp ? lastStatus : null;
+            if (status != null) startWatching();
+        }
+        if (status == null) {
+            publish(null);
+            return;
         }
         var relayed = relayedTargets();
         if (relayed.isEmpty()) {
-            // Nothing to serve: Tailscale is not asked for its certificate, so no name is published
+            // Nothing to serve: Tailscale is not asked for its certificate, so no name is published.
+            // What a first instance would be served at is, so its first start can show its URL
             synchronized (this) {
                 closeEverything();
             }
+            // Not after the certificate was refused: the first instance would be shown a URL that
+            // closes once it runs, and Rex edited each time it stops and starts
+            boolean refused;
+            synchronized (this) {
+                refused = certificateRefused;
+            }
+            publish(refused ? null : stateOf(status, subnet(), rex));
             return;
         }
         Served current;
@@ -458,6 +549,7 @@ final class RexTailscaleBridge {
             synchronized (this) {
                 closeEverything();
             }
+            publish(null);
             return;
         }
         var read = subnet();
@@ -482,8 +574,10 @@ final class RexTailscaleBridge {
             synchronized (this) {
                 closeEverything();
             }
+            publish(null);
             return;
         }
+        publish(stateOf(current.status(), cidr, rex));
         var wanted = new LinkedHashMap<Key, InstanceRegistry.RexTarget>();
         for (var target : relayed) {
             var port = port(rex.ports(), cidr, target.address());
@@ -535,6 +629,16 @@ final class RexTailscaleBridge {
         }
         synchronized (this) {
             tailscaleUp = up;
+            if (up && (lastStatus == null || !status.dnsName().isEmpty())) {
+                // A status other than the one the certificate was refused under, such as HTTPS turned
+                // on for the tailnet, may make one possible; a Tailscale restart or a sleep does not
+                if (certificateRefused && !status.equals(refusedUnder)) {
+                    certificateRefused = false;
+                    refusedUnder = null;
+                }
+                lastStatus = status;
+            }
+            if (!up) lastStatus = null;
             lookFailed = false;
             lastLookMillis = nowMillis;
             if (!up) {
@@ -601,6 +705,8 @@ final class RexTailscaleBridge {
                 }
             }
             served = ready;
+            certificateRefused = ready == null;
+            refusedUnder = certificateRefused ? lastStatus : null;
         }
         return ready;
     }
@@ -665,22 +771,9 @@ final class RexTailscaleBridge {
         }
     }
 
-    /**
-     * The port of the instance at {@code address}: {@code range}'s first port plus the address's
-     * position in {@code subnet}. Empty for an address outside the subnet, or one whose port would
-     * be past the range's last.
-     */
+    /** {@link RexBridgeState#port(RexConfig.PortRange, CidrUtils.Cidr, String)}: the one rule isx shows URLs by too. */
     static OptionalInt port(RexConfig.PortRange range, CidrUtils.Cidr subnet, String address) {
-        long ip;
-        try {
-            ip = CidrUtils.ipToLong(address);
-        } catch (IllegalArgumentException notIpv4) {
-            return OptionalInt.empty();
-        }
-        if (!CidrUtils.isInSubnet(address, subnet)) return OptionalInt.empty();
-        long position = ip - subnet.network();
-        long port = range.first() + position;
-        return port > range.last() ? OptionalInt.empty() : OptionalInt.of((int) port);
+        return RexBridgeState.port(range, subnet, address);
     }
 
     /** A server context over the certificate, TLS 1.2 and 1.3 only. */

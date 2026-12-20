@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * what it costs. {@code plain} and {@code json} are a contract with scripts, so these are golden
  * outputs: a field may be added, never renamed, removed or reordered.
  */
+@org.junit.jupiter.api.extension.ExtendWith(IsolatedHome.class)
 class ListCommandOutputTest {
 
     private static final ZoneOffset ZONE = ZoneOffset.ofHours(2);
@@ -80,9 +81,9 @@ class ListCommandOutputTest {
     @Test
     void plainIsOneTabSeparatedRecordPerInstance() {
         assertEquals("""
-                dev-1\trunning\t10.166.11.20\ttpl-java\tcontainer\t2026-10-05T10:15:30+02:00\t-\t-\tfedora-44-20261001\t-\t-\tfalse\t-\t-
-                dev-2\tstopped\t-\ttpl-java\tvirtual-machine\t2026-09-01\t-\t-\t-\t-\t-\tfalse\t-\t-
-                tpl-scratch\tstopped\t-\tdev-1\tcontainer\t2026-10-05T11:00:00+02:00\t-\t-\t-\t-\t-\tfalse\t-\t-
+                dev-1\trunning\t10.166.11.20\ttpl-java\tcontainer\t2026-10-05T10:15:30+02:00\t-\t-\tfedora-44-20261001\t-\t-\tfalse\t-\t-\t-
+                dev-2\tstopped\t-\ttpl-java\tvirtual-machine\t2026-09-01\t-\t-\t-\t-\t-\tfalse\t-\t-\t-
+                tpl-scratch\tstopped\t-\tdev-1\tcontainer\t2026-10-05T11:00:00+02:00\t-\t-\t-\t-\t-\tfalse\t-\t-\t-
                 """, list(cmd("plain")));
     }
 
@@ -99,10 +100,10 @@ class ListCommandOutputTest {
         assertEquals(3, listing.arrayValue().size());
         var first = (io.hyperfoil.tools.jjq.value.JqObject) listing.arrayValue().get(0);
         assertEquals(List.of("name", "status", "ipv4", "parent", "runtime", "created", "mcp_state", "mcp_purpose",
-                        "base_image", "owner", "owner_id", "mcp_client", "purpose", "workshop_session"),
+                        "base_image", "owner", "owner_id", "mcp_client", "purpose", "workshop_session", "rex_tailscale_url"),
                 List.copyOf(first.keys()));
         assertEquals(Arrays.asList("dev-1", "running", "10.166.11.20", "tpl-java", "container",
-                "2026-10-05T10:15:30+02:00", null, null, "fedora-44-20261001", null, null, "false", null, null),
+                "2026-10-05T10:15:30+02:00", null, null, "fedora-44-20261001", null, null, "false", null, null, null),
                 new ArrayList<>(first.keys().stream().map(key -> {
                     var v = first.get(key);
                     return v == null || v.isNull() ? null : v.asText();
@@ -219,7 +220,7 @@ class ListCommandOutputTest {
     void aCreatedStampThatCannotBeReadIsNull() throws Exception {
         var daemon = new FakeIncusDaemon().container("odd", Map.of(
                 Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.CREATED, "sometime"));
-        assertEquals("odd\tstopped\t-\t-\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-\n", list(cmd("plain"), daemon));
+        assertEquals("odd\tstopped\t-\t-\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-\t-\n", list(cmd("plain"), daemon));
         var created = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), daemon));
         var createdAt = ((io.hyperfoil.tools.jjq.value.JqObject) created.arrayValue().get(0)).get("created");
         assertTrue(createdAt == null || createdAt.isNull());
@@ -263,11 +264,11 @@ class ListCommandOutputTest {
         var mcp = mcpDaemon();
         // Fields at the end only: what a script reads by position stays where it was.
         assertEquals("""
-                coord\tstopped\t-\ttpl-java\tcontainer\t-\t-\t-\t-\t-\t-\ttrue\t-\t-
-                worker\tstopped\t-\ttpl-java\tcontainer\t-\theld\t#870 implement\t-\t-\t-\tfalse\t-\t-
-                stray\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\t-\t-\t-\t-\tfalse\t-\t-
-                released\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\treview #12\t-\t-\t-\tfalse\t-\t-
-                mine-now\tstopped\t-\ttpl-java\tcontainer\t-\tkept\tspike\t-\t-\t-\tfalse\t-\t-
+                coord\tstopped\t-\ttpl-java\tcontainer\t-\t-\t-\t-\t-\t-\ttrue\t-\t-\t-
+                worker\tstopped\t-\ttpl-java\tcontainer\t-\theld\t#870 implement\t-\t-\t-\tfalse\t-\t-\t-
+                stray\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\t-\t-\t-\t-\tfalse\t-\t-\t-
+                released\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\treview #12\t-\t-\t-\tfalse\t-\t-\t-
+                mine-now\tstopped\t-\ttpl-java\tcontainer\t-\tkept\tspike\t-\t-\t-\tfalse\t-\t-\t-
                 """, list(cmd("plain"), mcp));
         var stated = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), mcp));
         var first = (io.hyperfoil.tools.jjq.value.JqObject) stated.arrayValue().get(0);
@@ -326,8 +327,8 @@ class ListCommandOutputTest {
                         Metadata.OWNER, "orca", Metadata.OWNER_ID, "rt-1"))
                 .container("mine", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-orca"));
         assertEquals("""
-                ws\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\torca\trt-1\tfalse\t-\t-
-                mine\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-
+                ws\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\torca\trt-1\tfalse\t-\t-\t-
+                mine\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-\t-
                 """, list(cmd("plain"), daemon));
         var table = list(cmd(null), daemon);
         assertTrue(table.lines().anyMatch(l -> l.contains("ws") && l.endsWith("orca")), table);
@@ -373,7 +374,7 @@ class ListCommandOutputTest {
         var purpose = "\u001b[2J\u009b2Jhi";
         var daemon = new FakeIncusDaemon().container("w", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
                 Metadata.MCP_OWNER, "alice", Metadata.MCP_SESSION, "garbled", Metadata.MCP_PURPOSE, purpose));
-        assertEquals("w\tstopped\t-\t-\tcontainer\t-\theld\t [2J 2Jhi\t-\t-\t-\tfalse\t-\t-\n", list(cmd("plain"), daemon));
+        assertEquals("w\tstopped\t-\t-\tcontainer\t-\theld\t [2J 2Jhi\t-\t-\t-\tfalse\t-\t-\t-\n", list(cmd("plain"), daemon));
         var table = list(cmd(null), daemon);
         assertFalse(table.contains("\u009b"), table);
         assertTrue(table.contains("held:  [2J 2Jhi"), table);
@@ -440,5 +441,31 @@ class ListCommandOutputTest {
         daemon.clearRequests();
         list(quiet());
         assertEquals(List.of("GET /1.0/instances?recursion=1"), daemon.requests());
+    }
+
+    /** A rex instance's URL over Tailscale (#3394), from what the proxy published: none without it. */
+    @Test
+    void aRexInstanceListsTheUrlItsBridgeServesItOn() throws Exception {
+        var tools = new java.util.LinkedHashMap<String, dev.incusspawn.tool.ToolDef>();
+        var rex = new dev.incusspawn.tool.ToolDef();
+        rex.setName("rex");
+        rex.setPackages(List.of("socat"));
+        tools.put("rex", rex);
+        var build = new dev.incusspawn.config.BuildSource(Map.of(), tools, null, null).toJson();
+        var daemon = new FakeIncusDaemon()
+                .container("rex-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-rex",
+                        Metadata.STATIC_IP, "10.51.254.2", Metadata.BUILD_SOURCE, build))
+                .container("plain-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-java",
+                        Metadata.STATIC_IP, "10.51.254.3"));
+        assertTrue(list(cmd("plain"), daemon).lines().allMatch(l -> l.endsWith("\t-")), "no bridge, no URL");
+
+        new dev.incusspawn.tailscale.RexBridgeState("host.tail1234.ts.net",
+                dev.incusspawn.incus.CidrUtils.parseCidr("10.51.254.0/24"), dev.incusspawn.config.RexConfig.DEFAULT_PORT_RANGE)
+                .write(dev.incusspawn.Environment.rexBridgeStateFile());
+        var parsed = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), daemon));
+        var first = (JqObject) parsed.arrayValue().get(0);
+        assertEquals("https://host.tail1234.ts.net:41002", first.pathText("rex_tailscale_url", ""));
+        var second = (JqObject) parsed.arrayValue().get(1);
+        assertTrue(second.get("rex_tailscale_url") == null || second.get("rex_tailscale_url").isNull(), second.toString());
     }
 }

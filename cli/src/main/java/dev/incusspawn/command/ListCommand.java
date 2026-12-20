@@ -148,6 +148,9 @@ public class ListCommand extends BaseCommand {
     /** The fields of {@code isx list --format=plain|json}, in order: add to the end, never rename. */
     private static List<Map<String, Object>> listingRecords(List<InstanceInfo> instances, java.time.ZoneId zone) {
         var records = new ArrayList<Map<String, Object>>();
+        // Read once, and only when some instance installs rex: one small host file, no Incus request
+        var bridge = instances.stream().anyMatch(i -> dev.incusspawn.config.BuildSource.installs(i.buildSourceJson(), "rex"))
+                ? dev.incusspawn.tailscale.RexBridgeState.read() : java.util.Optional.<dev.incusspawn.tailscale.RexBridgeState>empty();
         for (var i : instances) {
             var record = new java.util.LinkedHashMap<String, Object>();
             record.put("name", i.name());
@@ -170,6 +173,9 @@ public class ListCommand extends BaseCommand {
             record.put("purpose", i.purpose());
             // #3337: the isx workshop session it serves
             record.put("workshop_session", i.workshopSession());
+            // #3394: where the host owner's other devices reach its Rex over Tailscale
+            record.put("rex_tailscale_url", i.metadata() == null ? null
+                    : dev.incusspawn.lifecycle.RexIntegration.tailscaleUrl(i.metadata().path("config"), bridge).orElse(null));
             records.add(record);
         }
         return records;

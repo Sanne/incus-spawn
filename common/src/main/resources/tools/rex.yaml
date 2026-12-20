@@ -9,6 +9,10 @@ parameters:
     type: boolean
     default: "true"
     description: "Start a Rex session at boot when the instance's Rex server has none, so the host's Rex finds one"
+  tailscale:
+    type: boolean
+    default: "true"
+    description: "Let isx serve this template's instances' Rex at the host's Tailscale address when config.yaml's rex.tailscale allows it; false keeps them reachable from this computer alone"
 
 # The host half (adding each instance to the host's Rex hosts) is built into isx: RexIntegration.
 # Checksums: the sha256 of each rpm in the preview channel's primary.xml, whose own sha256 is in a
