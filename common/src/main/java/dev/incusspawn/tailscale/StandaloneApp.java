@@ -10,6 +10,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * The standalone (non App Store) macOS {@code Tailscale.app}: its system extension serves the
@@ -41,13 +42,25 @@ final class StandaloneApp {
         return Files.isDirectory(app) && !AppStoreCliClient.isAppStoreBuild(app);
     }
 
-    /** The client of {@code app}, which is looked for again before each request sends a token. */
-    static LocalApiClient client(Path app, Path dir) {
-        // No step is known that lets a user read a certificate the app refused, as Linux's --operator does.
+    /**
+     * The client of {@code app}, which is looked for again before each request sends a token. While
+     * the app's extension has not started, a tailscaled at the first of {@code sockets} answers
+     * instead, as Tailscale's own CLI falls back to its socket.
+     */
+    static LocalApiClient client(Path app, Path dir, List<Path> sockets) {
         return new LocalApiClient(() -> {
             if (!isInstalled(app)) throw new TailscaleUnavailable(Reason.NOT_INSTALLED, null);
-            return locate(dir);
-        }, null, LocalApiClient.QUICK, LocalApiClient.ISSUE);
+            try {
+                return locate(dir);
+            } catch (TailscaleUnavailable notStarted) {
+                if (notStarted.reason() != Reason.NOT_INSTALLED) throw notStarted;
+                try {
+                    return LocalApiClient.firstSocket(sockets);
+                } catch (TailscaleUnavailable noSocket) {
+                    throw notStarted;
+                }
+            }
+        }, LocalApiClient.QUICK, LocalApiClient.ISSUE);
     }
 
     /** The loopback port and token {@code dir} names now. */

@@ -29,16 +29,15 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 
 /**
  * The host's Tailscale through tailscaled's LocalAPI, as its {@code tailscale} CLI reaches it: on
- * Linux at its Unix socket, for the standalone macOS {@code Tailscale.app} on a loopback port with
- * a token ({@link StandaloneApp}).
+ * Linux and for Homebrew's tailscaled on macOS at its Unix socket, for the standalone macOS
+ * {@code Tailscale.app} on a loopback port with a token ({@link StandaloneApp}).
  *
  * <p>Each request is one connection, sent as HTTP/1.0 so tailscaled answers unchunked and closes.
- * On Linux, status and whois are open to every local user; a certificate is open only to root and
- * to the user {@code tailscale set --operator} named.
+ * At a socket, status and whois are open to every local user; a certificate is open only to root
+ * (on macOS, also to the administrators) and to the user {@code tailscale set --operator} named.
  */
 final class LocalApiClient implements TailscaleClient {
 
@@ -46,6 +45,9 @@ final class LocalApiClient implements TailscaleClient {
     static final List<Path> LINUX_SOCKETS = List.of(
             Path.of("/run/tailscale/tailscaled.sock"),
             Path.of("/var/run/tailscale/tailscaled.sock"));
+
+    /** Where Homebrew's tailscaled listens on macOS, run as root by {@code sudo brew services start tailscale}. */
+    static final List<Path> HOMEBREW_SOCKETS = List.of(Path.of("/var/run/tailscaled.socket"));
 
     // The Host header tailscaled requires of a LocalAPI request (apitype.LocalAPIHost).
     private static final String HOST = "local-tailscaled.sock";
@@ -56,8 +58,8 @@ final class LocalApiClient implements TailscaleClient {
     // Far above any answer isx asks for (status without peers, one certificate chain).
     private static final int MAX_RESPONSE = 4 * 1024 * 1024;
 
-    // What Linux's tailscaled wants before it hands a certificate to a user other than root.
-    private static final String LINUX_CERT_PERMISSION = "run: sudo tailscale set --operator=$USER";
+    // What tailscaled at a socket wants before it hands a certificate to a user other than root.
+    private static final String OPERATOR_CERT_PERMISSION = "run: sudo tailscale set --operator=$USER";
 
     /**
      * Where a LocalAPI answers, named for a message, and the token it wants as the password of
@@ -86,25 +88,32 @@ final class LocalApiClient implements TailscaleClient {
     }
 
     private final Locator locator;
-    private final String certPermission;
     private final Duration quick;
     private final Duration issue;
 
-    LocalApiClient(Locator locator, String certPermission, Duration quick, Duration issue) {
+    LocalApiClient(Locator locator, Duration quick, Duration issue) {
         this.locator = locator;
-        this.certPermission = certPermission;
         this.quick = quick;
         this.issue = issue;
     }
 
-    /** A client of the first socket {@code socket} names, or not installed when it names none. */
-    LocalApiClient(Supplier<Optional<Path>> socket, Duration quick, Duration issue) {
-        this(() -> Endpoint.unix(socket.get().orElseThrow(() -> new TailscaleUnavailable(Reason.NOT_INSTALLED, null))),
-                LINUX_CERT_PERMISSION, quick, issue);
+    /** A client of the first of {@code sockets} present, looked for again before each request. */
+    LocalApiClient(List<Path> sockets, Duration quick, Duration issue) {
+        this(() -> firstSocket(sockets), quick, issue);
     }
 
     static LocalApiClient linux() {
-        return new LocalApiClient(() -> LINUX_SOCKETS.stream().filter(Files::exists).findFirst(), QUICK, ISSUE);
+        return atSockets(LINUX_SOCKETS);
+    }
+
+    static LocalApiClient atSockets(List<Path> sockets) {
+        return new LocalApiClient(sockets, QUICK, ISSUE);
+    }
+
+    /** The first of {@code sockets} present, or not installed when none is. */
+    static Endpoint firstSocket(List<Path> sockets) throws TailscaleUnavailable {
+        return Endpoint.unix(sockets.stream().filter(Files::exists).findFirst()
+                .orElseThrow(() -> new TailscaleUnavailable(Reason.NOT_INSTALLED, null)));
     }
 
     @Override
@@ -139,11 +148,13 @@ final class LocalApiClient implements TailscaleClient {
 
     @Override
     public TailscaleCertificate certificate(String domain) throws TailscaleUnavailable {
-        var response = get("/localapi/v0/cert/" + checkedDomain(domain) + "?type=pair", issue);
+        var path = "/localapi/v0/cert/" + checkedDomain(domain) + "?type=pair";
+        var endpoint = locator.locate();
+        var response = get(endpoint, path, issue);
         if (response.code == 403) {
-            // Without a known step, Tailscale's own words say why: a refused token reads differently.
+            // At a socket tailscaled names an operator; the app knows no such step, so its own words say why.
             throw new TailscaleUnavailable(Reason.NO_CERT_PERMISSION,
-                    certPermission != null ? certPermission : "cert answered 403 " + firstLine(response.body)
+                    endpoint.token() == null ? OPERATOR_CERT_PERMISSION : "cert answered 403 " + firstLine(response.body)
                             + " (Tailscale's app gives it only to this Mac's administrators)");
         }
         if (response.code != 200) throw failed("cert", response);
@@ -229,7 +240,10 @@ final class LocalApiClient implements TailscaleClient {
     record Response(int code, byte[] body) {}
 
     private Response get(String path, Duration timeout) throws TailscaleUnavailable {
-        var endpoint = locator.locate();
+        return get(locator.locate(), path, timeout);
+    }
+
+    private Response get(Endpoint endpoint, String path, Duration timeout) throws TailscaleUnavailable {
         var timedOut = new AtomicBoolean();
         SocketChannel channel;
         try {

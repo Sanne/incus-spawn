@@ -129,14 +129,14 @@ class LocalApiClientTest {
 
     @Test
     void noSocketIsNotInstalled() {
-        var client = new LocalApiClient(Optional::empty, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        var client = new LocalApiClient(List.of(), Duration.ofSeconds(1), Duration.ofSeconds(1));
         assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, client::status).reason());
     }
 
     @Test
     void aSocketNobodyListensOnIsUnreachable() throws Exception {
         var socket = Files.createFile(dir.resolve("tailscaled.sock"));
-        var client = new LocalApiClient(() -> Optional.of(socket), Duration.ofSeconds(1), Duration.ofSeconds(1));
+        var client = new LocalApiClient(List.of(socket), Duration.ofSeconds(1), Duration.ofSeconds(1));
         assertEquals(Reason.UNREACHABLE, assertThrows(TailscaleUnavailable.class, client::status).reason());
     }
 

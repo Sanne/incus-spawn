@@ -1,0 +1,97 @@
+package dev.incusspawn.tailscale;
+
+import dev.incusspawn.tailscale.TailscaleUnavailable.Reason;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.InetAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static dev.incusspawn.tailscale.TailscaleFixtures.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Homebrew's tailscaled on macOS, through a fake LocalAPI at its socket and no Tailscale.app. */
+class HomebrewTailscaledTest {
+
+    @TempDir
+    Path tmp;
+
+    private static final String STATUS = "/localapi/v0/status?peers=false";
+    private static final InetAddress PHONE = InetAddress.ofLiteral("100.64.0.2");
+
+    private Path noApp() {
+        return tmp.resolve("Applications/Tailscale.app");
+    }
+
+    private Path noLibrary() {
+        return tmp.resolve("Library/Tailscale");
+    }
+
+    @Test
+    void homebrewsTailscaledIsReadOnItsSocket() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())
+                .answer("/localapi/v0/whois?addr=100.64.0.2", 200, whois("nPHONE", 12, OWNER, 0, null))) {
+            var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(socket));
+            var status = client.status();
+            assertEquals(HOST, status.dnsName());
+            assertTrue(client.admits(status, PHONE));
+        }
+    }
+
+    @Test
+    void noAppAndNoSocketIsNotInstalled() {
+        var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(tmp.resolve("tailscaled.socket")));
+        assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, client::status).reason());
+        assertFalse(client.admits(null, PHONE));
+    }
+
+    @Test
+    void aSocketThatAppearsLaterIsFound() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(socket));
+        assertThrows(TailscaleUnavailable.class, client::status);
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            assertEquals(HOST, client.status().dnsName(), "brew services started tailscaled after isx asked");
+        }
+    }
+
+    @Test
+    void aRefusedCertificateNamesTheOperatorStep() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        try (var api = new FakeLocalApi(socket).answer("/localapi/v0/cert/" + HOST + "?type=pair", 403, "denied\n")) {
+            var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(socket));
+            var e = assertThrows(TailscaleUnavailable.class, () -> client.certificate(HOST));
+            assertEquals(Reason.NO_CERT_PERMISSION, e.reason());
+            assertTrue(e.getMessage().contains("--operator"), e.getMessage());
+        }
+    }
+
+    @Test
+    void aStandaloneAppThatHasNotStartedLeavesTheSocketToAnswer() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            var client = TailscaleClient.forMac(noApp(), noLibrary(), List.of(socket));
+            assertEquals(HOST, client.status().dnsName(), "Tailscale's own CLI falls back to the socket too");
+        }
+    }
+
+    @Test
+    void aStandaloneAppThatStartedIsAskedBeforeTheSocket() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        try (var brew = new FakeLocalApi(socket).answer(STATUS, 200, status());
+             var app = new FakeLocalApi("fixture-proof").answer(STATUS, 200, status())) {
+            var dir = Files.createDirectories(noLibrary());
+            Files.createSymbolicLink(dir.resolve("ipnport"), Path.of(Integer.toString(app.port())));
+            Files.writeString(dir.resolve("sameuserproof-" + app.port()), "fixture-proof\n");
+            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            assertEquals(HOST, client.status().dnsName());
+            assertEquals(1, app.count("/"));
+            assertEquals(0, brew.count("/"), "the app wins, as with Tailscale's own CLI");
+        }
+    }
+}

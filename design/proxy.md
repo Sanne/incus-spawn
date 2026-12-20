@@ -1913,7 +1913,7 @@ Rex's own remote access does not fit: `--tailscale` is the per-instance node, `t
 
 `TailscaleClient` (`common/tailscale`) asks the host's tailscaled three things: the node's status, who owns a calling address (`whois`), and the certificate for the node's name.
 On Linux it speaks the LocalAPI on tailscaled's socket (`LocalApiClient`), one HTTP/1.0 request per connection, as the `tailscale` CLI does.
-macOS has three installs, each with its own way in, and each gets its own variant; where isx has none yet, the client there is unavailable.
+macOS has three installs, each with its own way in, and each gets its own variant.
 The App Store `Tailscale.app` is read through its bundled CLI (`AppStoreCliClient`): `status --json`, `whois --json` and `cert`, its JSON the LocalAPI's own.
 The CLI reaches the app's network extension without a macOS permission prompt, which a direct connection would raise.
 The app's executable is the CLI and the window in one, and picks by a shell's environment variables, which the proxy under launchd lacks, so isx sets `TAILSCALE_BE_CLI=1`.
@@ -1930,6 +1930,10 @@ isx takes the app for the standalone build when it is installed without the App 
 Files a removed app left in `/Library/Tailscale` are not enough, so isx does not send their old token to whatever holds that port now.
 What this gives up: isx trusts whatever answers on that port, as Tailscale's CLI does.
 A local process that took the port while Tailscale was down would receive the token and could answer in Tailscale's place, admitting whom it named.
+Homebrew's `tailscaled` is read like Linux's, over the LocalAPI at its socket, `/var/run/tailscaled.socket` (`LocalApiClient.HOMEBREW_SOCKETS`).
+isx asks it when no `Tailscale.app` is installed, or when the standalone app's extension has not started, as Tailscale's own CLI does, and looks for the socket before each request.
+With the App Store app installed, isx asks only the app.
+Root, the Mac's administrators and Tailscale's operator may read the certificate, so isx run by any other user names `tailscale set --operator` when it is refused.
 The status keeps both address families, since the MagicDNS name resolves to both and a client may try IPv6 first.
 
 **Who is admitted, fail closed.**
