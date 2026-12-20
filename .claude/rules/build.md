@@ -61,6 +61,7 @@ Do not replace this with a relabel: that does not fix the agent denial.
 
 **Swap safety** (#717): `buildSingleImage` builds under `<name>-rebuilding` and swaps it in at the end.
 Before anything is created, `reportStrandedStorage` refuses (in `isx project create` too) when either name is an orphaned subvolume or a dangling record (`IncusClient.scanSubvolumes()`), since the swap would otherwise fail only after the whole build.
+It first refuses while a QEMU process Incus lost still runs under `<name>-rebuilding` (`reportLeftoverVm`, #3438), since that process fails every launch under the name; it names `sudo kill <pid>` and never runs it (design/templates.md "A VM process Incus lost refuses the build it would fail").
 The swap's `IncusClient.rename` checks that the record and the subvolume both moved, and a failure there goes through the build's failure handling (report, promote to `-failed-build`).
 
 **Swapping a template others copy from** (#1212): the swap is a delete and a rename (Incus cannot rename onto an existing name), so between the two the template does not exist.
