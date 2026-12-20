@@ -94,6 +94,34 @@ What this gives up:
 - A slow machine with little memory may stall longer when the kernel does force writes out, since more unwritten data is held back; this was not measured on such a machine.
 - Whether builds get faster was not measured either.
 
+## Doctor reads the host's Tailscale, and only reads it
+
+Doctor says whether the host is ready to serve each `rex` instance's Rex at its Tailscale address (`RexTailscaleCheck`, #3423).
+The bridge's `auto` is silent on a start, so doctor is where a person learns which step is missing.
+It speaks when Tailscale is installed and some instance has the `rex` tool, or when `rex.tailscale` is `true`.
+A host that uses neither gets no line, and `false` asks Tailscale nothing.
+An installed Tailscale that is not running leaves no socket or port, as a missing one does, so before calling it missing doctor looks for its files (`TailscaleInstall`): tailscaled's binary or unit on Linux, `Tailscale.app` or Homebrew's `tailscaled` on a Mac.
+Such a host is told to start Tailscale, never to install it.
+The instances come from the listing doctor already reads (`InstanceRegistry.rexInstances`), stopped ones included.
+
+It reads the status, whether isx may read the certificate, and `cert-status`, in the order of `TailscaleBridgeSetup.prepare`.
+It never asks for the certificate, since that creates one where the host has none and publishes the host's name to certificate transparency logs.
+Whether isx may read it is learned without asking (`TailscaleClient.certAccess`).
+At tailscaled's socket, root may, and so may the user that tailscaled's prefs name as `OperatorUser`.
+A user that `TS_PERMIT_CERT_UID` names may too, which isx cannot read, so doctor tells such a user to become the operator.
+A tailscaled run as this user, such as one in userspace networking, owns its socket, and doctor says it cannot tell rather than naming the operator step.
+The standalone Mac app's read-only token gets no certificate, so a user who reads that token is told only the Mac's administrators may.
+Where isx cannot tell, at the App Store app's CLI or at Homebrew's socket on a Mac whose administrators may, it says so in a note rather than claiming readiness.
+
+A reason the bridge is not up is a `WARN` under `true`, which promised the bridge, and a `NOTE` under `auto`, which is on only where everything is set up.
+Each reason names its fix.
+Two more findings come from the same listing and the bridge's subnet, with no command in any instance.
+A `rex.tailscale-port-range` smaller than the subnet needs names the instances that get no port (`RexConfig.PortRange.neededFor`).
+An instance built before `rex.yaml` installed `socat` is named, from its build stamp, so a child built on an older parent that installed `rex` is not found; the proxy warns about that one when its first connection fails.
+Both are warnings where the bridge would run, under `true` or once Tailscale is ready, and notes under `auto` while it will not, since no bridge then serves any instance.
+
+What this gives up: doctor's answer is only as good as `cert-status`, which the App Store app's CLI does not offer, so there it says it cannot tell whether a certificate exists.
+
 ## Support bundles: redaction by construction
 
 `isx doctor --bundle` exists so that diagnosing a remote failure is an attachment rather than an hour of screen-sharing.

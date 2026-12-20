@@ -257,6 +257,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Doctor: a finding that is neither healthy nor broken
   - Doctor and build remediations act through isx, never name an `incus` command
   - The host's write tuning is offered, never applied unasked
+  - Doctor reads the host's Tailscale, and only reads it
   - Support bundles: redaction by construction
   - `isx doctor --explain`: the bundle, read by AI Help
   - Secret Scanning in CI

@@ -68,6 +68,17 @@ public record RexConfig(Tailscale tailscale, PortRange portRange) {
 
         @Override
         public String toString() { return first + "-" + last; }
+
+        /** How many ports the range holds. */
+        public int size() { return last - first + 1; }
+
+        /**
+         * How many ports a range needs to give every instance address of {@code subnet} one: up to
+         * the position of its last address before the broadcast.
+         */
+        public static long neededFor(dev.incusspawn.incus.CidrUtils.Cidr subnet) {
+            return Math.max(1, (1L << (32 - subnet.prefixLen())) - 1);
+        }
     }
 
     /** The section {@code raw} declares, each wrong value said through {@code warn}. */
