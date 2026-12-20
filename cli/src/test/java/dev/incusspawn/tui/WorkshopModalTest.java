@@ -205,6 +205,89 @@ class WorkshopModalTest {
         assertTrue(screen.contains("Wrote tpl-web") && screen.contains("Nothing is waiting in this session."), screen);
     }
 
+    private void stageApiTool() throws IOException {
+        stageApiTool("my-api", "api.example.com");
+    }
+
+    private void stageApiTool(String name, String domain) throws IOException {
+        store.stageCreate("s1", DefinitionKind.TOOL, name, policy().resolveToolCreate(name, null,
+                dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings()), """
+                name: %s
+                env:
+                  - name: MYAPI_TOKEN
+                    value: myapi-placeholder
+                proxy:
+                  config-namespace: myapi
+                  placeholders:
+                    - env: MYAPI_TOKEN
+                      prefix: myapi-
+                  configuration:
+                    token: { config-path: token, secret: true }
+                  auth:
+                    - domains: [%s]
+                      type: bearer
+                      token: "${token}"
+                """.formatted(name, domain), "");
+    }
+
+    /** #3341: each tool's proxy rules take their own yes, and a no to the second writes neither. */
+    @Test
+    void eachToolsProxyRulesAreAskedOneAtATime() throws Exception {
+        stageApiTool("one-api", "one.example.com");
+        stageApiTool("two-api", "two.example.com");
+        var toolsDir = dev.incusspawn.tool.ToolDefLoader.userToolsDir();
+        open();
+
+        press(KeyEvent.ofChar('s'));
+        var first = screen(100, 40);
+        assertTrue(first.contains("one.example.com") && !first.contains("Requests for: two.example.com"), first);
+        press(KeyEvent.ofChar('y'));
+        assertFalse(Files.exists(toolsDir.resolve("one-api.yaml")), "one yes does not write the batch");
+        var second = screen(100, 40);
+        assertTrue(second.contains("Requests for: two.example.com"), second);
+        press(KeyEvent.ofChar('n'));
+        assertFalse(Files.exists(toolsDir.resolve("one-api.yaml")));
+        assertFalse(Files.exists(toolsDir.resolve("two-api.yaml")));
+
+        press(KeyEvent.ofChar('s'), KeyEvent.ofChar('y'), KeyEvent.ofChar('y'));
+        assertTrue(Files.exists(toolsDir.resolve("one-api.yaml")));
+        assertTrue(Files.exists(toolsDir.resolve("two-api.yaml")));
+    }
+
+    /** #3341: save never writes a tool's proxy rules without their own yes, and n writes nothing. */
+    @Test
+    void aToolsProxyRulesAreConfirmedApartBeforeASave() throws Exception {
+        stageApiTool();
+        stageCreate("s1", "tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        var tool = dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-api.yaml");
+        open();
+
+        press(KeyEvent.ofChar('s'));
+        var asked = screen(100, 40);
+        assertTrue(asked.contains("api.example.com") && asked.contains("myapi"), asked);
+        assertFalse(Files.exists(tool));
+        press(KeyEvent.ofChar('n'));
+        assertFalse(Files.exists(tool));
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+
+        press(KeyEvent.ofChar('s'), KeyEvent.ofChar('y'));
+        assertTrue(Files.exists(tool));
+        assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
+        assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    /** #3341: the desk refuses a save whose proxy rules were not confirmed, whoever calls it. */
+    @Test
+    void theDeskRefusesAnUnconfirmedProxyChange() throws Exception {
+        stageApiTool();
+        var desk = new WorkshopDesk(store);
+        var session = desk.read("s1");
+        var refused = desk.save(session, false, false);
+        assertTrue(refused instanceof WorkshopDesk.Refused, String.valueOf(refused));
+        assertFalse(Files.exists(dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-api.yaml")));
+    }
+
     @Test
     void saveAndBuildHandsTheWrittenTemplatesToTheBuild() throws Exception {
         stageCreate("s1", "tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");

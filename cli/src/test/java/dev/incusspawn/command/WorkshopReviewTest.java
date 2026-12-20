@@ -47,6 +47,9 @@ class WorkshopReviewTest {
     /** The words this flow never uses (.claude/rules/interface-text.md). */
     private static final Pattern NEVER = Pattern.compile("(?i)\\b(containers?|box|machines?|MITM|placeholders?)\\b");
 
+    /** A line of a file the review quotes, kept to its margin for the gate. */
+    private static final Pattern QUOTED_FILE_LINE = Pattern.compile("(?m)^(\\s*│).*$");
+
     /** A line end and the next line's indent: a sentence the flow wrapped, read as one line. */
     private static final Pattern WRAPPED = Pattern.compile("\n\\s+");
 
@@ -57,6 +60,8 @@ class WorkshopReviewTest {
     SpawnConfig config;
     Path userImages;
     final List<List<String>> builds = new ArrayList<>();
+    /** The namespaces the account seam was asked to set up. */
+    final List<String> accountsAdded = new ArrayList<>();
     /** What the build seam answers. */
     boolean buildSucceeds = true;
     /** What the editor seam does to the file it opens. */
@@ -100,6 +105,31 @@ class WorkshopReviewTest {
                 policy().resolveDelete(DefinitionKind.TEMPLATE, name, live()), summary);
     }
 
+    void stageTool(String name, String yaml, String summary) throws IOException {
+        store.stageCreate("s1", DefinitionKind.TOOL, name, policy().resolveToolCreate(name, null,
+                dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings()),
+                yaml, summary);
+    }
+
+    static final String API_TOOL = """
+            name: my-api
+            description: The my-api CLI
+            env:
+              - name: MYAPI_TOKEN
+                value: myapi-placeholder
+            proxy:
+              config-namespace: myapi
+              placeholders:
+                - env: MYAPI_TOKEN
+                  prefix: myapi-
+              configuration:
+                token: { config-path: token, secret: true }
+              auth:
+                - domains: [api.example.com]
+                  type: bearer
+                  token: "${token}"
+            """;
+
     WorkshopReview review(Prompts prompts, boolean offerReturn) {
         return new WorkshopReview(store, prompts, offerReturn) {
             @Override SpawnConfig config() { return config; }
@@ -116,6 +146,10 @@ class WorkshopReviewTest {
             @Override boolean build(List<String> templates) {
                 builds.add(List.copyOf(templates));
                 return buildSucceeds;
+            }
+            @Override int addAccount(String namespace) {
+                accountsAdded.add(namespace);
+                return 0;
             }
         };
     }
@@ -157,7 +191,8 @@ class WorkshopReviewTest {
                 .replace(tmp.toRealPath().toString(), "/tmp/t").replace(tmp.toString(), "/tmp/t");
         Files.createDirectories(OUT);
         Files.writeString(OUT.resolve(name + ".txt"), text);
-        var faults = TranscriptGate.faults(name, text, NEVER, null);
+        // A file's lines quoted after '│' are the definition's own text, not the flow's words
+        var faults = TranscriptGate.faults(name, QUOTED_FILE_LINE.matcher(text).replaceAll("$1"), NEVER, null);
         assertEquals(List.of(), faults, "against .claude/rules/interface-text.md:\n" + text);
         if (answers != null) answers.assertFullyConsumed();
         return new Run(outcome, text);
@@ -182,6 +217,58 @@ class WorkshopReviewTest {
         assertTrue(Files.readString(userImages.resolve("tpl-web.yaml")).contains("description: A web stack"));
         assertEquals(List.of(List.of("tpl-web")), builds);
         assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    /** #3341: apply all never writes a tool's proxy rules; they get their own question, where Enter declines. */
+    @Test
+    void aToolsProxyRulesAreAskedApartAndADeclineWritesNothing() throws Exception {
+        stageTool("my-api", API_TOOL, "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var run = run("proxy-declined", "a", "", "");
+
+        assertTrue(run.text().contains("Proxy credentials"), run.text());
+        assertTrue(run.text().contains("api.example.com"), run.text());
+        assertTrue(run.text().contains("They come from your accounts of: myapi"), run.text());
+        assertTrue(run.text().contains("Nothing was written"), run.text());
+        assertFalse(Files.exists(dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-api.yaml")));
+        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")), "apply all writes nothing without the yes");
+        assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+        assertEquals(List.of(), builds);
+    }
+
+    /** #3341: a yes writes the tool, and the account its proxy needs is offered. */
+    @Test
+    void aConfirmedProxyToolIsWrittenAndItsAccountOffered() throws Exception {
+        stageTool("my-api", API_TOOL, "A CLI for my API");
+
+        var run = run("proxy-confirmed", "s", "y", "y");
+
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertTrue(Files.readString(dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-api.yaml"))
+                .contains("api.example.com"));
+        assertTrue(run.text().contains("Set up an account for 'myapi' now?"), run.text());
+        assertEquals(List.of("myapi"), accountsAdded);
+        assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    /** #3341: a tool without a proxy block is applied with the rest, and its unchecked download is shown. */
+    @Test
+    void aToolWithoutProxyRulesIsAppliedWithTheRest() throws Exception {
+        stageTool("my-cli", """
+                name: my-cli
+                downloads:
+                  - url: https://example.com/my-cli.tar.gz
+                    extract: /opt/my-cli
+                """, "");
+
+        var run = run("tool-no-proxy", "s");
+
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertFalse(run.text().contains("Proxy credentials"), run.text());
+        assertTrue(run.text().contains("has no sha256"), run.text());
+        assertTrue(Files.exists(dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-cli.yaml")));
+        assertEquals(List.of(), accountsAdded);
     }
 
     @Test
