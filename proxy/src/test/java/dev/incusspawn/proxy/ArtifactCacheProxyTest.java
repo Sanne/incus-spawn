@@ -86,6 +86,8 @@ class ArtifactCacheProxyTest {
     static String origHome;
     static Vertx vertx;
     static MitmProxy proxy;
+    /** The proxy's clock, which a test moves on rather than waiting out a backoff or a {@code Retry-After}. */
+    static final AdvancingClock CLOCK = new AdvancingClock();
     static HttpServer upstream;
     /** The same routes on a listener without ALPN, like an upstream that only speaks HTTP/1.1. */
     static HttpServer h1Upstream;
@@ -238,6 +240,7 @@ class ArtifactCacheProxyTest {
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1",
                 new ProxyCredentials("", "", false, "", "", java.util.List.of()));
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = CLOCK;
         proxy.upstream.probeReadIdleSeconds = 1;
         // Tests read the hit counts themselves; a summary logged meanwhile would drain them
         proxy.artifactCache.cacheStatsIntervalMs = TimeUnit.HOURS.toMillis(1);
@@ -636,6 +639,11 @@ class ArtifactCacheProxyTest {
 
     static Response get(String host, String path) throws Exception {
         return getAsync(host, path).toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+    }
+
+    /** The answer to a request sent with {@link #getAsync}. */
+    static Response answerTo(Future<Response> sent) throws Exception {
+        return sent.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
     static Future<Response> getAsync(String host, String path) {
@@ -3150,7 +3158,10 @@ class ArtifactCacheProxyTest {
     @Test
     void throttledMissIsUpstreamsAnswer() throws Exception {
         routes.put(CENTRAL + " " + JAR, throttled("later"));
-        assertThrottledAsUpstreamSent(get(CENTRAL, JAR), "later");
+        var sent = getAsync(CENTRAL, JAR);
+        // Waited out once; the second wait would not leave the client its read timeout
+        CLOCK.advancePastTimer("the wait for the first Retry-After", Duration.ofSeconds(17));
+        assertThrottledAsUpstreamSent(answerTo(sent), "later");
     }
 
     /**
@@ -3169,7 +3180,9 @@ class ArtifactCacheProxyTest {
         var refusals = before == null ? 0 : before.refusals();
 
         // A 404 would tell Maven the artifact does not exist, and it would remember that
-        assertThrottledAsUpstreamSent(get(CENTRAL, JAR), "later");
+        var sent = getAsync(CENTRAL, JAR);
+        CLOCK.advancePastTimer("the wait for the first Retry-After", Duration.ofSeconds(17));
+        assertThrottledAsUpstreamSent(answerTo(sent), "later");
         assertTrue(proxy.upstream.throttles.snapshot().get(CENTRAL).refusals() > refusals,
                 "counted as the refusal it is");
     }
@@ -3291,7 +3304,12 @@ class ArtifactCacheProxyTest {
         // Nothing stored to fall back on, so upstream is asked despite the backoff: a 429 keeps it on...
         var other = "/maven2/org/example/other/1.0/other-1.0.jar";
         routes.put(CENTRAL + " " + other, new Reply(429, null, null));
-        assertEquals(429, get(CENTRAL, other).status());
+        var sent = getAsync(CENTRAL, other);
+        // Waited out after 2s, 4s and 8s; the next wait would not leave the client its read timeout
+        for (var wait : new int[] {2, 4, 8}) {
+            CLOCK.advancePastTimer("the " + wait + "s wait after a 429", Duration.ofSeconds(wait));
+        }
+        assertEquals(429, answerTo(sent).status());
         assertTrue(proxy.artifactCache.inBackoff(CENTRAL), "a 429 does not end it");
 
         // ...and any other answer ends it
