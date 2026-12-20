@@ -52,6 +52,13 @@ class HostResourceNotesTest {
         platform.when(Platform::isLinux).thenReturn(!macOs);
     }
 
+    /** A branch's plan for {@code resources}, reported as after its write. */
+    private static void planForBranch(List<ImageDef.HostResource> resources) {
+        HostResourceSetup.planForInstance("i", resources, MachineType.CONTAINER,
+                io.hyperfoil.tools.jjq.value.JqValues.parseStrict("{}"), new dev.incusspawn.incus.InstanceUpdate())
+                .forEach(Runnable::run);
+    }
+
     @AfterEach
     void releasePlatform() {
         platform.close();
@@ -63,8 +70,7 @@ class HostResourceNotesTest {
         var hr = collect("readonly");
         assertQuoted(notesOf(() -> HostResourceSetup.applyForBuild(incus, build,
                 List.of(hr), MachineType.CONTAINER)), "Mounted ");
-        assertQuoted(notesOf(() -> HostResourceSetup.applyForInstance(incus, "i", List.of(hr),
-                MachineType.CONTAINER, null)), "Mounted ");
+        assertQuoted(notesOf(() -> planForBranch(List.of(hr))), "Mounted ");
     }
 
     @Test
@@ -87,8 +93,7 @@ class HostResourceNotesTest {
             assertQuoted(warningsOf(() -> HostResourceSetup.applyForBuild(incus, build,
                     List.of(collect(mode)), MachineType.CONTAINER)), "The host resource ", " is not on the host");
         }
-        assertQuoted(warningsOf(() -> HostResourceSetup.applyForInstance(incus, "i", List.of(collect("readonly")),
-                MachineType.CONTAINER, null)), "The host resource ", " is not on the host");
+        assertQuoted(warningsOf(() -> planForBranch(List.of(collect("readonly")))), "The host resource ", " is not on the host");
     }
 
     @Test

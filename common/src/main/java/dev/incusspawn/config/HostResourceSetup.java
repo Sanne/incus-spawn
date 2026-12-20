@@ -9,6 +9,7 @@ import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceUpdate;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -534,10 +535,12 @@ public final class HostResourceSetup {
             verifyConfined(hr);
             if (!sourceExists(hr)) continue;
             switch (effectiveMode(hr, machineType)) {
-                case "readonly" -> addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
+                case "readonly" -> addDevice(incus, container, names.of(hr),
+                        readonlyDevice(hr, machineType, resolveContainerPath(hr.getSource(), hr.getPath())));
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    addOverlayDevice(incus, container, hr, machineType, names.of(hr));
+                    addDevice(incus, container, names.of(hr), readonlyDevice(hr, machineType,
+                            overlayDir(resolveContainerPath(hr.getSource(), hr.getPath())) + "/lower"));
                 }
                 default -> {}
             }
@@ -640,63 +643,72 @@ public final class HostResourceSetup {
     }
 
     /**
-     * Re-attach a template's host resources to a new branch, while it is still stopped. A mount
-     * target that is no longer allowed ({@link #requireAllowedMountTarget}) fails the branch: the
+     * Re-attach a template's host resources to a new branch, while it is still stopped, in the
+     * branch's one write (#3375). A mount target that is no longer allowed
+     * ({@link #requireAllowedMountTarget}) fails the branch before anything is written: the
      * template was built before the rule existed, and a rebuild reports how to fix it.
      *
-     * <p>{@code instance} is a read of the branch made since its copy, or null: a device that read
-     * does not hold is not removed, since removing one reads the instance again to find it absent.
+     * <p>{@code instance} is the read {@code update} is written against: each device of a
+     * resource that read holds is removed, and attached again when its source is still there.
+     *
+     * @return what to report once the write is made, in the resources' order
      */
-    public static void applyForInstance(IncusClient incus, String container, List<ImageDef.HostResource> resources,
-                                        MachineType machineType, JqValue instance) {
+    public static List<Runnable> planForInstance(String container, List<ImageDef.HostResource> resources,
+                                                 MachineType machineType, JqValue instance, InstanceUpdate update) {
         resources.forEach(HostResourceSetup::requireAllowedMountTarget);
         var names = HostDeviceNames.of(resources);
-        // Each device goes before it is attached again, all in one write: what follows the
-        // removal, attaching and reporting, runs after it in the resources' order
-        var replaced = new LinkedHashSet<String>();
-        var after = new ArrayList<Runnable>();
+        var reports = new ArrayList<Runnable>();
         for (var hr : resources) {
             if (!"copy".equals(hr.getMode())) {
                 try {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
-                    replaced.addAll(names.held(hr));
-                    after.add(() -> BuildOutput.warn(lines(e.getMessage()), format("%s is made without it.", line(container))));
+                    removeHeld(names.held(hr), instance, update);
+                    reports.add(() -> BuildOutput.warn(lines(e.getMessage()), format("%s is made without it.", line(container))));
                     continue;
                 }
             }
             switch (effectiveMode(hr, machineType)) {
                 case "readonly" -> {
-                    replaced.addAll(names.held(hr));
-                    after.add(() -> {
-                        if (warnIfMissing(hr)) return;
-                        addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
-                        noteReadonlyMounted(hr);
-                    });
+                    removeHeld(names.held(hr), instance, update);
+                    if (!sourceExists(hr)) {
+                        reports.add(() -> warnIfMissing(hr));
+                        continue;
+                    }
+                    update.replaceDevice(names.of(hr), readonlyDevice(hr, machineType, resolveContainerPath(hr.getSource(), hr.getPath())));
+                    reports.add(() -> noteReadonlyMounted(hr));
                 }
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    replaced.addAll(names.held(hr));
-                    after.add(() -> {
-                        if (warnIfMissing(hr)) return;
-                        addOverlayDevice(incus, container, hr, machineType, names.of(hr));
-                    });
+                    removeHeld(names.held(hr), instance, update);
+                    if (!sourceExists(hr)) {
+                        reports.add(() -> warnIfMissing(hr));
+                        continue;
+                    }
+                    update.replaceDevice(names.of(hr), readonlyDevice(hr, machineType,
+                            overlayDir(resolveContainerPath(hr.getSource(), hr.getPath())) + "/lower"));
                 }
-                case "copy" -> after.add(() -> noteVmCopyFallback(hr)); // already baked into the template
+                case "copy" -> reports.add(() -> noteVmCopyFallback(hr)); // already baked into the template
             }
         }
-        removeHeldDevices(incus, container, instance, replaced);
-        after.forEach(Runnable::run);
+        return reports;
+    }
+
+    /** Removes from {@code instance} the devices of {@code names} that read holds. */
+    private static void removeHeld(java.util.Collection<String> names, JqValue instance, InstanceUpdate update) {
+        for (var name : names) {
+            if (!instance.path("devices").path(name).isMissingNode()) update.removeDevice(name);
+        }
     }
 
     /**
      * Removes {@code names} in one write, leaving out those {@code instance} does not hold, which
-     * must be a read made since anything else changed the devices; with no read, all of them.
+     * must be a read made since anything else changed the devices.
      */
     private static void removeHeldDevices(IncusClient incus, String container, JqValue instance,
                                           java.util.Collection<String> names) {
         var held = names.stream()
-                .filter(name -> instance == null || !instance.path("devices").path(name).isMissingNode())
+                .filter(name -> !instance.path("devices").path(name).isMissingNode())
                 .toList();
         if (!held.isEmpty()) incus.devicesRemoveAll(container, held);
     }
@@ -862,28 +874,30 @@ public final class HostResourceSetup {
         }
     }
 
-    private static void addReadonlyDevice(IncusClient incus, String container, ImageDef.HostResource hr,
-                                          MachineType machineType, String deviceName) {
-        var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
-        var args = new java.util.ArrayList<>(java.util.List.of(
-                "source=" + translateForVm(expandHostTilde(hr.getSource())),
-                "path=" + containerPath,
-                "readonly=true"));
-        addShiftIfSupported(args, machineType, expandHostTilde(hr.getSource()));
-        incus.deviceAdd(container, deviceName, "disk", args.toArray(String[]::new));
+    private static void addDevice(IncusClient incus, String container, String name, Map<String, String> device) {
+        var props = device.entrySet().stream().filter(e -> !e.getKey().equals("type"))
+                .map(e -> e.getKey() + "=" + e.getValue()).toArray(String[]::new);
+        incus.deviceAdd(container, name, device.get("type"), props);
     }
 
-    /** The overlay's read-only lower layer: pure device config, so it is attached before start. */
-    private static void addOverlayDevice(IncusClient incus, String container, ImageDef.HostResource hr,
-                                         MachineType machineType, String deviceName) {
-        var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
-        var devArgs = new java.util.ArrayList<>(java.util.List.of(
+    /**
+     * A disk device mounting the resource's host source read-only at {@code path}: a readonly
+     * resource's own path, or an overlay's read-only lower layer, which is pure device config, so
+     * it is attached before start.
+     */
+    private static Map<String, String> readonlyDevice(ImageDef.HostResource hr, MachineType machineType, String path) {
+        var args = new ArrayList<>(List.of(
                 "source=" + translateForVm(expandHostTilde(hr.getSource())),
-                "path=" + overlayDir(containerPath) + "/lower",
+                "path=" + path,
                 "readonly=true"));
-        addShiftIfSupported(devArgs, machineType, expandHostTilde(hr.getSource()));
-        incus.deviceAdd(container, deviceName, "disk",
-                devArgs.toArray(String[]::new));
+        addShiftIfSupported(args, machineType, expandHostTilde(hr.getSource()));
+        var device = new LinkedHashMap<String, String>();
+        device.put("type", "disk");
+        for (var arg : args) {
+            int eq = arg.indexOf('=');
+            device.put(arg.substring(0, eq), arg.substring(eq + 1));
+        }
+        return device;
     }
 
     private static void applyOverlay(Container container, ImageDef.HostResource hr) {

@@ -12,6 +12,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Platform;
+import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 
 import java.io.IOException;
@@ -55,7 +56,7 @@ public final class ZmxSocketForward {
 
     private ZmxSocketForward() {}
 
-    private static final String DEVICE_NAME = "zmx-sockets";
+    static final String DEVICE_NAME = "zmx-sockets";
     private static final String CONTAINER_ZMX_DIR = "/home/agentuser/.zmx";
     private static final String SYMLINK_PREFIX = "isx-";
     /** Between the instance and a session in a link's name: no instance name has a dot (#2059). */
@@ -180,6 +181,40 @@ public final class ZmxSocketForward {
     }
 
     /**
+     * {@link #configureIfShared} for a new branch, into {@code update}, its one write (#3375).
+     *
+     * @return what to do once the write is made: link the device's directory or say why there is
+     *         none; null when the branch gets no device
+     */
+    static Runnable planIfShared(String name, MachineType machineType, String buildSourceJson, InstanceUpdate update) {
+        var zmxDir = sharedHostZmxDir();
+        return zmxDir == null ? null : planIfShared(name, machineType, buildSourceJson, HostDirs.of(zmxDir), update);
+    }
+
+    static Runnable planIfShared(String name, MachineType machineType, String buildSourceJson, HostDirs dirs,
+                                 InstanceUpdate update) {
+        if (machineType != MachineType.CONTAINER || !isZmxInstalled(buildSourceJson)) return null;
+        int uid;
+        Path instanceDir;
+        try {
+            uid = dirs.processUid().call();
+            instanceDir = ownInstanceDir(dirs, name, uid);
+        } catch (Exception e) {
+            // Fails closed: a guest's sessions go nowhere others can reach
+            update.removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true");
+            return () -> warnNotShared(name, e, BuildOutput.bound());
+        }
+        update.unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir));
+        return () -> {
+            // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
+            try {
+                link(dirs, name, instanceDir, uid, true);
+            } catch (IOException ignored) {
+            }
+        };
+    }
+
+    /**
      * Configure a disk device that shares the instance's own host directory
      * at the container's zmx socket path, and link it from the host zmx dir
      * so the default {@code isx} session is visible to host zmx.
@@ -201,11 +236,7 @@ public final class ZmxSocketForward {
             instanceDir = ownInstanceDir(dirs, name, uid);
         } catch (Exception e) {
             // Said first, so a failed write below still leaves why
-            var why = e instanceof OwnDirectory.NotOwn ? "its directory " + e.getMessage()
-                    : "could not make its directory: " + e;
-            out.warn(format("The zmx sessions of %s are not shared with the host: %s", line(name), lines(why)),
-                    "isx keeps them only in a directory that only you can change.",
-                    "Once that is fixed, its next start through isx shares them.");
+            warnNotShared(name, e, out);
             // Fails closed: a guest's sessions go nowhere others can reach
             if (!withheld) {
                 incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME)
@@ -215,7 +246,19 @@ public final class ZmxSocketForward {
         }
 
         // One write: the device whole, and the stamp of an earlier refusal gone
-        incus.updateFresh(name, new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, Map.of(
+        incus.updateFresh(name, new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir)));
+
+        // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
+        try {
+            link(dirs, name, instanceDir, uid, true);
+        } catch (IOException ignored) {
+        }
+        return true;
+    }
+
+    /** The device that shares {@code instanceDir} at the container's zmx socket path. */
+    private static Map<String, String> device(Path instanceDir) {
+        return Map.of(
                 "type", "disk",
                 "source", instanceDir.toString(),
                 "path", CONTAINER_ZMX_DIR,
@@ -224,14 +267,15 @@ public final class ZmxSocketForward {
                 // must not fail on one either (#1044)
                 "required", "false",
                 // Linux only, where every container mount is shifted
-                "shift", "true")));
+                "shift", "true");
+    }
 
-        // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
-        try {
-            link(dirs, name, instanceDir, uid, true);
-        } catch (IOException ignored) {
-        }
-        return true;
+    private static void warnNotShared(String name, Exception e, Output out) {
+        var why = e instanceof OwnDirectory.NotOwn ? "its directory " + e.getMessage()
+                : "could not make its directory: " + e;
+        out.warn(format("The zmx sessions of %s are not shared with the host: %s", line(name), lines(why)),
+                "isx keeps them only in a directory that only you can change.",
+                "Once that is fixed, its next start through isx shares them.");
     }
 
     /**

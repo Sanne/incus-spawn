@@ -267,7 +267,7 @@ Devices are removed from stopped templates and re-attached at branch time from J
 Overlay mounts persist across reboots via a systemd service inside the container.
 **Attach before start (#828):** every disk device a build needs (host-resource `readonly` mounts and `overlay` lower layers via `attachBuildDevices`, the DNF cache via `attachDnfCache`) is added in the create→start window; `applyForBuild` does only the in-guest half after start.
 On a VM a device present at boot gets its own PCIe port, while a hot-plug takes one of only 8 spare slots, which repo references need; and incus-agent mounts boot-time shares before serving any exec, so nothing polls for them.
-Do not move a device attach after `start` (the inbox is attached pre-start too, `InstanceLifecycle.attachInbox`).
+Do not move a device attach after `start` (a branch attaches its host resources and inbox pre-start too, in its one write, `BranchDevices`).
 Mounts can create `/home/agentuser` before `useradd`, which is why user creation uses `AGENT_HOME_OWNERSHIP` rather than `chown -R`.
 Because mounts exist from first boot, `readonly`/`overlay` targets under system directories (`FORBIDDEN_MOUNT_ROOTS`) are rejected at build, validation and branch, but not at start (`requireAllowedMountTarget`).
 The overlay unit is ordered `After=incus-agent.service` so a VM's lower layers are mounted before it runs.

@@ -36,7 +36,6 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.spy;
 
 /**
@@ -71,14 +70,6 @@ class InstanceLifecycleRequestBudgetTest {
                 + " Incus request(s), made " + requests.size() + ":\n  "
                 + String.join("\n  ", requests)
                 + "\nMore is a latency regression; fewer is an improvement -- lower the budget.");
-    }
-
-    @Test
-    void hostIntegrationSharesOneMetadataReadAcrossResourcesRemotesAndTools() {
-        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.integrateWithHost(daemon.client(), NAME,
-                InstanceType.INSTANCE, MachineType.CONTAINER);
-        assertBudget(1, daemon, "host integration");
     }
 
     @Test
@@ -280,14 +271,41 @@ class InstanceLifecycleRequestBudgetTest {
                 requests.indexOf("PUT /1.0/instances/" + NAME + "/state"));
         assertEquals(2, beforeStart.stream().filter(("GET /1.0/instances/" + NAME)::equals).count(),
                 () -> String.join("\n", requests));
-        // and the host resource that read holds is still applied from it
-        var added = mockingDetails(incus).getInvocations().stream()
-                .filter(call -> call.getMethod().getName().equals("deviceAdd"))
-                .map(call -> Arrays.asList(call.getArguments()))
-                .toList();
-        assertEquals(1, added.size(), added::toString);
-        assertTrue(added.getFirst().containsAll(List.of("source=" + shared, "path=/home/agentuser/shared")),
-                added::toString);
+        // and the host resource that read holds is still applied from it, in the one write
+        assertEquals(1, beforeStart.stream().filter(("PATCH /1.0/instances/" + NAME)::equals).count(),
+                () -> String.join("\n", requests));
+        assertTrue(hasDiskFrom(daemon.instance(NAME), shared), () -> daemon.instance(NAME).path("devices").toString());
+    }
+
+    @Test
+    void aBranchWithHostResourcesAnInboxAndKvmWritesItsSettingsOnce(@TempDir Path dir) throws Exception {
+        // Each was a settings write of its own after the branch's one, about 10 ms each before
+        // the start (#3375)
+        var shared = Files.createDirectory(dir.resolve("shared"));
+        var inbox = Files.createDirectory(dir.resolve("inbox"));
+        var resources = HostResourceSetup.serialize(List.of(
+                new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly")));
+        var daemon = new FakeIncusDaemon().container("dev-0",
+                Map.of(Metadata.PROFILE, "tpl-dev", Metadata.HOST_RESOURCES, resources));
+        var request = new BranchFlow.Request("dev-0", NAME, false, true, NetworkMode.FULL,
+                inbox, null, null, null, List.of(), false, Map.of());
+        var original = BranchFlow.proxyHealthCheck;
+        var exists = BranchFlow.hostPathExists;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
+        BranchFlow.hostPathExists = path -> true;
+        try {
+            BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of()));
+        } finally {
+            BranchFlow.proxyHealthCheck = original;
+            BranchFlow.hostPathExists = exists;
+        }
+
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon),
+                () -> String.join("\n", daemon.requests()));
+        var after = daemon.instance(NAME);
+        assertTrue(hasDiskFrom(after, shared), () -> after.path("devices").toString());
+        assertTrue(hasDiskFrom(after, inbox), () -> after.path("devices").toString());
+        assertEquals("/dev/kvm", after.path("devices").path("kvm").path("source").asText(), () -> after.path("devices").toString());
     }
 
     @Test
@@ -439,7 +457,8 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME,
                         Map.of(Metadata.HOST_RESOURCES, HostResourceSetup.serialize(resources)))
                 .ipFiltering(NAME, "true");
-        HostResourceSetup.applyForInstance(daemon.client(), NAME, resources, MachineType.CONTAINER, null);
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(false, new BranchDevices(true, null, path -> false, null)));
         Files.delete(first);
         Files.delete(second);
         daemon.clearRequests();
@@ -673,6 +692,98 @@ class InstanceLifecycleRequestBudgetTest {
         assertEquals("nic", nic.path("type").asText());
         assertEquals("10.166.11.2", nic.path("ipv4.address").asText());
         assertEquals("true", nic.path("security.ipv4_filtering").asText());
+    }
+
+    private static InstanceLifecycle.BranchSettings branch(boolean kvm, BranchDevices devices) {
+        return new InstanceLifecycle.BranchSettings(null, "8GiB", "20GiB", NetworkMode.FULL, "tpl-java",
+                Map.of(), Map.of(), kvm, Map.of(), true, devices);
+    }
+
+    @Test
+    void aBranchGetsItsHostResourcesInItsOneWrite(@TempDir Path shared) {
+        // Each resource was a device write of its own after the branch's one (#3375)
+        var resources = HostResourceSetup.serialize(List.of(
+                new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly")));
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.HOST_RESOURCES, resources));
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(false, new BranchDevices(true, null, path -> false, null)));
+        assertBudget(5, daemon, "configureBranch (host resources)");
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
+        assertTrue(hasDiskFrom(daemon.instance(NAME), shared), () -> daemon.instance(NAME).path("devices").toString());
+    }
+
+    /** Whether {@code instance} has a read-only disk device mounting {@code source}. */
+    private static boolean hasDiskFrom(JqValue instance, Path source) {
+        return instance.path("devices") instanceof io.hyperfoil.tools.jjq.value.JqObject devices
+                && devices.values().stream().anyMatch(device -> "disk".equals(device.path("type").asText(""))
+                        && source.toString().equals(device.path("source").asText(""))
+                        && "true".equals(device.path("readonly").asText("")));
+    }
+
+    @Test
+    void aBranchGetsItsZmxDeviceInItsOneWrite(@TempDir Path dir) {
+        // A read and a write of their own after the branch's one (#3375). Linux only, as
+        // ZmxSocketForwardTest: macOS shares no zmx sessions, and the uid is read from /proc
+        org.junit.jupiter.api.Assumptions.assumeFalse(Platform.isMacOS(), "host socket sharing is Linux-only");
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.BUILD_SOURCE, "{\"tools\":{\"zmx\":{}}}"));
+        var dirs = new ZmxSocketForward.HostDirs(dir.resolve("instances"), dir.resolve("zmx"),
+                dev.incusspawn.OwnDirectory::processUid);
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(false, new BranchDevices(true, null, path -> false, dirs)));
+        assertBudget(5, daemon, "configureBranch (zmx)");
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
+        assertEquals(dirs.instanceDir(NAME).toString(),
+                daemon.instance(NAME).path("devices").path(ZmxSocketForward.DEVICE_NAME).path("source").asText());
+    }
+
+    @Test
+    void aBranchGetsItsInboxInItsOneWrite(@TempDir Path inbox) {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(false, new BranchDevices(false, inbox, path -> false, null)));
+        assertBudget(5, daemon, "configureBranch (inbox)");
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
+        var device = daemon.instance(NAME).path("devices").path(InstanceLifecycle.INBOX_DEVICE);
+        assertEquals(HostResourceSetup.translateForVm(inbox.toString()), device.path("source").asText(), device::toString);
+        assertEquals(InstanceLifecycle.INBOX_PATH, device.path("path").asText(), device::toString);
+        assertEquals("true", device.path("readonly").asText(), device::toString);
+    }
+
+    @Test
+    void aBranchGetsKvmInItsOneWrite() {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(true, new BranchDevices(false, null, path -> true, null)));
+        assertBudget(5, daemon, "configureBranch (KVM)");
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
+        var after = daemon.instance(NAME);
+        assertEquals("/dev/kvm", after.path("devices").path("kvm").path("source").asText());
+        assertEquals("/dev/vhost-vsock", after.path("devices").path("vhost-vsock").path("source").asText());
+        assertEquals("true", after.path("config").path(Metadata.KVM_ENABLED).asText());
+    }
+
+    @Test
+    void aBranchWithEveryDeviceIsStillOneWrite(@TempDir Path dir) throws Exception {
+        var shared = Files.createDirectory(dir.resolve("shared"));
+        var inbox = Files.createDirectory(dir.resolve("inbox"));
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(
+                Metadata.HOST_RESOURCES, HostResourceSetup.serialize(List.of(
+                        new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly"))),
+                Metadata.BUILD_SOURCE, "{\"tools\":{\"zmx\":{}}}"));
+        var dirs = new ZmxSocketForward.HostDirs(dir.resolve("instances"), dir.resolve("zmx"),
+                dev.incusspawn.OwnDirectory::processUid);
+        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+                branch(true, new BranchDevices(true, inbox, path -> true, dirs)));
+        assertBudget(5, daemon, "configureBranch (host resources, zmx, inbox and KVM)");
+        assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
+        var after = daemon.instance(NAME);
+        assertTrue(hasDiskFrom(after, shared), () -> after.path("devices").toString());
+        for (var device : List.of(InstanceLifecycle.INBOX_DEVICE, "kvm", "vhost-vsock")) {
+            assertTrue(after.path("devices").has(device), () -> device + " in " + after.path("devices"));
+        }
+        // On macOS, which shares no zmx sessions, the device is withheld, in the same one write
+        assertEquals(!Platform.isMacOS(), after.path("devices").has(ZmxSocketForward.DEVICE_NAME),
+                () -> after.path("devices").toString());
     }
 
     @Test
@@ -1166,7 +1277,7 @@ class InstanceLifecycleRequestBudgetTest {
 
     @Test
     void removingDevicesAnInstanceDoesNotHaveOnlyReadsIt() {
-        // configureKvm clears stale KVM devices first; on a template without them that was a
+        // KVM passthrough cleared stale KVM devices first; on a template without them that was a
         // full PUT of the instance for nothing.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
         daemon.client().devicesRemoveAll(NAME, List.of("kvm", "vhost-vsock"));

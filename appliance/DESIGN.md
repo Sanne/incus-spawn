@@ -296,7 +296,7 @@ Adding them is not ruled out; it would take all four of these:
    It needs macOS 15 and an M3 or later.
    Without it the appliance has no virtualization extensions, whatever the kernel says.
 3. **Userspace** (`build.sh`): `qemu-system-*`, `qemu-img`, AAVMF firmware, `virtiofsd` and `swtpm`, roughly 150 MB.
-4. **isx's `/dev/kvm` check**: `KvmPassthrough.configureKvm` looks on the machine running isx, which on macOS is the Mac, not the appliance.
+4. **isx's `/dev/kvm` check**: `KvmPassthrough.addKvm` looks on the machine running isx, which on macOS is the Mac, not the appliance.
 
 ### QEMU (Linux / CI)
 

@@ -1,10 +1,8 @@
 package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
-import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
-import dev.incusspawn.util.BuildOutput;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -16,18 +14,15 @@ public final class KvmPassthrough {
     private KvmPassthrough() {}
 
     /**
-     * Pass the host's KVM through to {@code name}.
+     * Add the host's KVM to {@code update}, the branch's one write (#3375).
      *
      * @return why it could not, for the caller to warn of as one warning with what it does
      *         instead (#1690); null when it could
      */
-    public static Unavailable configureKvm(IncusClient incus, String name, Predicate<String> exists) {
+    static Unavailable addKvm(InstanceUpdate update, Predicate<String> exists) {
         var problem = kvmProblem(exists);
         if (problem != null) return problem;
-
-        BuildOutput.step("Enabling KVM passthrough.");
-        var update = new InstanceUpdate()
-                .replaceDevice("kvm", java.util.Map.of(
+        update.replaceDevice("kvm", java.util.Map.of(
                         "type", "unix-char",
                         "source", "/dev/kvm",
                         "path", "/dev/kvm"))
@@ -40,7 +35,6 @@ public final class KvmPassthrough {
         } else {
             update.removeDevice("vhost-vsock");
         }
-        incus.updateFresh(name, update);
         return null;
     }
 

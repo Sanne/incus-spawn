@@ -172,8 +172,8 @@ PATCH cannot remove a device, so when the copy inherited KVM devices the write i
 A removal of a device the instance does not declare is dropped rather than forcing that PUT (which also makes `devicesRemoveAll` of absent devices a read only).
 Devices are sent complete -- their expanded config with the new properties merged in -- so a profile device such as `root` or `eth0` is overridden, not replaced by a fragment Incus rejects.
 `InstanceLifecycleRequestBudgetTest` pins the one write.
-Its read also serves `integrateWithHost`, which needs only the host resources, host repositories, template and build source the copy carried, so a branch does not read the copy again for them.
-`configureBranch` returns that read with the parent and the caller's stamps it wrote laid over it; it changes none of the keys integration reads.
+Its read also gives the host checkouts' git remotes the host repositories and template the copy carried, so a branch does not read the copy again for them.
+`configureBranch` returns that read with the parent and the caller's stamps it wrote laid over it; it changes none of the keys the remotes read.
 
 One write cannot say which of its settings Incus refused, and the old separate writes existed partly to keep two apart: failing to pin the address is fatal, failing to enable `security.ipv4_filtering` only warns.
 Incus rolls a refused write back whole, so on failure the write is retried once without filtering: failure surfaces the real error.
@@ -183,7 +183,11 @@ Both extra writes happen only on the failure path.
 
 Airgap rides in the same write: it masks each network device with `type: none` (`InstanceUpdate.replaceDevice`), which a PATCH can carry since it replaces a device whole.
 Branching with network from an airgapped instance reads the profiles and writes their network devices over the masks airgap stamped, in that same write.
-Enabling GUI or KVM passthrough and host resources still add their own devices afterwards.
+The devices a branch takes from its template and its request ride in the same write too (`BranchDevices`, #3375): the host resources and the zmx device, planned from that read, KVM passthrough and the `--inbox` directory.
+Each was a settings write of its own after the branch's one, about 10 ms each before the start.
+A project-local template's host resource is still checked against its project (`verifyConfined`) before its device is planned, and a refused mount target fails the branch before the write.
+What each reports, and the zmx directory's links on the host, follow the write, once, since a write retried after a conflict plans again from its new read.
+Only GUI passthrough still adds its devices in a write of its own, before this one, since it may push files.
 
 ## Why nothing is pushed into an instance just before it starts
 
