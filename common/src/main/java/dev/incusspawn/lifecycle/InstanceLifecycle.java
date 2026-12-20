@@ -1643,7 +1643,7 @@ public final class InstanceLifecycle {
      * it cannot be read. Unlike the owner of {@code /proc/self}, it stays right
      * for a non-dumpable process.
      */
-    static String effectiveUid(Path status) {
+    public static String effectiveUid(Path status) {
         // Latin-1: the Name: line above is the comm, any bytes a process gave itself
         try (var lines = Files.lines(status, StandardCharsets.ISO_8859_1)) {
             return lines.filter(l -> l.startsWith("Uid:"))

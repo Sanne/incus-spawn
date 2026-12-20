@@ -34,6 +34,27 @@ public interface TailscaleClient {
      */
     TailscaleCertificate certificate(String domain) throws TailscaleUnavailable;
 
+    /**
+     * Whether isx may read the certificate, learned without asking for it: asking creates one where
+     * the host has none, which publishes the host's name (design/doctor.md "Doctor reads the
+     * host's Tailscale, and only reads it"). A client that cannot tell answers {@link CertAccess#UNKNOWN}.
+     */
+    default CertAccess certAccess() throws TailscaleUnavailable {
+        return CertAccess.UNKNOWN;
+    }
+
+    /** Whether this user may read the certificate, as far as isx can tell without asking for it. */
+    enum CertAccess {
+        /** This process runs as root, or as the user {@code tailscale set --operator} named. */
+        ALLOWED,
+        /** At tailscaled's socket, this user is neither root nor Tailscale's operator. */
+        NOT_OPERATOR,
+        /** The standalone macOS app gave this user its read-only token, which gets no certificate. */
+        ADMINISTRATORS_ONLY,
+        /** isx cannot tell without asking for the certificate. */
+        UNKNOWN
+    }
+
     /** What tailscaled holds for a name before isx asks it for the certificate. */
     enum CertState {
         /** A valid certificate is cached: asking for it publishes nothing new. */

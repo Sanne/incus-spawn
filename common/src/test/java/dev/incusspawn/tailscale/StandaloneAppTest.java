@@ -102,6 +102,17 @@ class StandaloneAppTest {
             var refused = assertThrows(TailscaleUnavailable.class, () -> client.certificate(HOST));
             assertEquals(Reason.NO_CERT_PERMISSION, refused.reason());
             assertTrue(refused.getMessage().contains("administrators"), refused.getMessage());
+            assertEquals(TailscaleClient.CertAccess.ADMINISTRATORS_ONLY, client.certAccess(),
+                    "the read-only token says so before the certificate is asked for");
+        }
+    }
+
+    @Test
+    void theAdministratorsTokenMayReadTheCertificateAndNothingIsAsked() throws Exception {
+        try (var api = new FakeLocalApi(TOKEN)) {
+            var client = StandaloneApp.client(app(false), library(api.port(), TOKEN), NO_SOCKET);
+            assertEquals(TailscaleClient.CertAccess.ALLOWED, client.certAccess());
+            assertEquals(List.of(), api.requested);
         }
     }
 
