@@ -126,6 +126,12 @@ public class BobSetup implements ToolSetup {
         };
     }
 
+    /** Its version, shown on its line under Verifying (#1935). */
+    @Override
+    public String verifyCommand(java.util.Map<String, String> resolvedParams) {
+        return "bob --version";
+    }
+
     @Override
     public List<String> packages() {
         return List.of("nodejs", "sqlite");

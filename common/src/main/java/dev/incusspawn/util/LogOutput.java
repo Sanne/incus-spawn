@@ -7,7 +7,7 @@ import java.util.function.Consumer;
  * An {@link Output} for a daemon's log ({@link Output#logTo}): a progress line becomes an info
  * line, a note a note line, a diagnostic a warning line ({@link Output#message}, as every output
  * that is not a terminal makes it), each line of a message its own. A live step's redraws have
- * nothing a log keeps, so only its start is a line.
+ * nothing a log keeps, so only its start is a line, and what it found once done.
  */
 final class LogOutput implements Output {
 
@@ -49,4 +49,6 @@ final class LogOutput implements Output {
     @Override public void ok(TerminalText msg) { lines(info, msg); }
     @Override public void list(Collection<String> items) { lines(info, String.join(", ", items)); }
     @Override public void stepStart(TerminalText msg) { lines(info, msg); }
+    /** What a step found, such as a verified tool's version: the log keeps it, under the step's start. */
+    @Override public void stepDone(TerminalText detail) { lines(info, detail); }
 }

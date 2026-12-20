@@ -21,3 +21,4 @@ files:
       set -g extended-keys-format csi-u
       set -g focus-events on
     owner: agentuser:agentuser
+verify: tmux -V

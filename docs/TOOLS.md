@@ -188,6 +188,8 @@ It also loses, with the same warning, a parameter that is not `reconfigurable` o
 
 `verify` runs after every tool is installed, as `agentuser` in a login shell with the image environment (`/etc/profile.d/isx-env.sh`) loaded.
 So it may rely on another tool's variables, such as `JAVA_HOME`.
+The build shows its first line of output as the tool's version under Verifying, reading standard error only when standard output is empty.
+A verify that prints nothing shows `works, does not report its version`.
 
 `verify_as_root: true` is for a verify that needs root, such as `sshd -t`, which reads the host keys.
 It then runs as root in root's own environment (`HOME=/root`, the default `PATH`), without the environment file, so it cannot rely on another tool's variables.

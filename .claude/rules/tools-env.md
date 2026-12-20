@@ -34,6 +34,7 @@ A tool whose parameter names something of another, as a model names its provider
   After install, and after `npm update -g` in `update-all`/`project update` (`NpmUpdate`), the platform package is resolved with node as root, reinstalled if missing, then the step fails.
   Reinstalls after the first, and npm installs or updates that fail with E404 or ETARGET, wait out `REGISTRY_RETRY_DELAYS` (one budget per npm command or repair pass): a new release's platform builds land minutes after its launcher (#1757).
   Never verify by running the CLI: that writes caches into the template.
+  The same holds for a tool's `verifyCommand`: one whose `--version` writes into agentuser's home has none, and `ToolVerifyDeclaredTest.NO_CHECK` says why.
   A new CLI with this package shape adds itself to `PLATFORM_SPLIT_CLIS`.
   Codex's footer uses `tui.status_line = ["model-with-reasoning", "current-dir", "permissions"]` and a full-access named permission profile, plus `web_search = "live"`: a custom profile does not get the live search `danger-full-access` implies.
   Full access rests on Codex classifying that profile as unsandboxed, which `@openai/codex` upgrades (unpinned, moved by `npm update -g`) can change: re-check it on an upgrade; `test-codex.sh` asserts `codex exec` reports `sandbox: danger-full-access`.

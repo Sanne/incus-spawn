@@ -12,6 +12,9 @@ files:
         "security.workspace.trust.enabled": false
       }
 
+# VS Code installs its server over SSH on first connect; what the image holds is the settings it reads.
+verify: test -r /home/agentuser/.vscode-server/data/Machine/settings.json
+
 actions:
   - label: "Open repo '${repo_name}' in VS Code"
     type: url

@@ -50,13 +50,42 @@ class ToolVerifierTest {
         // tool's env entry) -- and never as root, which could leave root-owned state in their home.
         verify(incus).execInContainer(CONTAINER, "agentuser", "mvn --version");
         verifyNoMoreInteractions(incus);
-        // One group, its step done before the version under it; how that looks is BuildOutputTest's
+        // One group, the version on the tool's own line (#1935); how that looks is BuildOutputTest's
         assertEquals(List.of(
                 new Event(Kind.GROUP, "Verifying", List.of("maven-3")),
                 new Event(Kind.STEP_START, "maven-3", List.of()),
                 new Event(Kind.STEP_PROGRESS, "mvn --version", List.of()),
-                new Event(Kind.STEP_DONE, null, List.of()),
-                new Event(Kind.STEP_NOTE, "Apache Maven 3.10.1", List.of()),
+                new Event(Kind.STEP_DONE, "Apache Maven 3.10.1", List.of()),
+                new Event(Kind.GROUP_END, null, List.of())), out.events());
+    }
+
+    @Test
+    void aVersionPrintedOnStderrIsShownToo() {
+        // java -version prints its version on stderr alone
+        assertEquals("openjdk version \"25\"", ToolVerifier.version(
+                new IncusClient.ExecResult(0, "", "openjdk version \"25\"\nOpenJDK Runtime Environment")).text());
+        assertEquals(ToolVerifier.NO_VERSION, ToolVerifier.version(new IncusClient.ExecResult(0, "", "")).text());
+        // A runtime's diagnostic printed first is no version
+        assertEquals("openjdk version \"25\"", ToolVerifier.version(new IncusClient.ExecResult(0, "",
+                "Picked up JAVA_TOOL_OPTIONS: -Xmx1g\nWARNING: something\nopenjdk version \"25\"\n")).text());
+        assertEquals(ToolVerifier.NO_VERSION, ToolVerifier.version(
+                new IncusClient.ExecResult(0, "", "Picked up JAVA_TOOL_OPTIONS: -Xmx1g\n")).text());
+    }
+
+    @Test
+    void aCheckThatPrintsNothingSaysTheToolWorksInWords() throws Exception {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(eq(CONTAINER), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, "\n  \n", ""));
+
+        var out = RecordingOutput.during(() -> ToolVerifier.verifyAll(Container.forBuildSteps(incus, CONTAINER),
+                List.of(new ToolVerifier.Check("sshd", "sshd -t", true)), ToolVerifier.TITLE_ALL_LAYERS));
+
+        // A bare ✓ left the reader to guess whether the check said anything at all
+        assertEquals(List.of(
+                new Event(Kind.GROUP, "Verifying all layers", List.of("sshd")),
+                new Event(Kind.STEP_START, "sshd", List.of()),
+                new Event(Kind.STEP_PROGRESS, "sshd -t", List.of()),
+                new Event(Kind.STEP_DONE, "works, does not report its version", List.of()),
                 new Event(Kind.GROUP_END, null, List.of())), out.events());
     }
 

@@ -7,6 +7,7 @@ import static dev.incusspawn.util.TerminalText.literal;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.List;
 
@@ -42,23 +43,41 @@ public final class ToolVerifier {
 
     private ToolVerifier() {}
 
+    /** The group's title when it covers the tools of this layer, or of its parent's build. */
+    public static final TerminalText TITLE = literal("Verifying");
+
+    /**
+     * The group's title on a build that set up every layer of the chain in one instance: one
+     * group at the end covers them all, and is not the last layer's alone.
+     */
+    public static final TerminalText TITLE_ALL_LAYERS = literal("Verifying all layers");
+
+    /** What a check that printed nothing reports on its tool's line: that it ran and passed. */
+    static final String NO_VERSION = "works, does not report its version";
+
     public static void verifyAll(Container container, List<Check> checks) {
+        verifyAll(container, checks, TITLE);
+    }
+
+    public static void verifyAll(Container container, List<Check> checks, TerminalText title) {
         if (checks.isEmpty()) return;
         var names = String.join(", ", checks.stream().map(Check::toolName).toList());
-        try (var group = BuildOutput.group(literal("Verifying"), line(names))) {
+        try (var group = BuildOutput.group(title, line(names))) {
             for (var check : checks) {
-                verify(container, check);
+                verify(group, container, check);
             }
         }
     }
 
     /**
      * The step is not done until the command returns: a first {@code mx version} can take
-     * seconds, and a line already saying "done" would leave that time unexplained.
+     * seconds, and a line already saying "done" would leave that time unexplained. Its version,
+     * the first line the command printed, goes on the tool's own line (#1935), so every tool
+     * says what it reported in one place.
      */
-    static void verify(Container container, Check check) {
-        BuildOutput.stepStart(line(check.toolName()));
-        BuildOutput.stepProgress(line(check.command()));
+    static void verify(dev.incusspawn.util.Output.Group group, Container container, Check check) {
+        group.stepStart(line(check.toolName()));
+        group.stepProgress(() -> line(check.command()));
         // As the user through a login shell, which sources /etc/profile.d (isx-env.sh included):
         // the image as the person using it sees it. A root check gets root's own environment
         // instead: isx-env.sh points tools into agentuser's home (zmx's ZMX_DIR), where a root
@@ -68,12 +87,30 @@ public final class ToolVerifier {
         var result = check.asRoot()
                 ? container.declared(step, check.command(), () -> container.exec(asRoot(check.command())))
                 : container.shDeclaredAsUser(step, USER, check.command());
-        BuildOutput.stepDone();
         if (result.success()) {
-            BuildOutput.stepNote(guest(result.stdout().lines().findFirst().orElse("")));
+            group.stepDone(version(result));
         } else {
-            BuildOutput.stepWarn(guest(failure(check.command(), result)));
+            group.stepDone();
+            group.stepWarn(guest(failure(check.command(), result)));
         }
+    }
+
+    /**
+     * The first line a check printed, or that it printed nothing but passed. Stderr counts when
+     * stdout is empty: {@code java -version} and {@code ssh -V} print their version there. A
+     * diagnostic the runtime prints there first ({@code Picked up JAVA_TOOL_OPTIONS: ...}, a
+     * {@code WARNING:} line) is no version, so it is passed over.
+     */
+    static TerminalText version(IncusClient.ExecResult result) {
+        return firstLine(result.stdout(), false).or(() -> firstLine(result.stderr(), true))
+                .map(TerminalText::guest).orElse(literal(NO_VERSION));
+    }
+
+    private static java.util.Optional<String> firstLine(String text, boolean skipDiagnostics) {
+        return text == null ? java.util.Optional.empty()
+                : text.lines().map(String::strip).filter(l -> !l.isEmpty())
+                        .filter(l -> !skipDiagnostics || !(l.startsWith("Picked up ") || l.startsWith("WARNING")))
+                        .findFirst();
     }
 
     /**
