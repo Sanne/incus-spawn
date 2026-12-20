@@ -476,6 +476,8 @@ The alternative was a session of its own that outlives the pane; it would leave 
 tmux gets the pane's command as separate arguments, so the person's `default-shell` never parses it, which needs tmux 3.0 or later.
 It splits the session's own pane (`TMUX_PANE`) in tmux's default direction, a pane below at full width, where the menu keeps its room.
 The pane's isx is the one a Host block runs (`SshKeyManager.isxPath`), and when that isx fails, the pane waits for Enter so its error can be read.
+That isx gets the tmux server's environment, not the first isx's.
+So a variable set only in the first shell's pane, such as `ISX_APPLIANCE_DIR` on a Mac, does not reach the second shell.
 Both shells rename the same tmux window, and the second reads the first one's title as the name to put back.
 So a session whose saved name and `status-right` are its own title and warning puts nothing back, and the first shell's restore stands whichever ends last.
 Comparing with what tmux shows at exit was the alternative; it costs two tmux calls on every exit and keeps a name the guest set under `allow-rename` on the window for good.
