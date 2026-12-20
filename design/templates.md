@@ -1489,3 +1489,34 @@ What this gives up: applying a batch with a tool that sets proxy rules takes one
 Removing a tool whose rules overlap another's asks too, even when the proxy served both already.
 In return, no staged change makes the proxy send a credential where the person did not say it may.
 
+
+## Verifying builds in a nested isx
+
+`isx workshop --verify-builds` lets the agent build and try a template before proposing it (#3342).
+The agent writes the candidate in its instance, builds it with an isx of the instance's own, branches it and runs the project's commands there, then stages the file it built.
+Nothing of the host's isx takes part: the host gives the instance no Incus socket, no mount and no build, as in any workshop.
+
+The instance must be a VM, since an isx and its Incus do not run inside a container instance yet (#846 lists what fails there).
+Its template installs the `nested-isx` tool: the released isx from its COPR repository, set up by `isx init` at build time, so every branch starts with a working isx and an empty Incus.
+The launcher refuses the mode before it asks anything or makes a session (`WorkshopNested`): on macOS, which runs no VM, and when no built VM template installs the tool.
+It asks the host's Incus whether it runs VMs only on that refusal, to say why, so the launch path gains no request.
+The refusal shows the definition to build, `tpl-agent` with `type: vm` and the tool, rather than shipping it as a built-in template every host would list.
+
+Once the instance is branched, one guest exec checks that the nested isx reaches its Incus, installs its proxy's service, and makes `inherit` its default for each namespace the host has an account for.
+The proxy is a systemd user unit, which a template build has no user manager to install, so the tool lingers agentuser and leaves the unit to this exec.
+An inner instance then uses the workshop's own account for each, through the outer proxy, and no credential enters the guest (design/accounts.md "Credential accounts" has how `inherit` works).
+It is done at launch, since isx accepts `inherit` only where it reads the instance's credential secret, which every start delivers.
+A nested isx that does not answer is warned of, and the workshop goes on as a plain one, with a brief that does not promise a build.
+The nested isx's CA key, SSH key and Incus certificate come from the template's build-time `isx init`, so every workshop branched from one template shares them.
+That crosses no boundary: an inner proxy and its instances are reachable only inside their own VM, and each workshop is disposable.
+
+The method is the workshop server's `verify-builds` prompt, which the brief carries in this mode.
+The nested build runs each tool's `verify:` command, so a tool the agent writes is tried as the host's build would try it.
+A build there checks that a template builds and works, never that its content is safe.
+A tool's `sha256` must still come from its publisher, since the nested build only checks a download against it.
+A `proxy:` block that works there changed only the nested proxy, so the person still confirms it on the host when it is staged.
+
+What this gives up: the mode needs a Linux host with KVM, a VM template built for it, the memory a VM gets by default (`ResourceLimits.defaultVmMemoryLimit`) and the disk of every image the nested isx keeps.
+A first nested build downloads a base image and builds the parents, which takes minutes.
+The nested isx is the latest release, so its checks can differ from the host's own version's.
+A tool whose domains come from `config.yaml` gets no credential under `inherit`, since the value lives in the host's `config.yaml`.

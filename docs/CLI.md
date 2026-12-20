@@ -905,6 +905,7 @@ isx workshop [<template>] [options]
 | `--repo=<url>` | A repository the agent clones in the instance and writes the template for: HTTPS, SSH or `git://` |
 | `--from=<template>` | The built template the instance is made from (default: `tpl-agent`), which must include Claude Code, Codex, Pi, opencode or Antigravity CLI |
 | `--read=<level>` | What the agent may read of your own templates and tools: `builtin`, `metadata` or `full` |
+| `--verify-builds` | Run the workshop in a VM with an isx of its own, so the agent builds and tries a template before proposing it |
 
 Without `--read`, isx asks, when you have templates or tools of your own.
 `builtin` keeps them from the agent, `metadata` shows their names, parents, descriptions and tools, and `full` shows the files.
@@ -922,6 +923,13 @@ isx writes such a tool only after you confirm those domains and accounts on thei
 
 New files go to your own templates and tools directories.
 To have them go to a search path instead, name its directory as `templates-dir` or `tools-dir` under `workshop:` in `config.yaml`.
+
+With `--verify-builds`, the instance is a VM with an isx of its own, from the [`nested-isx`](TOOLS.md#isx-in-an-instance-nested-isx) tool.
+The agent builds the template with that isx and tries it, then proposes the file it built.
+That isx uses the workshop's accounts, and does not reach your host's templates or Incus.
+
+The mode needs a Linux host with KVM and a built VM template with `nested-isx`.
+Without one, isx shows the definition to build.
 
 When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
 
