@@ -142,7 +142,7 @@ public class ProjectCommand extends BaseCommand {
                         BuildOutput.note(format("'%s' already exists. It will be replaced if the create succeeds.", line(imageName)));
                     }
 
-                    if (BuildCommand.reportStrandedStorage(incus, imageName, buildName)) return 1;
+                    if (BuildCommand.reportStrandedStorage(incus, imageName, buildName, true)) return 1;
                     // What a create that died before its swap left behind; an instance none made there is not (#3224)
                     var leftover = BuildCommand.holderOf(incus, buildName);
                     if (BuildCommand.reportNameHeld(imageName, buildName, leftover)) return 1;
