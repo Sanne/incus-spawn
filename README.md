@@ -310,7 +310,6 @@ Your own templates go in `~/.config/incus-spawn/images/`, or a project's `.incus
 
 ```shell
 isx build tpl-maven                  # builds missing parents first
-isx build tpl-maven --with-parents   # rebuilds it and its parents from scratch
 isx build --out-of-sync              # rebuilds what changed since it was built
 ```
 
@@ -431,6 +430,7 @@ To uninstall, run `uninstall.sh`:
 | [`isx templates`](docs/CLI.md#isx-templates) | Manage template definitions |
 | [`isx tools`](docs/CLI.md#isx-tools) | List, inspect and create tool definitions |
 | [`isx validate`](docs/CLI.md#isx-validate) | Check a template, tool, config or mcp file the way isx reads it |
+| [`isx workshop`](docs/CLI.md#isx-workshop) | Write a template with your coding agent in an instance, and review what it proposes |
 | [`isx account`](docs/CLI.md#isx-account) | Add, remove or rename credentials, and show or change the accounts an instance uses |
 | [`isx agent`](docs/CLI.md#isx-agent) | Show or set your preferred coding agent |
 | [`isx project`](docs/CLI.md#isx-project) | Manage project templates |

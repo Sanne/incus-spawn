@@ -890,6 +890,54 @@ isx validate <file>
 For `config.yaml` and `mcp.yaml`, `json` prints one object with `kind`, `path`, `valid` and `findings`, each finding with `severity` and `message`.
 `plain` prints one line per finding: its severity and its message, tab-separated.
 
+## `isx workshop`
+
+Write or improve a template with your coding agent, which runs in an instance of its own.
+The agent reads isx's documentation and definitions, tries packages and commands in the instance, and proposes template files.
+Nothing it proposes changes your templates until you review it on the host.
+
+```shell
+isx workshop [<template>] [options]
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--repo=<url>` | A repository the agent clones in the instance and writes the template for: HTTPS, SSH or `git://` |
+| `--from=<template>` | The built template the instance is made from (default: `tpl-agent`), which must include Claude Code, Codex, Pi, opencode or Antigravity CLI |
+| `--read=<level>` | What the agent may read of your own templates and tools: `builtin`, `metadata` or `full` |
+
+Without `--read`, isx asks, when you have templates or tools of your own.
+`builtin` keeps them from the agent, `metadata` shows their names, parents, descriptions and tools, and `full` shows the files.
+
+With `full`, isx names each file that holds text that looks like a credential, and the agent reads a marker in its place.
+The agent can ask to read more as it works, and you answer in the review.
+
+Without `--repo`, in a Git checkout, isx offers its remote, which the instance clones, or a copy of its commits.
+The copy holds commits only: uncommitted changes, untracked files and ignored files stay on the host.
+isx never mounts the checkout, and offers a shallow clone only as its remote.
+
+When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
+
+Once you have applied every proposal, isx destroys the instance.
+After a discard or a failed build, isx offers to return to the agent, keep the instance or end the workshop.
+If you leave proposals waiting, isx asks whether to keep the instance.
+
+### `isx workshop review`
+
+Show what a workshop proposed, with each file's diff and what it reaches on the host, and apply, build or discard it.
+The agent's requests to read more come first.
+
+```shell
+isx workshop review [<session>] [options]
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--discard` | End the session instead: remove what it proposed and asked for, and destroy its instance |
+| `--skip-confirmation` | With `--discard`, do not ask first |
+
+`isx clean pool` also offers to destroy a workshop instance whose session has ended.
+
 ## `isx account`
 
 Add, remove or rename credentials, and show or change which [credential account](CONFIGURATION.md#credential-accounts) an instance uses.
@@ -1092,7 +1140,7 @@ isx clean <subcommand> [options]
 | `cache` | Remove cached downloads, registry blobs and build caches, and the DNF cache volume in the storage pool |
 | `state` | Remove VM state, logs and appliance artifacts |
 | `config` | Remove configuration, SSH keys and the CA certificate |
-| `pool` | Reclaim space from the storage pool: failed builds, unused images, DNF cache |
+| `pool` | Reclaim space from the storage pool: failed builds, workshop instances whose session ended, unused images, DNF cache |
 | `dnf` | Remove only the DNF cache volume builds share; the next build downloads its packages again |
 | `all` | Remove cache, state and configuration, and on Linux the DNF cache volume |
 
