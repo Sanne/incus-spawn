@@ -191,6 +191,9 @@ A mark must not move anything (Sanne, #1482).
 `TuiInstanceMarksTest.markingMovesNothingElseOnTheScreen` pins it.
 The key bar has no room left at 80 columns, so `Space Mark` is hinted at the end of both tables' context lines.
 The count of marks comes after it, so a mark only adds to the end of the line.
+The workshop dialog is `WorkshopModal` (`WorkshopModalTest`, #3340, design/templates.md "The workshop in the TUI"): it reads and writes the staging store only through `WorkshopDesk`, on `Tui.workshopWorker`, and a save writes only the session it showed.
+`WorkshopDesk` shows what `isx workshop review` shows by calling `WorkshopReview`'s own methods; a change to what the review shows goes there, never into a copy in the TUI.
+The header's workshop badge comes from `Tui.pollWorkshop`, which never reads the store on the UI thread (`TuiWorkshopTest`).
 The F1 dialog (versions and keyboard shortcuts) is `AboutModal` (`AboutModalTest`): what it says about the build and the host comes through its `Source`, and it hands Esc and `?` (AI Help) back to `Tui`.
 **A digit is its F-key, and Alt+digit Shift with it** (#1824, design/terminal.md "Keyboards without F-keys"): `DigitKeys.asFunctionKey` translates once in `Tui.handleEvent`, after the search bar and before the mode dispatch, so a handler checks only `KeyCode.F<n>`.
 A mode that reads digits itself (a text field, the build menu's numbered options) is `Mode(true)`; a new mode must choose.

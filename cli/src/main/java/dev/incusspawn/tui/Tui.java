@@ -128,6 +128,23 @@ public class Tui {
     final Output drawing = Output.diagnosticsTo(warningLog::add);
     private final WarningsModal warningsModal = new WarningsModal(modal, theme, warningLog,
             () -> Warnings.forgetReported(drawing));
+    /** Where the workshop sessions stage what their agents propose (#3340); a test's own directory. */
+    dev.incusspawn.workshop.StagingStore workshopStore = new dev.incusspawn.workshop.StagingStore();
+    /** Reads and writes the staging store for the workshop dialog and badge, off the UI thread; tests run it in place. */
+    java.util.concurrent.Executor workshopWorker = r -> Thread.ofVirtual().name("tui-workshop").start(r);
+    /** What the workshop sessions have waiting, as the last poll found it: the header's badge. */
+    volatile dev.incusspawn.command.WorkshopDesk.Summary workshopSummary = dev.incusspawn.command.WorkshopDesk.Summary.EMPTY;
+    /** How often the staging store is read for the badge and the open dialog. */
+    static final long WORKSHOP_POLL_MS = 2_000;
+    /** When the last poll started; a test sets it back to poll again at once. */
+    long workshopPolledAt = Long.MIN_VALUE / 2;
+    private final AtomicBoolean workshopPolling = new AtomicBoolean();
+    /** The workshop dialog; made on its first opening, for the store a test may have set. */
+    private WorkshopModal workshopModal;
+    /** Set when the workshop dialog's save asked for a build: the next tick lends the terminal to it. */
+    private boolean workshopBuildRequested;
+    /** The template the workshop key named, for {@link PendingAction#WORKSHOP}. */
+    private String pendingWorkshopTarget;
     /** The status line last set by a warning announcement, which a newer one may replace. */
     private String warningAnnouncement;
     /**
@@ -288,7 +305,8 @@ public class Tui {
         BROWSE(false), CONFIRM_DELETE(false), CONFIRM_MARKED_STOP(false), CONFIRM_STOP_FOR_RENAME(false),
         CONFIRM_BUILD_FOR_BRANCH(false), BUILD_MENU(true), BRANCH(true), EDIT(true), TEMPLATE_DETAIL(false),
         INSTANCE_DETAIL(false), ACCOUNTS(false), INFO(false), ERROR(false), ACTIONS(false), NEW_TEMPLATE(true),
-        CLEAN_CONFIRM(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false), TASK_PICKER(false);
+        CLEAN_CONFIRM(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false), TASK_PICKER(false),
+        WORKSHOP(false);
 
         private final boolean ownsDigits;
 
@@ -351,7 +369,7 @@ public class Tui {
 
     private boolean deferredBuildForBranch;
 
-    enum PendingAction { NONE, SHELL, SHELL_NEW_SESSION, SHELL_WITH_COMMAND, BRANCH, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, EXECUTE_ACTION, ADD_AI_HELP_ACCOUNT }
+    enum PendingAction { NONE, SHELL, SHELL_NEW_SESSION, SHELL_WITH_COMMAND, BRANCH, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, EXECUTE_ACTION, ADD_AI_HELP_ACCOUNT, WORKSHOP }
     private PendingAction pendingAction = PendingAction.NONE;
     private ActionContext pendingActionTarget;
     private String pendingShellCommand;
@@ -374,7 +392,7 @@ public class Tui {
     private static boolean returnsToInstance(PendingAction action) {
         return switch (action) {
             case SHELL, SHELL_NEW_SESSION, SHELL_WITH_COMMAND, BRANCH, EXECUTE_ACTION -> true;
-            case NONE, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, ADD_AI_HELP_ACCOUNT -> false;
+            case NONE, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, ADD_AI_HELP_ACCOUNT, WORKSHOP -> false;
         };
     }
 
@@ -1083,6 +1101,19 @@ public class Tui {
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
                         }
                     }
+                    case WORKSHOP -> {
+                        if (pendingWorkshopTarget != null) returnToTemplate = pendingWorkshopTarget;
+                        try {
+                            int code = dev.incusspawn.command.WorkshopCommand.launch(pendingWorkshopTarget);
+                            // The TUI draws over the terminal on return, and a workshop ends by naming
+                            // its session and the commands that return to it, or its error: read first
+                            PreTuiOutput.waitForEnter("Press Enter to continue...");
+                            if (code != 0) statusMessage = "The workshop ended with an error";
+                        } catch (Exception e) {
+                            BuildOutput.error("the workshop did not start: " + BaseCommand.failure(e));
+                            PreTuiOutput.waitForEnter("Press Enter to continue...");
+                        }
+                    }
                     case NONE -> { return; }
                 }
                 // An action that failed mid-step (a branch whose copy or start threw) must not leave the
@@ -1251,12 +1282,18 @@ public class Tui {
                     });
                 }
             }
+            pollWorkshop();
             boolean repaint = needsRepaint.getAndSet(false);
             repaint |= backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
             repaint |= backgroundTasks.consumeCompletedNotification();
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= runUiTasks();
+            if (workshopBuildRequested) {
+                workshopBuildRequested = false;
+                tui.quit();
+                return true;
+            }
             repaint |= tickLiveRefresh(tableState);
             watchOverview();
             // An account change that ended while another dialog covered the details reads them again
@@ -1294,6 +1331,10 @@ public class Tui {
             case INFO -> handleInfoEvent(key, tui);
             case WARNINGS -> {
                 if (!warningsModal.handleKey(key)) mode = Mode.BROWSE;
+                yield true;
+            }
+            case WORKSHOP -> {
+                if (!workshopModal.handleKey(key)) mode = Mode.BROWSE;
                 yield true;
             }
             case HELP_CHAT -> {
@@ -1395,6 +1436,10 @@ public class Tui {
         }
         if (key.isChar('/')) {
             activateSearch();
+            return true;
+        }
+        if (!key.hasCtrl() && !key.hasAlt() && key.isChar(WorkshopModal.KEY.charAt(0))) {
+            openWorkshopReview();
             return true;
         }
         if (!key.hasCtrl() && key.isChar('?')) {
@@ -1523,6 +1568,15 @@ public class Tui {
         // n: New child template
         if (key.isChar('n')) {
             openNewTemplateModal(template.name());
+            return true;
+        }
+
+        // W: a workshop that improves the selected template, on the terminal the TUI lends it
+        if (key.isChar(WORKSHOP_KEY.charAt(0)) && !key.hasCtrl() && !key.hasAlt()) {
+            pendingWorkshopTarget = template.name();
+            pendingAction = PendingAction.WORKSHOP;
+            pendingActionTarget = new ActionContext(template.name(), null);
+            tui.quit();
             return true;
         }
 
@@ -2816,6 +2870,7 @@ public class Tui {
             case ACCOUNTS -> accountsModal.render(frame, screen);
             case INFO -> about.render(frame, screen);
             case WARNINGS -> warningsModal.render(frame, screen);
+            case WORKSHOP -> workshopModal.render(frame, screen);
             case HELP_CHAT -> helpChat.render(frame, screen);
             case ACTIONS -> actionsMenu.render(frame, screen);
             case TASK_PICKER -> taskPicker.render(frame, screen);
@@ -4572,6 +4627,75 @@ public class Tui {
     /** The instance on this row of the table, or null. */
     InstanceInfo instanceOnRow(int row) {
         return rowToEntry != null && row < rowToEntry.size() ? rowToEntry.get(row) : null;
+    }
+
+    /** The key on the templates table that starts a workshop on the selected template. */
+    static final String WORKSHOP_KEY = "W";
+
+    /**
+     * Reads what the workshop sessions have waiting every {@link #WORKSHOP_POLL_MS}, off the UI
+     * thread, for the header's badge and the open dialog (#3340). A session that cannot be read is
+     * a warning, once.
+     */
+    void pollWorkshop() {
+        long now = System.currentTimeMillis();
+        if (now - workshopPolledAt < WORKSHOP_POLL_MS || !workshopPolling.compareAndSet(false, true)) return;
+        workshopPolledAt = now;
+        var store = workshopStore;
+        workshopWorker.execute(UiThread.leaving(() -> {
+            try {
+                var summary = dev.incusspawn.command.WorkshopDesk.waiting(store);
+                onUiThread.add(() -> {
+                    summary.unreadable().forEach(why -> Warnings.warn(drawing, why));
+                    if (!summary.equals(workshopSummary)) {
+                        workshopSummary = summary;
+                        needsRepaint.set(true);
+                    }
+                    if (mode == Mode.WORKSHOP) workshopModal.update(summary);
+                });
+            } finally {
+                workshopPolling.set(false);
+                needsRepaint.set(true);
+            }
+        }));
+    }
+
+    /** The {@code v} dialog, over what the last poll found; the next tick polls again at once. */
+    private void openWorkshopReview() {
+        if (workshopModal == null) {
+            workshopModal = new WorkshopModal(modal, theme, new dev.incusspawn.command.WorkshopDesk(workshopStore),
+                    new WorkshopModal.Host() {
+                        @Override public void work(Runnable task) {
+                            workshopWorker.execute(UiThread.leaving(task));
+                        }
+                        @Override public void onUi(Runnable task) {
+                            onUiThread.add(task);
+                            needsRepaint.set(true);
+                        }
+                        @Override public void definitionsChanged() {
+                            refreshDataAfterChange(instanceTableState);
+                            workshopPolledAt = Long.MIN_VALUE / 2;
+                        }
+                        @Override public void build(List<String> templates) {
+                            if (mode != Mode.WORKSHOP) {
+                                buildNotStarted(templates);
+                                return;
+                            }
+                            pendingBuildArgs = templates.toArray(String[]::new);
+                            pendingAction = PendingAction.BUILD_TEMPLATE;
+                            mode = Mode.BROWSE;
+                            workshopBuildRequested = true;
+                        }
+                        @Override public void buildNotStarted(List<String> templates) {
+                            statusMessage = "Saved, not built: the workshop dialog closed first. Run 'isx build "
+                                    + String.join(" ", templates) + "'";
+                            needsRepaint.set(true);
+                        }
+                    });
+        }
+        workshopModal.open(workshopSummary);
+        workshopPolledAt = Long.MIN_VALUE / 2;
+        mode = Mode.WORKSHOP;
     }
 
     /**

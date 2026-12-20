@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+
+  ╭ Workshop sessions ───────────────────────────────────────────────────────╮
+  │ Which workshop session should be reviewed?                               │
+  │                                                                          │
+  │ ▸ s1: 1 proposal, from workshop-s1                                       │
+  │   s2: 1 proposal, from workshop-s2                                       │
+  │                                                                          │
+  │  Enter Review   Esc Close                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+

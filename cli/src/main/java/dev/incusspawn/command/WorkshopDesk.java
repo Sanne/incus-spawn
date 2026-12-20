@@ -1,0 +1,275 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.config.TemplateReach;
+import dev.incusspawn.util.HostLock;
+import dev.incusspawn.workshop.DestinationPolicy;
+import dev.incusspawn.workshop.OverlayValidator.ReachDelta;
+import dev.incusspawn.workshop.StagingApplier;
+import dev.incusspawn.workshop.StagingApplier.ApplyResult;
+import dev.incusspawn.workshop.StagingStore;
+import dev.incusspawn.workshop.WorkshopManifest;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
+import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+/**
+ * The review of a workshop session without a terminal, for the TUI's workshop dialog (#3340): the
+ * same reads, checks and writes as {@link WorkshopReview}, whose seams it uses, returned as values
+ * rather than printed and asked.
+ *
+ * <p>Every method reads or writes host files, so the TUI calls each off its UI thread. Everything
+ * a session holds was written by the agent: a caller shows its text as untrusted. A save writes only
+ * the files the caller was shown ({@link StagingApplier#applyReviewed}), so a proposal the agent
+ * staged again since is refused, never written unseen.
+ */
+public final class WorkshopDesk {
+
+    /** One session with something waiting, as the TUI's indicator counts it. */
+    public record Waiting(String sessionId, String instance, Instant updatedAt, int proposals, int readRequests) {}
+
+    /** Every session with something waiting; the sessions that could not be read are named with why. */
+    public record Summary(List<Waiting> sessions, List<String> unreadable) {
+        public static final Summary EMPTY = new Summary(List.of(), List.of());
+
+        public int proposals() {
+            return sessions.stream().mapToInt(Waiting::proposals).sum();
+        }
+
+        public int readRequests() {
+            return sessions.stream().mapToInt(Waiting::readRequests).sum();
+        }
+
+        public boolean isEmpty() {
+            return sessions.isEmpty();
+        }
+
+        /** The session named {@code id}, or null when it has nothing waiting. */
+        public Waiting find(String id) {
+            return sessions.stream().filter(w -> w.sessionId().equals(id)).findFirst().orElse(null);
+        }
+    }
+
+    /** One line of a file or a diff: {@code +}, {@code -}, {@code @} for a hunk's place, or a space. */
+    public record Line(char mark, String text) {}
+
+    /**
+     * One staged file as the review shows it.
+     *
+     * @param file      the file it writes, from {@code ~} under the home
+     * @param place     where that is, or why the policy refuses it when {@code refused}
+     * @param lead      what the content below shows, or what to look at when {@code leadIsFinding}
+     * @param note      what follows the lead, or null
+     * @param reach     what the template reaches on the host after the change
+     * @param findings  the check's errors, warnings and missing accounts, each a sentence
+     */
+    public record Proposal(StagedEntry entry, String file, String place, boolean refused, String lead,
+                           boolean leadIsFinding, String note, List<Line> lines, ReachDelta reach,
+                           List<String> errors, List<String> findings) {
+
+        /** {@code NEW}, {@code EDIT} or {@code DELETE}. */
+        public String operation() {
+            return switch (entry.operation()) {
+                case CREATE -> "NEW";
+                case EDIT -> "EDIT";
+                case DELETE -> "DELETE";
+            };
+        }
+    }
+
+    /** A session as one read found it: its read requests, then its files in the order they are written. */
+    public record Session(String id, String instance, ReadTier tier, Instant updatedAt,
+                          List<PendingReadRequest> reads, List<Proposal> proposals,
+                          List<String> errors, List<String> warnings, List<String> widening, boolean hasErrors,
+                          WorkshopReview.Round round) {
+
+        /** What the save writes: exactly what was shown. */
+        List<StagedEntry> shown() {
+            return round == null ? List.of() : round.ordered();
+        }
+    }
+
+    /** How a save ended. */
+    public sealed interface Saved permits Written, Refused {}
+
+    /**
+     * The files were written. {@code build} names the templates to build when a build was asked
+     * for; {@code shadowed} is not empty when the working directory's project would replace one of
+     * them in that build, which is then not to run.
+     */
+    public record Written(List<String> wrote, List<String> deleted, String warning, List<String> checkouts,
+                          List<String> build, List<String> shadowed) implements Saved {}
+
+    /** Nothing was written: why, and the details. */
+    public record Refused(String why, List<String> details) implements Saved {}
+
+    private final StagingStore store;
+    private final WorkshopReview review;
+
+    public WorkshopDesk(StagingStore store) {
+        this(store, new WorkshopReview(store, null, false));
+    }
+
+    /** With {@code review}'s seams: a test's. */
+    WorkshopDesk(StagingStore store, WorkshopReview review) {
+        this.store = store;
+        this.review = review;
+    }
+
+    /** Every session holding proposals or read requests; never throws, naming what it could not read. */
+    public static Summary waiting(StagingStore store) {
+        List<String> ids;
+        try {
+            ids = store.listSessions();
+        } catch (IOException | RuntimeException e) {
+            return new Summary(List.of(), List.of("the workshop sessions could not be listed: " + WorkshopReview.messageOf(e)));
+        }
+        var waiting = new ArrayList<Waiting>();
+        var unreadable = new ArrayList<String>();
+        for (var id : ids) {
+            try {
+                var manifest = store.load(id).orElse(null);
+                if (manifest == null || !manifest.hasPendingWork()) continue;
+                waiting.add(new Waiting(id, manifest.metadata().instanceName(), manifest.metadata().updatedAt(),
+                        manifest.stagedEntries().size(), manifest.pendingReadRequests().size()));
+            } catch (IOException | RuntimeException e) {
+                unreadable.add("workshop session " + id + " could not be read: " + WorkshopReview.messageOf(e));
+            }
+        }
+        return new Summary(List.copyOf(waiting), List.copyOf(unreadable));
+    }
+
+    /** Reads session {@code id} and checks its files against the host's definitions as they are now. */
+    public Session read(String id) throws IOException {
+        var manifest = store.loadRequired(id);
+        var meta = manifest.metadata();
+        if (manifest.stagedEntries().isEmpty()) {
+            return new Session(id, meta.instanceName(), manifest.readTier(), meta.updatedAt(),
+                    manifest.pendingReadRequests(), List.of(), List.of(), List.of(), List.of(), false, null);
+        }
+        var round = review.round(manifest);
+        var validation = round.validation();
+        var proposals = new ArrayList<Proposal>();
+        var widening = new ArrayList<String>();
+        for (var entry : round.ordered()) {
+            var destination = round.destinations().get(entry.id());
+            var outside = round.outside().get(entry.id());
+            var place = destination == null ? "Applying it is refused: " + outside
+                    : destination.layer() == DestinationPolicy.Layer.USER ? "in your templates"
+                    : "in a checkout of your templates";
+            var content = WorkshopReview.content(entry, validation);
+            var lines = content.lines().stream().map(l -> new Line(l.mark(), l.text())).toList();
+            var checked = validation.forEntry(entry.id()).orElse(null);
+            var errors = new ArrayList<String>();
+            var findings = new ArrayList<String>();
+            ReachDelta reach = ReachDelta.between(List.of(), List.of());
+            if (checked != null) {
+                reach = checked.reachDelta();
+                if (reach.hasNewReach()) widening.add(entry.name());
+                checked.errors().forEach(f -> errors.add(f.message()));
+                checked.warnings().forEach(f -> findings.add(f.message()));
+                checked.missingCredentials().forEach(m -> findings.add("It needs the " + m.credential()
+                        + " account, which is not set up: '" + m.command() + "' sets it up."));
+            }
+            proposals.add(new Proposal(entry, WorkshopReview.shown(entry.targetPath()).text(), place, destination == null,
+                    content.lead(), content.leadIsFinding(), content.note(), lines, reach,
+                    List.copyOf(errors), List.copyOf(findings)));
+        }
+        var errors = new ArrayList<String>();
+        var warnings = new ArrayList<String>();
+        for (var finding : validation.globalFindings()) (finding.isError() ? errors : warnings).add(finding.message());
+        return new Session(id, meta.instanceName(), manifest.readTier(), meta.updatedAt(), manifest.pendingReadRequests(),
+                List.copyOf(proposals), List.copyOf(errors), List.copyOf(warnings), List.copyOf(widening),
+                validation.hasErrors(), round);
+    }
+
+    /** The path a read request names as a person reads it: under the home, from {@code ~}. */
+    public static String shownPath(String path) {
+        return WorkshopReview.shownRequested(path).text();
+    }
+
+    /** One reach as the review words it: its field, then what it reaches. */
+    public static String describe(TemplateReach reach) {
+        return reach.field() + ": " + reach.detail();
+    }
+
+    /** Lets the agent read the file {@code request} names; an {@link IllegalArgumentException} says why it may not. */
+    public void allow(String id, PendingReadRequest request) throws IOException {
+        store.approveRead(id, request.kind(), request.name(), request.path());
+    }
+
+    /** Lets the agent read every template and tool file in the session, {@code request} as asked. */
+    public void allowEvery(String id, PendingReadRequest request) throws IOException {
+        WorkshopReview.allowEvery(store, id, request);
+    }
+
+    public void deny(String id, PendingReadRequest request) throws IOException {
+        store.denyRead(id, request.kind(), request.name());
+    }
+
+    /**
+     * Writes the files {@code session} showed, exactly as shown; with {@code thenBuild}, names the
+     * templates to build, as {@code isx workshop review}'s apply does.
+     */
+    public Saved save(Session session, boolean thenBuild) {
+        ApplyResult result;
+        try {
+            result = review.applyShown(session.id(), session.shown());
+        } catch (StagingApplier.PartialApplyException e) {
+            return new Refused(WorkshopReview.messageOf(e), List.of());
+        } catch (IOException | HostLock.HostLockException | IllegalArgumentException e) {
+            return new Refused("The files were not written: " + WorkshopReview.messageOf(e), List.of());
+        }
+        return switch (result) {
+            case ApplyResult.ValidationFailed failed -> {
+                var details = new ArrayList<String>();
+                failed.validation().allErrors().forEach(f -> details.add(f.message()));
+                details.add("Every file is as it was.");
+                yield new Refused("The proposals did not pass the check.", details);
+            }
+            case ApplyResult.Conflict conflict -> {
+                var details = new ArrayList<String>();
+                for (var c : conflict.conflicts()) details.add(c.entry().name() + ": " + c.reason());
+                details.add("Every file is as it was. The session is shown again as it is now; ask the agent to stage a file again if its file changed.");
+                yield new Refused("A file or a proposal changed since it was shown.", details);
+            }
+            case ApplyResult.Applied applied -> {
+                var wrote = new ArrayList<String>();
+                var deleted = new ArrayList<String>();
+                var checkouts = new LinkedHashSet<String>();
+                for (var change : applied.changes()) {
+                    (change.operation() == Operation.DELETE ? deleted : wrote).add(change.entry().name());
+                    var destination = session.round().destinations().get(change.entry().id());
+                    if (destination != null && destination.layer() == DestinationPolicy.Layer.SEARCH_PATH) {
+                        Path root = WorkshopReview.gitRoot(change.targetPath().getParent());
+                        if (root != null) checkouts.add(WorkshopReview.shown(root).text());
+                    }
+                }
+                var build = thenBuild ? WorkshopReview.builtAfter(applied) : List.<String>of();
+                var shadowed = build.isEmpty() ? List.<String>of() : review.shadowedHere(build);
+                yield new Written(List.copyOf(wrote), List.copyOf(deleted), applied.warning(),
+                        List.copyOf(checkouts), build, shadowed);
+            }
+        };
+    }
+
+    /** Removes the proposals {@code session} showed; the names the agent staged again since, which stay. */
+    public List<String> discard(Session session) throws IOException {
+        var left = store.unstageAll(session.id(), session.shown());
+        var shownIds = session.shown().stream().map(StagedEntry::id).collect(Collectors.toSet());
+        return left.stagedEntries().stream()
+                .filter(e -> shownIds.contains(e.id()))
+                .map(StagedEntry::name)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+}

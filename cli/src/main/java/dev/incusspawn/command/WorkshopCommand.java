@@ -9,6 +9,8 @@ import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
 import org.aesh.command.option.Option;
 
+import java.io.IOException;
+
 /**
  * {@code isx workshop}: a coding agent in a disposable instance writes templates with the person,
  * and the host reviews what it proposed (#3334): the launcher ({@link WorkshopLaunch}, #3339) and
@@ -46,6 +48,14 @@ public class WorkshopCommand extends BaseCommand {
     protected CommandResult doExecute() throws Exception {
         return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal())
                 .run(new WorkshopLaunch.Options(target, repo, from, read)));
+    }
+
+    /**
+     * The workshop for {@code target}, as {@code isx workshop <target>} runs it, for the TUI's
+     * workshop key: it needs the terminal the TUI lends it, and returns the command's exit code.
+     */
+    public static int launch(String target) throws IOException {
+        return new WorkshopLaunch(new StagingStore(), Prompts.terminal()).run(new WorkshopLaunch.Options(target, null, null, null));
     }
 
     @CommandDefinition(

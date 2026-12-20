@@ -171,14 +171,24 @@ final class MainScreen {
                 }
             }
         }
-        if (centreW == 0) {
+        // A warning above takes the running badge's place; the workshop badge below does not
+        boolean warned = centreW > 0;
+        // What the workshop sessions have waiting (#3340): after the warnings, where it fits
+        var workshop = workshopBadge(tui.workshopSummary);
+        if (workshop != null && area.width() - leftW - gaugeW - centreW - workshop.length() >= 1) {
+            boolean asks = tui.workshopSummary.readRequests() > 0;
+            centre.add(Span.styled(workshop, asks ? Style.EMPTY.bold().fg(tui.theme.statusWarning()).bg(bg)
+                    : Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
+            centreW += workshop.length();
+        }
+        if (!warned) {
             var badge = runningSummary(runningCounts(BadgeKind.CONTAINER), runningCounts(BadgeKind.VM));
             if (!badge.isEmpty()) {
-                int need = 4 + badge.length();                    // "  ● " prefix + text
-                if (area.width() - leftW - gaugeW - need >= 1) {  // keep >=1 filler cell
+                int need = 4 + badge.length();                              // "  ● " prefix + text
+                if (area.width() - leftW - gaugeW - centreW - need >= 1) {  // keep >=1 filler cell
                     centre.add(Span.styled("  ● ", Style.EMPTY.fg(tui.theme.statusRunning()).bg(bg)));
                     centre.add(Span.styled(badge, Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
-                    centreW = need;
+                    centreW += need;
                 }
             }
         }
@@ -190,6 +200,21 @@ final class MainScreen {
         if (fillerW > 0) spans.add(Span.styled(" ".repeat(fillerW), Style.EMPTY.bg(bg)));
         spans.addAll(gauge);
         frame.renderWidget(Paragraph.from(Line.from(spans)), area);
+    }
+
+    /**
+     * The header's workshop badge, null when nothing waits: the read requests first, since an agent
+     * waits on them, led by the warning glyph, then the proposals, then the key that reviews them.
+     */
+    static String workshopBadge(dev.incusspawn.command.WorkshopDesk.Summary summary) {
+        if (summary == null || summary.isEmpty()) return null;
+        var parts = new ArrayList<String>();
+        int reads = summary.readRequests();
+        int proposals = summary.proposals();
+        if (reads > 0) parts.add(reads + (reads == 1 ? " read request" : " read requests"));
+        if (proposals > 0) parts.add(proposals + (proposals == 1 ? " proposal" : " proposals"));
+        return "  " + (reads > 0 ? Glyphs.WARNING + " " : "") + "Workshop: " + String.join(", ", parts)
+                + " (" + WorkshopModal.KEY + ")";
     }
 
     /** What the tab bar says of its keys, where there is room after the tabs. */

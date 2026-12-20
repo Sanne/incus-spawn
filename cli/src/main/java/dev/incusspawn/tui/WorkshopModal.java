@@ -1,0 +1,646 @@
+package dev.incusspawn.tui;
+
+import dev.incusspawn.command.BaseCommand;
+import dev.incusspawn.command.WorkshopDesk;
+import dev.incusspawn.command.WorkshopDesk.Session;
+import dev.incusspawn.command.WorkshopDesk.Summary;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
+import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
+import dev.tamboui.layout.Constraint;
+import dev.tamboui.layout.Layout;
+import dev.tamboui.layout.Rect;
+import dev.tamboui.style.Color;
+import dev.tamboui.style.Style;
+import dev.tamboui.terminal.Frame;
+import dev.tamboui.text.CharWidth;
+import dev.tamboui.text.Line;
+import dev.tamboui.text.Span;
+import dev.tamboui.tui.event.KeyCode;
+import dev.tamboui.tui.event.KeyEvent;
+import dev.tamboui.widgets.block.Block;
+import dev.tamboui.widgets.block.BorderType;
+import dev.tamboui.widgets.block.Borders;
+import dev.tamboui.widgets.paragraph.Paragraph;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The {@code v} dialog: what the workshop sessions proposed and asked to read, reviewed while their
+ * agents work in another terminal (#3340). Its list names each session with something waiting, and
+ * a session shows its read requests first, one at a time, then its files with their diffs, what they
+ * reach on the host and what the check found, as {@code isx workshop review} shows them.
+ *
+ * <p>Every read and write of the staging store runs through {@link Host#work}, off the UI thread,
+ * and its result comes back through {@link Host#onUi}. The TUI's poll hands each new {@link
+ * Summary} to {@link #update}, which reads the open session again when the agent changed it. Every
+ * text a session holds was written by the agent and is shown through {@link OutputFormat#oneLine}.
+ */
+final class WorkshopModal {
+
+    /** The browse-mode key that opens this dialog, also named in the header's workshop badge. */
+    static final String KEY = "v";
+
+    private static final int MAX_WIDTH = 100;
+
+    /** What the dialog needs of the TUI. */
+    interface Host {
+        /** Runs {@code task}, which reads or writes the staging store, off the UI thread. */
+        void work(Runnable task);
+
+        /** Runs {@code task} on the UI thread, and draws again. */
+        void onUi(Runnable task);
+
+        /** A save wrote or deleted definition files: the templates are read again. */
+        void definitionsChanged();
+
+        /** A save asked to build {@code templates}: the dialog closes and the build takes the terminal. */
+        void build(List<String> templates);
+
+        /** A save asked to build {@code templates}, but the dialog it was asked in is no longer shown. */
+        void buildNotStarted(List<String> templates);
+    }
+
+    private enum Kind { OK, WARN, ERROR, PLAIN }
+
+    private record Said(Kind kind, String text) {}
+
+    private final ModalRenderer modal;
+    private final TuiTheme theme;
+    private final WorkshopDesk desk;
+    private final Host host;
+
+    private Summary summary = Summary.EMPTY;
+    /** The session shown, or null on the list. */
+    private Session session;
+    /** The id of the session being shown or read. */
+    private String sessionId;
+    /** Whether the list had several sessions when this one was opened from it, so Esc goes back to it. */
+    private boolean fromList;
+    private int listCursor;
+    private int scrollOffset;
+    /** What the work under way is, shown with a spinner; null when nothing runs. */
+    private String busy;
+    /** Bumped by each read of a session: only the latest is shown. */
+    private long reading;
+    /** Whether the discard is waiting for its yes. */
+    private boolean confirmingDiscard;
+    /** The session whose last read failed, so the poll does not read it again until it changes. */
+    private String readFailedFor;
+    private final List<Said> said = new ArrayList<>();
+    /** Read requests the person chose to decide later while the dialog is open, by kind and name. */
+    private final Set<String> later = new HashSet<>();
+
+    WorkshopModal(ModalRenderer modal, TuiTheme theme, WorkshopDesk desk, Host host) {
+        this.modal = modal;
+        this.theme = theme;
+        this.desk = desk;
+        this.host = host;
+    }
+
+    // ── state ────────────────────────────────────────────────────────────────
+
+    /** Called when the dialog opens: the only session waiting at once, else the list. */
+    void open(Summary waiting) {
+        // A read still under way from the dialog's last opening must not land in this one
+        ++reading;
+        readFailedFor = null;
+        summary = waiting;
+        session = null;
+        sessionId = null;
+        fromList = false;
+        listCursor = 0;
+        scrollOffset = 0;
+        busy = null;
+        confirmingDiscard = false;
+        said.clear();
+        later.clear();
+        if (waiting.sessions().size() == 1) show(waiting.sessions().getFirst().sessionId(), false);
+    }
+
+    /** The sessions as the TUI's poll found them; the open session is read again when it changed. */
+    void update(Summary waiting) {
+        summary = waiting;
+        listCursor = Math.min(listCursor, Math.max(0, waiting.sessions().size() - 1));
+        if (session == null || busy != null || confirmingDiscard) return;
+        var now = waiting.find(session.id());
+        // A session that could not be read is read again only once the poll sees it change
+        if (now == null && session.id().equals(readFailedFor)) return;
+        // A session left with nothing waiting has no entry: shown as it is now, once
+        boolean changed = now == null
+                ? !(session.reads().isEmpty() && session.proposals().isEmpty())
+                : !now.updatedAt().equals(session.updatedAt());
+        if (changed) read(session.id(), "Reading the session again: the agent changed it");
+    }
+
+    /** The session shown, for a test. */
+    Session session() {
+        return session;
+    }
+
+    boolean isBusy() {
+        return busy != null;
+    }
+
+    private void show(String id, boolean fromList) {
+        this.fromList = fromList;
+        later.clear();
+        said.clear();
+        scrollOffset = 0;
+        read(id, "Reading the session");
+    }
+
+    private void read(String id, String what) {
+        long mine = ++reading;
+        sessionId = id;
+        busy = what;
+        host.work(() -> {
+            Session read = null;
+            String failed = null;
+            try {
+                read = desk.read(id);
+            } catch (IOException | RuntimeException e) {
+                failed = "The session could not be read: " + BaseCommand.failure(e);
+            }
+            var shown = read;
+            var why = failed;
+            host.onUi(() -> {
+                if (mine != reading) return;
+                busy = null;
+                if (shown != null) session = shown;
+                readFailedFor = why == null ? null : id;
+                if (why != null && !said.contains(new Said(Kind.ERROR, why))) say(Kind.ERROR, why);
+            });
+        });
+    }
+
+    /** Runs {@code write}, then reads the session again; {@code done} says how it went, on the UI thread. */
+    private void write(String what, Write write) {
+        var id = session.id();
+        busy = what;
+        said.clear();
+        host.work(() -> {
+            List<Said> outcome;
+            try {
+                outcome = write.run();
+            } catch (IllegalArgumentException refused) {
+                outcome = List.of(new Said(Kind.ERROR, BaseCommand.failure(refused)));
+            } catch (IOException | RuntimeException e) {
+                outcome = List.of(new Said(Kind.ERROR, "The session could not be written: " + BaseCommand.failure(e)));
+            }
+            var result = outcome;
+            host.onUi(() -> {
+                busy = null;
+                said.addAll(result);
+                if (id.equals(sessionId)) read(id, "Reading the session again");
+            });
+        });
+    }
+
+    @FunctionalInterface
+    private interface Write {
+        List<Said> run() throws IOException;
+    }
+
+    private void say(Kind kind, String text) {
+        said.add(new Said(kind, text));
+    }
+
+    /** The read request asked now: the first one not left for later. */
+    private PendingReadRequest currentRead() {
+        if (session == null) return null;
+        for (var request : session.reads()) if (!later.contains(keyOf(request))) return request;
+        return null;
+    }
+
+    private static String keyOf(PendingReadRequest request) {
+        return request.kind().wireName() + ":" + request.name();
+    }
+
+    // ── keys ─────────────────────────────────────────────────────────────────
+
+    /** Handles a key; false means close the dialog. */
+    boolean handleKey(KeyEvent key) {
+        if (confirmingDiscard) {
+            if (key.isChar('y') || key.isChar('Y')) {
+                confirmingDiscard = false;
+                discard();
+            } else if (key.isKey(KeyCode.ESCAPE) || key.isChar('n') || key.isChar('N') || key.isKey(KeyCode.ENTER)) {
+                confirmingDiscard = false;
+            }
+            return true;
+        }
+        if (key.isKey(KeyCode.ESCAPE) || key.isCtrlC() || key.isChar(KEY.charAt(0))) {
+            if (session != null && fromList && !key.isChar(KEY.charAt(0)) && !key.isCtrlC()) {
+                session = null;
+                sessionId = null;
+                ++reading;
+                busy = null;
+                said.clear();
+                return true;
+            }
+            // A save that ends after this must not start its build from under another dialog
+            ++reading;
+            return false;
+        }
+        if (scroll(key)) return true;
+        if (session == null) return sessionId != null || handleListKey(key);
+        // One thing at a time: a key while the session is read or written waits for it
+        if (busy != null) return true;
+        var request = currentRead();
+        if (request != null) return handleReadKey(key, request);
+        if (key.isChar('s')) save(false);
+        else if (key.isChar('b')) save(true);
+        else if (key.isChar('x') && !session.proposals().isEmpty()) confirmingDiscard = true;
+        return true;
+    }
+
+    private boolean scroll(KeyEvent key) {
+        if (session == null) return false;
+        if (key.isKey(KeyCode.DOWN) || key.isChar('j')) scrollOffset++;
+        else if (key.isKey(KeyCode.UP) || key.isChar('k')) scrollOffset = Math.max(0, scrollOffset - 1);
+        else if (key.isKey(KeyCode.PAGE_DOWN)) scrollOffset += 10;
+        else if (key.isKey(KeyCode.PAGE_UP)) scrollOffset = Math.max(0, scrollOffset - 10);
+        else if (key.isKey(KeyCode.HOME) || key.isChar('g')) scrollOffset = 0;
+        else if (key.isKey(KeyCode.END) || key.isChar('G')) scrollOffset = Integer.MAX_VALUE; // capped during render
+        else return false;
+        return true;
+    }
+
+    private boolean handleListKey(KeyEvent key) {
+        int count = summary.sessions().size();
+        if (key.isKey(KeyCode.DOWN) || key.isChar('j')) {
+            if (listCursor < count - 1) listCursor++;
+        } else if (key.isKey(KeyCode.UP) || key.isChar('k')) {
+            if (listCursor > 0) listCursor--;
+        } else if (key.isKey(KeyCode.ENTER) && count > 0) {
+            show(summary.sessions().get(listCursor).sessionId(), true);
+        }
+        return true;
+    }
+
+    private boolean handleReadKey(KeyEvent key, PendingReadRequest request) {
+        var id = session.id();
+        var name = OutputFormat.oneLine(request.name());
+        if (key.isChar('a')) {
+            write("Allowing the file", () -> {
+                desk.allow(id, request);
+                return List.of(new Said(Kind.OK, "The agent may read " + name));
+            });
+        } else if (key.isChar('A') && session.tier() != ReadTier.FULL) {
+            write("Allowing every file", () -> {
+                desk.allowEvery(id, request);
+                return List.of(new Said(Kind.OK, "The agent may read every template and tool file in this session"));
+            });
+        } else if (key.isChar('d')) {
+            write("Denying the read", () -> {
+                desk.deny(id, request);
+                return List.of(new Said(Kind.OK, "Denied reading " + name));
+            });
+        } else if (key.isChar('l')) {
+            later.add(keyOf(request));
+            said.clear();
+        }
+        return true;
+    }
+
+    private void save(boolean thenBuild) {
+        if (session.proposals().isEmpty()) return;
+        if (session.hasErrors()) {
+            said.clear();
+            say(Kind.ERROR, "The proposals have errors, so they cannot be saved as they are."
+                    + " Ask the agent to fix them, or edit or pick them with 'isx workshop review " + session.id() + "'.");
+            return;
+        }
+        var shown = session;
+        // Going back to the list, closing or opening the dialog again moves this on
+        long asked = reading;
+        write(thenBuild ? "Saving the files to build them" : "Saving the files", () -> {
+            var result = desk.save(shown, thenBuild);
+            var out = new ArrayList<Said>();
+            switch (result) {
+                case WorkshopDesk.Refused refused -> {
+                    out.add(new Said(Kind.ERROR, refused.why()));
+                    refused.details().forEach(d -> out.add(new Said(Kind.PLAIN, d)));
+                }
+                case WorkshopDesk.Written written -> {
+                    if (!written.wrote().isEmpty()) out.add(new Said(Kind.OK, "Wrote " + String.join(", ", written.wrote())));
+                    if (!written.deleted().isEmpty()) out.add(new Said(Kind.OK, "Deleted " + String.join(", ", written.deleted())));
+                    if (written.warning() != null) out.add(new Said(Kind.WARN, written.warning()));
+                    for (var root : written.checkouts()) {
+                        out.add(new Said(Kind.PLAIN, "The changes in " + root + " are ready for 'git diff' and 'git commit'."));
+                    }
+                    if (!written.shadowed().isEmpty()) {
+                        out.add(new Said(Kind.WARN, "The files are written, but they were not built: the project in the"
+                                + " directory isx started in has its own " + String.join(", ", written.shadowed())
+                                + ", which a build there would use in place of what you approved. Run 'isx build "
+                                + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
+                    }
+                    host.onUi(() -> {
+                        host.definitionsChanged();
+                        if (written.build().isEmpty() || !written.shadowed().isEmpty()) return;
+                        if (asked == reading) host.build(written.build());
+                        else host.buildNotStarted(written.build());
+                    });
+                }
+            }
+            return out;
+        });
+    }
+
+    private void discard() {
+        var shown = session;
+        write("Discarding the proposals", () -> {
+            var restaged = desk.discard(shown);
+            var out = new ArrayList<Said>();
+            out.add(new Said(Kind.OK, "Discarded the proposals"));
+            if (!restaged.isEmpty()) {
+                out.add(new Said(Kind.WARN, "The agent staged these again after they were shown, so they stay: "
+                        + String.join(", ", restaged)));
+            }
+            return out;
+        });
+    }
+
+    // ── drawing ──────────────────────────────────────────────────────────────
+
+    void render(Frame frame, Rect screen) {
+        int width = Math.min(MAX_WIDTH, screen.width() - 4);
+        int textWidth = width - 4; // borders and horizontal padding
+        var content = session == null ? listLines(textWidth) : sessionLines(textWidth - 1);
+        var foot = footLines(textWidth);
+        var hints = hints();
+        int wanted = content.size() + foot.size() + (foot.isEmpty() ? 0 : 1) + 4;
+        int height = Math.min(wanted, screen.height() - 2);
+        var area = ModalRenderer.centerRect(screen, width, height);
+        var title = session == null && sessionId == null ? " Workshop sessions "
+                : " Workshop session \"" + OutputFormat.oneLine(sessionId) + "\" ";
+        var block = Block.builder()
+                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
+                .title(modal.styledTitle(title, modal.accent()))
+                .borderStyle(Style.EMPTY.fg(modal.border()))
+                .style(Style.EMPTY.bg(modal.bg()))
+                .padding(dev.tamboui.layout.Padding.horizontal(1))
+                .build();
+        modal.renderBlock(frame, block, area);
+        var inner = block.inner(area);
+        var rows = Layout.vertical()
+                .constraints(Constraint.fill(), Constraint.length(foot.isEmpty() ? 0 : foot.size() + 1),
+                        Constraint.length(1), Constraint.length(1))
+                .split(inner);
+        scrollOffset = modal.renderScrollableContent(frame, rows.get(0), content, session == null ? 0 : scrollOffset);
+        if (!foot.isEmpty()) {
+            var footArea = new Rect(rows.get(1).x(), rows.get(1).y() + 1, rows.get(1).width(), foot.size());
+            frame.renderWidget(Paragraph.from(dev.tamboui.text.Text.from(foot)), footArea);
+        }
+        frame.renderWidget(Paragraph.from(Line.from(hints)), rows.get(3));
+    }
+
+    private Style text() {
+        return Style.EMPTY.fg(modal.fg()).bg(modal.bg());
+    }
+
+    private Style dim() {
+        return Style.EMPTY.fg(theme.textDim()).bg(modal.bg());
+    }
+
+    private Style faint() {
+        return Style.EMPTY.fg(theme.textFaint()).bg(modal.bg());
+    }
+
+    private Style colour(Color colour) {
+        return Style.EMPTY.fg(colour).bg(modal.bg());
+    }
+
+    private List<Line> listLines(int width) {
+        var lines = new ArrayList<Line>();
+        if (sessionId != null) return lines;
+        if (summary.sessions().isEmpty()) {
+            lines.add(Line.styled("Nothing is waiting for review in any workshop session.", dim()));
+            return lines;
+        }
+        lines.add(Line.styled("Which workshop session should be reviewed?", text()));
+        lines.add(Line.styled("", text()));
+        for (int i = 0; i < summary.sessions().size(); i++) {
+            var waiting = summary.sessions().get(i);
+            var parts = new ArrayList<String>();
+            if (waiting.proposals() > 0) parts.add(waiting.proposals() + (waiting.proposals() == 1 ? " proposal" : " proposals"));
+            if (waiting.readRequests() > 0) {
+                parts.add(waiting.readRequests() + (waiting.readRequests() == 1 ? " read request" : " read requests"));
+            }
+            var instance = waiting.instance() == null || waiting.instance().isBlank() ? ""
+                    : ", from " + OutputFormat.oneLine(waiting.instance());
+            var row = OutputFormat.oneLine(waiting.sessionId()) + ": " + String.join(", ", parts) + instance;
+            boolean current = i == listCursor;
+            var wrapped = ModalRenderer.wrapText(row, width - 2);
+            for (int j = 0; j < wrapped.size(); j++) {
+                lines.add(Line.from(
+                        Span.styled(current && j == 0 ? Glyphs.CURSOR + " " : "  ", colour(modal.accent())),
+                        Span.styled(wrapped.get(j), current ? Style.EMPTY.fg(theme.focusedLabel()).bg(modal.bg()) : text())));
+            }
+        }
+        return lines;
+    }
+
+    private void wrapped(List<Line> lines, String text, Style style, String indent) {
+        for (var piece : ModalRenderer.wrapText(text, widthFor(indent))) {
+            lines.add(Line.styled(indent + piece, style));
+        }
+    }
+
+    /** The width the session's lines wrap to, set by {@link #sessionLines}. */
+    private int lineWidth;
+
+    private int widthFor(String indent) {
+        return Math.max(10, lineWidth - CharWidth.of(indent));
+    }
+
+    private List<Line> sessionLines(int width) {
+        lineWidth = width;
+        var lines = new ArrayList<Line>();
+        if (session == null) return lines;
+        if (session.instance() != null && !session.instance().isBlank()) {
+            wrapped(lines, "From the instance " + OutputFormat.oneLine(session.instance()), dim(), "");
+            lines.add(Line.styled("", text()));
+        }
+        var request = currentRead();
+        if (request != null) {
+            int waiting = (int) session.reads().stream().filter(r -> !later.contains(keyOf(r))).count();
+            lines.add(Line.styled(waiting == 1 ? "Read request" : "Read request, 1 of " + waiting, colour(theme.statusWarning())));
+            wrapped(lines, "The agent asked to read the " + OutputFormat.oneLine(request.layer()) + " definition of "
+                    + OutputFormat.oneLine(request.name()) + ", which this session may not read yet.", text(), "  ");
+            if (request.path() != null && !request.path().isBlank()) {
+                wrapped(lines, "File: " + OutputFormat.oneLine(WorkshopDesk.shownPath(request.path())), text(), "  ");
+            }
+            if (!request.reason().isBlank()) {
+                wrapped(lines, "The agent says: " + OutputFormat.oneLine(request.reason()), text(), "  ");
+            }
+            lines.add(Line.styled("", text()));
+        } else if (session.proposals().isEmpty()) {
+            lines.add(Line.styled(session.reads().isEmpty() ? "Nothing is waiting in this session."
+                    : "The read requests wait for later; nothing is staged in this session.", dim()));
+        }
+        for (var proposal : session.proposals()) {
+            proposalLines(lines, proposal);
+            lines.add(Line.styled("", text()));
+        }
+        for (var error : session.errors()) findingLines(lines, Glyphs.FAILED, theme.statusFailure(), error);
+        for (var warning : session.warnings()) findingLines(lines, Glyphs.WARNING, theme.statusWarning(), warning);
+        if (!session.widening().isEmpty()) {
+            findingLines(lines, Glyphs.WARNING, theme.statusWarning(),
+                    (session.widening().size() == 1 ? "One proposal makes its template" : "These proposals make their templates")
+                            + " reach more of the host than before: " + OutputFormat.oneLine(String.join(", ", session.widening()))
+                            + ". Read each 'Host reach' above before you save them.");
+        }
+        if (session.hasErrors()) {
+            findingLines(lines, Glyphs.WARNING, theme.statusWarning(),
+                    "The proposals have errors, so they cannot be saved as they are.");
+        }
+        while (!lines.isEmpty() && lines.getLast().width() == 0) lines.removeLast();
+        return lines;
+    }
+
+    private void proposalLines(List<Line> lines, WorkshopDesk.Proposal proposal) {
+        lines.add(Line.from(
+                Span.styled(proposal.operation() + " ", Style.EMPTY.bold().fg(modal.fg()).bg(modal.bg())),
+                Span.styled(OutputFormat.oneLine(proposal.entry().name()), Style.EMPTY.bold().fg(modal.fg()).bg(modal.bg())),
+                Span.styled(proposal.refused() ? "" : "  " + proposal.place(), dim())));
+        wrapped(lines, "File: " + OutputFormat.oneLine(proposal.file()), text(), "  ");
+        if (proposal.refused()) findingLines(lines, Glyphs.FAILED, theme.statusFailure(), proposal.place());
+        if (!proposal.entry().summary().isBlank()) {
+            wrapped(lines, "The agent says: " + OutputFormat.oneLine(proposal.entry().summary()), text(), "  ");
+        }
+        if (proposal.leadIsFinding()) findingLines(lines, Glyphs.WARNING, theme.statusWarning(), proposal.lead());
+        else wrapped(lines, proposal.lead(), dim(), "  ");
+        if (proposal.note() != null) wrapped(lines, OutputFormat.oneLine(proposal.note()), dim(), "  ");
+        for (var change : proposal.lines()) contentLines(lines, change);
+        var reach = proposal.reach();
+        if (!reach.after().isEmpty() || !reach.removed().isEmpty()) {
+            lines.add(reach.hasNewReach()
+                    ? Line.styled("  " + Glyphs.WARNING + " Host reach, more than before:", colour(theme.statusWarning()))
+                    : Line.styled("  Host reach:", dim()));
+            for (var r : reach.added()) {
+                wrapped(lines, "+ new: " + OutputFormat.oneLine(WorkshopDesk.describe(r)), colour(theme.statusWarning()), "    ");
+            }
+            for (var r : reach.unchanged()) wrapped(lines, "│ " + OutputFormat.oneLine(WorkshopDesk.describe(r)), text(), "    ");
+            for (var r : reach.removed()) {
+                wrapped(lines, "- removed: " + OutputFormat.oneLine(WorkshopDesk.describe(r)), dim(), "    ");
+            }
+        }
+        for (var error : proposal.errors()) findingLines(lines, Glyphs.FAILED, theme.statusFailure(), "Error: " + error);
+        for (var finding : proposal.findings()) findingLines(lines, Glyphs.WARNING, theme.statusWarning(), finding);
+    }
+
+    /** One line of a file or a diff behind its mark, cut into pieces that each keep the mark. */
+    private void contentLines(List<Line> lines, WorkshopDesk.Line change) {
+        var safe = OutputFormat.oneLine(change.text());
+        var gutter = switch (change.mark()) {
+            case '+' -> "+ ";
+            case '-' -> "- ";
+            case '@' -> "@@ ";
+            default -> "│ ";
+        };
+        var style = switch (change.mark()) {
+            case '-', '@' -> dim();
+            default -> text();
+        };
+        var gutterStyle = change.mark() == ' ' ? faint() : style.bold();
+        if (change.mark() == '@') {
+            lines.add(Line.from(Span.styled("    " + gutter, gutterStyle), Span.styled(safe + " @@", style)));
+            return;
+        }
+        int room = widthFor("    " + gutter);
+        var cps = safe.codePoints().toArray();
+        if (cps.length == 0) {
+            lines.add(Line.styled("    " + gutter, gutterStyle));
+            return;
+        }
+        for (int from = 0; from < cps.length; ) {
+            int to = from;
+            int cells = 0;
+            while (to < cps.length && cells + CharWidth.of(new String(cps, to, 1)) <= room) {
+                cells += CharWidth.of(new String(cps, to, 1));
+                to++;
+            }
+            if (to == from) to = from + 1;
+            lines.add(Line.from(Span.styled("    " + gutter, gutterStyle), Span.styled(new String(cps, from, to - from), style)));
+            from = to;
+        }
+    }
+
+    private void findingLines(List<Line> lines, String glyph, Color colour, String text) {
+        var pieces = ModalRenderer.wrapText(OutputFormat.oneLine(text), widthFor("    "));
+        for (int i = 0; i < pieces.size(); i++) {
+            lines.add(Line.from(
+                    Span.styled(i == 0 ? "  " + glyph + " " : "    ", colour(colour)),
+                    Span.styled(pieces.get(i), i == 0 ? colour(colour) : text())));
+        }
+    }
+
+    /** What the last action said, the work under way, or the discard's question, above the keys. */
+    private List<Line> footLines(int width) {
+        var lines = new ArrayList<Line>();
+        if (busy != null) {
+            lines.add(Line.from(Span.styled(modal.spinner() + " ", colour(theme.statusWarning())), Span.styled(busy, dim())));
+            return lines;
+        }
+        if (confirmingDiscard) {
+            int count = session.proposals().size();
+            lines.add(Line.styled(count == 1 ? "Discard this proposal?" : "Discard these " + count + " proposals?",
+                    colour(modal.warn())));
+            return lines;
+        }
+        for (var s : said) {
+            var glyph = switch (s.kind()) {
+                case OK -> Glyphs.DONE + " ";
+                case WARN -> Glyphs.WARNING + " ";
+                case ERROR -> Glyphs.FAILED + " ";
+                case PLAIN -> "  ";
+            };
+            var style = switch (s.kind()) {
+                case OK -> colour(theme.statusSuccess());
+                case WARN -> colour(theme.statusWarning());
+                case ERROR -> colour(theme.statusFailure());
+                case PLAIN -> text();
+            };
+            var pieces = ModalRenderer.wrapText(OutputFormat.oneLine(s.text()), Math.max(10, width - 2));
+            for (int i = 0; i < pieces.size(); i++) {
+                lines.add(Line.from(Span.styled(i == 0 ? glyph : "  ", style),
+                        Span.styled(pieces.get(i), i == 0 ? style : text())));
+            }
+        }
+        return lines;
+    }
+
+    private List<Span> hints() {
+        var hints = new ArrayList<Span>();
+        if (confirmingDiscard) {
+            modal.addKey(hints, "y", "Discard");
+            modal.addKey(hints, "n", session.proposals().size() == 1 ? "Keep it" : "Keep them");
+            return hints;
+        }
+        if (session == null) {
+            if (sessionId == null && !summary.sessions().isEmpty()) modal.addKey(hints, "Enter", "Review");
+            modal.addKey(hints, "Esc", "Close");
+            return hints;
+        }
+        if (busy == null) {
+            if (currentRead() != null) {
+                modal.addKey(hints, "a", "Allow");
+                if (session.tier() != ReadTier.FULL) modal.addKey(hints, "A", "Allow every file");
+                modal.addKey(hints, "d", "Deny");
+                modal.addKey(hints, "l", "Later");
+            } else if (!session.proposals().isEmpty()) {
+                modal.addKey(hints, "s", "Save");
+                modal.addKey(hints, "b", "Save and build");
+                modal.addKey(hints, "x", "Discard");
+            }
+        }
+        modal.addKey(hints, "Esc", fromList ? "Back" : "Close");
+        return hints;
+    }
+}

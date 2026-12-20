@@ -1387,6 +1387,17 @@ A review left with proposals waiting asks whether to keep the instance; either w
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
 `isx clean pool` destroys a workshop instance whose session is gone.
 
+## The workshop in the TUI
+
+The TUI starts a workshop and reviews one without a second command (#3340).
+`W` on the templates table lends the terminal to `isx workshop <template>`, as a build or a shell borrows it, and the TUI reads the templates again on return.
+A poll reads the staging store every `Tui.WORKSHOP_POLL_MS` off the UI thread (`Tui.pollWorkshop`, `WorkshopDesk.waiting`), and the header's badge counts the proposals and read requests waiting, led by the warning glyph while an agent waits on a read.
+`v` opens `WorkshopModal`, the review without a terminal: `WorkshopDesk` gives it the same round, diffs, reach and findings as `isx workshop review`, through `WorkshopReview`'s own methods, so the two cannot show different things.
+Read requests come first, one at a time, and the files can be saved only once none is waiting, which `l` defers for the dialog's life.
+A save writes exactly what was shown (`StagingApplier.applyReviewed`), and a save and build then lends the terminal to `isx build` for the templates it wrote, unless the directory the TUI started in has a project that would replace one of them.
+When the poll sees the open session changed, the dialog reads it again, so a read request the agent makes meanwhile is answered without leaving the TUI.
+What this gives up: editing a file and applying only some files stay in `isx workshop review`, since both need the person's editor or a choice the dialog does not draw, and the dialog names that command when the proposals have errors.
+
 ## What the workshop server lets an agent read and stage
 
 An agent in an `isx workshop` instance reaches the host through the workshop server alone (`isx mcp --workshop`, `WorkshopMain`, #3338).
