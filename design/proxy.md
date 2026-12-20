@@ -1989,6 +1989,7 @@ So 24 of them hold 120, and an `isx exec` beside 25 took 0.03 s, as it does alon
 Past the cap a Rex client waits for a connection to end, so `isx shell` never does.
 An attached Rex app (1.0.1, measured on a Mac) keeps two connections and one more for each terminal of the session it shows, so one app on a session of 22 terminals takes the whole cap.
 Any other client then waits, and the `rex` command gives up after its 10 s.
+The cap has no per-instance share: since one app's session uses most of the cap by itself, a share would hang that session's later terminals rather than protect the other instances.
 
 **The port is computed from the instance's address.**
 It is the range's first port plus the position of the instance's static address in the bridge's subnet (`RexTailscaleBridge.port`).
