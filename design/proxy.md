@@ -1913,7 +1913,13 @@ Rex's own remote access does not fit: `--tailscale` is the per-instance node, `t
 
 `TailscaleClient` (`common/tailscale`) asks the host's tailscaled three things: the node's status, who owns a calling address (`whois`), and the certificate for the node's name.
 On Linux it speaks the LocalAPI on tailscaled's socket (`LocalApiClient`), one HTTP/1.0 request per connection, as the `tailscale` CLI does.
-macOS has three installs, each with its own way in, and gets its variants in issues of their own; until then the client there is unavailable.
+macOS has three installs, each with its own way in, and each gets its own variant; where isx has none yet, the client there is unavailable.
+The App Store `Tailscale.app` is read through its bundled CLI (`AppStoreCliClient`): `status --json`, `whois --json` and `cert`, its JSON the LocalAPI's own.
+The CLI reaches the app's network extension without a macOS permission prompt, which a direct connection would raise.
+isx tells it from the standalone build by its App Store receipt, since both install at the same path.
+`cert` writes the certificate and its key to stdout, so the key never reaches a file.
+isx does not read `cert-status` through that CLI, so on a Mac it takes the name as published, as with an older tailscaled.
+What this gives up: every question is a process start, so each caller check costs one.
 The status keeps both address families, since the MagicDNS name resolves to both and a client may try IPv6 first.
 
 **Who is admitted, fail closed.**
