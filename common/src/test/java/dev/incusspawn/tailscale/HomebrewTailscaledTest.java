@@ -85,13 +85,68 @@ class HomebrewTailscaledTest {
         Files.createDirectories(noApp().resolve("Contents/MacOS"));
         try (var brew = new FakeLocalApi(socket).answer(STATUS, 200, status());
              var app = new FakeLocalApi("fixture-proof").answer(STATUS, 200, status())) {
-            var dir = Files.createDirectories(noLibrary());
-            Files.createSymbolicLink(dir.resolve("ipnport"), Path.of(Integer.toString(app.port())));
-            Files.writeString(dir.resolve("sameuserproof-" + app.port()), "fixture-proof\n");
-            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            var client = TailscaleClient.forMac(noApp(), library(app.port()), List.of(socket));
             assertEquals(HOST, client.status().dnsName());
             assertEquals(1, app.count("/"));
             assertEquals(0, brew.count("/"), "the app wins, as with Tailscale's own CLI");
+        }
+    }
+
+    /** {@code /Library/Tailscale} naming {@code port}, with the token beside it. */
+    private Path library(int port) throws Exception {
+        var dir = Files.createDirectories(noLibrary());
+        Files.createSymbolicLink(dir.resolve("ipnport"), Path.of(Integer.toString(port)));
+        Files.writeString(dir.resolve("sameuserproof-" + port), "fixture-proof\n");
+        return dir;
+    }
+
+    /** A loopback port nobody listens on: bound, then closed. */
+    private static int closedPort() throws Exception {
+        try (var server = new java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return server.getLocalPort();
+        }
+    }
+
+    @Test
+    void aQuitAppsStaleFilesLeaveTheSocketToAnswer() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        var dir = library(closedPort());
+        try (var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            assertEquals(HOST, client.status().dnsName(), "Tailscale's CLI checks the port and asks the socket too");
+        }
+    }
+
+    @Test
+    void aQuitAppsStaleFilesWithNoSocketSayTheAppIsNotRunning() throws Exception {
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        var dir = library(closedPort());
+        var client = TailscaleClient.forMac(noApp(), dir, List.of(tmp.resolve("tailscaled.socket")));
+        assertEquals(Reason.UNREACHABLE, assertThrows(TailscaleUnavailable.class, client::status).reason());
+    }
+
+    @Test
+    void aProofThatCannotBeReadLeavesTheSocketToAnswer() throws Exception {
+        var socket = tmp.resolve("tailscaled.socket");
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        try (var app = new FakeLocalApi("fixture-proof");
+             var api = new FakeLocalApi(socket).answer(STATUS, 200, status())) {
+            var dir = library(app.port());
+            Files.delete(dir.resolve("sameuserproof-" + app.port()));
+            var client = TailscaleClient.forMac(noApp(), dir, List.of(socket));
+            assertEquals(HOST, client.status().dnsName());
+            assertEquals(0, app.count("/"), "no token reaches the app's port without its proof");
+        }
+    }
+
+    @Test
+    void anAppAloneIsNotProbedBeforeEachRequest() throws Exception {
+        Files.createDirectories(noApp().resolve("Contents/MacOS"));
+        try (var app = new FakeLocalApi("fixture-proof").answer(STATUS, 200, status())) {
+            var client = TailscaleClient.forMac(noApp(), library(app.port()), List.of(tmp.resolve("tailscaled.socket")));
+            client.status();
+            assertEquals(1, app.connections(), "one connection: the request, with no port check before it");
         }
     }
 }

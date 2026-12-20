@@ -32,6 +32,7 @@ final class FakeLocalApi implements AutoCloseable {
     private final ServerSocketChannel server;
     private final Map<String, Answer> answers = new ConcurrentHashMap<>();
     final List<String> requested = new CopyOnWriteArrayList<>();
+    private final java.util.concurrent.atomic.AtomicInteger connections = new java.util.concurrent.atomic.AtomicInteger();
     private final Thread acceptor;
 
     FakeLocalApi(Path socket) throws IOException {
@@ -71,6 +72,11 @@ final class FakeLocalApi implements AutoCloseable {
         return new LocalApiClient(List.of(socket), Duration.ofSeconds(5), Duration.ofSeconds(5));
     }
 
+    /** How many connections were accepted, a request's or not. */
+    int connections() {
+        return connections.get();
+    }
+
     /** How many requests asked for {@code pathPrefix}. */
     long count(String pathPrefix) {
         return requested.stream().filter(p -> p.startsWith(pathPrefix)).count();
@@ -79,6 +85,7 @@ final class FakeLocalApi implements AutoCloseable {
     private void serve() {
         while (server.isOpen()) {
             try (var channel = server.accept()) {
+                connections.incrementAndGet();
                 handle(channel);
             } catch (IOException closed) {
                 return;

@@ -76,7 +76,7 @@ public interface TailscaleClient {
     /**
      * The client for a Mac whose Tailscale.app would be {@code app}, the standalone one naming its
      * LocalAPI in {@code dir}, and Homebrew's tailscaled at the first of {@code sockets} when no app
-     * is installed or the standalone one has not started, as Tailscale's own CLI finds them.
+     * is installed or the standalone one cannot be reached, as Tailscale's own CLI finds them.
      */
     static TailscaleClient forMac(Path app, Path dir, List<Path> sockets) {
         if (AppStoreCliClient.isAppStoreBuild(app)) return new AppStoreCliClient(AppStoreCliClient.cliOf(app), AppStoreCliClient.QUICK, AppStoreCliClient.ISSUE);
