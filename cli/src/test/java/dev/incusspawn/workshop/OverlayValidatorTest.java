@@ -295,6 +295,87 @@ class OverlayValidatorTest {
         assertTrue(result.forEntry("template:tpl-z").orElseThrow().hasErrors());
     }
 
+    private static StagedEntry toolEntry(Operation op, String name, Path target, String yaml) {
+        return new StagedEntry(StagedEntry.idFor(DefinitionKind.TOOL, name), op, DefinitionKind.TOOL, name, target,
+                false, op == Operation.CREATE ? null : "c".repeat(64), yaml, op.wireName() + " " + name, NOW);
+    }
+
+    /** #3341: staged tools and the staged templates that name them are checked as one change. */
+    @Test
+    void aStagedToolIsKnownToTheStagedTemplatesThatNameIt() throws IOException {
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+        var tool = toolEntry(Operation.CREATE, "my-cli", ToolDefLoader.userToolsDir().resolve("my-cli.yaml"), """
+                name: my-cli
+                downloads:
+                  - url: https://example.com/my-cli.tar.gz
+                    extract: /opt/my-cli
+                """);
+        var template = stagedCreate("tpl-cli", ImageDef.userImagesDir().resolve("tpl-cli.yaml"),
+                "name: tpl-cli\nparent: tpl-minimal\ntools: [my-cli]\n");
+
+        var alone = OverlayValidator.validate(List.of(template), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(alone.forEntry("template:tpl-cli").orElseThrow().warnings().stream()
+                .anyMatch(f -> f.message().contains("my-cli")), "without the staged tool it is unknown");
+
+        var both = OverlayValidator.validate(List.of(template, tool), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(both.hasErrors(), () -> both.allErrors().toString());
+        assertFalse(both.forEntry("template:tpl-cli").orElseThrow().warnings().stream()
+                .anyMatch(f -> f.message().contains("my-cli")), () -> both.entries().toString());
+        var checked = both.forEntry("tool:my-cli").orElseThrow();
+        assertTrue(checked.warnings().stream().anyMatch(f -> "downloads[0]".equals(f.field())
+                && f.message().contains("has no sha256")), () -> checked.warnings().toString());
+        assertTrue(checked.reach().stream().anyMatch(r -> r.kind().equals("download")));
+    }
+
+    /** #3341: a staged tool gets every finding isx tools validate gives its file, errors and warnings alike. */
+    @Test
+    void aStagedToolHasTheFindingsOfIsxToolsValidate() throws IOException {
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+        var yaml = """
+                name: odd-tool
+                requires: [no-such-dependency]
+                files:
+                  - path: /etc/odd
+                    content: x
+                    mode: "4755"
+                """;
+        var expected = new java.util.ArrayList<dev.incusspawn.command.ToolsCommand.Validate.Finding>();
+        dev.incusspawn.command.ToolsCommand.Validate.checkText(yaml, "odd-tool.yaml", tools, expected);
+        assertFalse(expected.isEmpty());
+        var result = OverlayValidator.validate(List.of(toolEntry(Operation.CREATE, "odd-tool",
+                ToolDefLoader.userToolsDir().resolve("odd-tool.yaml"), yaml)), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        var checked = result.forEntry("tool:odd-tool").orElseThrow();
+        for (var f : expected) {
+            var findings = f.error() ? checked.errors() : checked.warnings();
+            assertTrue(findings.stream().anyMatch(g -> g.message().equals(dev.incusspawn.util.OutputFormat.oneLine(f.message()))),
+                    () -> f + " missing from " + checked.findings());
+        }
+    }
+
+    /** #3341: deleting a tool a template still installs leaves that template naming nothing. */
+    @Test
+    void deletingAToolATemplateInstallsIsNamed() throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        var file = toolsDir.resolve("mine.yaml");
+        Files.writeString(file, "name: mine\npackages: [jq]\n");
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        Files.writeString(userImages.resolve("tpl-mine.yaml"), "name: tpl-mine\nparent: tpl-minimal\ntools: [mine]\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+        var result = OverlayValidator.validate(List.of(toolEntry(Operation.DELETE, "mine", file, null)),
+                live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> result.allErrors().toString());
+        assertTrue(result.forEntry("tool:mine").orElseThrow().warnings().stream()
+                .anyMatch(f -> f.message().contains("tpl-mine")), () -> result.entries().toString());
+    }
+
     private static StagedEntry stagedCreate(String name, Path target, String yaml) {
         return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), Operation.CREATE,
                 DefinitionKind.TEMPLATE, name, target, false, null, yaml, "create " + name, NOW);
