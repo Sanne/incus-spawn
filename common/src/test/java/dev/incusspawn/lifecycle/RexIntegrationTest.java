@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,6 +29,15 @@ class RexIntegrationTest {
 
     @TempDir
     Path records;
+    @TempDir
+    Path state;
+    /** Where the proxy would publish what its bridge serves; nothing there unless a test writes it. */
+    Path bridgeState;
+
+    @org.junit.jupiter.api.BeforeEach
+    void noBridge() {
+        bridgeState = state.resolve("rex-bridge");
+    }
 
     /** A host whose rex keeps a list of hosts, as {@code rex hosts} does, recording each command. */
     static final class FakeRex implements HostCommands {
@@ -39,14 +49,26 @@ class RexIntegrationTest {
         final List<String> ran = new ArrayList<>();
         /** Run after a remove succeeded, before isx deletes its record. */
         Runnable afterRemove = () -> {};
-        /** Label to {id, endpoint}. */
+        /** Label to {id, endpoint...}. */
         final Map<String, String[]> hosts = new LinkedHashMap<>();
         private int next = 1;
+        HostCommands.Result failEdit;
+        /** Thrown from the next edit, as a start killed while rex runs never returns from it. */
+        Error killDuringEdit;
 
-        String add(String label, String endpoint) {
+        String add(String label, String... endpoints) {
             var id = "host:01a218e9-f7cd-7ec7-b9e3-5dd08f6481%02x".formatted(next++);
-            hosts.put(label, new String[] {id, endpoint});
+            var entry = new String[endpoints.length + 1];
+            entry[0] = id;
+            System.arraycopy(endpoints, 0, entry, 1, endpoints.length);
+            hosts.put(label, entry);
             return id;
+        }
+
+        /** The endpoints of the host labelled {@code label}. */
+        List<String> endpointsOf(String label) {
+            var entry = hosts.get(label);
+            return entry == null ? null : List.of(entry).subList(1, entry.length);
         }
 
         @Override
@@ -63,6 +85,29 @@ class RexIntegrationTest {
         public Result run(Duration timeout, List<String> command, Path directory) {
             directories.add(directory);
             var args = command.subList(1, command.size()).stream().filter(a -> !a.equals("--")).toList();
+            if (args.size() >= 2 && args.subList(0, 2).equals(List.of("hosts", "edit"))) {
+                ran.add(String.join(" ", command));
+                if (killDuringEdit != null) {
+                    var killed = killDuringEdit;
+                    killDuringEdit = null;
+                    throw killed;
+                }
+                if (failEdit != null) return failEdit;
+                // rex hosts edit --endpoint E... -- LABEL: --endpoint replaces them all
+                var endpoints = new ArrayList<String>();
+                for (int i = 2; i < args.size() - 1; i += 2) {
+                    if (!args.get(i).equals("--endpoint")) return new Result(2, "not scripted: " + command);
+                    endpoints.add(args.get(i + 1));
+                }
+                var label = args.getLast();
+                var entry = hosts.get(label);
+                if (entry == null) return new Result(1, "Error: no host has that label: \"" + label + "\"");
+                var edited = new String[endpoints.size() + 1];
+                edited[0] = entry[0];
+                for (int i = 0; i < endpoints.size(); i++) edited[i + 1] = endpoints.get(i);
+                hosts.put(label, edited);
+                return new Result(0, "Changed " + label + ".");
+            }
             if (args.equals(List.of("version"))) return version;
             ran.add(String.join(" ", command));
             if (args.equals(List.of("hosts", "list", "--json"))) {
@@ -72,23 +117,25 @@ class RexIntegrationTest {
                 for (var e : hosts.entrySet()) {
                     if (!first) json.append(',');
                     first = false;
+                    var endpoints = String.join("\",\"", List.of(e.getValue()).subList(1, e.getValue().length));
                     json.append("{\"host\":{\"id\":\"").append(e.getValue()[0]).append("\",\"label\":\"").append(e.getKey())
-                            .append("\",\"endpoints\":[\"").append(e.getValue()[1]).append("\"]},\"from\":\"home\",\"held\":false}");
+                            .append("\",\"endpoints\":[\"").append(endpoints).append("\"]},\"from\":\"home\",\"held\":false}");
                 }
                 return new Result(0, json.append("],\"warnings\":[]}").toString());
             }
-            if (args.size() == 4 && args.subList(0, 2).equals(List.of("hosts", "add"))) {
+            if (args.size() >= 4 && args.subList(0, 2).equals(List.of("hosts", "add"))) {
+                var endpoints = args.subList(3, args.size()).toArray(String[]::new);
                 if (failAdd != null) return failAdd;
                 if (savedThenFailed != null) {
                     var failed = savedThenFailed;
                     savedThenFailed = null;
-                    add(args.get(2), args.get(3));
+                    add(args.get(2), endpoints);
                     return failed;
                 }
                 if (hosts.containsKey(args.get(2))) {
                     return new Result(1, "Error: a host named \"" + args.get(2) + "\" already exists (" + hosts.get(args.get(2))[1] + ").");
                 }
-                add(args.get(2), args.get(3));
+                add(args.get(2), endpoints);
                 return new Result(0, "Added " + args.get(2) + ".");
             }
             if (args.size() == 3 && args.subList(0, 2).equals(List.of("hosts", "remove"))) {
@@ -101,7 +148,7 @@ class RexIntegrationTest {
     }
 
     private RexIntegration rex(FakeRex host) {
-        return new RexIntegration(host, () -> records, (name, ip) -> true);
+        return new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState);
     }
 
     private static String buildWith(String tool, boolean projectLocal) {
@@ -128,7 +175,7 @@ class RexIntegrationTest {
     }
 
     private String recorded(String name) throws Exception {
-        return Files.readString(records.resolve(name)).strip();
+        return Files.readString(records.resolve(name)).strip().lines().findFirst().orElse("");
     }
 
     @Test
@@ -202,7 +249,7 @@ class RexIntegrationTest {
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false), Metadata.STATIC_IP, "10.166.11.20"));
         var host = new FakeRex();
         var asked = new ArrayList<String>();
-        var notYet = new RexIntegration(host, () -> records, (name, ip) -> { asked.add(name + "@" + ip); return false; });
+        var notYet = new RexIntegration(host, () -> records, (name, ip) -> { asked.add(name + "@" + ip); return false; }, () -> bridgeState);
 
         var recorded = started(notYet, daemon, "ws");
         assertEquals(List.of(), host.ran);
@@ -335,7 +382,7 @@ class RexIntegrationTest {
 
         var second = started(rex, daemon, "ws");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "Could not add ws to Rex: Error: connecting to home: timed out", "Add it yourself: rex hosts add ws ssh://ws")),
+                "Could not add ws to Rex: Error: connecting to home: timed out", "Add it yourself: rex hosts add -- ws ssh://ws")),
                 second.events(RecordingOutput.Kind.WARN));
         assertEquals(RexIntegration.NOT_ADDED, recorded("ws"));
 
@@ -425,5 +472,258 @@ class RexIntegrationTest {
     @Test
     void theBuiltInListHasRex() {
         assertTrue(HostIntegration.BUILT_IN.stream().anyMatch(i -> i.tool().equals("rex")));
+    }
+
+    // The Rex bridge over Tailscale (#3394)
+
+    private static final String URL = "https://host.tail1234.ts.net:41002";
+
+    /** A build of today's rex tool, which installs socat, its tailscale parameter as given (null: a build from before it). */
+    private static String rexBuild(String tailscale) {
+        var tools = new LinkedHashMap<String, ToolDef>();
+        var def = new ToolDef();
+        def.setName("rex");
+        def.setPackages(List.of("systemd-pam", "dbus-broker", "socat"));
+        tools.put("rex", def);
+        var instances = new LinkedHashMap<String, BuildSource.ToolInstance>();
+        if (tailscale != null) instances.put("rex", new BuildSource.ToolInstance("rex", Map.of("session", "true", "tailscale", tailscale)));
+        return new BuildSource(Map.of(), tools, instances, null).toJson();
+    }
+
+    private static FakeIncusDaemon bridged(String name, String build) {
+        return daemon(name, Map.of(Metadata.BUILD_SOURCE, build, Metadata.STATIC_IP, "10.51.254.2"));
+    }
+
+    /** The proxy publishing that its bridge serves this host's instances. */
+    private void bridgeServes() throws Exception {
+        new dev.incusspawn.tailscale.RexBridgeState("host.tail1234.ts.net",
+                dev.incusspawn.incus.CidrUtils.parseCidr("10.51.254.0/24"), dev.incusspawn.config.RexConfig.DEFAULT_PORT_RANGE)
+                .write(bridgeState);
+    }
+
+    @Test
+    void theFirstStartTheBridgeServesSaysTheUrlWithoutRexOnTheHostAndLaterStartsSayNothing() throws Exception {
+        bridgeServes();
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        host.onPath = false;
+        var rex = rex(host);
+
+        var first = started(rex, daemon, "ws");
+        assertEquals(List.of("Your other Tailscale devices reach ws's Rex at " + URL), steps(first));
+        assertEquals(List.of("To add it to Rex on one of them: rex hosts add -- ws " + URL),
+                first.events(RecordingOutput.Kind.STEP_NOTE).stream().map(RecordingOutput.Event::msg).toList());
+
+        assertTrue(steps(started(rex, daemon, "ws")).isEmpty(), "said once");
+        assertTrue(host.ran.isEmpty(), "no rex without Rex on the host");
+    }
+
+    @Test
+    void aTemplateThatKeepsItsInstancesLocalGetsNoUrlAndRexOnlyItsHostBlock() throws Exception {
+        bridgeServes();
+        var daemon = bridged("ws", rexBuild("false"));
+        var host = new FakeRex();
+        var rex = rex(host);
+
+        assertEquals(List.of("Added ws to Rex."), steps(started(rex, daemon, "ws")));
+        assertEquals(List.of("ssh://ws"), host.endpointsOf("ws"));
+        assertTrue(rex.done("ws"));
+    }
+
+    @Test
+    void theFirstAddGivesRexBothEndpointsAndRecordsThem() throws Exception {
+        bridgeServes();
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+
+        var first = started(rex, daemon, "ws");
+        assertEquals(List.of("Your other Tailscale devices reach ws's Rex at " + URL, "Added ws to Rex."), steps(first));
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+        assertEquals(List.of(host.hosts.get("ws")[0], "ssh://ws " + URL), Files.readString(records.resolve("ws")).strip().lines().toList());
+        assertTrue(rex.done("ws"), "nothing left to do while the bridge serves the same");
+
+        host.ran.clear();
+        assertTrue(steps(started(rex, daemon, "ws")).isEmpty());
+        assertTrue(host.ran.isEmpty(), host.ran.toString());
+    }
+
+    @Test
+    void aStartAfterTheBridgeCameUpEditsIsxsOwnHostWithEveryEndpointAndOneAfterItWentAwayEditsItBack() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        // Added before the bridge existed, as every instance before #3394 was
+        assertEquals(List.of("Added ws to Rex."), steps(started(rex, daemon, "ws")));
+        var id = recorded("ws");
+
+        bridgeServes();
+        assertFalse(rex.done("ws"), "the bridge changed");
+        var edited = started(rex, daemon, "ws");
+        assertEquals(List.of("Your other Tailscale devices reach ws's Rex at " + URL, "Updated how Rex reaches ws."), steps(edited));
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+        assertTrue(host.ran.contains("rex hosts edit --endpoint ssh://ws --endpoint " + URL + " -- ws"), host.ran.toString());
+        assertEquals(id, recorded("ws"), "the same host, edited");
+
+        Files.delete(bridgeState);
+        assertEquals(List.of("Updated how Rex reaches ws."), steps(started(rex, daemon, "ws")));
+        assertEquals(List.of("ssh://ws"), host.endpointsOf("ws"), "a stale URL is not left on every device");
+        assertTrue(rex.done("ws"));
+    }
+
+    @Test
+    void aHostThePersonPutUnderTheInstancesNameIsNeverEdited() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+        // The person removed isx's host and added their own under the same label
+        host.hosts.remove("ws");
+        host.add("ws", "ssh://my-own-ws");
+
+        bridgeServes();
+        var started = started(rex, daemon, "ws");
+        assertTrue(steps(started).contains("Not updating ws in Rex: the host of that name there is not the one isx added."), steps(started).toString());
+        assertEquals(List.of("ssh://my-own-ws"), host.endpointsOf("ws"));
+        assertTrue(host.ran.stream().noneMatch(c -> c.contains("hosts edit")), host.ran.toString());
+        assertEquals(RexIntegration.NOT_ADDED, recorded("ws"));
+
+        // Nor removed on destroy, since isx recorded it as not its own
+        rex.destroyed("ws", BuildOutput.bound());
+        assertEquals(List.of("ssh://my-own-ws"), host.endpointsOf("ws"));
+    }
+
+    @Test
+    void aFailedEditIsWarnedAndTriedAgainOnTheNextStart() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+        bridgeServes();
+        host.failEdit = new HostCommands.Result(1, "Error: connecting to home: timed out");
+
+        var failed = started(rex, daemon, "ws");
+        assertEquals(1, failed.events(RecordingOutput.Kind.WARN).size());
+        assertEquals(List.of("ssh://ws"), host.endpointsOf("ws"));
+        assertFalse(rex.done("ws"));
+
+        host.failEdit = null;
+        assertEquals(List.of("Updated how Rex reaches ws."), steps(started(rex, daemon, "ws")));
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+    }
+
+    @Test
+    void aDestroyForgetsTheUrlItShowed() throws Exception {
+        bridgeServes();
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+        assertTrue(Files.exists(records.resolve(RexIntegration.TAILSCALE).resolve("ws")));
+
+        rex.destroyed("ws", BuildOutput.bound());
+        assertFalse(Files.exists(records.resolve(RexIntegration.TAILSCALE).resolve("ws")));
+        assertNull(host.endpointsOf("ws"));
+    }
+
+    /** A start killed after it said the URL and before Rex was edited (Ctrl-C during rex hosts edit). */
+    static final class Killed extends Error {
+        Killed() {
+            super("killed");
+        }
+    }
+
+    @Test
+    void aStartKilledBeforeRexWasEditedLeavesTheEditToTheNextStart() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+
+        bridgeServes();
+        host.killDuringEdit = new Killed();
+        assertThrows(Killed.class, () -> rex.started(daemon.client(), "ws",
+                daemon.client().instanceMetadataOrThrow("ws"), BuildOutput.bound()));
+        assertEquals(List.of("ssh://ws"), host.endpointsOf("ws"));
+        assertFalse(rex.done("ws"), "the bridge's change is not settled while Rex has the old endpoints");
+
+        var next = started(rex, daemon, "ws");
+        assertEquals(List.of("Updated how Rex reaches ws."), steps(next), "the URL was said already, the edit is made now");
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+        assertTrue(rex.done("ws"));
+    }
+
+    @Test
+    void anotherRexOnThePathSettlesABridgeChangeSoLaterStartsAskItNothing() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        started(rex(host), daemon, "ws");
+
+        bridgeServes();
+        // The Perl deployment tool now comes first on the PATH; a new process asks it again
+        host.version = new HostCommands.Result(0, "(R)?ex 1.14.3\n");
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+        assertTrue(rex.done("ws"), "isx never edits through another rex, so nothing is left to do");
+        assertTrue(host.ran.stream().noneMatch(c -> c.contains("hosts edit")), host.ran.toString());
+    }
+
+    @Test
+    void aStartWithoutRexOnThePathLeavesABridgeChangeForTheNextStartWithIt() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        started(rex, daemon, "ws");
+
+        bridgeServes();
+        host.onPath = false;
+        started(rex, daemon, "ws");
+        assertFalse(rex.done("ws"), "Rex still has the old endpoints");
+
+        // A start that finds the change still unsettled writes nothing again
+        var seen = records.resolve(".tailscale").resolve("ws");
+        var before = Files.readString(seen);
+        Files.setLastModifiedTime(seen, FileTime.fromMillis(0));
+        started(rex, daemon, "ws");
+        assertEquals(before, Files.readString(seen));
+        assertEquals(FileTime.fromMillis(0), Files.getLastModifiedTime(seen), "the record was written again");
+
+        host.onPath = true;
+        assertEquals(List.of("Updated how Rex reaches ws."), steps(started(rex, daemon, "ws")));
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+    }
+
+    @Test
+    void aRetriedAddFindsIsxsOwnHostThoughTheBridgeMovedSinceTheFirstTry() throws Exception {
+        var daemon = bridged("ws", rexBuild("true"));
+        var host = new FakeRex();
+        var rex = rex(host);
+        host.savedThenFailed = new HostCommands.Result(-1, "timed out");
+        started(rex, daemon, "ws");
+        assertEquals(RexIntegration.RETRY, recorded("ws"));
+        var id = host.hosts.get("ws")[0];
+
+        bridgeServes();
+        var retried = started(rex, daemon, "ws");
+        assertTrue(steps(retried).contains("Added ws to Rex."), steps(retried).toString());
+        assertEquals(id, recorded("ws"), "isx's own host, never taken for the person's");
+        assertFalse(rex.done("ws"));
+        assertEquals(List.of("Updated how Rex reaches ws."), steps(started(rex, daemon, "ws")));
+        assertEquals(List.of("ssh://ws", URL), host.endpointsOf("ws"));
+    }
+
+    @Test
+    void theBridgeServesOnlyTrustedBuildsOfTodaysToolThatDidNotKeepThemLocal() {
+        assertEquals(RexIntegration.Bridging.BRIDGED, bridging(rexBuild("true")));
+        assertEquals(RexIntegration.Bridging.BRIDGED, bridging(rexBuild(null)), "a build from before the parameter");
+        assertEquals(RexIntegration.Bridging.KEPT_LOCAL, bridging(rexBuild("false")));
+        assertEquals(RexIntegration.Bridging.NO_RELAY, bridging(buildWith("rex", false)), "built before rex.yaml installed socat");
+        assertEquals(RexIntegration.Bridging.UNTRUSTED, bridging(buildWith("rex", true)));
+        assertEquals(RexIntegration.Bridging.NOT_REX, bridging(buildWith("herdr", false)));
+    }
+
+    private static RexIntegration.Bridging bridging(String build) {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, build));
+        return RexIntegration.Bridging.of(daemon.client().instanceMetadataOrThrow("ws").path("config"));
     }
 }

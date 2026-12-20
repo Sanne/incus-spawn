@@ -288,6 +288,14 @@ public final class Environment {
         return home().resolve(".local/state/incus-spawn/rex-hosts");
     }
 
+    /**
+     * What the proxy's Rex bridge serves on this host ({@code RexBridgeState}, #3394): written by
+     * the proxy, read by isx to show and register each instance's Tailscale URL.
+     */
+    public static Path rexBridgeStateFile() {
+        return home().resolve(".local/state/incus-spawn/rex-bridge");
+    }
+
     /** Valid workshop staging session ID: ASCII letters, digits, '-' and '_', starting with alphanumeric. */
     public static final Pattern STAGING_SESSION_ID = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$");
 

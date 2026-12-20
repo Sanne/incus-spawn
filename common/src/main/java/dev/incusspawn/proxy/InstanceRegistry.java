@@ -153,16 +153,12 @@ public final class InstanceRegistry {
 
     /**
      * A running instance whose Rex the proxy's Tailscale bridge may serve (#3393): its build
-     * installed the built-in {@code rex} tool, from trusted definitions with a trusted lineage, and
-     * it owns {@code address} on the bridge. Each relayed connection runs {@code socat} in it, which
+     * installed the built-in {@code rex} tool, from trusted definitions with a trusted lineage, its
+     * template did not keep it local, and it owns {@code address} on the bridge. Each relayed connection runs {@code socat} in it, which
      * only a build of {@code rex.yaml} from after #3393 installs: {@code relays} is false for an
      * older build, which gets no listener until it is rebuilt.
      */
     public record RexTarget(String instanceName, String address, boolean relays) {}
-
-    /** The tool whose instances the Rex bridge serves, and the guest program each connection runs. */
-    static final String REX_TOOL = "rex";
-    static final String REX_RELAY_PACKAGE = "socat";
 
     /** The running instances the Rex bridge may serve, from the current snapshot: no Incus request. */
     public List<RexTarget> rexTargets() {
@@ -912,22 +908,15 @@ public final class InstanceRegistry {
     }
 
     /**
-     * {@code owner} as a {@link RexTarget}, or null when its build did not install the built-in
-     * {@code rex} tool. Its lineage is trusted already; {@link HostIntegration#trustedConfig} is
-     * the host integrations' own gate, asked too so the bridge never serves what they refuse.
+     * {@code owner} as a {@link RexTarget}, or null when the bridge does not serve it: by the rule
+     * isx shows each instance's URL by too ({@link dev.incusspawn.lifecycle.RexIntegration.Bridging}).
      */
     private static RexTarget rexTargetOf(Claimant owner) {
-        var json = owner.config().pathText(Metadata.BUILD_SOURCE, "");
-        // The cheap test first: most builds never name the tool, and the bind is not free
-        if (!json.contains("\"" + REX_TOOL + "\"")) return null;
-        if (!dev.incusspawn.lifecycle.HostIntegration.trustedConfig(owner.config())) return null;
-        var source = dev.incusspawn.config.BuildSource.fromJson(json);
-        if (source == null) return null;
-        var rex = source.getTools().get(REX_TOOL);
-        if (rex == null) return null;
-        var packages = rex.getPackages();
-        return new RexTarget(owner.accounts().instanceName(), owner.address(),
-                packages != null && packages.contains(REX_RELAY_PACKAGE));
+        return switch (dev.incusspawn.lifecycle.RexIntegration.Bridging.of(owner.config())) {
+            case BRIDGED -> new RexTarget(owner.accounts().instanceName(), owner.address(), true);
+            case NO_RELAY -> new RexTarget(owner.accounts().instanceName(), owner.address(), false);
+            case NOT_REX, UNTRUSTED, KEPT_LOCAL -> null;
+        };
     }
 
     /**

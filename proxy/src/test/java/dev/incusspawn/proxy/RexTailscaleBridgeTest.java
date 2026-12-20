@@ -396,6 +396,108 @@ class RexTailscaleBridgeTest {
         assertEquals(List.of("blocked"), bridge.unbound().keySet().stream().map(RexTailscaleBridge.Key::instance).toList());
     }
 
+    /** What isx reads to show each instance's URL (#3394): published before the first instance, gone once nothing is served. */
+    @Test
+    void whatTheBridgeServesIsPublishedForIsxAndDeletedWhenItServesNothing(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("rex-bridge");
+        var range = freeBase();
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.ON, range);
+        bridge.publishTo(file);
+        var serves = Optional.of(new dev.incusspawn.tailscale.RexBridgeState(HOST, SUBNET, range));
+
+        bridge.reconcileNow();
+        assertEquals(serves, dev.incusspawn.tailscale.RexBridgeState.read(file), "a first instance's first start can show its URL");
+        assertEquals(0, tailscale.certificates.get(), "and no name was published for it");
+
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        assertEquals(serves, dev.incusspawn.tailscale.RexBridgeState.read(file));
+        assertEquals(serves.get().url("10.1.2.5").orElseThrow(), "https://" + HOST + ":" + (range.first() + 5));
+
+        bridge.configure(new RexConfig(RexConfig.Tailscale.OFF, range));
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file), "rex.tailscale: false serves nothing");
+
+        bridge.configure(new RexConfig(RexConfig.Tailscale.ON, range));
+        bridge.reconcileNow();
+        assertEquals(serves, dev.incusspawn.tailscale.RexBridgeState.read(file));
+        bridge.stop();
+        assertEquals(serves, dev.incusspawn.tailscale.RexBridgeState.read(file),
+                "a restart serves the same again, so starts in between do not edit Rex down and back");
+    }
+
+    @Test
+    void noUrlIsPublishedWhileTheCertificateIsRefusedSoAStopAndAStartDoNotFlipIt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("rex-bridge");
+        var range = freeBase();
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.ON, range);
+        bridge.publishTo(file);
+        tailscale.refuseCertificate = true;
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file), "nothing is served without a certificate");
+
+        // The instance stops: with no target the bridge asks for no certificate, and still publishes nothing
+        targets.clear();
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file), "a URL the next start would show closes at once");
+
+        // A fetch that succeeds publishes again
+        tailscale.refuseCertificate = false;
+        bridge.configure(new RexConfig(RexConfig.Tailscale.ON, range));
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        assertTrue(java.nio.file.Files.exists(file));
+    }
+
+    @Test
+    void aReloadOrAChangedStatusAfterARefusedCertificatePublishesAgain(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("rex-bridge");
+        var range = freeBase();
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.ON, range);
+        bridge.publishTo(file);
+        tailscale.refuseCertificate = true;
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        targets.clear();
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file));
+
+        // A reload: the next new instance's first start is shown its URL
+        bridge.configure(new RexConfig(RexConfig.Tailscale.ON, range));
+        bridge.reconcileNow();
+        assertTrue(java.nio.file.Files.exists(file), "a reload asks again");
+
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        targets.clear();
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file), "refused again");
+
+        // Tailscale stops and comes back with the status the certificate was refused under
+        tailscale.installed = false;
+        bridge.reconcileNow();
+        tailscale.installed = true;
+        // Looked at again once the retry interval has passed
+        bridge.reconcile(System.currentTimeMillis() + 3_600_000);
+        assertFalse(java.nio.file.Files.exists(file), "a Tailscale restart changes nothing the certificate needs");
+
+        // HTTPS turned on in the tailnet changes the host's status
+        tailscale.certDomains = List.of(HOST, "other." + HOST);
+        bridge.reconcileNow();
+        assertTrue(java.nio.file.Files.exists(file), "a changed status asks again");
+    }
+
+    @Test
+    void aStateLeftByAnEarlierProxyIsDeletedByTheFirstCheckThatServesNothing(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("rex-bridge");
+        new dev.incusspawn.tailscale.RexBridgeState(HOST, SUBNET, RexConfig.DEFAULT_PORT_RANGE).write(file);
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.OFF, freeBase());
+        bridge.publishTo(file);
+        bridge.reconcileNow();
+        assertFalse(java.nio.file.Files.exists(file));
+    }
+
     @Test
     void offAsksTailscaleNothing() throws Exception {
         var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.OFF, freeBase());
@@ -714,10 +816,13 @@ class RexTailscaleBridgeTest {
         final AtomicInteger whois = new AtomicInteger();
         final AtomicInteger certificates = new AtomicInteger();
         volatile boolean admit = true;
+        volatile boolean refuseCertificate;
         volatile boolean installed = true;
         volatile boolean tagged;
         volatile boolean reachable = true;
         volatile String name = HOST;
+        /** The names the tailnet issues certificates for, or null for the host's own name. */
+        volatile List<String> certDomains;
         /** Runs as a status is asked for, before its answer. */
         volatile Runnable onStatus = () -> {};
 
@@ -728,7 +833,7 @@ class RexTailscaleBridgeTest {
             if (!reachable) throw new TailscaleUnavailable(TailscaleUnavailable.Reason.UNREACHABLE, "no answer within 5 s");
             if (!installed) throw new TailscaleUnavailable(TailscaleUnavailable.Reason.NOT_INSTALLED, null);
             return new TailscaleStatus(true, List.of(InetAddress.getLoopbackAddress()), name, "nSELF", 11,
-                    tagged ? 0 : OWNER, tagged ? "" : "owner@example.com", tagged, List.of(name));
+                    tagged ? 0 : OWNER, tagged ? "" : "owner@example.com", tagged, certDomains == null ? List.of(name) : certDomains);
         }
 
         @Override
@@ -744,8 +849,9 @@ class RexTailscaleBridgeTest {
         }
 
         @Override
-        public TailscaleCertificate certificate(String domain) {
+        public TailscaleCertificate certificate(String domain) throws TailscaleUnavailable {
             certificates.incrementAndGet();
+            if (refuseCertificate) throw new TailscaleUnavailable(TailscaleUnavailable.Reason.FAILED, "rate limited");
             return certificate;
         }
     }

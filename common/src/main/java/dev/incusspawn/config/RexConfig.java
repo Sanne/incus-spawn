@@ -116,7 +116,7 @@ public record RexConfig(Tailscale tailscale, PortRange portRange) {
     }
 
     /** {@code first-last}, both ports from 1024 to 65535. */
-    static PortRange portRange(String text) {
+    public static PortRange portRange(String text) {
         var value = text.strip();
         int dash = value.indexOf('-');
         if (dash <= 0 || dash == value.length() - 1) {

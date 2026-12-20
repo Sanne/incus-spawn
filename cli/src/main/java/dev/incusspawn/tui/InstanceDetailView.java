@@ -101,6 +101,9 @@ public final class InstanceDetailView {
     int merging;
     /** Whether the TUI's read of the details' files has landed: until then the MCP control row is left out, not called unreadable. */
     boolean filesRead = true;
+    /** Where the host owner's other devices reach the instance's Rex over Tailscale (#3394), or null. */
+    String rexTailscaleUrl;
+    private String cachedRexTailscaleUrl;
 
     private List<Line> cachedLines;
     private InstanceInfo cachedSelected;
@@ -140,6 +143,7 @@ public final class InstanceDetailView {
                 || cachedWrapWidth != wrapWidth
                 || cachedMerging != merging
                 || cachedFilesRead != filesRead
+                || !Objects.equals(cachedRexTailscaleUrl, rexTailscaleUrl)
                 || !Objects.equals(cachedSpinner, spinner)
                 || cachedEpochSecond != epochSecond) {
             contentLines = buildInstanceDetailLines(selected, detailAccountUses, registeredWith, baseImage, mcpScope,
@@ -158,6 +162,7 @@ public final class InstanceDetailView {
             cachedWrapWidth = wrapWidth;
             cachedMerging = merging;
             cachedFilesRead = filesRead;
+            cachedRexTailscaleUrl = rexTailscaleUrl;
             cachedSpinner = spinner;
             cachedEpochSecond = epochSecond;
         }
@@ -487,6 +492,13 @@ public final class InstanceDetailView {
         lines.add(Line.from(List.of(
                 Span.styled("IP address:     ", labelStyle),
                 Span.styled(info.ipv4().isEmpty() ? "-" : info.ipv4(), lineStyle))));
+
+        if (rexTailscaleUrl != null) {
+            // From the proxy's published state alone: a URL with no terminal control in it
+            lines.add(Line.from(List.of(
+                    Span.styled("Rex, Tailscale: ", labelStyle),
+                    Span.styled(OutputFormat.oneLine(rexTailscaleUrl), lineStyle))));
+        }
 
         lines.add(Line.styled("", lineStyle));
         lines.add(Line.from(List.of(Span.styled("Resource limits:", labelStyle))));
