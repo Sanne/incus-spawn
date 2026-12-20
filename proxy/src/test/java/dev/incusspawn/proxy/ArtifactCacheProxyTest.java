@@ -199,8 +199,6 @@ class ArtifactCacheProxyTest {
     static volatile String throttleRetryAfter;
     /** When each throttled GET was answered (nanoTime). */
     static final List<Long> throttledAt = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** When the last GET of a jar came in (nanoTime), throttled or not. */
-    static volatile long lastJarGetAt;
     /** Error answers (4xx, 5xx) left to stall halfway through their body. */
     static final AtomicInteger errorsToStall = new AtomicInteger();
     /**
@@ -290,10 +288,9 @@ class ArtifactCacheProxyTest {
                 return;
             }
         }
-        if (req.method() == HttpMethod.GET && req.path().endsWith(".jar")) lastJarGetAt = System.nanoTime();
         if (req.method() == HttpMethod.GET && req.getHeader("Range") == null
                 && getsToThrottle.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-            throttledAt.add(System.nanoTime());
+            throttledAt.add(CLOCK.nanoTime());
             var throttle = req.response().setStatusCode(429);
             if (throttleRetryAfter != null) throttle.putHeader("Retry-After", throttleRetryAfter);
             throttle.end();
@@ -458,6 +455,7 @@ class ArtifactCacheProxyTest {
 
     @BeforeEach
     void reset() throws Exception {
+        CLOCK.forget();
         routes.clear();
         hits.clear();
         headVersions.clear();
@@ -551,7 +549,6 @@ class ArtifactCacheProxyTest {
         getsToThrottle.set(0);
         throttleRetryAfter = null;
         throttledAt.clear();
-        lastJarGetAt = 0;
         getsToCut.set(0);
         errorsToStall.set(0);
     }
@@ -2405,29 +2402,67 @@ class ArtifactCacheProxyTest {
         publishCutJar(false);
         etag = null;
         proxy.artifactCache.downloadIdleSeconds = 20;
-        proxy.upstream.clientSilenceBudgetSeconds = 2;
 
         // A reset (bytes were sent) long before a stall check would come
-        assertDownloadFails(8);
+        try {
+            var response = answerTo(getPastTheBudget(JAR));
+            assertEquals(502, response.status(), "got " + response.body().length + " bytes");
+        } catch (java.util.concurrent.ExecutionException e) {
+            // reset mid-body
+        }
         assertStaysAbsent(cached(CENTRAL, JAR));
     }
 
     // A query string keeps a request out of the cache: relayed as it is
     static final String RELAYED_JAR = JAR + "?relayed";
 
-    /** Cut by the client's budget of {@code seconds}: reset mid-body, well before the MITM server's 120s. */
-    static void assertCutAtTheBudget(String path, int seconds) throws Exception {
-        proxy.upstream.clientSilenceBudgetSeconds = seconds;
-        var start = System.nanoTime();
+    /** Cut by the client's budget: reset mid-body, well before the MITM server's 120s. */
+    static void assertCutAtTheBudget(String path) throws Exception {
+        var sent = getPastTheBudget(path);
         try {
-            var response = getAsync(CENTRAL, path).toCompletionStage().toCompletableFuture()
-                    .get(seconds + 6, TimeUnit.SECONDS);
+            var response = answerTo(sent);
             fail("got " + response.status() + " with " + response.body().length + " bytes");
         } catch (java.util.concurrent.ExecutionException e) {
             // reset mid-body
         }
-        // Not some failure of its own, which would come at once
-        assertTrue(System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(seconds) / 2, "cut before the budget");
+    }
+
+    /**
+     * A GET whose answer stops partway: once the client has read part of its body, and so the
+     * client's budget counts from that last byte, moves the clock past the budget. Not answered
+     * before then, so a failure of its own, which would come at once, does not pass for the cut.
+     */
+    static Future<Response> getPastTheBudget(String path) throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicLong();
+        var sent = sendAsync(CENTRAL, path, resp -> {
+            var buffer = Buffer.buffer();
+            var whole = io.vertx.core.Promise.<Response>promise();
+            resp.handler(chunk -> {
+                buffer.appendBuffer(chunk);
+                received.addAndGet(chunk.length());
+            });
+            resp.endHandler(end -> whole.complete(new Response(resp.statusCode(), buffer.getBytes(),
+                    resp.getHeader("X-Checksum-SHA1"), resp.headers())));
+            resp.exceptionHandler(whole::tryFail);
+            return whole.future();
+        });
+        await("part of the body to reach the client", () -> received.get() > 0);
+        assertFalse(sent.isComplete(), "answered before the budget");
+        passTheBudget(sent);
+        return sent;
+    }
+
+    /**
+     * Moves the clock past the client's budget, again each time the watchdog waits a whole budget
+     * once more: it does while upstream's answer is held back, which is not a stall.
+     */
+    static void passTheBudget(Future<?> sent) throws Exception {
+        var budget = Duration.ofSeconds(proxy.upstream.clientSilenceBudgetSeconds);
+        CLOCK.advancePastTimer("the watchdog to wait out the client's budget", budget);
+        await("the client's budget to end its request", () -> {
+            if (!sent.isComplete()) CLOCK.advanceIfWaiting(budget);
+            return sent.isComplete();
+        });
     }
 
     @Test
@@ -2435,7 +2470,7 @@ class ArtifactCacheProxyTest {
         // Not left to the MITM server's idle timeout, which drops the client silently at 120s (#929)
         publishCutJar(false);
 
-        assertCutAtTheBudget(RELAYED_JAR, 2);
+        assertCutAtTheBudget(RELAYED_JAR);
         assertEquals(0, rangesAsked.size(), "a relay is not resumed");
     }
 
@@ -2445,7 +2480,7 @@ class ArtifactCacheProxyTest {
         routes.put(CENTRAL + " " + JAR, new Reply(403, randomText(64 * 1024).getBytes(StandardCharsets.UTF_8), null));
         errorsToStall.set(1);
 
-        assertCutAtTheBudget(JAR, 2);
+        assertCutAtTheBudget(JAR);
     }
 
     @Test
@@ -2455,7 +2490,7 @@ class ArtifactCacheProxyTest {
         routes.put(CENTRAL + " " + cdnPath, new Reply(403, randomText(64 * 1024).getBytes(StandardCharsets.UTF_8), null));
         errorsToStall.set(1);
 
-        assertCutAtTheBudget(JAR, 2);
+        assertCutAtTheBudget(JAR);
         assertEquals(1, hitsOn(CENTRAL, cdnPath));
     }
 
@@ -2469,7 +2504,7 @@ class ArtifactCacheProxyTest {
         Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
         try {
             assumeFalse(Files.isWritable(dir), "needs a directory this user cannot write to (not root)");
-            assertCutAtTheBudget(JAR, 2);
+            assertCutAtTheBudget(JAR);
             assertEquals(List.of(), rangesAsked, "an uncached relay is not resumed");
         } finally {
             Files.setPosixFilePermissions(dir, perms);
@@ -2480,10 +2515,12 @@ class ArtifactCacheProxyTest {
     void relayWithNoAnswerIsA502AtTheClientsBudget() throws Exception {
         publishJar(CENTRAL, JAR, "v1");
         getsToIgnore.set(1);
-        proxy.upstream.clientSilenceBudgetSeconds = 2;
 
-        assertEquals(502, getAsync(CENTRAL, RELAYED_JAR).toCompletionStage().toCompletableFuture()
-                .get(8, TimeUnit.SECONDS).status());
+        var sent = getAsync(CENTRAL, RELAYED_JAR);
+        await("the GET to reach upstream", () -> hitsOn(CENTRAL, JAR) == 1);
+        assertFalse(sent.isComplete(), "answered before the budget");
+        passTheBudget(sent);
+        assertEquals(502, answerTo(sent).status());
     }
 
     @Test
@@ -2605,14 +2642,14 @@ class ArtifactCacheProxyTest {
         publishJar(CENTRAL, JAR, "v1");
         getsToThrottle.set(1);
         throttleRetryAfter = "1";
-        var start = System.nanoTime();
 
-        var response = get(CENTRAL, JAR);
+        var sent = getAsync(CENTRAL, JAR);
+        CLOCK.advancePastTimer("the wait Retry-After asks for", Duration.ofSeconds(1));
+        var response = answerTo(sent);
 
         assertEquals(200, response.status());
         assertEquals("v1", response.text());
         assertEquals(1, throttledAt.size());
-        assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(900), "waited Retry-After");
         awaitFile(cached(CENTRAL, JAR), "v1");
     }
 
@@ -2629,10 +2666,10 @@ class ArtifactCacheProxyTest {
     void cacheMissThrottledWithoutRetryAfterBacksOff() throws Exception {
         publishJar(CENTRAL, JAR, "v1");
         getsToThrottle.set(1);
-        var start = System.nanoTime();
 
-        assertEquals("v1", get(CENTRAL, JAR).text());
-        assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(1_900), "waited the base backoff");
+        var sent = getAsync(CENTRAL, JAR);
+        CLOCK.advancePastTimer("the base backoff", Duration.ofSeconds(2));
+        assertEquals("v1", answerTo(sent).text());
     }
 
     @Test
@@ -2654,9 +2691,9 @@ class ArtifactCacheProxyTest {
         // With a slot already reserved, its nanoseconds wrapped negative and took the next one, asking again at once
         var cache = proxy.artifactCache;
         var domain = "overflow.example";
-        assertTrue(cache.throttleDelay(domain, System.nanoTime(), "1", 0) >= 0, "a wait that fits is scheduled");
+        assertTrue(cache.throttleDelay(domain, CLOCK.nanoTime(), "1", 0) >= 0, "a wait that fits is scheduled");
 
-        assertEquals(-1, cache.throttleDelay(domain, System.nanoTime(), "99999999999999", 0));
+        assertEquals(-1, cache.throttleDelay(domain, CLOCK.nanoTime(), "99999999999999", 0));
     }
 
     @Test
@@ -2673,22 +2710,34 @@ class ArtifactCacheProxyTest {
         assertEquals(1, throttledAt.size(), "not asked again, the wait cannot fit");
     }
 
+    static int jarGets() {
+        return hits.entrySet().stream().filter(e -> e.getKey().startsWith("GET")).mapToInt(e -> e.getValue().get()).sum();
+    }
+
     @Test
     void throttledMissesOfOneDomainAreSpacedApart() throws Exception {
         for (var i = 0; i < 3; i++) publishJar(CENTRAL, "/maven2/g/a" + i + "/1/a" + i + "-1.jar", "v" + i);
         getsToThrottle.set(3);
         throttleRetryAfter = "1";
+        // So that no probe's idle timer, of the same second, is taken for a slot
+        proxy.upstream.probeReadIdleSeconds = 15;
 
         var all = new java.util.ArrayList<Future<Response>>();
         for (var i = 0; i < 3; i++) all.add(getAsync(CENTRAL, "/maven2/g/a" + i + "/1/a" + i + "-1.jar"));
-        for (var f : all) assertEquals(200, f.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS).status());
+        var slots = Eventually.poll("the three throttled to wait", () -> {
+            var due = CLOCK.dueTimes(Duration.ofMillis(1), Duration.ofMillis(1_500));
+            return throttledAt.size() == 3 && due.size() == 3 ? due : null;
+        });
 
-        // 3 throttled, then 3 asked again, one slot after the other: the last at least
-        // Retry-After and two spacings of 250ms after the first 429, not all at once after 1s
-        assertEquals(3, throttledAt.size());
-        assertTrue(lastJarGetAt - throttledAt.get(0) >= TimeUnit.MILLISECONDS.toNanos(1_450),
-                "spaced: " + TimeUnit.NANOSECONDS.toMillis(lastJarGetAt - throttledAt.get(0)) + "ms");
-        assertEquals(6, hits.entrySet().stream().filter(e -> e.getKey().startsWith("GET")).mapToInt(e -> e.getValue().get()).sum());
+        // 3 throttled, then 3 asked again, one slot after the other: Retry-After, then two
+        // spacings of 250ms, not all at once after 1s. The clock dates a timer when it is set, a
+        // moment after its slot was computed, and its delay is rounded down to the ms: the gaps it
+        // reads are near 250ms, not exactly it, and a slow runner widens the difference (#3442)
+        assertTrue(slots.get(1) - slots.get(0) >= TimeUnit.MILLISECONDS.toNanos(200), "spaced: " + slots);
+        assertTrue(slots.get(2) - slots.get(1) >= TimeUnit.MILLISECONDS.toNanos(200), "spaced: " + slots);
+        CLOCK.advance(Duration.ofMillis(1_501));
+        for (var f : all) assertEquals(200, answerTo(f).status());
+        assertEquals(6, jarGets());
     }
 
     @Test

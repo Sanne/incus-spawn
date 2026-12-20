@@ -339,8 +339,10 @@ So the time-dependent code reads the time from a clock it is given, and a test m
 In the proxy that clock is `ProxyClock`, held by `Upstream.clock` and read by the caches built on it, the time each request started included.
 It gives a monotonic reading, the wall clock and the timers, since a backoff on the event loop is a timer.
 A test gives the proxy an `AdvancingClock` (proxy tests), which runs with the system clock until the test calls `advance`.
-That adds to every later reading and fires at once each timer then due, on the context that set it.
+That adds to every later monotonic reading and fires at once each timer then due, on the context that set it.
+Its wall clock stays real, since the caches' confirmation times are file times that `VerifiedArtifactStore` compares with the real time.
 `advancePastTimer` first waits until the code has set a timer of the expected length, so the test advances only once the code is waiting.
+A test of a budget first waits until the client has read part of the answer, so the budget counts from that last byte.
 A clock that ran with the system clock is what lets the same test class keep tests of real sockets beside these.
 The price is that a moved clock stays moved for the rest of the class, which is harmless as long as every reading of the migrated classes goes through it.
 `ClockGateTest` holds that: in the classes its `MIGRATED` list names, a direct reading of the system clock or a timer set on Vert.x itself fails, unless a `// system clock:` comment says why it must stay.
