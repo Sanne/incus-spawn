@@ -7,6 +7,7 @@ This page is not published; once a migration is common enough for users, it move
 ## Containers made before swap was allowed
 
 A container branched by an isx before issue 3372 keeps the memory ceiling it was given and cannot swap.
+This is about Linux hosts: on a Mac a container could always swap, and its Incus refuses a swap size.
 isx does not change an existing instance's limits, so a person moves one by hand when it runs short of memory (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap").
 
 ### How to tell

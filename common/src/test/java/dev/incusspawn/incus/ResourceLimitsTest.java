@@ -25,10 +25,16 @@ class ResourceLimitsTest {
 
     @Test
     void aContainerMaySwapUpToTheHostsRam() {
-        assertEquals("7782MiB", ResourceLimits.containerSwapLimitFor(HOST_8));
-        assertEquals("96450MiB", ResourceLimits.containerSwapLimitFor(HOST_96));
-        assertEquals("16GiB", ResourceLimits.containerSwapLimitFor(16 * GIB));
-        assertNull(ResourceLimits.containerSwapLimitFor(-1), "no size to give without the host's RAM");
+        assertEquals("7782MiB", ResourceLimits.containerSwapLimitFor(false, HOST_8));
+        assertEquals("96450MiB", ResourceLimits.containerSwapLimitFor(false, HOST_96));
+        assertEquals("16GiB", ResourceLimits.containerSwapLimitFor(false, 16 * GIB));
+        assertNull(ResourceLimits.containerSwapLimitFor(false, -1), "no size to give without the host's RAM");
+    }
+
+    @Test
+    void aContainerOnAMacGetsNoSwapSize() {
+        // The appliance's Incus refuses a swap size beside a memory limit, so every branch failed (#3372)
+        assertNull(ResourceLimits.containerSwapLimitFor(true, 16 * GIB));
     }
 
     // vmCpusFor(host CPUs, the top tier's physical cores on a hybrid host, else 0)

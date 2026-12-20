@@ -113,13 +113,17 @@ public final class ResourceLimits {
      * null on a host whose RAM cannot be read. Incus gives a container with a hard memory limit a
      * swap limit of 0 unless this key is a size, which it adds to the ceiling, so the host's own
      * swap is then the real bound.
+     *
+     * <p>Null on macOS too: the appliance's Incus finds no swap accounting (appliance/DESIGN.md
+     * "Expected Console Warnings"), so it refuses a size beside a memory limit, which would fail
+     * every branch, and leaves a container without the key free to swap.
      */
     public static String containerSwapLimit() {
-        return containerSwapLimitFor(totalMemoryBytes());
+        return containerSwapLimitFor(dev.incusspawn.Platform.isMacOS(), totalMemoryBytes());
     }
 
-    static String containerSwapLimitFor(long totalBytes) {
-        return totalBytes <= 0 ? null : mibLimit(totalBytes);
+    static String containerSwapLimitFor(boolean macOS, long totalBytes) {
+        return macOS || totalBytes <= 0 ? null : mibLimit(totalBytes);
     }
 
     private static final long GIB = MemorySize.GIB;

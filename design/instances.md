@@ -261,6 +261,13 @@ Several instances at their ceiling overcommit the host sooner, though a ceiling 
 On a host whose RAM cannot be read, a container gets a fixed ceiling and no swap key, since there is no size to give.
 An Incus without the `instance_memory_swap_bytes` API extension, such as Incus 6.0 in Ubuntu 24.04, refuses a size for the key, so there a container gets the ceiling and no swap key (`IncusClient.takesSwapSize`, read from the `/1.0` a connect already holds, and remembered only once the daemon answered).
 
+On macOS a container gets the ceiling and no swap key (measured on a 16 GiB Mac, Incus 7.0.2).
+The appliance's Incus finds no swap accounting (appliance/DESIGN.md "Expected Console Warnings"), so it refuses a swap size beside a memory limit with "Cgroup controller is missing", which failed every branch.
+For the same reason it sets no swap limit of 0 there: without the key `memory.swap.max` is `max`, and a container that allocated 8 GB in a 6.3 GiB VM put 2.4 GiB of it in the VM's swap.
+Chosen: no key on macOS.
+Alternative: make the appliance's Incus find the accounting, by giving it an `init.scope` cgroup to look in; its containers without the key would then get a swap limit of 0, existing ones included.
+The ceiling is a share of the Mac's RAM while the VM has less (`VmManager.detectMemoryMiB`), so by default it never binds: the VM's RAM and swap do, and a runaway there had its process killed by the VM's kernel at 17 GB, with the VM and the container still running.
+
 The values apply to new instances only (Sanne's decision on #3372).
 A branch's own write sets them, so a branch or fork made from now on has them, a branch of a template built earlier included, and no template needs a rebuild.
 An instance made before keeps its ceiling and gets no swap: isx does not rewrite it at a start, and `isx doctor` does not report it.
