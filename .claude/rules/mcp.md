@@ -9,6 +9,8 @@ paths:
   - common/src/main/java/dev/incusspawn/proxy/McpClient*.java
   - cli/src/main/java/dev/incusspawn/command/McpClientGrant.java
   - cli/src/main/java/dev/incusspawn/command/Workshop*.java
+  - cli/src/main/java/dev/incusspawn/workshop/**
+  - cli/src/main/java/dev/incusspawn/tui/WorkshopModal.java
 ---
 
 # MCP server (`isx mcp`)
@@ -230,7 +232,7 @@ Each route admits only its own stamp and refuses an instance holding the other's
 `isx mcp --workshop` serves `WorkshopTools` alone, bound by `WorkshopBinding` to the session id the instance's own stamp holds, re-read before every call (design/templates.md "What the workshop server lets an agent read and stage", #3338).
 A read of a user or `searchPaths` definition goes through `WorkshopTools.grant` (the tier first, then an allowlist entry for that very path) and `readSource`, and its text through `scrubDefinition`; never return a definition, a description or a finding without the scrub.
 A check (`WorkshopTools.validate`) runs over `checkedDefs` and `visibleTools`, never `host.defs()` or `host.tools()`, and passes an `OverlayValidator.View` (`checkView` for what a delete re-exposes, `describe` for every source a finding names, the real definitions only for the stale-target comparisons), since a finding quotes what it read: a hidden template's repos or path, a hidden tool's parameters or file name.
-The workshop's files never apply, answer a read request, raise the tier, discard a session, branch, build or read `mcp.yaml` (`WorkshopNoWritePathTest`); the `craft-template` prompt names only its tools (`WorkshopToolsTest`), and `McpToolTextGateTest` reads its texts.
+The workshop's files never apply, answer a read request, raise the tier, discard a session, branch, build, write a host file or read `mcp.yaml` (`WorkshopNoWritePathTest`); the `craft-template` prompt names only its tools (`WorkshopToolsTest`), and `McpToolTextGateTest` reads its texts.
 The session id is `instance:<name>:<grant>` (`SessionId.ofInstance`; the grant is the stamp's random value, `Metadata.newMcpCallerGrant()`, so a coordinator recreated under the same name is another session and never holds its predecessor's workers).
 `CallerLiveness` says it is alive while the instance exists with that grant (a failed read is alive), `release()` does nothing for it, and `McpSession.resume()` takes back its instances (one listing, before serving; tasks of running ones in the background) -- only those `adopt` would take: one whose template is no longer approved is released instead (`mcp-orphaned` naming the holder, which `Orphans.releasedByHolder` makes an orphan to every session though the holder lives), and a released one is never taken back; a release whose stamp fails is logged and skipped, never failing the take-back.
 A take-back that fails is tried again before every tool call until one succeeds (`McpMain.takeBack`, run by `requireInitAndTakeBack`'s wrapper; calls waiting meanwhile share that attempt's outcome, so a failure costs one listing; after one an `Error` ended, each makes its own), and the call fails with its error meanwhile, so none runs without them counted (#1514).
@@ -253,6 +255,7 @@ The coordination playbook is the `coordinate` MCP prompt (`McpPrompt`, `prompts/
 `isx branch --mcp-client` then checks the endpoint from the guest, and that a supported agent's config holds the entry (`ANY_CONFIG_HAS_ENTRY`; `McpClientCheck`, one exec, warns and never fails the branch; guest output through `OutputFormat.oneLine`).
 Every start path's bit is pinned both ways, `1` for a coordinator and `0` otherwise (`McpClientRegistrationStartTest`, `InstanceListingMcpCallerTest` for the TUI listing).
 The same exec says `ISX_WORKSHOP` from the instance's `workshop-session` stamp, which reconciles the `isx-workshop` entry the same way (`McpClientRegistration.WORKSHOP`, #3339): a start path reads it from the instance it holds (`Metadata.isWorkshopInstance`), and a branch from its request.
+A staged tool whose `proxy:` block changes is written only with its `OverlayValidator.ProxyChange.key()` in `confirmedProxy`, which a caller adds only after the person said yes to that change alone (#3341, design/templates.md "Custom tools in the workshop"); never pass a key the person was not asked about, and never confirm a batch as a whole.
 `isx workshop` (`WorkshopLaunch`) never mounts the person's checkout: a remote is cloned by the guest from a network URL stripped of its credential, and a local checkout is a `git bundle` of `HEAD`, made by host Git with `core.fsmonitor` off.
 A workshop instance is destroyed by `--discard` only while it still holds that session's stamp (`WorkshopDiscard.holdsSession`), and by `isx clean pool` only once its session is gone (design/templates.md "Launching a workshop").
 

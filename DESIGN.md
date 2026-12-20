@@ -133,6 +133,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Launching a workshop
   - The workshop in the TUI
   - What the workshop server lets an agent read and stage
+  - Custom tools in the workshop
 - [Instances: branching, configuration and lifecycle](design/instances.md)
   - Container Model
   - System containers vs application containers
