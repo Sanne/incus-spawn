@@ -595,6 +595,24 @@ The CLI passes `BuildOutput.bound()`, which forwards each message to whatever is
 **Why not:** the binding is process-wide, and the TUI runs lifecycle code on background threads while it draws (a restart, an account switch, a destroy); an explicit output keeps those messages with the TUI's log whatever is bound meanwhile.
 Paths only the CLI or a lent terminal reaches (a branch, a build's starts) take `BuildOutput.bound()` from their caller, or default to it.
 
+**A build's lines belong to their sections** (#1935).
+The seam fixed where a line goes and what kind it is, but not which section it sits in.
+Any code could call the static `BuildOutput.note` or `stepStart`, and its line landed wherever the cursor was.
+A note about an auto-added tool once printed after the DNS check and before the Packages group, outside the Tools group it was about.
+So on the build path a line inside a section is written through the `Output.Group` that section's code holds, and a tool setup is handed the Tools group (`ToolSetup.install` and `reconfigure` with an `Output.Group`), through which it reports its progress.
+Outside a build, a setup reports through its container's output (`ToolSetup.outsideBuild`), never the static calls.
+A helper a setup shares with other commands, such as npm's registry retries, reports through its container's output too, since `isx update-all` runs it with no Tools group.
+The gate does not see a call through a container's output; that output is the bound one in a build, so the line still lands on the live step.
+Code that plans a build (`BuildTools`, `BuildDownloads`, the definition loaders) returns data, and the section that renders it prints it.
+`SectionOutputGateTest` holds all three, and `BuildTranscriptsTest` records a whole build from its parent and a chain set up in one instance against `FakeIncusDaemon`.
+The transcript catches what the types cannot: a line printed between two sections, a tool named twice, a check that reports nothing.
+The build's own steps directly under its header (`Starting from`, `Configuring DNS`) belong to no group, so `BuildCommand` and the step runners still make static calls.
+The gate counts them per file and fails when a count goes up, or goes down without the count being lowered with it.
+It counts `isx branch`, `isx start` and `isx update-all` the same way, the commands it covers next.
+**Alternative:** give `Output.Block`, the build's header, the step methods too, and remove every static line-level call from the build path at once.
+**Why not:** it rewrites every step of `BuildCommand` and the runners shared with other commands in one change, for lines that are already where they belong.
+**What it gives up:** a step directly under the header can still be printed out of place; the transcript's list of the build's own steps is what catches one.
+
 **Text the seam draws is typed** (#3163).
 Text isx did not write kept reaching the terminal unfiltered, and each case was found by a person: prime output, VM console lines, repository paths, an exception's message quoting a guest's `/proc/uptime` (#3160).
 The opposite mistake was as common: `OutputFormat.oneLine` wrapped names validated long before and whole messages of isx's own wording, so a reader could not tell which calls protected anything.

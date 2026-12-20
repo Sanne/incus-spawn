@@ -166,7 +166,12 @@ An exemption whose file no longer writes fails too, and a static import of a str
 Progress or a diagnostic that needs an indent goes in a `group`, whose children sit one level deeper; a result is content and lays out its own fields (`ProxyCommand.Status.field`).
 A line about a section is printed by the code that renders that section, never by code that plans it (#1935): tool resolution returns its auto-added dependencies (`ToolResolution.autoAdded`) and the Tools group puts each one's reason on its line.
 Such a line is written through the `Output.Group` the section's code holds (`group.step`, `group.stepStart`, `group.note`), which writes to the output that opened it.
-The build opens each tool's step from data (`ToolResolution.line`), so a tool setup never labels its own step: it reports what it is doing with `stepProgress`.
+The build opens each tool's step from data (`ToolResolution.line`), so a tool setup never labels its own step.
+A setup reports what it is doing through the Tools group the build hands `install` and `reconfigure` (`tools.stepProgress`), and outside a build through `ToolSetup.outsideBuild(container)`, never a static `BuildOutput` call.
+A helper a setup shares with other commands, such as npm's registry retries (`NpmGlobalInstall`), reports through its container's output (`c.out()`), which is the bound output in a build.
+`SectionOutputGateTest` holds this on the build path: a tool setup makes no static line-level call, planning code (`BuildTools`, `BuildDownloads`, the definition loaders) uses no `BuildOutput` at all, and each file in `BUILD_PATH`, the build's and the commands the gate covers next (branch, start, update-all), makes no more than its count.
+A count only goes down: move a line onto its group's handle and lower the count in the same change (design/terminal.md "A build's lines belong to their sections").
+`BuildTranscriptsTest` records a whole build against `FakeIncusDaemon`, and a new line directly under the build fails it until its expected list names that line.
 A line that names definitions says what each one is: "Installing the sshd tool, which the herdr and orca tools require".
 A tool's version is shown only on its line under Verifying, from its verify command (`ToolVerifier`); a setup never prints one, and a step label never carries one.
 Every built-in tool that puts something in the image declares a verify command, or `ToolVerifyDeclaredTest.NO_CHECK` says why not.

@@ -311,7 +311,7 @@ public class BuildCommand extends BaseCommand {
 
     /** How long the exit hook waits for the build's thread to finish keeping its failed build. */
     static final Duration FAILURE_HANDLING_WAIT = Duration.ofSeconds(30);
-    private volatile ActiveBuild activeBuild;
+    volatile ActiveBuild activeBuild;
 
     /** Templates whose build failed in this invocation, so a later target built on them is skipped. */
     private final Set<String> failedInRun = new LinkedHashSet<>();
