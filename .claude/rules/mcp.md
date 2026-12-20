@@ -8,6 +8,7 @@ paths:
   - proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java
   - common/src/main/java/dev/incusspawn/proxy/McpClient*.java
   - cli/src/main/java/dev/incusspawn/command/McpClientGrant.java
+  - cli/src/main/java/dev/incusspawn/command/Workshop*.java
 ---
 
 # MCP server (`isx mcp`)
@@ -252,6 +253,8 @@ The coordination playbook is the `coordinate` MCP prompt (`McpPrompt`, `prompts/
 `isx branch --mcp-client` then checks the endpoint from the guest, and that a supported agent's config holds the entry (`ANY_CONFIG_HAS_ENTRY`; `McpClientCheck`, one exec, warns and never fails the branch; guest output through `OutputFormat.oneLine`).
 Every start path's bit is pinned both ways, `1` for a coordinator and `0` otherwise (`McpClientRegistrationStartTest`, `InstanceListingMcpCallerTest` for the TUI listing).
 The same exec says `ISX_WORKSHOP` from the instance's `workshop-session` stamp, which reconciles the `isx-workshop` entry the same way (`McpClientRegistration.WORKSHOP`, #3339): a start path reads it from the instance it holds (`Metadata.isWorkshopInstance`), and a branch from its request.
+`isx workshop` (`WorkshopLaunch`) never mounts the person's checkout: a remote is cloned by the guest from a network URL stripped of its credential, and a local checkout is a `git bundle` of `HEAD`, made by host Git with `core.fsmonitor` off.
+A workshop instance is destroyed by `--discard` only while it still holds that session's stamp (`WorkshopDiscard.holdsSession`), and by `isx clean pool` only once its session is gone (design/templates.md "Launching a workshop").
 
 **Set up by `isx init` or `isx mcp setup`.**
 The "Agent Access over MCP" step (`InitCommand.setupMcp`, default off, skipped without a console) registers the server with `claude mcp add --scope user isx -- <launch>` when the host has `claude`, and asks, per template whose chain installs a coding agent (`ToolSetup.codingAgent()`), whether to approve it (#2178).

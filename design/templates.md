@@ -1344,9 +1344,42 @@ A file written in a `searchPaths` checkout ends with a pointer to `git diff` and
 Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
 Discarding removes only the proposals the person was shown, so a read grant and a proposal staged since stay.
 
-The command is hidden from help and completion until the launcher that starts a session exists (#3339), since until then nothing a person runs makes a session to review.
-A caller that holds a running workshop passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
+The launcher passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
 What this gives up: a proposal the agent changes during a review costs the person one more look, and a file the host changed since staging means asking the agent to stage it again, never a merge.
+
+## Launching a workshop
+
+`isx workshop` is the one command that makes a session (`WorkshopLaunch`, #3339).
+It asks everything before the agent takes the terminal: what the agent may read, then which repository it works on.
+The read question is skipped when the person has no template or tool file of their own besides `tpl-agent`, since there is nothing to grant.
+A full read first names each file in which `SecretRedactor` finds a credential, so the person knows a marker replaces it.
+
+The session's manifest is written before the branch, since the workshop server refuses an instance whose session it cannot find.
+The instance is `workshop-` and the first eight characters of the session's id, branched with the `workshop-session` stamp in the copy request, full network and no coordinator grant.
+It starts from `--from`, else `tpl-agent`, else the first built template that holds the preferred agent, else the first with any agent the workshop runs (`WorkshopAgent`).
+Those agents are the ones `McpClientRegistration` registers the workshop server in on every start: Claude Code, Codex, Pi, opencode and Antigravity CLI.
+
+The repository reaches the instance in one of two ways, and never through a mount of the host's checkout.
+A remote is cloned by the guest as the agent, through the proxy, at the branch the checkout is on when that branch is pushed.
+Its URL must be a network URL (`GitPreparation.isRemoteUrl`), any credential in an HTTPS URL is removed, and GitHub over SSH becomes HTTPS, since the guest has no SSH key and the proxy adds the GitHub account to HTTPS.
+A local checkout is handed over as a `git bundle` of `HEAD` and its branch, written in the staging directory and streamed to the guest's `git clone`, then deleted.
+A bundle holds commits alone, so uncommitted changes, untracked files and ignored files stay on the host.
+A shallow clone is not offered as a copy, since its bundle names parents it does not hold and the guest's clone of it fails.
+Git runs on the host with `core.fsmonitor` off, so the checkout's configuration starts no program.
+What this gives up: an agent sees neither the person's uncommitted work nor their unpushed commits on a remote clone, and the option says so.
+
+The agent's first message is a brief: the goal, where the repository is, what it may read, and the `craft-template` playbook, which the server also serves as a prompt.
+The brief is also written to `~/WORKSHOP.md` in the instance, for an agent that takes no first message on its command line (Antigravity CLI), which the person points at it.
+The clone is trusted in Claude Code's, Codex's and Antigravity CLI's settings, as a build trusts a template's repositories, so the agent starts in it without asking.
+Claude Code's question defaults to leaving, so the person's first Enter would otherwise end the agent.
+A source template that needs an account the host lacks is asked about as `isx branch` asks at a terminal, before the branch is refused.
+The agent runs outside any zmx or tmux session, so its exit returns to the host's terminal, where the review opens when anything waits.
+A return runs the agent's own resume action, the one its shell menu runs, so it continues the conversation.
+Once proposals are applied or saved and nothing waits, the workshop ends: its instance is destroyed, then its session.
+After a failed build, a discard or answered read requests alone, the agent still has work to do, so the person is offered the return, a kept instance, or the end.
+A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
+`isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
+`isx clean pool` destroys a workshop instance whose session is gone.
 
 ## What the workshop server lets an agent read and stage
 

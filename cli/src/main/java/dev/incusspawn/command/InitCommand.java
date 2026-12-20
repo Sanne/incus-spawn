@@ -3185,6 +3185,8 @@ public class InitCommand extends BaseCommand {
         later.add(String.format("  %-26s%s", "Return to it", "isx shell " + c.instance()));
         later.add(String.format("  %-26s%s", "See your instances", "isx"));
         if (!plain) later.add(String.format("  %-26s%s", "Change " + c.template(), "isx templates edit " + c.template()));
+        // The agent writes a template of the person's project with them (#3339), when the workshop runs it
+        if (!plain && WorkshopAgent.titled(c.agent()) != null) later.add(String.format("  %-26s%s", "Let it write a template", "isx workshop"));
         // One page that routes to the rest, a template of the person's own first (design/init.md "The completion message")
         later.add(String.format("  %-26s%s", "What to set up next", TerminalLink.link(NEXT_GUIDE)));
         if (c.listLater()) later.add(String.format("  %-26s%s", "Set up more", "isx init"));
