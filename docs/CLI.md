@@ -938,6 +938,14 @@ isx workshop review [<session>] [options]
 
 `isx clean pool` also offers to destroy a workshop instance whose session has ended.
 
+### The workshop in the TUI
+
+In the TUI, `W` on a template starts a workshop that improves it, as `isx workshop <template>` does.
+While a workshop runs in another terminal, the header counts its proposals and read requests.
+Press `v` to review them: allow or deny each read request, then save the files, save and build them, or discard them.
+
+To edit a file or apply only some of them, run `isx workshop review`.
+
 ## `isx account`
 
 Add, remove or rename credentials, and show or change which [credential account](CONFIGURATION.md#credential-accounts) an instance uses.

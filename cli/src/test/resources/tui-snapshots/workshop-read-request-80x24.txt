@@ -1,0 +1,24 @@
+
+
+  ╭ Workshop session "s1" ───────────────────────────────────────────────────╮
+  │ From the instance workshop-s1                                            │
+  │                                                                          │
+  │ Read request, 1 of 2                                                     │
+  │   The agent asked to read the user definition of tpl-one, which this     │
+  │   session may not read yet.                                              │
+  │   File: ~/.config/incus-spawn/images/tpl-one.yaml                        │
+  │   The agent says: I need its packages                                    │
+  │                                                                          │
+  │ NEW tpl-web  in your templates                                           │
+  │   File: ~/.config/incus-spawn/images/tpl-web.yaml                        │
+  │   The agent says: A template for the web app                             │
+  │   The new file:                                                          │
+  │     │ name: tpl-web                                                      │
+  │     │ parent: tpl-minimal                                                │
+  │     │ description: A web stack                                           │
+  │                                                                          │
+  │  a Allow   A Allow every file   d Deny   l Later   Esc Close             │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+

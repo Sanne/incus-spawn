@@ -1,5 +1,4 @@
 
-
   ╭ About incus-spawn ───────────────────────────────────────────────────────╮
   │ incus-spawn (isx) 1.2.3                                                  │
   │ Commit 0000000                                                           │
@@ -41,7 +40,9 @@
   │   C       Clean pool storage                                             │
   │   r       Refresh                                                        │
   │   w       Warnings                                                       │
+  │   v       Review what workshops proposed                                 │
   │   n       New template that builds on the selected one                   │
+  │   W       Workshop: improve the selected template                        │
   │   /       Search / filter                                                │
   │   g/Home  Jump to top               G/End        Jump to bottom          │
   │                                                                          │
@@ -60,5 +61,4 @@
   │                                                                          │
   │  F1/Esc Close   ? AI Help                                                │
   ╰──────────────────────────────────────────────────────────────────────────╯
-
 

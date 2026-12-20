@@ -1,0 +1,24 @@
+
+
+
+
+
+  ╭ Workshop session "s1" ───────────────────────────────────────────────────╮
+  │ From the instance workshop-s1                                            │
+  │                                                                          │
+  │ NEW tpl-web  in your templates                                           │
+  │   File: ~/.config/incus-spawn/images/tpl-web.yaml                        │
+  │   The new file:                                                          │
+  │     │ name: tpl-web                                                      │
+  │     │ parent: tpl-minimal                                                │
+  │                                                                          │
+  │ Discard this proposal?                                                   │
+  │                                                                          │
+  │  y Discard   n Keep it                                                   │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
