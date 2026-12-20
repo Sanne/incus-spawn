@@ -352,6 +352,22 @@ class WorkshopModalTest {
     }
 
     @Test
+    void theSessionListScrollsToKeepTheCursorShown() throws Exception {
+        for (int i = 1; i <= 30; i++) {
+            var id = "w" + i;
+            store.createSession(id, ReadTier.BUILTIN, "workshop-" + id, "tpl-agent", null);
+            stageCreate(id, "tpl-" + id, "name: tpl-" + id + "\nparent: tpl-minimal\n", "");
+        }
+        open();
+
+        // The last session in the list, whatever order it lists them in
+        for (int i = 0; i < 40; i++) press(KeyEvent.ofKey(KeyCode.DOWN));
+
+        var screen = screen(80, 24);
+        assertTrue(screen.contains(Glyphs.CURSOR + " "), screen);
+    }
+
+    @Test
     void nothingWaitingIsSaidSo() {
         open();
 
