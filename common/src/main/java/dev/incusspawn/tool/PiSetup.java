@@ -142,6 +142,12 @@ public class PiSetup implements ToolSetup {
         return List.of(a);
     }
 
+    /** Its version, shown on its line under Verifying (#1935). */
+    @Override
+    public String verifyCommand(java.util.Map<String, String> resolvedParams) {
+        return "pi --version";
+    }
+
     @Override
     public List<String> packages() {
         // fd-find (provides 'fd') and ripgrep (provides 'rg') are pre-installed so

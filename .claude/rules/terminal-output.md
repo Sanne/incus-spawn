@@ -168,6 +168,8 @@ A line about a section is printed by the code that renders that section, never b
 Such a line is written through the `Output.Group` the section's code holds (`group.step`, `group.stepStart`, `group.note`), which writes to the output that opened it.
 The build opens each tool's step from data (`ToolResolution.line`), so a tool setup never labels its own step: it reports what it is doing with `stepProgress`.
 A line that names definitions says what each one is: "Installing the sshd tool, which the herdr and orca tools require".
+A tool's version is shown only on its line under Verifying, from its verify command (`ToolVerifier`); a setup never prints one, and a step label never carries one.
+Every built-in tool that puts something in the image declares a verify command, or `ToolVerifyDeclaredTest.NO_CHECK` says why not.
 Code that hands the terminal over or draws on it whole (an interactive guest command's inherited output, an interactive shell's raw bytes and its status bar, `TerminalProgress`, `isx git-remote-helper`'s and `isx ssh-proxy`'s protocol streams) takes the process's streams and console from the gate `TerminalStreams` (`common/util`), so a stray print in the same file is still caught.
 A window title is no such thing.
 `InteractiveShell` saves, sets and restores it through `BuildOutput.pushWindowTitle` and `popWindowTitle`, and the TUI through `BuildOutput.terminal()`, since the output bound while it draws writes no title.
