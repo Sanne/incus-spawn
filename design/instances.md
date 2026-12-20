@@ -220,6 +220,10 @@ Each piece of work on the path belongs to one of three classes, and its class de
 - Everything else runs beside the start or after the person can type.
   The branch waits for it before it returns only when its own cleanup depends on it, as it does for the host's Git remotes (design/git.md "Auto-remote: added while the branch starts").
 
+A branch reads config.yaml and scans the tool directories once, in its preflight, and hands that read to every later step: the proofs, the CA check, the account-identity reconcile and the action's resolver (#3374).
+A step that read them again would make the person wait for the same files several times in a row.
+What this gives up: a change to config.yaml made while the branch runs reaches it only at its next start.
+
 A check that guards against a rare fault follows the same rule.
 It runs beside the start, or only when something isx already read shows the fault, and it does not add a step that every branch waits for.
 
@@ -227,7 +231,7 @@ What this gives up: work moved off the path reports later, so its messages come 
 Code that overlaps the start is harder to reason about than code that runs in sequence, and needs a test for the order it no longer guarantees.
 A feature that would be one line before the start costs more to write this way.
 
-`InstanceLifecycleRequestBudgetTest` pins the Incus requests of these flows, and `bench/cli.sh`, `bench/trace-branch.sh` and `bench/claude-start.sh` measure the wait against a real Incus.
+`InstanceLifecycleRequestBudgetTest` pins the Incus requests of these flows, `BranchReadsConfigOnceTest` the reads of config.yaml and the tool scans, and `bench/cli.sh`, `bench/trace-branch.sh` and `bench/claude-start.sh` measure the wait against a real Incus.
 The measurements are in docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and "Claude Code's first screen".
 
 ## Resource Limits (Adaptive)

@@ -295,12 +295,17 @@ public class CertificateAuthority {
      * channel: the set is read again on every use, and the same file would be reported each time.
      */
     public static TrustAnchors collectTrustAnchors() {
+        return collectTrustAnchors(SpawnConfig.load());
+    }
+
+    /** {@link #collectTrustAnchors()} under a config.yaml the caller already read. */
+    public static TrustAnchors collectTrustAnchors(SpawnConfig config) {
         var ca = loadOrCreate();
         var caFingerprint = ca.caFingerprint();
         var files = new TreeMap<String, String>();
         files.put(anchorFile(caFingerprint), ca.caCertPem().strip());
         var blocklist = new TreeMap<String, String>();
-        if (SpawnConfig.load().hostCa().propagate()) {
+        if (config.hostCa().propagate()) {
             var caKey = publicKeyOf(ca.caCert());
             var blockedKeys = new HashSet<String>();
             for (var cert : hostBlocklist()) {
@@ -694,6 +699,17 @@ public class CertificateAuthority {
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
                                                  Consumer<String> warn) {
+        return fixContainerCaIfNeeded(incus, container, instance, null, warn);
+    }
+
+    /**
+     * {@link #fixContainerCaIfNeeded(IncusClient, String, JqValue, Consumer)}, comparing against the
+     * set under a config.yaml the caller already read, such as a branch's preflight (#3374), or a
+     * read of its own when {@code config} is null. A set to install is collected afresh under the
+     * lock, from a read of its own.
+     */
+    public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
+                                                 SpawnConfig config, Consumer<String> warn) {
         try {
             // Unlocked, and from the caller's read when it has one: a stamp is written only once the
             // guest holds its set, and marked pending before anything there changes, so a match means
@@ -702,7 +718,8 @@ public class CertificateAuthority {
                     ? instance.getField("config").pathText(Metadata.CA_FINGERPRINT, "")
                     : incus.configGet(container, Metadata.CA_FINGERPRINT);
             if (storedFp.isEmpty()) return false;
-            if (collectTrustAnchors().stamp().equals(storedFp)) return false;
+            var current = config != null ? collectTrustAnchors(config) : collectTrustAnchors();
+            if (current.stamp().equals(storedFp)) return false;
 
             try (var lock = lockTrust(container)) {
                 // The read above may predate another process's reconcile: read the stamp again

@@ -36,6 +36,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
 
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -364,20 +365,25 @@ public final class BranchFlow {
      *                  {@link dev.incusspawn.incus.DiskHint}; null when it could not be read
      * @param proxy where the health check reached the proxy, which the account refresh signals;
      *              null for an airgapped branch, which checks no proxy
+     * @param served the tools the proxy serves under {@code settings}, which the start's proofs take
+     * @param tools the loader preflight scanned the tool directories with, which the branch's action
+     *              resolver reuses (#3374); both are set by {@link #preflight}, null only from the
+     *              short constructor
      */
     public record Preflight(Request request, Map<String, ImageDef> defs,
                             Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                             dev.incusspawn.config.SpawnConfig settings,
                             JqValue sourceInstance, String template, Defaults defaults,
                             IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage,
-                            String subnetDiagnostic, BridgeRead bridge, ProxyHealthCheck.Reached proxy) {
+                            String subnetDiagnostic, BridgeRead bridge, ProxyHealthCheck.Reached proxy,
+                            Map<String, ToolSetup> served, ToolDefLoader tools) {
         public Preflight(Request request, Map<String, ImageDef> defs,
                          Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                          dev.incusspawn.config.SpawnConfig settings,
                          JqValue sourceInstance, String template, Defaults defaults,
                          IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {
             this(request, defs, accounts, accountOrigins, settings, sourceInstance, template, defaults,
-                    proxyOnlyNic, poolUsage, null, null, null);
+                    proxyOnlyNic, poolUsage, null, null, null, null, null);
         }
 
         /** The bridge as preflight read it, or a read of its own for one made without it. */
@@ -465,7 +471,7 @@ public final class BranchFlow {
     /** {@link #preflight(IncusClient, Request, Map, MissingAccounts)} reusing a source read the caller already made. */
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource) {
-        return preflight(incus, req, defs, missingAccounts, prefetchedSource, null);
+        return preflight(incus, req, defs, missingAccounts, prefetchedSource, null, null);
     }
 
     /**
@@ -476,6 +482,17 @@ public final class BranchFlow {
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource,
                                       BridgeRead callersBridge) {
+        return preflight(incus, req, defs, missingAccounts, prefetchedSource, callersBridge, null);
+    }
+
+    /**
+     * {@link #preflight(IncusClient, Request, Map, MissingAccounts, JqValue, BridgeRead)} on the
+     * config.yaml the caller already read, such as the one {@code defs} were loaded from, or a
+     * read of its own when {@code settings} is null. The branch then reads it no more (#3374).
+     */
+    public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
+                                      MissingAccounts missingAccounts, JqValue prefetchedSource,
+                                      BridgeRead callersBridge, SpawnConfig settings) {
         // Before any Incus request: the request alone says it asks for KVM
         var refusal = kvmUnsupportedOnMacOs(Boolean.TRUE.equals(req.kvm()));
         if (refusal != null) throw new BranchException(refusal);
@@ -508,7 +525,9 @@ public final class BranchFlow {
 
         // Resolve and validate the account selection before anything is created: a typo
         // should be reported now, not as a failed API call inside the container later.
-        var config = SpawnConfig.load();
+        // The one read of config.yaml and scan of the tool directories the branch makes: its
+        // proofs, CA check and identity reconcile take them from the preflight (#3374)
+        var config = settings != null ? settings : SpawnConfig.load();
         // The full loader: the credential check follows a project-local tool's requires: too
         var loader = new ToolDefLoader(config.getSearchPaths());
         var served = ToolProxyResolver.proxyToolSetups(config, loader);
@@ -578,7 +597,9 @@ public final class BranchFlow {
             }
         }
         if (!credError.isEmpty()) {
-            config = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
+            var asked = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
+            config = asked.config();
+            served = asked.served();
         }
         // Once nothing else refuses the branch, and with what was just set up: an airgapped one
         // reaches no account, so it is not checked
@@ -588,7 +609,7 @@ public final class BranchFlow {
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
                 sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage,
-                subnetDiagnostic, bridge, proxy);
+                subnetDiagnostic, bridge, proxy, served, loader);
     }
 
     /**
@@ -615,9 +636,12 @@ public final class BranchFlow {
         var source = req.source();
         var networkMode = req.networkMode();
 
-        // Read while the copy runs, as every start does: the tools preflight loaded may include
-        // the current directory's own, which must not decide what the branch is given
-        var placeholders = ProofToken.declaredInBackground();
+        // The tools the proxy serves, as preflight found them: a tool from the current directory's
+        // own definitions counts there as the trusted one of its name, or as absent, so it does not
+        // decide what the branch is given. A preflight made without them reads them while the copy runs
+        var placeholders = preflight.served() != null
+                ? CompletableFuture.completedFuture(ProofToken.declaredFrom(preflight.settings(), preflight.served()))
+                : ProofToken.declaredInBackground();
 
         // The source as preflight read it, for the copy plan
         var sourceInstance = preflight.sourceInstance();
@@ -864,7 +888,8 @@ public final class BranchFlow {
         if (booted == null) booted = started;
 
         if (networkMode != NetworkMode.AIRGAP) {
-            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, warning -> BuildOutput.warn(lines(warning)));
+            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, preflight.settings(),
+                    warning -> BuildOutput.warn(lines(warning)));
             // setupRuntime's script already wrote the nameserver when the branch recorded its gateway
             if (RuntimeSetup.resolvConfFix(prefetched.staticGateway()) == null) {
                 ProxyConfig.fixResolvConfIfNeeded(incus, name, booted);
@@ -874,7 +899,8 @@ public final class BranchFlow {
             // InstancePrep, so an instance used via incus exec, SSH or an IDE is right too.
             // Needs the CA and resolv.conf above -- re-deriving goes through the proxy. From the
             // read before the start: nothing since has written a pin or a stamp.
-            InstanceLifecycle.reconcileAccountIdentities(incus, name, prefetched.instance(), BuildOutput.bound());
+            InstanceLifecycle.reconcileAccountIdentities(incus, name, prefetched.instance(), preflight.settings(),
+                    null, BuildOutput.bound());
         }
         // Once it is up and reachable over SSH: the host halves of its tools (#1720), from the read
         // before the start, which holds the branch's build and stamps. Here as well as in
@@ -960,11 +986,12 @@ public final class BranchFlow {
     /**
      * Asks {@code missingAccounts} for what the branch lacks, last in {@link #preflight} so nothing
      * else refuses the branch after a secret was typed for it, and refuses for what is still missing.
-     * Returns the reloaded config when setup ran, or {@code config} unchanged otherwise.
+     * Returns the reloaded config and what the proxy serves under it when setup ran, or
+     * {@code config} and {@code served} unchanged otherwise.
      */
-    private static SpawnConfig requireAccountsAfterAsking(MissingAccounts missingAccounts, SpawnConfig config,
-                                                          Map<String, ToolSetup> served, ResolvedAccounts accounts,
-                                                          Map<String, ImageDef> defs, ToolDefLoader loader) {
+    private static AfterAsking requireAccountsAfterAsking(MissingAccounts missingAccounts, SpawnConfig config,
+                                                  Map<String, ToolSetup> served, ResolvedAccounts accounts,
+                                                  Map<String, ImageDef> defs, ToolDefLoader loader) {
         if (askForMissing(missingAccounts, config, accounts, defs, loader.allToolSetups(), served)) {
             // What was just set up is in config.yaml, and so in what the proxy serves
             config = SpawnConfig.load();
@@ -973,8 +1000,11 @@ public final class BranchFlow {
         var credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                 loader.allToolSetups(), served);
         if (!credError.isEmpty()) throw new BranchException(credError);
-        return config;
+        return new AfterAsking(config, served);
     }
+
+    /** The config and the tools the proxy serves under it, once the missing accounts were asked for. */
+    private record AfterAsking(SpawnConfig config, Map<String, ToolSetup> served) {}
 
     /** Asks {@code missingAccounts} for what the branch lacks: whether it set anything up. */
     private static boolean askForMissing(MissingAccounts missingAccounts, SpawnConfig config,

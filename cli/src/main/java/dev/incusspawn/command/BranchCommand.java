@@ -7,6 +7,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpScope;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.ProjectConfig;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.DiskHint;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -160,7 +161,8 @@ public class BranchCommand extends BaseCommand {
 
         var preflight = created.preflight();
         var shellPrep = created.prefetched().toShellPrep();
-        var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
+        // The tools preflight read, so the branch does not scan their directories again (#3374)
+        var resolver = new ActionResolver(incus, preflight.tools(),
                 RuntimeServices.toolSetups(), preflight.defs());
         if (!shell) {
             var defaultCmd = resolver.defaultCommandForBranch(preflight.template(), preflight.sourceInstance());
@@ -396,7 +398,9 @@ public class BranchCommand extends BaseCommand {
 
         BranchFlow.Preflight preflight;
         try {
-            preflight = BranchFlow.preflight(incus, request, loadDefinitions(), asksForAccounts() ? new BranchFlow.MissingAccounts() {
+            // The branch's one read of config.yaml: its definitions, preflight and start take it (#3374)
+            var settings = SpawnConfig.load();
+            preflight = BranchFlow.preflight(incus, request, loadDefinitions(settings), asksForAccounts() ? new BranchFlow.MissingAccounts() {
                 @Override
                 public boolean ask(String template, List<CredentialCheck.Missing> missing) {
                     return askForMissing(template, missing);
@@ -406,7 +410,7 @@ public class BranchCommand extends BaseCommand {
                 public boolean warnedOfAccounts() {
                     return warnedOfClassicToken;
                 }
-            } : null, sourceInstance);
+            } : null, sourceInstance, null, settings);
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(lines(failure(e)));
             return null;
@@ -443,8 +447,8 @@ public class BranchCommand extends BaseCommand {
     }
 
     /** Template definitions visible to this branch; overridden by tests. */
-    Map<String, ImageDef> loadDefinitions() {
-        return ImageDef.loadAll();
+    Map<String, ImageDef> loadDefinitions(SpawnConfig settings) {
+        return ImageDef.loadAll(settings.getSearchPaths());
     }
 
     /** The build run when a person asks to build an unbuilt template first; overridden by tests. */
@@ -519,7 +523,7 @@ public class BranchCommand extends BaseCommand {
                     format("'isx project create %s' builds it.", shown));
             return false;
         }
-        if (!loadDefinitions().containsKey(named)) {
+        if (!loadDefinitions(SpawnConfig.load()).containsKey(named)) {
             BuildOutput.error(format("no template or instance named '%s' found to branch from.", shown),
                     TerminalText.literal("Run 'isx list' to see available instances, or 'isx templates' to see templates."));
             return false;

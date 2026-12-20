@@ -1093,9 +1093,21 @@ public class SpawnConfig extends UnreadableFile {
         }
     }
 
+    /**
+     * How many times this process has read config.yaml: a branch reads it once and hands that
+     * read on (#3374), which {@code BranchReadsConfigOnceTest} counts here.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger READS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** {@link #READS}: how many times this process has read config.yaml. */
+    public static int reads() {
+        return READS.get();
+    }
+
     /** As {@link #load}, but a file that cannot be read or parsed throws instead of reading as empty. */
     public static SpawnConfig loadStrict() throws IOException {
         dev.incusspawn.util.UiThread.check("a read of config.yaml", "SpawnConfig.load");
+        READS.incrementAndGet();
         var configFile = file();
         if (HostFile.isAbsent(configFile)) {
             return new SpawnConfig();

@@ -1078,9 +1078,10 @@ public class ImageDef extends DefinitionOrigin {
     }
 
     /**
-     * Load all image definitions with explicit search paths.
+     * Load all image definitions with explicit search paths, such as those of a config.yaml the
+     * caller already read.
      */
-    static Map<String, ImageDef> loadAll(List<String> searchPaths) {
+    public static Map<String, ImageDef> loadAll(List<String> searchPaths) {
         return loadAll(searchPaths, ImageDef::warn);
     }
 
