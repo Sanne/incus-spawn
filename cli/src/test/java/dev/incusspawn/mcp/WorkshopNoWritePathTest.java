@@ -66,6 +66,20 @@ class WorkshopNoWritePathTest {
             Map.entry("redactConfig(config).yaml", Set.of()),
             // The only place it reads a host file, behind the definition-file check
             Map.entry("HostFile.read", Set.of("WorkshopTools.java")),
+            // No host file written or removed, a tools/ or images/ file included (#3341): staging
+            // writes the session's manifest alone, and the person's review writes the definitions
+            Map.entry("HostFile.at", Set.of()),
+            Map.entry("HostFile.delete", Set.of()),
+            Map.entry("HostFile.forceDirectory", Set.of()),
+            Map.entry("HostFile.remove", Set.of()),
+            Map.entry("FileTrees", Set.of()),
+            Map.entry("Files.write", Set.of()),
+            Map.entry("Files.delete", Set.of()),
+            Map.entry("Files.copy", Set.of()),
+            Map.entry("Files.move", Set.of()),
+            Map.entry("Files.create", Set.of()),
+            Map.entry("Files.newOutputStream", Set.of()),
+            Map.entry("Files.newBufferedWriter", Set.of()),
             Map.entry("Files.read", Set.of()),
             Map.entry("Files.newInputStream", Set.of()));
 
@@ -96,6 +110,7 @@ class WorkshopNoWritePathTest {
     void theWorkshopServesNoCoordinatorTool() {
         var names = new WorkshopTools(null, new FakeBackend(), null, null).all().stream().map(McpTool::name).toList();
         assertEquals(List.of("search_docs", "read_doc", "list_templates", "read_template", "list_tools", "read_tool",
-                "list_accounts", "validate_template", "stage_template", "stage_delete_template", "list_staged", "unstage"), names);
+                "list_accounts", "validate_template", "stage_template", "stage_delete_template", "validate_tool", "stage_tool",
+                "stage_delete_tool", "list_staged", "unstage"), names);
     }
 }

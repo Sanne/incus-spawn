@@ -540,12 +540,109 @@ class WorkshopToolsTest {
         assertTrue(call("read_tool", "{\"name\":\"my-tool\"}").path("structuredContent").path("yaml").asText().contains("my-tool"));
     }
 
+    private static final String MY_API = """
+            name: my-api
+            description: My API CLI
+            env:
+              - name: MYAPI_TOKEN
+                value: myapi-placeholder
+            proxy:
+              config-namespace: myapi
+              placeholders:
+                - env: MYAPI_TOKEN
+                  prefix: myapi-
+              configuration:
+                token: { config-path: token, description: My API token, secret: true }
+              auth:
+                - domains: [api.example.com]
+                  type: bearer
+                  token: "${token}"
+            """;
+
+    /** #3341: a staged tool is checked as isx tools validate checks it, with the templates that name it. */
+    @Test
+    void aStagedToolIsCheckedWithTheTemplatesThatNameIt() throws Exception {
+        var cli = """
+                name: my-cli
+                description: A CLI
+                downloads:
+                  - url: https://example.com/my-cli.tar.gz
+                    extract: /opt/my-cli
+                """;
+        var checked = call("validate_tool", "{\"name\":\"my-cli\",\"yaml\":" + json(cli) + "}").path("structuredContent");
+        var entry = checked.path("entries").getElement(0);
+        assertEquals("tool", entry.path("kind").asText());
+        assertTrue(entry.path("warnings").toString().contains("has no sha256"), entry.toString());
+        assertTrue(entry.path("reach").toString().contains("download"), entry.toString());
+        assertTrue(store.loadRequired(session).stagedEntries().isEmpty(), "a check stages nothing");
+
+        var staged = call("stage_tool", "{\"name\":\"my-cli\",\"operation\":\"create\",\"yaml\":" + json(cli) + "}")
+                .path("structuredContent");
+        assertEquals("tool:my-cli", staged.path("id").asText());
+        assertEquals("user", staged.path("layer").asText());
+        // The template that names it is checked over the staged tool, not as naming an unknown one
+        var template = call("stage_template", "{\"name\":\"tpl-cli\",\"operation\":\"create\",\"yaml\":"
+                + json("name: tpl-cli\nparent: tpl-minimal\ntools: [my-cli]\n") + "}").path("structuredContent");
+        assertFalse(template.path("check").toString().contains("is not a tool isx knows"), template.toString());
+
+        // A proxy block is reported as what the user must accept apart, with the account it lacks
+        var api = call("stage_tool", "{\"name\":\"my-api\",\"operation\":\"create\",\"yaml\":" + json(MY_API) + "}")
+                .path("structuredContent").path("check");
+        assertEquals(List.of("api.example.com"), api.path("proxy").path("domains").asList().stream().map(JqValue::asText).toList());
+        assertEquals(List.of("myapi"), api.path("proxy").path("namespaces").asList().stream().map(JqValue::asText).toList());
+        assertTrue(api.path("missing_accounts").toString().contains("myapi"), api.toString());
+
+        // A name that does not match is refused, and so is a tool isx cannot load
+        assertTrue(failed(call("stage_tool", "{\"name\":\"other\",\"operation\":\"create\",\"yaml\":" + json(cli) + "}"),
+                "invalid_argument"));
+        assertTrue(call("unstage", "{\"name\":\"my-api\",\"kind\":\"tool\"}").path("structuredContent").path("removed").asBoolean(false));
+        assertEquals(List.of("tool:my-cli", "template:tpl-cli"),
+                store.loadRequired(session).stagedEntries().stream().map(e -> e.id()).toList());
+    }
+
+    /** #3341: a built-in tool is never deleted, and a file of the user's is changed only once it may be read. */
+    @Test
+    void aToolDeleteOrEditNeedsAFileTheSessionMayRead() throws Exception {
+        var builtin = ToolDefLoader.builtinToolNames().iterator().next();
+        assertTrue(failed(call("stage_delete_tool", "{\"name\":\"" + builtin + "\"}"), "invalid_argument"));
+        assertTrue(failed(call("stage_delete_tool", "{\"name\":\"no-such-tool\"}"), "not_found"));
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("mine.yaml"), "name: mine\ndescription: mine\npackages: [jq]\n");
+        assertTrue(failed(call("stage_delete_tool", "{\"name\":\"mine\"}"), "refused"));
+        assertTrue(failed(call("stage_tool", "{\"name\":\"mine\",\"operation\":\"edit\",\"yaml\":"
+                + json("name: mine\npackages: [git]\n") + "}"), "refused"));
+        assertTrue(store.loadRequired(session).stagedEntries().isEmpty());
+        store.setReadTier(session, ReadTier.FULL);
+        var deleted = call("stage_delete_tool", "{\"name\":\"mine\"}").path("structuredContent");
+        assertEquals("tool:mine", deleted.path("id").asText());
+        // An edit of a built-in writes the user's own copy in its place
+        var edit = call("stage_tool", "{\"name\":\"" + builtin + "\",\"operation\":\"edit\",\"yaml\":"
+                + json(builtinYaml(builtin)) + "}").path("structuredContent");
+        assertTrue(edit.path("overrides_builtin").asBoolean(false), edit.toString());
+        assertTrue(failed(call("stage_tool", "{\"name\":\"mine\",\"operation\":\"create\",\"yaml\":"
+                + json("name: mine\n") + "}"), "invalid_argument"));
+    }
+
+    private static String builtinYaml(String name) throws IOException {
+        try (var in = WorkshopToolsTest.class.getClassLoader()
+                .getResourceAsStream(ToolDefLoader.RESOURCE_DIR + ToolDefLoader.builtinToolFilename(name))) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
     @Test
     void everyToolIsReachedAndMatchesItsSchema() throws Exception {
         stagingAMultiFileRefactoringChecksItAsOneChange();
         toolsDocsAndSchemasAreReadable();
         accountsAreNamesOnly();
         builtInsAreNeverDeletedAndADeleteNamesItsDescendants();
+        call("validate_tool", "{}");
+        call("stage_tool", "{\"name\":\"my-api\",\"operation\":\"create\",\"yaml\":" + json(MY_API) + "}");
+        Files.createDirectories(ToolDefLoader.userToolsDir());
+        Files.writeString(ToolDefLoader.userToolsDir().resolve("mine.yaml"), "name: mine\n");
+        store.setReadTier(session, ReadTier.FULL);
+        call("stage_delete_tool", "{\"name\":\"mine\"}");
         call("list_templates", "{}");
         call("read_template", "{\"name\":\"tpl-app\"}");
         assertEquals(results.toolNames(), results.succeeded);

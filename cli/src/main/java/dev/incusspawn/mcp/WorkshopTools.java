@@ -141,7 +141,8 @@ final class WorkshopTools {
 
     List<McpTool> all() {
         return List.of(searchDocs(), readDoc(), listTemplates(), readTemplate(), listTools(), readTool(),
-                listAccounts(), validateTemplate(), stageTemplate(), stageDeleteTemplate(), listStaged(), unstage());
+                listAccounts(), validateTemplate(), stageTemplate(), stageDeleteTemplate(), validateTool(), stageTool(),
+                stageDeleteTool(), listStaged(), unstage());
     }
 
     // ---- Documentation ----
@@ -233,10 +234,6 @@ final class WorkshopTools {
                         "full", "metadata")
                 .bool("overridden", "A built-in the host reads from a file of the user's that this session may not see", false)
                 .bool("overrides_builtin", "A file of the user's in place of the built-in of the same name", false);
-        var destination = Schema.object()
-                .string("directory", null, true)
-                .choice("layer", null, true, "user", "search-path")
-                .bool("default", "Where a create goes when it leaves destination out", true);
         return new McpTool("list_templates",
                 "List the templates defined on the host, with their inheritance and whether each is built. "
                         + "Built-in templates are always listed; the user's own only as far as this session may read them.",
@@ -246,10 +243,17 @@ final class WorkshopTools {
                                 "builtin", "metadata", "full")
                         .list("templates", null, true, template)
                         .integer("hidden", "How many of the user's templates this session may not list", true)
-                        .list("destinations", "Where stage_template may create a template", true, destination)
+                        .list("destinations", "Where stage_template may create a template", true, destinationSchema())
                         .build(),
                 McpTool.annotations(true, false, true),
                 (args, ctx) -> listTemplatesResult());
+    }
+
+    private static Schema destinationSchema() {
+        return Schema.object()
+                .string("directory", null, true)
+                .choice("layer", null, true, "user", "search-path")
+                .bool("default", "Where a create goes when it leaves destination out", true);
     }
 
     private ToolResult listTemplatesResult() {
@@ -316,7 +320,7 @@ final class WorkshopTools {
             list.add(node.build());
         }
         var destinations = JqArray.arrayBuilder();
-        for (var d : destinations(host, manifest)) destinations.add(d);
+        for (var d : destinations(host, manifest, DefinitionKind.TEMPLATE)) destinations.add(d);
         var result = JqObject.builder(4)
                 .put("read_tier", manifest.readTier().wireName())
                 .put("templates", list.build())
@@ -361,16 +365,16 @@ final class WorkshopTools {
      * The trusted directories a create may name. Below the {@code metadata} tier a session sees
      * only the default one, so the {@code searchPaths} of config.yaml stay unseen.
      */
-    private List<JqObject> destinations(Host host, WorkshopManifest manifest) {
+    private List<JqObject> destinations(Host host, WorkshopManifest manifest, DefinitionKind kind) {
         var out = new ArrayList<JqObject>();
         var policy = host.policy();
         DestinationPolicy.TrustedDestination fallback;
         try {
-            fallback = policy.defaultDestination(DefinitionKind.TEMPLATE);
+            fallback = policy.defaultDestination(kind);
         } catch (RuntimeException e) {
             fallback = null;
         }
-        for (var d : policy.trustedDestinations(DefinitionKind.TEMPLATE)) {
+        for (var d : policy.trustedDestinations(kind)) {
             if (!d.writable()) continue;
             var isDefault = fallback != null && fallback.realDirectory().equals(d.realDirectory());
             // Below metadata only the default, and only when it is the user's own directory: a
@@ -507,6 +511,7 @@ final class WorkshopTools {
                         .choice("read_tier", null, true, "builtin", "metadata", "full")
                         .list("tools", null, true, tool)
                         .integer("hidden", "How many of the user's tool files this session may not list. A template it may read can still name such a tool", true)
+                        .list("destinations", "Where stage_tool may create a tool", true, destinationSchema())
                         .build(),
                 McpTool.annotations(true, false, true),
                 (args, ctx) -> listToolsResult());
@@ -561,10 +566,13 @@ final class WorkshopTools {
             if (builtinYaml || isJava) node.put("overrides_builtin", true);
             list.add(node.build());
         }
-        var result = JqObject.builder(3)
+        var destinations = JqArray.arrayBuilder();
+        for (var d : destinations(host, manifest, DefinitionKind.TOOL)) destinations.add(d);
+        var result = JqObject.builder(4)
                 .put("read_tier", manifest.readTier().wireName())
                 .put("tools", list.build())
                 .put("hidden", (long) hidden)
+                .put("destinations", destinations.build())
                 .build();
         audit("list_tools", "tier=" + manifest.readTier().wireName() + " hidden=" + hidden, "ok");
         return hidden == 0 ? ToolResult.json(result)
@@ -628,7 +636,12 @@ final class WorkshopTools {
         return Schema.object()
                 .string("id", null, true)
                 .string("name", null, true)
+                .choice("kind", null, true, "template", "tool")
                 .choice("operation", null, true, "create", "edit", "delete")
+                .object("proxy", "A tool's credential rules that applying it adds or changes, which the user must accept apart "
+                        + "from everything else", false, Schema.object()
+                        .stringList("domains", "Where the host's proxy would add a credential", true)
+                        .stringList("namespaces", "Whose accounts it would add", true))
                 .list("errors", "Each must be fixed before the user can apply it", true, finding)
                 .list("warnings", null, true, finding)
                 .list("reach", "What the template reaches of the host: shown to the user at review", true, reach)
@@ -644,34 +657,59 @@ final class WorkshopTools {
                         .string("name", "A template to check with the staged ones, without staging it", false)
                         .string("yaml", "Its YAML", false)
                         .build(),
-                Schema.object()
-                        .bool("valid", "Whether the user could apply it, which takes a change without errors", true)
-                        .list("entries", null, true, entrySchema())
-                        .list("errors", "Errors of the change as a whole", true,
-                                Schema.object().string("field", null, true).string("message", null, true))
-                        .build(),
+                validationSchema(),
                 McpTool.annotations(true, false, true),
-                (args, ctx) -> {
-                    var host = new Host();
-                    var entries = new ArrayList<>(host.manifest().stagedEntries());
-                    var name = args.string("name");
-                    var yaml = args.string("yaml");
-                    if ((name == null) != (yaml == null)) {
-                        throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "pass name and yaml together, or neither");
-                    }
-                    if (name != null) {
-                        name = requireName(DefinitionKind.TEMPLATE, name);
-                        var live = host.defs().get(name);
-                        var op = live == null ? Operation.CREATE : Operation.EDIT;
-                        var candidate = candidate(host, name, yaml, op, null, "validate_template");
-                        var id = candidate.id();
-                        entries.removeIf(e -> e.id().equals(id));
-                        entries.add(candidate);
-                    }
-                    var result = validate(host, entries);
-                    audit("validate_template", name == null ? "staged" : name, result.hasErrors() ? "errors" : "valid");
-                    return ToolResult.json(validationJson(result, host));
-                });
+                (args, ctx) -> validateWith(DefinitionKind.TEMPLATE, args, "validate_template"));
+    }
+
+    private McpTool validateTool() {
+        return new McpTool("validate_tool",
+                "Check the tools and templates staged in this session as one change, with a tool of your own added when you "
+                        + "pass name and yaml, which it does not stage. A tool gets the findings isx tools validate gives its file, "
+                        + "and the templates that name it are checked over it. Returns each entry's errors, warnings and host reach.",
+                Schema.object()
+                        .string("name", "A tool to check with the staged changes, without staging it", false)
+                        .string("yaml", "Its YAML", false)
+                        .build(),
+                validationSchema(),
+                McpTool.annotations(true, false, true),
+                (args, ctx) -> validateWith(DefinitionKind.TOOL, args, "validate_tool"));
+    }
+
+    private static JqObject validationSchema() {
+        return Schema.object()
+                .bool("valid", "Whether the user could apply it, which takes a change without errors", true)
+                .list("entries", null, true, entrySchema())
+                .list("errors", "Errors of the change as a whole", true,
+                        Schema.object().string("field", null, true).string("message", null, true))
+                .build();
+    }
+
+    private ToolResult validateWith(DefinitionKind kind, McpTool.Args args, String tool) {
+        var host = new Host();
+        var entries = new ArrayList<>(host.manifest().stagedEntries());
+        var name = args.string("name");
+        var yaml = args.string("yaml");
+        if ((name == null) != (yaml == null)) {
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "pass name and yaml together, or neither");
+        }
+        if (name != null) {
+            name = requireName(kind, name);
+            var op = exists(host, kind, name) ? Operation.EDIT : Operation.CREATE;
+            var candidate = candidate(host, kind, name, yaml, op, null, tool);
+            var id = candidate.id();
+            entries.removeIf(e -> e.id().equals(id));
+            entries.add(candidate);
+        }
+        var result = validate(host, entries);
+        audit(tool, name == null ? "staged" : name, result.hasErrors() ? "errors" : "valid");
+        return ToolResult.json(validationJson(result, host));
+    }
+
+    /** Whether the host defines {@code name} as {@code kind}, a built-in included. */
+    private static boolean exists(Host host, DefinitionKind kind, String name) {
+        return kind == DefinitionKind.TEMPLATE ? host.defs().get(name) != null
+                : host.tools().allToolSetups().containsKey(name);
     }
 
     private McpTool stageTemplate() {
@@ -688,23 +726,48 @@ final class WorkshopTools {
                                 + "the default one when left out", false)
                         .string("summary", "What the change does and why, shown to the user at review", false)
                         .build(),
-                Schema.object()
-                        .string("id", "The proposal's id, which unstage and list_staged name", true)
-                        .string("name", null, true)
-                        .choice("operation", null, true, "create", "edit")
-                        .choice("layer", "Where it would be written; left out below the metadata tier "
-                                + "when that is a directory this session may not see", false, "user", "search-path")
-                        .bool("overrides_builtin", null, true)
-                        .integer("lines_added", null, true)
-                        .integer("lines_removed", null, true)
-                        .object("check", "The check of this template among the staged ones", false, entrySchema())
-                        .build(),
+                stagedSchema("template"),
                 McpTool.annotations(false, false, true),
-                (args, ctx) -> stage(args));
+                (args, ctx) -> stage(DefinitionKind.TEMPLATE, args, "stage_template"));
     }
 
-    private ToolResult stage(McpTool.Args args) {
-        var name = requireName(DefinitionKind.TEMPLATE, args.requireString("name"));
+    private McpTool stageTool() {
+        return new McpTool("stage_tool",
+                "Propose a new tool (a tools/*.yaml file) or a change to one, for the user to review and apply on the host. "
+                        + "It is checked as isx tools validate checks a file, with everything already staged, and refused while it "
+                        + "brings errors. Give every download the sha256 its publisher gives. A 'proxy:' block lets the host's proxy "
+                        + "add the user's credentials to requests: write one only when the user asks for it, since applying it takes "
+                        + "the user's separate yes.",
+                Schema.object()
+                        .string("name", null, true)
+                        .string("yaml", "The whole file, as it should be on the host", true)
+                        .choice("operation", "'create' a new tool, or 'edit' one the host has, a built-in included "
+                                + "(which writes the user's own copy in its place)", true, "create", "edit")
+                        .string("destination", "For a create: one of the directories list_tools names; "
+                                + "the default one when left out", false)
+                        .string("summary", "What the change does and why, shown to the user at review", false)
+                        .build(),
+                stagedSchema("tool"),
+                McpTool.annotations(false, false, true),
+                (args, ctx) -> stage(DefinitionKind.TOOL, args, "stage_tool"));
+    }
+
+    private static JqObject stagedSchema(String kind) {
+        return Schema.object()
+                .string("id", "The proposal's id, which unstage and list_staged name", true)
+                .string("name", null, true)
+                .choice("operation", null, true, "create", "edit")
+                .choice("layer", "Where it would be written; left out below the metadata tier "
+                        + "when that is a directory this session may not see", false, "user", "search-path")
+                .bool("overrides_builtin", null, true)
+                .integer("lines_added", null, true)
+                .integer("lines_removed", null, true)
+                .object("check", "The check of this " + kind + " among the staged changes", false, entrySchema())
+                .build();
+    }
+
+    private ToolResult stage(DefinitionKind kind, McpTool.Args args, String tool) {
+        var name = requireName(kind, args.requireString("name"));
         var yaml = args.requireString("yaml");
         Operation op;
         try {
@@ -713,16 +776,18 @@ final class WorkshopTools {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "operation must be 'create' or 'edit'");
         }
         if (op == Operation.DELETE) {
-            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "operation must be 'create' or 'edit'; stage_delete_template stages a delete");
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "operation must be 'create' or 'edit'; stage_delete_"
+                    + kind.wireName() + " stages a delete");
         }
         var destination = args.string("destination");
         if (op == Operation.EDIT && destination != null) {
-            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "destination is for a create: an edit changes the template's own file");
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "destination is for a create: an edit changes the "
+                    + kind.wireName() + "'s own file");
         }
         var summary = args.string("summary");
         var host = new Host();
-        var target = resolve(host, name, op, destination, "stage_template");
-        var candidate = candidate(host, name, yaml, op, target, "stage_template");
+        var target = resolve(host, kind, name, op, destination, tool);
+        var candidate = candidate(host, kind, name, yaml, op, target, tool);
         var others = host.manifest().stagedEntries().stream().filter(e -> !e.id().equals(candidate.id())).toList();
         var before = validate(host, others);
         var withIt = new ArrayList<>(others);
@@ -730,7 +795,7 @@ final class WorkshopTools {
         var after = validate(host, withIt);
         var brought = broughtErrors(before, after, candidate.id());
         if (!brought.isEmpty()) {
-            audit("stage_template", name, "refused: errors");
+            audit(tool, name, "refused: errors");
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "'" + name + "' was not staged: it brings errors. "
                     + "Fix them and stage it again:\n- " + String.join("\n- ", brought.stream()
                     .map(f -> scrub(f.field() + ": " + f.message(), host)).toList()));
@@ -738,39 +803,38 @@ final class WorkshopTools {
         // Read before staging: a read that fails afterwards would report a staged change as not staged
         String base;
         try {
-            base = target.overridesBuiltIn()
-                    ? builtinResource(ImageDef.RESOURCE_DIR + ImageDef.builtinFilenameFor(name))
+            base = target.overridesBuiltIn() ? builtinBase(kind, name)
                     : op == Operation.EDIT ? readSource(target.targetPath()) : "";
         } catch (ToolError e) {
-            audit("stage_template", name, "refused: base");
+            audit(tool, name, "refused: base");
             throw new ToolError(e.code, "'" + name + "' was not staged: " + e.getMessage(), e);
         }
         StagedEntry staged;
         try {
             staged = op == Operation.CREATE
-                    ? store.stageCreate(binding.sessionId(), DefinitionKind.TEMPLATE, name, target, yaml, summary)
-                    : store.stageEdit(binding.sessionId(), DefinitionKind.TEMPLATE, name, target, yaml, summary);
+                    ? store.stageCreate(binding.sessionId(), kind, name, target, yaml, summary)
+                    : store.stageEdit(binding.sessionId(), kind, name, target, yaml, summary);
         } catch (StagingStore.StagingLimitException e) {
-            audit("stage_template", name, "refused: limit");
+            audit(tool, name, "refused: limit");
             throw new ToolError(ToolError.Code.LIMIT, e.getMessage() + ". Unstage a proposal, or ask the user to review what is staged.");
         } catch (NoSuchFileException e) {
             throw new ToolError(ToolError.Code.REFUSED, "This workshop session has ended: the host discarded it. "
                     + "Ask the user to start isx workshop again.");
         } catch (IllegalArgumentException e) {
-            audit("stage_template", name, "refused");
+            audit(tool, name, "refused");
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "'" + name + "' was not staged: " + OutputFormat.oneLine(e.getMessage()));
         } catch (IOException e) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not stage '" + name + "': " + OutputFormat.oneLine(e.getMessage()));
         }
         var diff = LineCount.between(base, staged.candidateYaml());
         var check = after.forEntry(candidate.id()).map(v -> entryJson(v, host)).orElse(null);
-        audit("stage_template", name + " " + op.wireName() + " +" + diff.added() + " -" + diff.removed(), "staged");
+        audit(tool, name + " " + op.wireName() + " +" + diff.added() + " -" + diff.removed(), "staged");
         var out = JqObject.builder(8)
                 .put("id", staged.id())
                 .put("name", name)
                 .put("operation", op.wireName());
         // Below metadata a new file's directory stays unseen when it is a searchPaths one: the
-        // default the person set there is left out of list_templates too. An edit of an existing
+        // default the person set there is left out of the listing too. An edit of an existing
         // file needed a read of it, which named its layer already.
         var newFile = op == Operation.CREATE || target.overridesBuiltIn();
         var searchPath = target.layer() != DestinationPolicy.Layer.USER;
@@ -812,7 +876,7 @@ final class WorkshopTools {
             audit("stage_delete_template", name, "refused: built-in");
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "'" + name + "' is a built-in template, which is never deleted.");
         }
-        var target = resolve(host, name, Operation.DELETE, null, "stage_delete_template");
+        var target = resolve(host, DefinitionKind.TEMPLATE, name, Operation.DELETE, null, "stage_delete_template");
         var descendants = JqArray.arrayBuilder();
         int hidden = 0;
         // Named only where the chain the session sees reaches it: a descendant through a hidden
@@ -854,6 +918,57 @@ final class WorkshopTools {
                 .put("name", name)
                 .put("descendants", descendants.build())
                 .put("hidden_descendants", (long) hidden);
+        if (check != null) out.put("check", check);
+        return ToolResult.json(out.build(), "Staged. The user reviews it in isx workshop review, or when the workshop ends.");
+    }
+
+    private McpTool stageDeleteTool() {
+        return new McpTool("stage_delete_tool",
+                "Propose deleting one of the user's tool files, for the user to review on the host. A built-in tool is never deleted. "
+                        + "The check names the templates that install it when the delete leaves the host without a tool of that name.",
+                Schema.object()
+                        .string("name", null, true)
+                        .string("summary", "Why, shown to the user at review", false)
+                        .build(),
+                Schema.object()
+                        .string("id", null, true)
+                        .string("name", null, true)
+                        .object("check", "The check of the staged change with this delete in it", false, entrySchema())
+                        .build(),
+                McpTool.annotations(false, false, true),
+                (args, ctx) -> stageDeleteTool(args));
+    }
+
+    private ToolResult stageDeleteTool(McpTool.Args args) {
+        var name = requireName(DefinitionKind.TOOL, args.requireString("name"));
+        var host = new Host();
+        if (!host.tools().allToolSetups().containsKey(name)) throw notFound(DefinitionKind.TOOL, name, host);
+        if ("built-in".equals(host.tools().getSource(name))) {
+            audit("stage_delete_tool", name, "refused: built-in");
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "'" + name + "' is a built-in tool, which is never deleted.");
+        }
+        var target = resolve(host, DefinitionKind.TOOL, name, Operation.DELETE, null, "stage_delete_tool");
+        // Checked before it is written, as stage_delete_template does
+        var id = StagedEntry.idFor(DefinitionKind.TOOL, name);
+        var withIt = new ArrayList<>(host.manifest().stagedEntries());
+        withIt.removeIf(e -> e.id().equals(id));
+        withIt.add(new StagedEntry(id, Operation.DELETE, DefinitionKind.TOOL, name, target.targetPath(),
+                false, target.baseSha256(), null, args.string("summary"), Instant.now()));
+        var check = validate(host, withIt).forEntry(id).map(v -> entryJson(v, host)).orElse(null);
+        StagedEntry staged;
+        try {
+            staged = store.stageDelete(binding.sessionId(), DefinitionKind.TOOL, name, target, args.string("summary"));
+        } catch (StagingStore.StagingLimitException e) {
+            throw new ToolError(ToolError.Code.LIMIT, e.getMessage() + ". Unstage a proposal, or ask the user to review what is staged.");
+        } catch (NoSuchFileException e) {
+            throw new ToolError(ToolError.Code.REFUSED, "This workshop session has ended. Ask the user to start isx workshop again.");
+        } catch (IllegalArgumentException e) {
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "'" + name + "' was not staged: " + OutputFormat.oneLine(e.getMessage()));
+        } catch (IOException e) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not stage '" + name + "': " + OutputFormat.oneLine(e.getMessage()));
+        }
+        audit("stage_delete_tool", name, "staged");
+        var out = JqObject.builder(3).put("id", staged.id()).put("name", name);
         if (check != null) out.put("check", check);
         return ToolResult.json(out.build(), "Staged. The user reviews it in isx workshop review, or when the workshop ends.");
     }
@@ -916,7 +1031,8 @@ final class WorkshopTools {
         return new McpTool("unstage",
                 "Withdraw one of this session's proposals before the user reviews it.",
                 Schema.object()
-                        .string("name", "The staged template's name", true)
+                        .string("name", "The staged template's or tool's name", true)
+                        .choice("kind", "What the name is; 'template' when left out", false, "template", "tool")
                         .build(),
                 Schema.object()
                         .string("id", null, true)
@@ -924,8 +1040,12 @@ final class WorkshopTools {
                         .build(),
                 McpTool.annotations(false, false, true),
                 (args, ctx) -> {
-                    var name = requireName(DefinitionKind.TEMPLATE, args.requireString("name"));
-                    var id = StagedEntry.idFor(DefinitionKind.TEMPLATE, name);
+                    var kindName = args.string("kind");
+                    var kind = kindName == null || kindName.equals("template") ? DefinitionKind.TEMPLATE
+                            : kindName.equals("tool") ? DefinitionKind.TOOL : null;
+                    if (kind == null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "kind must be 'template' or 'tool'");
+                    var name = requireName(kind, args.requireString("name"));
+                    var id = StagedEntry.idFor(kind, name);
                     boolean removed;
                     try {
                         removed = store.unstage(binding.sessionId(), id);
@@ -942,24 +1062,41 @@ final class WorkshopTools {
     // ---- Helpers: staging ----
 
     /** Where a staged change of {@code name} lands, decided by the host's policy from the name alone. */
-    private DestinationPolicy.ResolvedTarget resolve(Host host, String name, Operation op, String destination, String tool) {
-        var defs = host.defs();
-        var live = defs.get(name);
-        if (op != Operation.CREATE && live != null && !live.isBuiltIn()) {
+    private DestinationPolicy.ResolvedTarget resolve(Host host, DefinitionKind kind, String name, Operation op,
+                                                     String destination, String tool) {
+        if (op != Operation.CREATE) {
             // An agent never rewrites or deletes a file of the user's it may not read
-            requireFull(host, DefinitionKind.TEMPLATE, name, sourceOf(live), layerOf(live), null, tool);
+            if (kind == DefinitionKind.TEMPLATE) {
+                var live = host.defs().get(name);
+                if (live != null && !live.isBuiltIn()) {
+                    requireFull(host, kind, name, sourceOf(live), layerOf(live), null, tool);
+                }
+            } else if (host.tools().allToolSetups().containsKey(name) && !"built-in".equals(host.tools().getSource(name))) {
+                var path = Path.of(host.tools().getSource(name));
+                requireFull(host, kind, name, path, layerOfPath(path), null, tool);
+            }
         }
         if (op == Operation.CREATE && destination != null && !destination.isBlank()
                 && host.manifest().readTier() == ReadTier.BUILTIN) {
             // Below metadata the searchPaths stay unseen: a stage must not confirm a guessed one
-            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "This session may create a template only in the default "
-                    + "directory; leave destination out. " + HOW_TO_APPROVE);
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "This session may create a " + kind.wireName()
+                    + " only in the default directory; leave destination out. " + HOW_TO_APPROVE);
         }
+        var policy = host.policy();
         try {
+            if (kind == DefinitionKind.TOOL) {
+                var tools = host.tools();
+                return switch (op) {
+                    case CREATE -> policy.resolveToolCreate(name, destination, tools);
+                    case EDIT -> policy.resolveToolEdit(name, tools);
+                    case DELETE -> policy.resolveToolDelete(name, tools);
+                };
+            }
+            var defs = host.defs();
             return switch (op) {
-                case CREATE -> host.policy().resolveCreate(DefinitionKind.TEMPLATE, name, destination, defs);
-                case EDIT -> host.policy().resolveEdit(DefinitionKind.TEMPLATE, name, defs);
-                case DELETE -> host.policy().resolveDelete(DefinitionKind.TEMPLATE, name, defs);
+                case CREATE -> policy.resolveCreate(kind, name, destination, defs);
+                case EDIT -> policy.resolveEdit(kind, name, defs);
+                case DELETE -> policy.resolveDelete(kind, name, defs);
             };
         } catch (DestinationPolicy.DestinationPolicyException e) {
             audit(tool, name, "refused: destination");
@@ -971,22 +1108,28 @@ final class WorkshopTools {
     }
 
     /** An entry of {@code yaml} as it would be staged, for a check: never written. */
-    private StagedEntry candidate(Host host, String name, String yaml, Operation op,
+    private StagedEntry candidate(Host host, DefinitionKind kind, String name, String yaml, Operation op,
                                   DestinationPolicy.ResolvedTarget target, String tool) {
         if (yaml.getBytes(StandardCharsets.UTF_8).length > store.maxEntryBytes()) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "The YAML is larger than " + store.maxEntryBytes() + " bytes");
         }
-        ImageDef parsed;
+        String parsedName;
         try {
-            parsed = ImageDef.parseYaml(yaml);
+            if (kind == DefinitionKind.TEMPLATE) {
+                var parsed = ImageDef.parseYaml(yaml);
+                parsedName = parsed == null ? null : parsed.getName();
+            } else {
+                var parsed = ToolDef.loadFromStream(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+                parsedName = parsed == null ? null : parsed.getName();
+            }
         } catch (IOException | RuntimeException e) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "The YAML does not parse: " + OutputFormat.oneLine(String.valueOf(e.getMessage())));
         }
-        if (parsed == null || !name.equals(parsed.getName())) {
+        if (!name.equals(parsedName)) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "The YAML's 'name:' must be '" + name + "'");
         }
-        var resolved = target != null ? target : resolve(host, name, op, null, tool);
-        return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), op, DefinitionKind.TEMPLATE, name,
+        var resolved = target != null ? target : resolve(host, kind, name, op, null, tool);
+        return new StagedEntry(StagedEntry.idFor(kind, name), op, kind, name,
                 resolved.targetPath(), resolved.overridesBuiltIn(), resolved.baseSha256(), yaml, "", Instant.now());
     }
 
@@ -1004,7 +1147,8 @@ final class WorkshopTools {
         // The real definitions only to tell whether a staged change still fits its file, so an
         // edit staged at full stays current when the person lowers the tier
         return OverlayValidator.validate(entries, host.checkDefs, host.config, host.checkTools, ToolDefLoader.CDI_TOOLS,
-                new OverlayValidator.View(host.defs(), def -> checkView(manifest, def), def -> describe(manifest, def)));
+                new OverlayValidator.View(host.defs(), def -> checkView(manifest, def), def -> describe(manifest, def),
+                        host.tools()));
     }
 
     /**
@@ -1125,10 +1269,20 @@ final class WorkshopTools {
         v.reachDelta().added().forEach(r -> added.add(reach(r, host)));
         var missing = JqArray.arrayBuilder();
         for (CredentialCheck.Missing m : v.missingCredentials()) missing.add(m.credential());
-        return JqObject.builder(8)
+        var out = JqObject.builder(10)
                 .put("id", v.entry().id())
                 .put("name", v.entry().name())
-                .put("operation", v.entry().operation().wireName())
+                .put("kind", v.entry().kind().wireName())
+                .put("operation", v.entry().operation().wireName());
+        var proxy = v.proxyChange();
+        if (proxy != null) {
+            var domains = JqArray.arrayBuilder();
+            proxy.after().domains().forEach(d -> domains.add(scrub(d, host)));
+            var namespaces = JqArray.arrayBuilder();
+            proxy.after().namespaces().forEach(namespaces::add);
+            out.put("proxy", JqObject.builder(2).put("domains", domains.build()).put("namespaces", namespaces.build()).build());
+        }
+        return out
                 .put("errors", errors.build())
                 .put("warnings", warnings.build())
                 .put("reach", reach.build())
@@ -1338,6 +1492,13 @@ final class WorkshopTools {
         var staged = host.manifest().findEntry(kind, name).isPresent();
         return new ToolError(ToolError.Code.NOT_FOUND, "The host defines no " + kind.wireName() + " '" + name + "'"
                 + (staged ? "; this session has staged it, which list_staged shows." : ". list_" + kind.wireName() + "s lists them."));
+    }
+
+    /** The built-in {@code name} as isx ships it, which an override replaces: "" for a tool isx defines in Java. */
+    private static String builtinBase(DefinitionKind kind, String name) {
+        if (kind == DefinitionKind.TEMPLATE) return builtinResource(ImageDef.RESOURCE_DIR + ImageDef.builtinFilenameFor(name));
+        var file = ToolDefLoader.builtinToolFilename(name);
+        return file == null ? "" : builtinResource(ToolDefLoader.RESOURCE_DIR + file);
     }
 
     /** The description of the YAML built-in tool {@code name} as isx ships it, or "" when it has none. */
