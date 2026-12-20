@@ -35,7 +35,7 @@ import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
-import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.HostPath;
@@ -70,6 +70,11 @@ import static dev.incusspawn.util.BuildOutput.YELLOW;
 import static dev.incusspawn.util.BuildOutput.stripAnsi;
 import static dev.incusspawn.util.BuildOutput.styled;
 import static dev.incusspawn.command.CredentialSetup.readInput;
+import static dev.incusspawn.util.TerminalText.concat;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "init",
@@ -127,12 +132,13 @@ public class InitCommand extends BaseCommand {
 
     // Methods, not constants: whether to style is known only at run time, and a static final
     // would be decided when the native image is built.
-    private static String topBorder() { return styled(CYAN, "╭" + BORDER_H + "╮"); }
-    private static String bottomBorder() { return styled(CYAN, "╰" + BORDER_H + "╯"); }
+    private static TerminalText topBorder() { return TerminalText.styled(CYAN, line("╭" + BORDER_H + "╮")); }
+    private static TerminalText bottomBorder() { return TerminalText.styled(CYAN, line("╰" + BORDER_H + "╯")); }
 
     /** A top border that carries {@code title}: {@code ╭─ Welcome to isx ───╮}. */
-    private static String topBorder(String title) {
-        return styled(CYAN, "╭─ ") + styled(BOLD, title) + styled(CYAN, " " + "─".repeat(BOX_WIDTH - title.length() - 3) + "╮");
+    private static TerminalText topBorder(String title) {
+        return concat(TerminalText.styled(CYAN, literal("╭─ ")), TerminalText.styled(BOLD, line(title)),
+                TerminalText.styled(CYAN, line(" " + "─".repeat(BOX_WIDTH - title.length() - 3) + "╮")));
     }
 
     /**
@@ -153,16 +159,24 @@ public class InitCommand extends BaseCommand {
             Map.entry("vm", "Incus runs in a small Linux VM on macOS: init downloads its appliance when it is missing and starts it."),
             Map.entry("podman", "Lets instances run containers of their own (podman, Docker, Testcontainers) on a Linux host whose AppArmor restricts user namespaces, as Ubuntu's does. Lifting the restriction applies to every program on the host, so this step asks first."));
 
+    /** Each of {@code wrapped}, lines a wrap made, as one line that cannot drive a terminal. */
+    private static TerminalText[] eachLine(List<String> wrapped) {
+        return wrapped.stream().map(TerminalText::line).toArray(TerminalText[]::new);
+    }
+
     /** A step's hint, broken into lines that fit under its header. */
     private static String[] hint(String text) {
         return Lines.wrap(text).toArray(String[]::new);
     }
 
-    /** A warning's details: {@code prose} wrapped to the frame's step width, then {@code whole}, a line each. */
-    private static String[] fitted(String prose, String... whole) {
+    /**
+     * A warning's details: {@code prose} wrapped to the frame's step width, then {@code whole}, a
+     * line each, every line as {@link TerminalText#lines} makes it.
+     */
+    private static TerminalText[] fitted(String prose, String... whole) {
         var lines = new java.util.ArrayList<>(Lines.wrap(prose, Lines.WIDTH - 2));
         lines.addAll(List.of(whole));
-        return lines.toArray(String[]::new);
+        return TerminalText.each(lines.toArray(String[]::new));
     }
 
     /**
@@ -182,33 +196,47 @@ public class InitCommand extends BaseCommand {
     // Not final: a flow test hands in one whose network and host calls are its own
     CredentialSetup credentials = new CredentialSetup();
 
-    private static String pad(String s, int width) {
-        int vlen = stripAnsi(s).length();
+    private static TerminalText pad(TerminalText s, int width) {
+        int vlen = stripAnsi(s.text()).length();
         if (vlen >= width) return s;
-        return s + " ".repeat(width - vlen);
+        return concat(s, line(" ".repeat(width - vlen)));
     }
 
     /** {@code content} between the frame's borders, padded to what the terminal draws of it. */
-    static String boxLine(String content) {
-        return styled(CYAN, "│") + pad(content, BOX_WIDTH) + styled(CYAN, "│");
+    static TerminalText boxLine(TerminalText content) {
+        return concat(TerminalText.styled(CYAN, literal("│")), pad(content, BOX_WIDTH), TerminalText.styled(CYAN, literal("│")));
+    }
+
+    /** {@code content}, a line of the box's own text at the box's indent, between the frame's borders. */
+    static TerminalText boxLine(String content) {
+        return boxLine(line(content));
+    }
+
+    /** An empty line of the box. */
+    private static TerminalText boxLine() {
+        return boxLine(literal(""));
+    }
+
+    /** A frame of init's own: laid out here, drawn as given. */
+    private static void frame(List<TerminalText> lines) {
+        BuildOutput.frame(lines.toArray(TerminalText[]::new));
     }
 
     private static void printBanner(String title, String subtitle, String info) {
-        var out = new ArrayList<String>();
-        out.add("");
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder());
-        out.add(boxLine(""));
-        out.add(boxLine("   " + styled(BOLD, title)));
+        out.add(boxLine());
+        out.add(boxLine(concat(literal("   "), TerminalText.styled(BOLD, line(title)))));
         out.add(boxLine("   " + subtitle));
         if (info != null) {
-            out.add(boxLine(""));
-            out.add(boxLine("   " + styled(DIM, info)));
+            out.add(boxLine());
+            out.add(boxLine(concat(literal("   "), TerminalText.styled(DIM, line(info)))));
         }
-        out.add(boxLine(""));
+        out.add(boxLine());
         out.add(bottomBorder());
-        out.add("");
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        out.add(literal(""));
+        frame(out);
     }
 
     /** The banner's last line under {@code --no-sudo}: the steps that need root are the person's script (#2074). */
@@ -237,6 +265,11 @@ public class InitCommand extends BaseCommand {
                 || Files.exists(Environment.configDir().resolve("config.yaml"));
     }
 
+    /** A line of a step's hint, under its bar. */
+    private static TerminalText hintLine(String text) {
+        return concat(TerminalText.styled(CYAN, literal("  ┃ ")), TerminalText.styled(DIM, line(text)));
+    }
+
     void startStep(String title, String... hintLines) {
         currentStep++;
         // The number once, in [n/m] (#2528)
@@ -244,24 +277,21 @@ public class InitCommand extends BaseCommand {
         String right = "[" + currentStep + "/" + totalSteps + (totalKnown ? "" : "+") + "] ";
         int gap = BOX_WIDTH - left.length() - right.length();
 
-        var out = new ArrayList<String>();
-        out.add("");
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder());
         // The first run's recap: what was answered so far, above the question this header opens
-        for (var answered : recap) out.add(boxLine(styled(DIM, recapLine(answered))));
-        if (!recap.isEmpty()) out.add(boxLine(""));
-        out.add(styled(CYAN, "│") + styled(BOLD, left)
-                + " ".repeat(Math.max(1, gap)) + styled(DIM, right) + styled(CYAN, "│"));
+        for (var answered : recap) out.add(boxLine(TerminalText.styled(DIM, line(recapLine(answered)))));
+        if (!recap.isEmpty()) out.add(boxLine());
+        out.add(concat(TerminalText.styled(CYAN, literal("│")), TerminalText.styled(BOLD, line(left)),
+                line(" ".repeat(Math.max(1, gap))), TerminalText.styled(DIM, line(right)), TerminalText.styled(CYAN, literal("│"))));
         out.add(bottomBorder());
 
         if (hintLines.length > 0) {
-            for (var line : hintLines) {
-                out.add(styled(CYAN, "  ┃ ") + styled(DIM, line));
-            }
-            out.add("");
+            for (var hintLine : hintLines) out.add(hintLine(hintLine));
+            out.add(literal(""));
         }
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        frame(out);
     }
 
     /**
@@ -364,8 +394,8 @@ public class InitCommand extends BaseCommand {
         // A block shown already in this run is carried on without its header: the DNS step, after
         // the questions, prints only when it retries or fails, and a header over nothing read as
         // a second setup that did not happen (#2542)
-        if (plumbingBlock == null) plumbingBlock = BuildOutput.group(allPlumbing && continuedInGroup() && !plumbingBroken || plumbingShown ? ""
-                : "Installing what isx needs on " + dev.incusspawn.Platform.thisComputer(), "");
+        if (plumbingBlock == null) plumbingBlock = BuildOutput.group(allPlumbing && continuedInGroup() && !plumbingBroken || plumbingShown
+                ? literal("") : format("Installing what isx needs on %s", line(Platform.thisComputer())), literal(""));
         plumbingShown = true;
         unannounced = step;
         try {
@@ -376,8 +406,8 @@ public class InitCommand extends BaseCommand {
         } catch (Exception | Error e) {
             closePlumbingBlock();
             // Its hint, unless the step showed it with a question
-            if (unannounced == step) BuildOutput.warn(step.title() + " failed", step.hint());
-            else BuildOutput.warn(step.title() + " failed");
+            if (unannounced == step) BuildOutput.warn(format("%s failed", line(step.title())), TerminalText.each(step.hint()));
+            else BuildOutput.warn(format("%s failed", line(step.title())));
             throw e;
         } finally {
             unannounced = null;
@@ -385,22 +415,21 @@ public class InitCommand extends BaseCommand {
     }
 
     /** The first run's closing box under {@code title}, then {@code later} under it, at the step indent. */
-    private static void printClosing(String title, List<String> box, List<String> later) {
-        var out = new ArrayList<String>();
-        out.add("");
+    private static void printClosing(String title, List<TerminalText> box, List<TerminalText> later) {
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder(title));
-        out.add(boxLine(""));
-        for (var line : box) out.add(boxLine(line));
-        out.add(boxLine(""));
+        out.add(boxLine());
+        for (var boxed : box) out.add(boxLine(boxed));
+        out.add(boxLine());
         out.add(bottomBorder());
-        out.add("");
-        for (var line : later) out.add("    " + line);
-        out.add("");
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        out.add(literal(""));
+        for (var after : later) out.add(concat(literal("    "), after));
+        out.add(literal(""));
+        frame(out);
     }
 
-    private static void printCompletionBox(String... lines) {
+    private static void printCompletionBox(TerminalText... lines) {
         printCompletionBox(true, lines);
     }
 
@@ -408,22 +437,17 @@ public class InitCommand extends BaseCommand {
      * The closing box, with {@link #credentialGapLines} when {@code gaps}: a first run's message
      * names the one account its template lacks itself, and is kept to what a first agent needs.
      */
-    private static void printCompletionBox(boolean gaps, String... lines) {
-        var out = new ArrayList<String>();
-        out.add("");
+    private static void printCompletionBox(boolean gaps, TerminalText... lines) {
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder());
-        out.add(boxLine(""));
-        for (var line : lines) {
-            out.add(boxLine(line));
-        }
-        for (var line : gaps ? credentialGapLines() : List.<String>of()) {
-            out.add(boxLine(line));
-        }
-        out.add(boxLine(""));
+        out.add(boxLine());
+        for (var boxed : lines) out.add(boxLine(boxed));
+        for (var gap : gaps ? credentialGapLines() : List.<TerminalText>of()) out.add(boxLine(gap));
+        out.add(boxLine());
         out.add(bottomBorder());
-        out.add("");
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        out.add(literal(""));
+        frame(out);
     }
 
     /**
@@ -432,7 +456,7 @@ public class InitCommand extends BaseCommand {
      * Nothing when everything is configured, or when the definitions cannot be read; the build
      * warns again either way.
      */
-    private static List<String> credentialGapLines() {
+    private static List<TerminalText> credentialGapLines() {
         try {
             var config = SpawnConfig.load();
             var defs = ImageDef.loadAll(warning -> {});
@@ -452,27 +476,26 @@ public class InitCommand extends BaseCommand {
      * rest are counted, so a credential {@code tpl-dev} needs is not repeated for every template
      * built on it.
      */
-    static List<String> credentialGapLines(Map<CredentialCheck.Missing, List<String>> missing, Map<String, ImageDef> defs) {
+    static List<TerminalText> credentialGapLines(Map<CredentialCheck.Missing, List<String>> missing, Map<String, ImageDef> defs) {
         if (missing.isEmpty()) return List.of();
-        var lines = new ArrayList<String>(List.of("", "   " + styled(BOLD + YELLOW, "Not configured:")));
+        var lines = new ArrayList<TerminalText>(List.of(literal(""), concat(literal("   "), TerminalText.styled(BOLD + YELLOW, literal("Not configured:")))));
         missing.forEach((credential, templates) -> {
             var topmost = templates.stream()
                     .filter(name -> ImageDef.ancestors(defs.get(name), defs).stream()
                             .noneMatch(ancestor -> templates.contains(ancestor.getName())))
-                    .map(OutputFormat::oneLine)
                     .toList();
             var rest = templates.size() - topmost.size();
             var builtOn = rest == 0 ? "" : " and " + rest + (rest == 1 ? " template" : " templates")
                     + " built on " + (topmost.size() == 1 ? "it" : "them");
             var refused = "'isx branch' refuses " + OutputFormat.andList(topmost) + builtOn + ".";
             var bullet = "• ";
-            for (var line : OutputFormat.wrap(OutputFormat.oneLine(credential.credential()), BOX_WIDTH - 6)) {
-                lines.add("   " + bullet + line);
+            for (var wrapped : OutputFormat.wrap(credential.credential(), BOX_WIDTH - 6)) {
+                lines.add(line("   " + bullet + wrapped));
                 bullet = "  ";
             }
-            for (var line : OutputFormat.wrap(refused, BOX_WIDTH - 6)) lines.add("     " + line);
+            for (var wrapped : OutputFormat.wrap(refused, BOX_WIDTH - 6)) lines.add(line("     " + wrapped));
         });
-        for (var line : OutputFormat.wrap(CredentialCheck.remedy(missing.keySet()), BOX_WIDTH - 6)) lines.add("   " + line);
+        for (var wrapped : OutputFormat.wrap(CredentialCheck.remedy(missing.keySet()), BOX_WIDTH - 6)) lines.add(line("   " + wrapped));
         return lines;
     }
 
@@ -494,7 +517,7 @@ public class InitCommand extends BaseCommand {
             return result.getResultValue() == 0 && hasBeenInitialized();
         } catch (Exception e) {
             // A missing or blank message would say nothing, and init would fail silently
-            BuildOutput.error(failure(e));
+            BuildOutput.error(lines(failure(e)));
             return false;
         }
     }
@@ -518,9 +541,9 @@ public class InitCommand extends BaseCommand {
      */
     public static boolean requireLinux() {
         if (!Platform.isLinux()) {
-            BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".",
-                    "Incus, which runs the instances, needs a Linux kernel.",
-                    "Run isx on a Linux host, or in a Linux VM.");
+            BuildOutput.error(literal("isx runs only on Linux and macOS."), thisOs(),
+                    literal("Incus, which runs the instances, needs a Linux kernel."),
+                    literal("Run isx on a Linux host, or in a Linux VM."));
             return false;
         }
         return true;
@@ -538,8 +561,13 @@ public class InitCommand extends BaseCommand {
         if (Platform.isMacOS()) {
             return VmManager.ensureRunning();
         }
-        BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".");
+        BuildOutput.error(literal("isx runs only on Linux and macOS."), thisOs());
         return false;
+    }
+
+    /** "This is" the operating system isx runs on, as Java names it. */
+    private static TerminalText thisOs() {
+        return format("This is %s.", line(System.getProperty("os.name")));
     }
 
     /** The steps whose question this run skipped, for want of a terminal and of a flag answering it (#2075). */
@@ -777,8 +805,8 @@ public class InitCommand extends BaseCommand {
     }
 
     private static void refused(Path dir, String why) {
-        BuildOutput.warn("Builds and host routes will refuse the secrets in " + dir, why + ".",
-                "Check that nothing in it is someone else's first.");
+        BuildOutput.warn(format("Builds and host routes will refuse the secrets in %s", line(dir)), format("%s.", lines(why)),
+                literal("Check that nothing in it is someone else's first."));
     }
 
     /**
@@ -795,11 +823,11 @@ public class InitCommand extends BaseCommand {
             BuildOutput.step("packages, the firewall and the user IDs of instances.");
         }
         if (validateSudo() == 0) return true;
-        BuildOutput.error("sudo refused, so isx init stopped.",
-                firstRun ? "It did not set up " + Platform.thisComputer() + "." : "It had not started its steps.",
-                "Run it again as a user who may use sudo.",
-                "Or run '" + NO_SUDO_COMMAND + "', which writes the steps",
-                "that need root as a script for an administrator.");
+        BuildOutput.error(literal("sudo refused, so isx init stopped."),
+                firstRun ? format("It did not set up %s.", line(Platform.thisComputer())) : literal("It had not started its steps."),
+                literal("Run it again as a user who may use sudo."),
+                literal("Or run '" + NO_SUDO_COMMAND + "', which writes the steps"),
+                literal("that need root as a script for an administrator."));
         return false;
     }
 
@@ -845,8 +873,8 @@ public class InitCommand extends BaseCommand {
         var left = new ArrayList<InitPlan.Privileged>();
         for (var p : privileged) {
             if (InitPlan.made(p.change(), applied) && !unrecorded.contains(p.entry())) {
-                BuildOutput.warn("The script ran, but this is still not in effect: " + p.change().what() + ".",
-                        "isx init carries on; check it, and make it by hand if it is still missing.");
+                BuildOutput.warn(format("The script ran, but this is still not in effect: %s.", line(p.change().what())),
+                        literal("isx init carries on; check it, and make it by hand if it is still missing."));
             } else {
                 left.add(p);
             }
@@ -858,11 +886,11 @@ public class InitCommand extends BaseCommand {
             // Nothing is left for root: a script still lying there would only be handed over again
             try {
                 if (HostFile.delete(script).insideOwnDirectory().ifPresent()) {
-                    BuildOutput.note("The root script's work is done, so it was removed: " + script);
+                    BuildOutput.note(format("The root script's work is done, so it was removed: %s", line(script)));
                 }
             } catch (IOException e) {
                 // Tidying up only: init carries on, as it would with the script gone
-                BuildOutput.warn("isx could not remove the root script.",
+                BuildOutput.warn(literal("isx could not remove the root script."),
                         fitted("Its work is done. " + failure(e) + ".", "Remove it yourself: " + script));
             }
             return null;
@@ -891,10 +919,11 @@ public class InitCommand extends BaseCommand {
     CommandResult handOver(List<InitPlan.Privileged> left) throws IOException {
         var manual = left.stream().filter(p -> p.change().script().isEmpty()).map(p -> p.change().what()).toList();
         if (!manual.isEmpty()) {
-            var details = new ArrayList<>(manual);
-            details.add("Do " + (manual.size() == 1 ? "it" : "them") + " yourself, then run '" + NO_SUDO_COMMAND + "' again.");
-            BuildOutput.error("isx init --no-sudo cannot write " + (manual.size() == 1 ? "this step" : "these steps")
-                    + " as a script:", details.toArray(String[]::new));
+            var details = new ArrayList<>(manual.stream().map(TerminalText::line).toList());
+            details.add(literal(manual.size() == 1 ? "Do it yourself, then run '" + NO_SUDO_COMMAND + "' again."
+                    : "Do them yourself, then run '" + NO_SUDO_COMMAND + "' again."));
+            BuildOutput.error(literal(manual.size() == 1 ? "isx init --no-sudo cannot write this step as a script:"
+                    : "isx init --no-sudo cannot write these steps as a script:"), details.toArray(TerminalText[]::new));
             return CommandResult.valueOf(1);
         }
         var script = Environment.privilegedInitScript();
@@ -906,14 +935,14 @@ public class InitCommand extends BaseCommand {
             for (var p : left) {
                 if (p.entry() != step) {
                     step = p.entry();
-                    BuildOutput.step(step.title());
+                    BuildOutput.step(line(step.title()));
                 }
-                BuildOutput.stepNote(OutputFormat.oneLine(p.change().what()));
+                BuildOutput.stepNote(line(p.change().what()));
             }
         }
-        BuildOutput.step("They are written as a script, with a comment for each step: " + script);
+        BuildOutput.step(format("They are written as a script, with a comment for each step: %s", line(script)));
         BuildOutput.step("Read it, then run it as root:");
-        BuildOutput.stepNote("sudo sh " + script);
+        BuildOutput.stepNote(format("sudo sh %s", line(script)));
         BuildOutput.step("Then run '" + NO_SUDO_COMMAND + "' again to finish.");
         return CommandResult.valueOf(EXIT_WAITING_ON_PERSON);
     }
@@ -970,9 +999,11 @@ public class InitCommand extends BaseCommand {
     static final String CONTINUED_ENV = "ISX_INIT_CONTINUED";
 
     /** The closing box's last lines in a continued init: the session that started it still lacks the group. */
-    static final List<String> GROUP_PENDING = List.of("",
-            "   Your incus-admin group is active once you log in again.",
-            "   Until then, run 'newgrp incus-admin' in each terminal.");
+    static List<TerminalText> groupPending() {
+        return List.of(literal(""),
+                literal("   Your incus-admin group is active once you log in again."),
+                literal("   Until then, run 'newgrp incus-admin' in each terminal."));
+    }
 
     boolean continuedInGroup() {
         return isContinuation();
@@ -1050,7 +1081,7 @@ public class InitCommand extends BaseCommand {
         return switch (ready.run()) {
             case Subprocess.Outcome.Exited exited -> exited.code();
             case Subprocess.Outcome.FailedToStart f -> {
-                BuildOutput.warn("Could not continue through sg: " + failure(f.cause()));
+                BuildOutput.warn(format("Could not continue through sg: %s", lines(failure(f.cause()))));
                 yield -1;
             }
             // Interrupted, its flag set again
@@ -1125,7 +1156,7 @@ public class InitCommand extends BaseCommand {
      * are installed, or starting them when nothing does. The template itself is YAML, so the box
      * points at the page that shows it rather than printing it.
      */
-    static String[] nextSteps(Services services) {
+    static TerminalText[] nextSteps(Services services) {
         return nextSteps(services, null, false);
     }
 
@@ -1135,7 +1166,7 @@ public class InitCommand extends BaseCommand {
      * (#2597); its step stays first. When {@code templateBuilt}, the host already has a template
      * to branch, so the box lists only what is left on it, never the Quick Start again (#2598).
      */
-    static String[] nextSteps(Services services, String failedService, boolean templateBuilt) {
+    static TerminalText[] nextSteps(Services services, String failedService, boolean templateBuilt) {
         return nextSteps(services, failedService, templateBuilt, false);
     }
 
@@ -1144,24 +1175,27 @@ public class InitCommand extends BaseCommand {
      * answered no to the services: the header then states it without a warning's mark, since a
      * warning must not contradict the person's last answer (.claude/rules/interface-text.md).
      */
-    static String[] nextSteps(Services services, String failedService, boolean templateBuilt, boolean declined) {
+    static TerminalText[] nextSteps(Services services, String failedService, boolean templateBuilt, boolean declined) {
         // A re-run may have changed nothing, so the header says how the computer stands, never that
         // a setup just completed; it is set up only once no service step is left
+        var warning = concat(literal("   "), TerminalText.styled(BOLD + YELLOW, literal("!")));
+        var tick = concat(literal("   "), TerminalText.styled(BOLD + GREEN, literal("✓")));
         var header = failedService != null
-                ? "   " + styled(BOLD + YELLOW, "!") + styled(BOLD, " Setup finished without " + failedService + ".")
+                ? concat(warning, TerminalText.styled(BOLD, format(" Setup finished without %s.", line(failedService))))
                 : services.step != null && declined
-                ? "   " + styled(BOLD + GREEN, "✓") + styled(BOLD, " isx is ready. Start its services when you need them:")
+                ? concat(tick, TerminalText.styled(BOLD, literal(" isx is ready. Start its services when you need them:")))
                 : services.step != null
-                ? "   " + styled(BOLD + YELLOW, "!") + styled(BOLD, " One step left: " + (services.installs() ? "install" : "start") + " isx's services")
-                : "   " + styled(BOLD + GREEN, "✓") + styled(BOLD, " Setup complete");
-        var lines = new ArrayList<String>(List.of(header, ""));
-        if (services.step == null) lines.addAll(List.of("   isx's services start on their own.", ""));
+                ? concat(warning, TerminalText.styled(BOLD, literal(services.installs() ? " One step left: install isx's services"
+                        : " One step left: start isx's services")))
+                : concat(tick, TerminalText.styled(BOLD, literal(" Setup complete")));
+        var lines = new ArrayList<TerminalText>(List.of(header, literal("")));
+        if (services.step == null) lines.addAll(List.of(literal("   isx's services start on their own."), literal("")));
         var steps = new ArrayList<String>();
         if (services.step != null) {
             if (declined && failedService == null) {
                 // The header's colon leads into the service step alone: the template's steps are
                 // not ways to start the services, so they follow under a label of their own
-                lines.addAll(List.of("   " + services.step, ""));
+                lines.addAll(List.of(line("   " + services.step), literal("")));
             } else {
                 steps.add(services.step);
             }
@@ -1175,15 +1209,15 @@ public class InitCommand extends BaseCommand {
         }
         if (steps.size() == 1) {
             // A list of one is not numbered: its label lines up with the TUI's below
-            lines.add("   " + styled(BOLD, "Next step:"));
-            lines.add("   " + steps.getFirst());
-            lines.add("   Or launch the TUI: isx");
+            lines.add(concat(literal("   "), TerminalText.styled(BOLD, literal("Next step:"))));
+            lines.add(line("   " + steps.getFirst()));
+            lines.add(literal("   Or launch the TUI: isx"));
         } else {
-            lines.add("   " + styled(BOLD, templateBuilt ? "Next steps:" : "Next steps, to a first agent:"));
-            for (int i = 0; i < steps.size(); i++) lines.add("   " + (i + 1) + ". " + steps.get(i));
-            lines.add("   Or launch the TUI:    isx");
+            lines.add(concat(literal("   "), TerminalText.styled(BOLD, literal(templateBuilt ? "Next steps:" : "Next steps, to a first agent:"))));
+            for (int i = 0; i < steps.size(); i++) lines.add(line("   " + (i + 1) + ". " + steps.get(i)));
+            lines.add(literal("   Or launch the TUI:    isx"));
         }
-        return lines.toArray(String[]::new);
+        return lines.toArray(TerminalText[]::new);
     }
 
     /** {@code text} with its first letter a capital, to start a sentence. */
@@ -1321,8 +1355,8 @@ public class InitCommand extends BaseCommand {
     int runOne(String id) throws Exception {
         alone = true;
         if (!deferred().contains(id)) {
-            BuildOutput.error("'" + OutputFormat.oneLine(id) + "' is not a step that runs alone.",
-                    "These steps run alone:", String.join(", ", deferred()) + ".");
+            BuildOutput.error(format("'%s' is not a step that runs alone.", line(id)),
+                    literal("These steps run alone:"), format("%s.", line(String.join(", ", deferred()))));
             return 1;
         }
         if (id.equals("credentials")) {
@@ -1364,7 +1398,7 @@ public class InitCommand extends BaseCommand {
                     runOne(id);
                 } catch (Exception e) {
                     // One step failing leaves init done and the menu open for the others
-                    BuildOutput.error(failure(e));
+                    BuildOutput.error(lines(failure(e)));
                 }
             }
         }
@@ -1409,8 +1443,8 @@ public class InitCommand extends BaseCommand {
             // Not loadToChange: the offer is optional and comes last, so a broken file skips it rather than failing init.
             config = SpawnConfig.loadStrict();
         } catch (IOException e) {
-            BuildOutput.warn("Did not offer agents a Git identity: " + dev.incusspawn.config.YamlErrors.friendly("config.yaml", e),
-                    "Fix config.yaml, then run 'isx init credentials'.");
+            BuildOutput.warn(format("Did not offer agents a Git identity: %s", lines(dev.incusspawn.config.YamlErrors.friendly("config.yaml", e))),
+                    literal("Fix config.yaml, then run 'isx init credentials'."));
             return;
         }
         AgentGitIdentityStep.offer(config, prompts(), gitIdentityFromHost, this::hostGitIdentity,
@@ -1633,7 +1667,7 @@ public class InitCommand extends BaseCommand {
                 var log = Environment.clientLogFile().toString();
                 var home = System.getProperty("user.home");
                 BuildOutput.note("Details of this setup are in its log:");
-                BuildOutput.step(OutputFormat.oneLine(log.startsWith(home + "/") ? "~" + log.substring(home.length()) : log));
+                BuildOutput.step(line(log.startsWith(home + "/") ? "~" + log.substring(home.length()) : log));
             } catch (WaitingOnPerson waiting) {
                 return handOver(waiting.changes);
             } catch (Exception e) {
@@ -1687,16 +1721,16 @@ public class InitCommand extends BaseCommand {
         // The questions for the agent the run offers first; with none to offer, those of an agent with an account to set up
         var suggested = suggestedAgent();
         var questions = suggested == null ? new Questions(true, false, needsGitHub) : questionsFor(suggested, needsGitHub);
-        var out = new ArrayList<String>();
-        out.add("");
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder());
-        out.add(boxLine(""));
+        out.add(boxLine());
         // The logo beside the welcome: three rows, three lines, so it costs the box one line
-        for (var line : dev.incusspawn.tui.Logo.rowsBeside(List.of("Welcome to isx.", "Let's get your coding agent running.",
-                "It won't take more than 5 minutes."), System::getenv)) {
-            out.add(boxLine(INTRO_INDENT + line));
+        for (var row : dev.incusspawn.tui.Logo.rowsBesideText(List.of(literal("Welcome to isx."),
+                literal("Let's get your coding agent running."), literal("It won't take more than 5 minutes.")), System::getenv)) {
+            out.add(boxLine(concat(literal(INTRO_INDENT), row)));
         }
-        out.add(boxLine(""));
+        out.add(boxLine());
         var stages = List.of(introQuestions(questions, asksAboutPodman()), introSetup(macOs, noSudo),
                 "Your agent is ready to open in an instance: its own isolated Linux system.");
         for (int n = 0; n < stages.size(); n++) {
@@ -1705,10 +1739,9 @@ public class InitCommand extends BaseCommand {
                 out.add(boxLine(INTRO_INDENT + (l == 0 ? (n + 1) + ". " : INTRO_INDENT) + lines.get(l)));
             }
         }
-        out.add(boxLine(""));
+        out.add(boxLine());
         out.add(bottomBorder());
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        frame(out);
     }
 
     /**
@@ -1973,10 +2006,10 @@ public class InitCommand extends BaseCommand {
                     // In plain words: the first run has not introduced the proxy (#2528)
                     Lines.step("If " + provider + " uses an API key, keep it on " + dev.incusspawn.Platform.thisComputer()
                             + ". A custom isx tool can add it to each request from there:");
-                    BuildOutput.step(TerminalLink.link("https://isx.run/docs/tools#proxy-credentials"));
+                    BuildOutput.step(TerminalText.link("https://isx.run/docs/tools#proxy-credentials"));
                     recap.add(new Answered("Its account", "not managed here", Mark.DONE));
                 } else if (chosenAgent != null) {
-                    BuildOutput.note(ExampleTemplate.title(templateAgent()) + "'s account is set up already.");
+                    BuildOutput.note(format("%s's account is set up already.", line(ExampleTemplate.title(templateAgent()))));
                     recap.add(new Answered("Its account", "set up already", Mark.DONE));
                 }
             } else {
@@ -2121,11 +2154,11 @@ public class InitCommand extends BaseCommand {
      */
     void printQuestionsDone(boolean macOs) {
         if (answered.isEmpty()) return;
-        var out = new ArrayList<String>();
-        out.add("");
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
         out.add(topBorder("Questions done"));
         for (var answer : answered) out.add(boxLine(recapLine(answer)));
-        out.add(boxLine(""));
+        out.add(boxLine());
         var template = ownTemplate != null ? ownTemplate : chosenAgent == null ? "a first template" : "an example template";
         // With the services declined nothing is built either: a build needs the proxy
         var then = buildLater || servicesDeclined || automatic ? "." : ", and will then build " + template + ".";
@@ -2133,8 +2166,7 @@ public class InitCommand extends BaseCommand {
             out.add(boxLine("  " + line));
         }
         out.add(bottomBorder());
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        frame(out);
     }
 
     /**
@@ -2294,12 +2326,12 @@ public class InitCommand extends BaseCommand {
             }
         }
         if (chosen.isEmpty()) {
-            Lines.wrap("Skipped. 'isx templates edit " + ExampleTemplate.NAME + "' adds an agent later.").forEach(BuildOutput::note);
+            Lines.wrap("Skipped. 'isx templates edit " + ExampleTemplate.NAME + "' adds an agent later.").forEach(l -> BuildOutput.note(line(l)));
             return;
         }
         var more = new ArrayList<ExampleTemplate.More>();
         for (var agent : chosen) {
-            BuildOutput.ok("Added " + ExampleTemplate.title(agent));
+            BuildOutput.ok(format("Added %s", line(ExampleTemplate.title(agent))));
             // Its own question, as the preferred agent's: the answer is its parameter in the template
             more.add(asAgent(new ExampleTemplate.More(agent, Map.of()), () -> {
                 askAgentQuestion(prompts);
@@ -2422,7 +2454,7 @@ public class InitCommand extends BaseCommand {
                         var name = OutputFormat.oneLine(ownTemplate);
                         Lines.wrap("isx builds " + name + " as it is, so it does not install " + added
                                 + ". 'isx templates edit " + name + "' adds " + (moreAgents.size() == 1 ? "it" : "them")
-                                + ". An account saved above is kept.").forEach(BuildOutput::note);
+                                + ". An account saved above is kept.").forEach(l -> BuildOutput.note(line(l)));
                     }
                     return;
                 }
@@ -2468,7 +2500,7 @@ public class InitCommand extends BaseCommand {
         var config = firstRunConfig();
         config.setPreferredAgent(chosenAgent.name());
         config.save();
-        BuildOutput.ok("Preferred agent: " + ExampleTemplate.title(chosenAgent));
+        BuildOutput.ok(format("Preferred agent: %s", line(ExampleTemplate.title(chosenAgent))));
         askAgentQuestion(prompts);
     }
 
@@ -2716,7 +2748,7 @@ public class InitCommand extends BaseCommand {
                 sayWhoseAccount(agent, tools.get(step), step, agentQuestionAsked || templateChose);
             }
             if (step == null) {
-                BuildOutput.note(OutputFormat.oneLine(gap.credential()) + ": " + CredentialCheck.remedy(List.of(gap)));
+                BuildOutput.note(format("%s: %s", line(gap.credential()), line(CredentialCheck.remedy(List.of(gap)))));
             } else if (step.equals("gh")) {
                 // The first run's GitHub question, which then is not asked a second time
                 gitHubAsked = true;
@@ -2777,11 +2809,11 @@ public class InitCommand extends BaseCommand {
         // "an OpenAI account", "a Claude account"
         var article = "AEIOUaeiou".indexOf(shown.charAt(0)) >= 0 ? "an " : "a ";
         if (byDefault) {
-            BuildOutput.step(title + " works with several providers, and isx sets it up");
-            BuildOutput.step("with " + article + shown + " account first. To use another provider,");
+            BuildOutput.step(format("%s works with several providers, and isx sets it up", line(title)));
+            BuildOutput.step(format("with %s account first. To use another provider,", line(article + shown)));
             BuildOutput.step("choose None for now here, then see:");
-            var anchor = agent.name().equals("pi") ? "pi-coding-agent" : OutputFormat.oneLine(agent.name());
-            BuildOutput.step(TerminalLink.link("https://isx.run/docs/agents#" + anchor, "https://isx.run/docs/agents#" + anchor));
+            var anchor = agent.name().equals("pi") ? "pi-coding-agent" : agent.name();
+            BuildOutput.step(TerminalText.link("https://isx.run/docs/agents#" + anchor));
         } else {
             Lines.step(shown.equals("GitHub")
                     ? title + " signs in with a GitHub account. Everything the agent does on GitHub is published"
@@ -2939,20 +2971,20 @@ public class InitCommand extends BaseCommand {
             // A build here would read the cloned repository's definition in place of the person's
             var builtAlready = templateBuilt(template);
             // The details at the width of the frame, under the warning's indent (#2528)
-            var details = new ArrayList<>(Lines.wrap("The project in " + OutputFormat.oneLine(project.toString())
+            var details = new ArrayList<>(Lines.wrap("The project in " + project
                     + " defines a template or tool that " + template + " uses, and a build in this directory would use"
                     + " the project's in place of yours.", Lines.WIDTH - 2));
             details.addAll(Lines.wrap((builtAlready ? "Open it with 'isx branch <name> --from " : "Run 'isx build ")
                     + template + "' from a directory without its own .incus-spawn/.", Lines.WIDTH - 2));
-            BuildOutput.warn(builtAlready ? template + " is built, and isx does not open it here"
-                    : "isx did not build " + template + " here", details.toArray(String[]::new));
+            BuildOutput.warn(format(builtAlready ? "%s is built, and isx does not open it here" : "isx did not build %s here",
+                    line(template)), eachLine(details));
             built = false;
             shownBuilt = builtAlready;
         } else if (!servicesInstalled) {
             // One built before is still said to be built, though nothing opens it without the proxy
             shownBuilt = templateBuilt(template);
-            BuildOutput.note(shownBuilt ? template + " is built. isx does not open it: the proxy is not running."
-                    : "isx did not build " + template + ": the proxy is not running.");
+            BuildOutput.note(format(shownBuilt ? "%s is built. isx does not open it: the proxy is not running."
+                    : "isx did not build %s: the proxy is not running.", line(template)));
         } else if (templateBuilt(template)) {
             built = true;
         } else {
@@ -2971,15 +3003,15 @@ public class InitCommand extends BaseCommand {
         if (project != null) {
             // In this directory the commands would read the project's definitions, as the warning says
             // Under each command a build here would read the project for: the build and the branch
-            for (var command : List.of("isx build " + template, "isx branch " + instance)) {
-                var at = lines.indexOf(lines.stream().filter(l -> l.contains(command)).findFirst().orElse(null));
+            for (var command : List.of(line("isx build " + template).text(), line("isx branch " + instance).text())) {
+                var at = lines.indexOf(lines.stream().filter(l -> l.text().contains(command)).findFirst().orElse(null));
                 if (at < 0) continue;
                 // At the command's indent, which is deeper when the steps are numbered
-                var line = lines.get(at);
-                lines.add(at + 1, line.substring(0, line.indexOf(command)) + "(from a directory without its own .incus-spawn/)");
+                var shown = lines.get(at).text();
+                lines.add(at + 1, line(shown.substring(0, shown.indexOf(command)) + "(from a directory without its own .incus-spawn/)"));
             }
         }
-        if (continued) lines.addAll(GROUP_PENDING);
+        if (continued) lines.addAll(groupPending());
         printClosing(message.title(), lines, message.later());
         var prompts = prompts();
         if (built && agent != null && agentAccountCommands.isEmpty() && otherAccountCommands.isEmpty() && !automatic && prompts != null
@@ -3052,7 +3084,7 @@ public class InitCommand extends BaseCommand {
                 // Within the frame, as every line of the first run (#2528)
                 var lines = Lines.wrap("Kept your own " + ExampleTemplate.NAME + " as it is; it installs "
                         + ExampleTemplate.title(agent) + ", not " + ExampleTemplate.title(chosenAgent) + ".");
-                lines.forEach(BuildOutput::note);
+                lines.forEach(l -> BuildOutput.note(line(l)));
             }
         } else {
             // The closing box says what it is and how to change it (#2528); it lists gh with a GitHub account (#2535)
@@ -3107,7 +3139,7 @@ public class InitCommand extends BaseCommand {
                    List<String> accountCommands, List<String> otherCommands, List<String> firstStart, boolean noIdentity, String instance, boolean listLater) {}
 
     /** The closing message: the box's title and lines, then the lines under it, for later. */
-    record ClosingMessage(String title, List<String> box, List<String> later) {}
+    record ClosingMessage(String title, List<TerminalText> box, List<TerminalText> later) {}
 
     /** The guide the closing message links: what to set up after a first run, each with its own guide. */
     static final String NEXT_GUIDE = "https://isx.run/guides/next";
@@ -3151,48 +3183,53 @@ public class InitCommand extends BaseCommand {
         steps.add(open);
 
         var ready = steps.size() == 1;
-        var box = new ArrayList<String>();
+        var box = new ArrayList<TerminalText>();
         if (!c.built()) {
             // Where "template" is explained, built or not (#2528)
             var what = c.template() + (c.buildFailed() ? " did not build. It is" : " is") + " a template that makes "
                     + (plain ? "plain instances." : "instances with " + c.agent() + ".");
-            for (var line : Lines.wrap(what, BOX_WIDTH - 6)) box.add("   " + line);
+            for (var line : Lines.wrap(what, BOX_WIDTH - 6)) box.add(line("   " + line));
         } else {
             // Where "template" is explained (#2528)
-            box.add("   " + c.template() + " is built: a template that makes "
-                    + (plain ? "plain" : "instances"));
-            box.add("   " + (plain ? "instances." : "with " + c.agent() + "."));
+            box.add(line("   " + c.template() + " is built: a template that makes "
+                    + (plain ? "plain" : "instances")));
+            box.add(line("   " + (plain ? "instances." : "with " + c.agent() + ".")));
         }
         // The title counts what is left; the steps follow it
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            if (i > 0 || !box.isEmpty()) box.add("");
+            if (i > 0 || !box.isEmpty()) box.add(literal(""));
             // Numbered only when there is an order to keep
             var number = ready ? "" : (i + 1) + ". ";
-            box.add("   " + number + step.getFirst());
-            for (var more : step.subList(1, step.size())) box.add("   " + " ".repeat(number.length()) + "  " + more);
+            box.add(line("   " + number + step.getFirst()));
+            for (var more : step.subList(1, step.size())) box.add(line("   " + " ".repeat(number.length()) + "  " + more));
         }
         if (c.noIdentity()) {
-            box.add("");
-            box.add("   Git in instances refuses to commit until it has a");
+            box.add(literal(""));
+            box.add(literal("   Git in instances refuses to commit until it has a"));
             // A step above already gives the command
-            box.add(c.otherCommands().contains(ACCOUNT_ADD + "github") || c.accountCommands().contains(ACCOUNT_ADD + "github") ? "   name: a GitHub account gives it one."
-                    : "   name: 'isx account add github' gives it one.");
+            box.add(literal(c.otherCommands().contains(ACCOUNT_ADD + "github") || c.accountCommands().contains(ACCOUNT_ADD + "github")
+                    ? "   name: a GitHub account gives it one." : "   name: 'isx account add github' gives it one."));
         }
 
-        var later = new ArrayList<String>();
-        later.add("Later:");
-        later.add(String.format("  %-26s%s", "Return to it", "isx shell " + c.instance()));
-        later.add(String.format("  %-26s%s", "See your instances", "isx"));
-        if (!plain) later.add(String.format("  %-26s%s", "Change " + c.template(), "isx templates edit " + c.template()));
+        var later = new ArrayList<TerminalText>();
+        later.add(literal("Later:"));
+        later.add(laterLine("Return to it", line("isx shell " + c.instance())));
+        later.add(laterLine("See your instances", literal("isx")));
+        if (!plain) later.add(laterLine("Change " + c.template(), line("isx templates edit " + c.template())));
         // The agent writes a template of the person's project with them (#3339), when the workshop runs it
-        if (!plain && WorkshopAgent.titled(c.agent()) != null) later.add(String.format("  %-26s%s", "Let it write a template", "isx workshop"));
+        if (!plain && WorkshopAgent.titled(c.agent()) != null) later.add(laterLine("Let it write a template", literal("isx workshop")));
         // One page that routes to the rest, a template of the person's own first (design/init.md "The completion message")
-        later.add(String.format("  %-26s%s", "What to set up next", TerminalLink.link(NEXT_GUIDE)));
-        if (c.listLater()) later.add(String.format("  %-26s%s", "Set up more", "isx init"));
+        later.add(laterLine("What to set up next", TerminalText.link(NEXT_GUIDE)));
+        if (c.listLater()) later.add(laterLine("Set up more", literal("isx init")));
         // Titled by what is left, never "set up" above a list of what is not (#2528)
         var title = ready ? "Setup complete" : steps.size() + " steps left";
         return new ClosingMessage(title, box, later);
+    }
+
+    /** A line under the closing box: what for, in a column, then its command. */
+    private static TerminalText laterLine(String what, TerminalText command) {
+        return concat(line(String.format("  %-26s", what)), command);
     }
 
     /** The steps chosen at Credential Setup, which {@link #credentialSteps} runs. */
@@ -3332,23 +3369,23 @@ public class InitCommand extends BaseCommand {
                 // openai's and gemini's) names every one of them
                 var owners = tools.containsKey(name) ? tools.get(name).credentialNamespaces().stream()
                         .filter(ns -> CredentialCheck.credentialTool(ns, tools) != null)
-                        .map(OutputFormat::oneLine).toList() : List.<String>of();
+                        .toList() : List.<String>of();
                 if (owners.size() == 1) {
                     var ns = owners.getFirst();
-                    BuildOutput.error(shown + " has no credential of its own.",
-                            "It uses " + ns + "'s: run 'isx account add " + ns + "'.");
+                    BuildOutput.error(format("%s has no credential of its own.", line(shown)),
+                            format("It uses %s's: run 'isx account add %s'.", line(ns), line(ns)));
                 } else if (!owners.isEmpty()) {
-                    BuildOutput.error(shown + " has no credential of its own.",
-                            Lines.wrap("It uses the credentials of " + String.join(", ", owners.subList(0, owners.size() - 1))
+                    BuildOutput.error(format("%s has no credential of its own.", line(shown)),
+                            eachLine(Lines.wrap("It uses the credentials of " + String.join(", ", owners.subList(0, owners.size() - 1))
                                     + " and " + owners.getLast() + ": run 'isx account add' with the name of each.",
-                                    Lines.WIDTH - 2).toArray(String[]::new));
+                                    Lines.WIDTH - 2)));
                 } else {
                     // Wrapped to the frame under the error's indent, since the list grows with the tools
-                    BuildOutput.error("'isx account add' does not know '" + shown + "'.",
+                    BuildOutput.error(format("'isx account add' does not know '%s'.", line(shown)),
                             // A no-break space inside each name, so "github (gh)" stays on one line
-                            Lines.wrap("It sets up these credentials: " + String.join(", ", credentialNames(tools).stream()
+                            eachLine(Lines.wrap("It sets up these credentials: " + String.join(", ", credentialNames(tools).stream()
                                             .map(n -> n.replace(' ', '\u00A0')).toList()) + ".", Lines.WIDTH - 2).stream()
-                                    .map(l -> l.replace('\u00A0', ' ')).toArray(String[]::new));
+                                    .map(l -> l.replace('\u00A0', ' ')).toList()));
                 }
                 return 1;
             }
@@ -3624,7 +3661,7 @@ public class InitCommand extends BaseCommand {
             } catch (IncusException e) {
                 if (attempt == BRIDGE_DNS_ATTEMPTS) throw e;
                 // Progress, not a problem yet: the next write usually takes
-                BuildOutput.note(e.getMessage() + "; trying again");
+                BuildOutput.note(format("%s; trying again", lines(failure(e))));
                 try {
                     pauseBeforeBridgeDnsRetry();
                 } catch (InterruptedException ie) {
@@ -3669,7 +3706,7 @@ public class InitCommand extends BaseCommand {
                 + " send to your accounts' services, and adds your credentials. "
                 + capitalized(computer)
                 + "'s own traffic does not go through the proxy.", Lines.WIDTH - 4)) {
-            BuildOutput.stepNote(line);
+            BuildOutput.stepNote(line(line));
         }
     }
 
@@ -3735,13 +3772,12 @@ public class InitCommand extends BaseCommand {
         // The block is broken by the step's own frame, so the next plumbing step opens it again under its header
         plumbingShown = false;
         plumbingBroken = true;
-        var out = new ArrayList<String>();
-        out.add("");
-        out.add(styled(BOLD, "  " + step.title()));
-        for (var line : step.hint()) out.add(styled(CYAN, "  ┃ ") + styled(DIM, line));
-        out.add("");
-        // A frame of init's own: laid out here, drawn as given
-        BuildOutput.frame(out.toArray(String[]::new));
+        var out = new ArrayList<TerminalText>();
+        out.add(literal(""));
+        out.add(TerminalText.styled(BOLD, line("  " + step.title())));
+        for (var hintLine : step.hint()) out.add(hintLine(hintLine));
+        out.add(literal(""));
+        frame(out);
     }
 
     boolean hostHasCommand(String command) {
@@ -3853,15 +3889,15 @@ public class InitCommand extends BaseCommand {
         }
         incus.networkConfigSet(BridgeAddress.BRIDGE, "ipv4.address", subnet);
         // A change to this computer, so an outcome the first run's block shows (#2528)
-        BuildOutput.ok("Moved the bridge from " + conflict.oldSubnet() + " to " + subnet);
+        BuildOutput.ok(format("Moved the bridge from %s to %s", line(conflict.oldSubnet()), line(subnet)));
         try {
             var migrated = migrateInstances();
             if (migrated > 0) {
-                BuildOutput.step("Migrated " + migrated + " instance" + (migrated == 1 ? "" : "s") + ".");
+                BuildOutput.step(format(migrated == 1 ? "Migrated %s instance." : "Migrated %s instances.", TerminalText.number(migrated)));
             }
         } catch (RuntimeException e) {
             // The redirect still follows the bridge; the stale check below fails the remedy
-            BuildOutput.warn("Could not migrate instances: " + failure(e));
+            BuildOutput.warn(format("Could not migrate instances: %s", lines(failure(e))));
         }
         if (!followBridgeMove(subnet.substring(0, subnet.indexOf('/')), firewall)) {
             throw new IllegalStateException("the bridge moved, but its firewall redirect was not updated"
@@ -3908,33 +3944,33 @@ public class InitCommand extends BaseCommand {
             var unreadable = SshKeyManager.unreadableKey();
             if (unreadable != null) {
                 // Within the step box: the prose wrapped, each command whole on a line of its own
-                BuildOutput.warn("'ssh <instance>' fails: isx cannot read its SSH key.",
+                BuildOutput.warn(literal("'ssh <instance>' fails: isx cannot read its SSH key."),
                         fitted("The key is " + unreadable + ". Run these to make isx's SSH files yours again:",
                                 SshKeyManager.unreadableKeyCommands().toArray(String[]::new)));
             } else if (included) {
-                BuildOutput.ok("SSH access to " + machines() + " ready");
+                BuildOutput.ok(format("SSH access to %s ready", line(machines())));
             } else {
-                BuildOutput.warn("'ssh <instance>' does not reach instances yet.",
-                        "isx could not add its settings to ~/.ssh/config.",
-                        "Add this line to it yourself:",
-                        "Include ~/.config/incus-spawn/ssh/config");
+                BuildOutput.warn(literal("'ssh <instance>' does not reach instances yet."),
+                        literal("isx could not add its settings to ~/.ssh/config."),
+                        literal("Add this line to it yourself:"),
+                        literal("Include ~/.config/incus-spawn/ssh/config"));
             }
         } catch (Exception e) {
-            BuildOutput.warn("isx could not set up SSH access to " + machines() + ".", fitted(failure(e) + ".",
+            BuildOutput.warn(format("isx could not set up SSH access to %s.", line(machines())), fitted(failure(e) + ".",
                     "They accept your own SSH key instead, when you have one.",
                     "Run 'isx init' again to retry."));
         }
     }
 
     /** {@code label}, then {@code names} wrapped under it, since template names can be long (#2772). */
-    private static void sayTemplates(String label, List<String> names) {
+    private static void sayTemplates(TerminalText label, List<String> names) {
         BuildOutput.step(label);
         templateNotes(names);
     }
 
     /** {@code names} as notes wrapped to the step width, a list that ends with a full stop. */
     private static void templateNotes(List<String> names) {
-        Lines.wrap(String.join(", ", names) + ".", Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
+        Lines.wrap(String.join(", ", names) + ".", Lines.WIDTH - 2).forEach(l -> BuildOutput.stepNote(line(l)));
     }
 
     /**
@@ -3946,7 +3982,7 @@ public class InitCommand extends BaseCommand {
         if (prompts == null) {
             // No answer to a credential comes from anywhere but a person at a terminal (#2075)
             skipped.add("credentials");
-            skippedWithoutTerminal("'isx account add' sets one up at a terminal.");
+            skippedWithoutTerminal(literal("'isx account add' sets one up at a terminal."));
             return List.of();
         }
         var config = credentialConfig();
@@ -4004,7 +4040,7 @@ public class InitCommand extends BaseCommand {
         if (prompts != null) {
             credentials.setupPathList(getter, setter, skipMessage, config, prompts);
         } else {
-            skippedWithoutTerminal(flag + " adds them without asking,", "and 'isx init " + step + "' asks at a terminal.");
+            skippedWithoutTerminal(format("%s adds them without asking,", line(flag)), format("and 'isx init %s' asks at a terminal.", line(step)));
             skipped.add(step);
             credentials.printCurrentPaths(getter.apply(config));
         }
@@ -4015,9 +4051,9 @@ public class InitCommand extends BaseCommand {
      * asks it or answers it later, a line each, written to fit the frame whole, since a command
      * broken across two lines cannot be copied.
      */
-    static void skippedWithoutTerminal(String... then) {
+    static void skippedWithoutTerminal(TerminalText... then) {
         BuildOutput.note("Skipped: this run has no terminal to ask in.");
-        for (var line : then) BuildOutput.note(line);
+        for (var said : then) BuildOutput.note(said);
     }
 
     /** Adds {@code answers} to a path list, as the question would have: each a directory, resolved, once. */
@@ -4028,10 +4064,10 @@ public class InitCommand extends BaseCommand {
         for (var answer : answers) {
             var resolved = Path.of(HostResourceSetup.expandHostTilde(answer)).toAbsolutePath().normalize().toString();
             if (paths.contains(resolved)) {
-                BuildOutput.step("Already in the list: " + resolved);
+                BuildOutput.step(format("Already in the list: %s", line(resolved)));
             } else {
                 paths.add(resolved);
-                BuildOutput.step("Added: " + resolved);
+                BuildOutput.step(format("Added: %s", line(resolved)));
             }
         }
         if (!paths.equals(getter.apply(config))) {
@@ -4045,7 +4081,7 @@ public class InitCommand extends BaseCommand {
         var prompts = prompts();
         if (prompts == null) {
             skipped.add("mcp");
-            skippedWithoutTerminal("'" + MCP_SETUP_COMMAND + "' sets it up at a terminal.");
+            skippedWithoutTerminal(literal("'" + MCP_SETUP_COMMAND + "' sets it up at a terminal."));
             return;
         }
         setupMcp(prompts, trustedDefinitions());
@@ -4106,20 +4142,20 @@ public class InitCommand extends BaseCommand {
         try {
             mcp = McpConfig.load();
         } catch (McpConfig.Invalid e) {
-            BuildOutput.warn(e.getMessage() + ".", "Fix it, then run '" + MCP_SETUP_COMMAND + "'.");
+            BuildOutput.warn(format("%s.", lines(failure(e))), literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
             return;
         }
         var legacy = McpConfig.legacySectionNotice(SpawnConfig.load());
-        if (legacy != null) BuildOutput.step(Character.toUpperCase(legacy.charAt(0)) + legacy.substring(1) + ".");
+        if (legacy != null) BuildOutput.step(format("%s.", line(capitalized(legacy))));
         var retired = mcp.retiredKeysNotice();
-        if (retired != null) BuildOutput.warn(retired + ".", "Saving the approvals here removes them too.");
+        if (retired != null) BuildOutput.warn(format("%s.", line(retired)), literal("Saving the approvals here removes them too."));
         // Never 'claude mcp get', which starts the server it names: isx mcp would then sweep orphans (#2099)
         boolean registered;
         try {
             registered = claude && claudeMcpRegisteredInConfig();
         } catch (IOException | IllegalArgumentException e) {
-            BuildOutput.warn("Could not read Claude Code's configuration: " + failure(e),
-                    "Fix it, then run '" + MCP_SETUP_COMMAND + "'.");
+            BuildOutput.warn(format("Could not read Claude Code's configuration: %s", lines(failure(e))),
+                    literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
             return;
         }
         var approved = mcp.templates();
@@ -4129,14 +4165,14 @@ public class InitCommand extends BaseCommand {
             if (claude) BuildOutput.step(registered ? "isx mcp is registered with Claude Code."
                     : "isx mcp is not registered with Claude Code.");
             if (approved.isEmpty()) BuildOutput.step("You have not approved a template.");
-            else sayTemplates("Approved templates:", approved);
+            else sayTemplates(literal("Approved templates:"), approved);
         }
         // Fully set up: a re-run of init for something else costs one Enter, as credentials do (#1292).
         boolean proceed;
         if ((registered || !claude) && !approved.isEmpty()) {
             var unasked = candidates.stream().filter(n -> !approved.contains(n)).toList();
             if (!unasked.isEmpty()) {
-                sayTemplates("Not approved:", unasked);
+                sayTemplates(literal("Not approved:"), unasked);
             }
             var choice = mcpSetupChoice(prompts);
             if (choice.isEmpty()) {
@@ -4161,28 +4197,28 @@ public class InitCommand extends BaseCommand {
 
         if (!claude) {
             Lines.wrap("Claude Code is not installed on " + Platform.thisComputer() + ", so isx did not register isx mcp with it.")
-                    .forEach(BuildOutput::note);
+                    .forEach(l -> BuildOutput.note(line(l)));
         } else if (!registered) {
             var isx = isxPath();
             if (isx == null) {
                 Lines.step("isx did not find its installed binary, so register isx mcp yourself:");
-                BuildOutput.stepNote(McpLaunch.display(claudeMcpAddCommand(mcpLaunch(McpLaunch.PLACEHOLDER))));
+                BuildOutput.stepNote(line(McpLaunch.display(claudeMcpAddCommand(mcpLaunch(McpLaunch.PLACEHOLDER)))));
             } else if (registerClaudeMcp(isx)) {
                 BuildOutput.ok("Registered with Claude Code as '" + McpClientRegistration.SERVER_NAME + "' (all projects)");
             } else {
                 Lines.step("Claude Code did not register isx mcp, so register it yourself:");
-                BuildOutput.stepNote(McpLaunch.display(claudeMcpAddCommand(mcpLaunch(isx))));
+                BuildOutput.stepNote(line(McpLaunch.display(claudeMcpAddCommand(mcpLaunch(isx)))));
             }
         }
         Lines.wrap("For another MCP client, add the entry '" + MCP_CONFIG_COMMAND + "' prints to its settings.", Lines.WIDTH - 2)
-                .forEach(BuildOutput::stepNote);
+                .forEach(l -> BuildOutput.stepNote(line(l)));
 
         if (candidates.isEmpty()) {
             // The command keeps a line of its own, so it can be copied whole
             Lines.wrap("Your templates do not install a coding agent yet, so you cannot approve one.")
-                    .forEach(BuildOutput::step);
+                    .forEach(l -> BuildOutput.step(line(l)));
             BuildOutput.step("Define one that does, then run '" + MCP_SETUP_COMMAND + "',");
-            BuildOutput.step("or edit " + homeAbbreviated(McpConfig.file().toString()) + ".");
+            BuildOutput.step(format("or edit %s.", line(homeAbbreviated(McpConfig.file().toString()))));
             return;
         }
         var chosen = new java.util.ArrayList<String>();
@@ -4193,7 +4229,7 @@ public class InitCommand extends BaseCommand {
                 if (!note.isEmpty() && (name + note + "? (y/N): ").length() > BOX_WIDTH - 6) {
                     // The command keeps a line of its own, so a long name cannot carry it past the frame
                     Lines.wrap(name + " is not built yet. To build it, run:", Lines.WIDTH - 2).forEach(prompts::say);
-                    BuildOutput.stepNote("isx build " + name);
+                    BuildOutput.stepNote(format("isx build %s", line(name)));
                     note = "";
                 }
                 if (!installsAny(defs.get(name), defs, DELEGATE_AGENTS)) {
@@ -4226,7 +4262,7 @@ public class InitCommand extends BaseCommand {
             }
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
-                Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
+                Lines.WIDTH - 2).forEach(l -> BuildOutput.stepNote(line(l)));
     }
 
     /** Enter (or end of input) to keep the MCP setup, {@code t} to change templates, {@code n} for how to turn it off. */
@@ -4379,7 +4415,7 @@ public class InitCommand extends BaseCommand {
                 BuildOutput.warn(FORK_FAILED, "Fork it yourself at:", TEMPLATES_URL + "/fork");
                 return;
             }
-            BuildOutput.stepDone(nwo);
+            BuildOutput.stepDone(line(nwo));
         }
         cloneAndAddSearchPath(null, nwo, defaultClonePath(), true);
     }
@@ -4401,8 +4437,8 @@ public class InitCommand extends BaseCommand {
 
     /** {@code lead}, then the link to the upstream templates repository. */
     private static void pointAt(String lead) {
-        Lines.wrap(lead).forEach(BuildOutput::step);
-        BuildOutput.step(TerminalLink.link(TEMPLATES_URL));
+        Lines.wrap(lead).forEach(l -> BuildOutput.step(line(l)));
+        BuildOutput.step(TerminalText.link(TEMPLATES_URL));
     }
 
     private String getGhLogin() {
@@ -4416,7 +4452,7 @@ public class InitCommand extends BaseCommand {
     }
 
     private void offerCloneTemplates(Prompts prompts, String login) {
-        BuildOutput.step("Found " + styled(BOLD, login + "/" + TEMPLATES_REPO) + " on GitHub.");
+        BuildOutput.step(format("Found %s on GitHub.", TerminalText.styled(BOLD, line(login + "/" + TEMPLATES_REPO))));
         var defaultPath = defaultClonePath();
         var clonePath = askClonePath(prompts, defaultPath);
         if (clonePath == null) return;
@@ -4427,7 +4463,7 @@ public class InitCommand extends BaseCommand {
 
     private void offerForkAndCloneTemplates(Prompts prompts, String login) {
         BuildOutput.step("Your GitHub account does not have a copy of");
-        BuildOutput.step(styled(BOLD, TEMPLATES_REPO) + " yet.");
+        BuildOutput.step(concat(TerminalText.styled(BOLD, literal(TEMPLATES_REPO)), literal(" yet.")));
         if (!askYesNo(prompts, "Fork " + TEMPLATES_UPSTREAM + " to your account?", true)) {
             pointAt("Not forked. Fork it yourself from:");
             return;
@@ -4441,13 +4477,13 @@ public class InitCommand extends BaseCommand {
             BuildOutput.warn(FORK_FAILED, "Fork it yourself at:", TEMPLATES_URL + "/fork");
             return;
         }
-        BuildOutput.stepDone(login + "/" + TEMPLATES_REPO);
+        BuildOutput.stepDone(line(login + "/" + TEMPLATES_REPO));
 
         var defaultPath = defaultClonePath();
         var clonePath = askClonePath(prompts, defaultPath);
         if (clonePath == null) {
             BuildOutput.step("Not cloned. Clone it later with:");
-            BuildOutput.stepNote("gh repo clone " + login + "/" + TEMPLATES_REPO);
+            BuildOutput.stepNote(format("gh repo clone %s", line(login + "/" + TEMPLATES_REPO)));
             return;
         }
         cloneAndAddSearchPath(prompts, login + "/" + TEMPLATES_REPO, clonePath, clonePath.equals(defaultPath));
@@ -4501,7 +4537,7 @@ public class InitCommand extends BaseCommand {
         }
         if (Files.isDirectory(target)) {
             BuildOutput.step("The directory exists already, so isx adds it as it is:");
-            BuildOutput.step(target.toString());
+            BuildOutput.step(line(target));
             addToSearchPaths(target.toString());
             return;
         }
@@ -4511,14 +4547,14 @@ public class InitCommand extends BaseCommand {
             return;
         }
 
-        BuildOutput.stepStart("Cloning " + nwo);
+        BuildOutput.stepStart(format("Cloning %s", line(nwo)));
         var result = runHostCapturingExit("gh", "repo", "clone", nwo, target.toString());
         if (result != 0) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("isx could not clone your templates.", "Clone this repository yourself, and type its path below:", nwo);
+            BuildOutput.warn(literal("isx could not clone your templates."), literal("Clone this repository yourself, and type its path below:"), line(nwo));
             return;
         }
-        BuildOutput.stepDone(target.toString());
+        BuildOutput.stepDone(line(target));
         addToSearchPaths(target.toString());
     }
 
@@ -4586,7 +4622,7 @@ public class InitCommand extends BaseCommand {
         if (firstRun && prompts != null) return true;
         if (prompts == null) {
             skipped.add("macos-services");
-            skippedWithoutTerminal("'isx init --service' installs the services,", "and --no-service declines them.");
+            skippedWithoutTerminal(literal("'isx init --service' installs the services,"), literal("and --no-service declines them."));
             return false;
         }
         if (!askYesNo(prompts, "Install the VM and proxy services?", true)) {
@@ -4638,7 +4674,7 @@ public class InitCommand extends BaseCommand {
                 if (!proxyServiceAnswers()) {
                     BuildOutput.stepBreak();
                     var why = proxyServiceNotAnswering();
-                    BuildOutput.warn(why.message(), why.details());
+                    BuildOutput.warn(lines(why.message()), TerminalText.each(why.details()));
                     failed.add("proxy-service");
                     return false;
                 }
@@ -4656,15 +4692,15 @@ public class InitCommand extends BaseCommand {
     }
 
     /** Linux's closing box after a re-run: the next steps, naming a service whose install failed (#2597). */
-    String[] linuxClosingSteps(boolean serviceInstalled, boolean continued) {
+    TerminalText[] linuxClosingSteps(boolean serviceInstalled, boolean continued) {
         var next = new ArrayList<>(List.of(nextSteps(linuxServices(serviceInstalled), failedService(), anyTemplateBuilt(),
                 declined.contains("proxy-service"))));
-        if (continued) next.addAll(GROUP_PENDING);
-        return next.toArray(String[]::new);
+        if (continued) next.addAll(groupPending());
+        return next.toArray(TerminalText[]::new);
     }
 
     /** macOS's closing box after a re-run, as {@link #linuxClosingSteps} is Linux's. */
-    String[] macOsClosingSteps(boolean servicesInstalled) {
+    TerminalText[] macOsClosingSteps(boolean servicesInstalled) {
         return nextSteps(servicesInstalled ? Services.INSTALLED
                 : skipped.contains("macos-services") ? Services.INSTALL_VM_AND_PROXY : Services.START_VM_AND_PROXY,
                 failedService(), anyTemplateBuilt(), declined.contains("macos-services"));
@@ -4701,8 +4737,8 @@ public class InitCommand extends BaseCommand {
         if (firstRun && prompts != null) return true;
         if (prompts == null) {
             skipped.add("proxy-service");
-            skippedWithoutTerminal("'isx init" + (noSudo ? " --no-sudo" : "") + " --service' installs the service,",
-                    "and --no-service declines it.");
+            skippedWithoutTerminal(literal(noSudo ? "'isx init --no-sudo --service' installs the service," : "'isx init --service' installs the service,"),
+                    literal("and --no-service declines it."));
             return false;
         }
         if (!askYesNo(prompts, "Install the proxy service?", true)) {
@@ -4752,10 +4788,10 @@ public class InitCommand extends BaseCommand {
                 // Durable: a helper a crash emptied would be kept, since the check above keeps one at the name
                 HostFile.at(shimPath).durable().notFollowingLinks().executable().replace(is.readAllBytes());
                 BuildOutput.step("Installed the Git remote helper:");
-                BuildOutput.stepNote(shimPath.toString());
+                BuildOutput.stepNote(line(shimPath));
             }
         } catch (Exception e) {
-            BuildOutput.warn("Git cannot reach " + machines() + " as remotes yet.", e instanceof HostFile.Failure written
+            BuildOutput.warn(format("Git cannot reach %s as remotes yet.", line(machines())), e instanceof HostFile.Failure written
                     ? fitted(written.getMessage())
                     : fitted("isx could not put git-remote-isx beside isx: " + failure(e) + "."));
         }
@@ -4770,7 +4806,7 @@ public class InitCommand extends BaseCommand {
      */
     CommandResult printPlan(OutputFormat outputFormat) {
         if (!Platform.isLinux() && !Platform.isMacOS()) {
-            BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".");
+            BuildOutput.error(literal("isx runs only on Linux and macOS."), thisOs());
             return CommandResult.valueOf(1);
         }
         if (incus == null && (Platform.isLinux() || VmManager.isRunning() && IncusClient.isReachable())) {
@@ -5128,13 +5164,13 @@ public class InitCommand extends BaseCommand {
             lines.forEach(ClientLog::debug);
             if (exit != 0) {
                 for (var line : lines.subList(Math.max(0, lines.size() - FAILED_OUTPUT_LINES), lines.size())) {
-                    BuildOutput.stepNote(BuildOutput.guestText(line));
+                    BuildOutput.stepNote(TerminalText.guest(line));
                 }
             }
             return exit;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.warn("Failed to run: " + dev.incusspawn.util.RootFile.shown(command) + ": " + failure(e));
+            BuildOutput.warn(format("Failed to run: %s: %s", line(dev.incusspawn.util.RootFile.shown(command)), lines(failure(e))));
             return 1;
         }
     }
@@ -5153,7 +5189,7 @@ public class InitCommand extends BaseCommand {
      */
     boolean ran(String... command) {
         if (runHostQuiet(command) == 0) return true;
-        BuildOutput.warn("Failed: " + dev.incusspawn.util.RootFile.shown(command));
+        BuildOutput.warn(format("Failed: %s", line(dev.incusspawn.util.RootFile.shown(command))));
         return false;
     }
 
@@ -5176,12 +5212,12 @@ public class InitCommand extends BaseCommand {
             if (exitCode != 0) {
                 // The host's own text, shown as text: notes, which the caller's report of the failure follows
                 output.lines().map(String::strip).filter(line -> !line.isEmpty())
-                        .forEach(line -> BuildOutput.note(BuildOutput.guestText(line)));
+                        .forEach(line -> BuildOutput.note(TerminalText.guest(line)));
             }
             return exitCode;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.warn("Failed to run: " + dev.incusspawn.util.RootFile.shown(command) + ": " + failure(e));
+            BuildOutput.warn(format("Failed to run: %s: %s", line(dev.incusspawn.util.RootFile.shown(command)), lines(failure(e))));
             return 1;
         }
     }

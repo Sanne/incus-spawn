@@ -1,5 +1,8 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -56,12 +59,13 @@ final class Lines {
         var lines = new ArrayList<>(wrap(dev.incusspawn.util.OutputFormat.oneLine(first), WIDTH - 2));
         for (var detail : more) lines.addAll(wrap(detail, WIDTH - 2));
         if (!lines.isEmpty()) {
-            dev.incusspawn.util.BuildOutput.warn(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
+            var shown = lines.stream().map(TerminalText::line).toList();
+            BuildOutput.warn(shown.getFirst(), shown.subList(1, shown.size()).toArray(TerminalText[]::new));
         }
     }
 
-    /** Each line of {@code text} as a step of the bound output. */
+    /** Each line of {@code text} as a step of the bound output, every control a space ({@link TerminalText#line}). */
     static void step(String text) {
-        for (var line : wrap(text)) dev.incusspawn.util.BuildOutput.step(line);
+        for (var line : wrap(text)) BuildOutput.step(TerminalText.line(line));
     }
 }

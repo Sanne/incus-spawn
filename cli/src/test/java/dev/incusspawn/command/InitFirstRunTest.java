@@ -379,8 +379,8 @@ class InitFirstRunTest {
                 accountCommands, List.of(), firstStart, true, "my-first-12", true);
     }
 
-    private static List<String> plain(List<String> lines) {
-        return lines.stream().map(InitFirstRunTest::drawn).toList();
+    private static List<String> plain(List<dev.incusspawn.util.TerminalText> lines) {
+        return lines.stream().map(l -> drawn(l.text())).toList();
     }
 
     /** Ready: the result and the one next command in the box, then what the person may want later. */
@@ -493,7 +493,8 @@ class InitFirstRunTest {
     void aFramedLineHoldingALinkEndsAtTheBorderAsTheTerminalDrawsIt() {
         String line;
         try (var ansi = dev.incusspawn.util.ForcedAnsi.on()) {
-            line = InitCommand.boxLine("     " + dev.incusspawn.util.TerminalLink.link("https://isx.run/docs/templates#adding-your-own"));
+            line = InitCommand.boxLine(dev.incusspawn.util.TerminalText.concat(dev.incusspawn.util.TerminalText.literal("     "),
+                    dev.incusspawn.util.TerminalText.link("https://isx.run/docs/templates#adding-your-own"))).text();
         }
         assertTrue(line.contains("\u001B]8;;"), "the line holds no link: " + line);
         var drawn = drawn(line);

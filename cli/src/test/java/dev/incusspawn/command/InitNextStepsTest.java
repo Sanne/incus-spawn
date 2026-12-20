@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class InitNextStepsTest {
 
     private static List<String> lines(InitCommand.Services services) {
-        return Arrays.stream(InitCommand.nextSteps(services)).map(BuildOutput::stripAnsi).toList();
+        return Arrays.stream(InitCommand.nextSteps(services)).map(TerminalText::text).map(BuildOutput::stripAnsi).toList();
     }
 
     @Test
@@ -63,7 +64,7 @@ class InitNextStepsTest {
     @Test
     void aFailedServiceIsNotCalledComplete() {
         var lines = Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_PROXY, "the proxy service", false))
-                .map(BuildOutput::stripAnsi).toList();
+                .map(TerminalText::text).map(BuildOutput::stripAnsi).toList();
         var text = String.join("\n", lines);
         assertFalse(text.contains("Setup complete"), text);
         assertEquals("   ! Setup finished without the proxy service.", lines.getFirst());
@@ -74,7 +75,7 @@ class InitNextStepsTest {
     @Test
     void aHostWithATemplateIsNotLedToAFirstOne() {
         var lines = Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_PROXY, null, true))
-                .map(BuildOutput::stripAnsi).toList();
+                .map(TerminalText::text).map(BuildOutput::stripAnsi).toList();
         var text = String.join("\n", lines);
         assertFalse(text.contains("first agent"), text);
         assertFalse(text.contains("tpl-agent"), text);
@@ -90,7 +91,7 @@ class InitNextStepsTest {
     @Test
     void aReRunWithNothingLeftSaysHowTheComputerStands() {
         var lines = dev.incusspawn.Platform.wordedAs(true, () -> Arrays.stream(InitCommand.nextSteps(InitCommand.Services.INSTALLED, null, true))
-                .map(BuildOutput::stripAnsi).toList());
+                .map(TerminalText::text).map(BuildOutput::stripAnsi).toList());
         assertEquals(List.of("   ✓ Setup complete", "", "   isx's services start on their own.", "",
                 "   Next step:",
                 "   Branch a template: isx branch <name> --from <template>",
@@ -103,7 +104,7 @@ class InitNextStepsTest {
         for (var services : InitCommand.Services.values()) {
             if (services == InitCommand.Services.INSTALLED) continue;
             var lines = dev.incusspawn.Platform.wordedAs(false, () -> Arrays.stream(InitCommand.nextSteps(services, null, true))
-                    .map(BuildOutput::stripAnsi).toList());
+                    .map(TerminalText::text).map(BuildOutput::stripAnsi).toList());
             assertEquals("   ! One step left: " + (services.installs() ? "install" : "start") + " isx's services",
                     lines.getFirst(), services.name());
         }
@@ -113,7 +114,7 @@ class InitNextStepsTest {
     @Test
     void declinedServicesAreNotAWarning() {
         var lines = dev.incusspawn.Platform.wordedAs(true, () -> Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_VM_AND_PROXY, null, true, true))
-                .map(BuildOutput::stripAnsi).toList());
+                .map(TerminalText::text).map(BuildOutput::stripAnsi).toList());
         assertEquals(List.of(
                 "   ✓ isx is ready. Start its services when you need them:",
                 "",
@@ -127,7 +128,7 @@ class InitNextStepsTest {
     @Test
     void declinedServicesKeepTheTemplateStepsApart() {
         var lines = Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_PROXY, null, false, true))
-                .map(BuildOutput::stripAnsi).toList();
+                .map(TerminalText::text).map(BuildOutput::stripAnsi).toList();
         // Building a template is not a way to start the services, so it does not follow their colon
         assertEquals("   Start the proxy:   isx proxy start", lines.get(2));
         assertEquals("   Next steps, to a first agent:", lines.get(4));
@@ -136,7 +137,7 @@ class InitNextStepsTest {
 
     @Test
     void aServiceInstallLeftSaysInstall() {
-        var header = BuildOutput.stripAnsi(InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY, null, true, false)[0]);
+        var header = BuildOutput.stripAnsi(InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY, null, true, false)[0].text());
         assertEquals("   ! One step left: install isx's services", header);
     }
 
@@ -146,8 +147,8 @@ class InitNextStepsTest {
             for (var failed : Arrays.asList(null, "the proxy service", "the VM and proxy services")) {
                 for (var built : List.of(false, true)) {
                     for (var declined : List.of(false, true)) {
-                        for (var line : InitCommand.nextSteps(services, failed, built, declined)) {
-                            line = BuildOutput.stripAnsi(line);
+                        for (var shown : InitCommand.nextSteps(services, failed, built, declined)) {
+                            var line = BuildOutput.stripAnsi(shown.text());
                             assertTrue(line.length() <= InitCommand.BOX_WIDTH, line);
                         }
                     }

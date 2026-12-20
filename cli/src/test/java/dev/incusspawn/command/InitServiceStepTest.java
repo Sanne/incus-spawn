@@ -6,6 +6,7 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -129,7 +130,7 @@ class InitServiceStepTest {
         assertFalse(init.completeWithProxyService(ScriptedPrompts.lines("y")));
         assertEquals(Set.of("proxy-service"), init.failed);
         assertEquals("the proxy service", init.failedService());
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertFalse(box.contains("Setup complete"), box);
         assertTrue(box.contains("Setup finished without the proxy service."), box);
     }
@@ -140,7 +141,7 @@ class InitServiceStepTest {
         assertFalse(init.completeWithMacOsServices(ScriptedPrompts.lines("y")));
         assertEquals(Set.of("macos-services"), init.failed);
         assertEquals("the VM and proxy services", init.failedService());
-        var box = BuildOutput.stripAnsi(String.join("\n", init.macOsClosingSteps(false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.macOsClosingSteps(false))));
         assertFalse(box.contains("Setup complete"), box);
         assertTrue(box.contains("Setup finished without the VM and proxy services."), box);
         assertTrue(box.contains("1. Start VM, proxy:"), box);
@@ -160,7 +161,7 @@ class InitServiceStepTest {
         assertEquals(1, warns.size());
         assertEquals(ProxyService.NOT_RESTARTED, warns.get(0).msg());
         assertEquals(List.of(ProxyService.CHECK_LOGS, ProxyService.START_AGAIN), warns.get(0).details());
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertFalse(box.contains("Setup complete"), box);
     }
 
@@ -181,7 +182,7 @@ class InitServiceStepTest {
         assertEquals(ProxyService.NOT_RESTARTED, warn.msg());
         // The warning names where to see why and how to start it again (#2620)
         assertEquals(List.of(ProxyService.CHECK_LOGS, ProxyService.START_AGAIN), warn.details());
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertFalse(box.contains("Setup complete"), box);
     }
 
@@ -312,11 +313,11 @@ class InitServiceStepTest {
     void aReRunOnAHostWithATemplateLeavesOutTheQuickStart() {
         var daemon = new FakeIncusDaemon().container("tpl-mine", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
         init.incus = daemon.client();
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertFalse(box.contains("tpl-agent"), box);
         assertTrue(box.contains("Branch a template:"), box);
         init.incus = new FakeIncusDaemon().container("my-box", Map.of(Metadata.TYPE, "")).client();
-        box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertTrue(box.contains("Define tpl-agent:"), box);
     }
 
@@ -324,7 +325,7 @@ class InitServiceStepTest {
     @Test
     void aReRunOnAHostWithOnlyAProjectTemplateLeavesOutTheQuickStart() {
         init.incus = new FakeIncusDaemon().container("my-project", Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT)).client();
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertFalse(box.contains("tpl-agent"), box);
         assertTrue(box.contains("Branch a template:"), box);
     }
@@ -334,14 +335,14 @@ class InitServiceStepTest {
     void aReRunWhoseListingFailsKeepsTheQuickStart() {
         init.incus = new FakeIncusDaemon().container("tpl-mine", Map.of(Metadata.TYPE, Metadata.TYPE_BASE))
                 .failInstanceListing().client();
-        var box = BuildOutput.stripAnsi(String.join("\n", init.linuxClosingSteps(false, false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.linuxClosingSteps(false, false))));
         assertTrue(box.contains("Define tpl-agent:"), box);
     }
 
     @Test
     void aMacOsReRunOnAHostWithATemplateLeavesOutTheQuickStart() {
         init.incus = new FakeIncusDaemon().container("tpl-mine", Map.of(Metadata.TYPE, Metadata.TYPE_BASE)).client();
-        var box = BuildOutput.stripAnsi(String.join("\n", init.macOsClosingSteps(false)));
+        var box = BuildOutput.stripAnsi(String.join("\n", TerminalText.texts(init.macOsClosingSteps(false))));
         assertFalse(box.contains("tpl-agent"), box);
         assertTrue(box.contains("1. Start VM, proxy:"), box);
         assertTrue(box.contains("2. Branch a template:"), box);

@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.tamboui.style.Color;
 
 import java.util.ArrayList;
@@ -36,14 +37,6 @@ public final class Logo {
     static final Color.Rgb FROM = new Color.Rgb(0x37, 0xa6, 0xbb);
     static final Color.Rgb TO = new Color.Rgb(0x92, 0x63, 0xf4);
 
-    private static final List<String> PLAIN_ROWS = List.of(ROWS);
-    private static final List<String> ANSI_ROWS = Arrays.stream(ROWS)
-            .map(row -> BuildOutput.BOLD + BuildOutput.CYAN + row + BuildOutput.RESET).toList();
-    private static final List<String> INDEXED_ROWS = Arrays.stream(ROWS)
-            .map(row -> gradient(row, ColorDepth.INDEXED)).toList();
-    private static final List<String> TRUECOLOR_ROWS = Arrays.stream(ROWS)
-            .map(row -> gradient(row, ColorDepth.TRUECOLOR)).toList();
-
     /**
      * The rows for a terminal that is not the TUI's, coloured as far as that terminal is known
      * to draw: the gradient in 24-bit colour on proof of it ({@code COLORTERM}, or
@@ -54,12 +47,16 @@ public final class Logo {
      * @param env reads an environment variable, null or empty when unset
      */
     public static List<String> forTerminal(UnaryOperator<String> env) {
-        if (!BuildOutput.ansi()) return PLAIN_ROWS;
-        return switch (depth(env)) {
-            case TRUECOLOR -> TRUECOLOR_ROWS;
-            case INDEXED -> INDEXED_ROWS;
-            case ANSI -> ANSI_ROWS;
-        };
+        return Arrays.stream(TerminalText.texts(rows(env).toArray(TerminalText[]::new))).toList();
+    }
+
+    /** {@link #forTerminal}'s rows as text the output seam draws (#3163). */
+    private static List<TerminalText> rows(UnaryOperator<String> env) {
+        var depth = BuildOutput.ansi() ? depth(env) : null;
+        return Arrays.stream(ROWS).map(row -> depth == null ? TerminalText.line(row) : switch (depth) {
+            case TRUECOLOR, INDEXED -> gradient(row, depth);
+            case ANSI -> TerminalText.styled(BuildOutput.BOLD + BuildOutput.CYAN, TerminalText.line(row));
+        }).toList();
     }
 
     /** The gap between the logo and the text beside it. */
@@ -78,17 +75,31 @@ public final class Logo {
         return BuildOutput.ansi() ? rowsBeside(lines, env) : lines;
     }
 
-    /**
-     * {@code lines} with the logo to their left whatever the terminal: for the first run's
-     * welcome, whose box is laid out around the logo, so colour off draws its rows plain.
-     */
-    public static List<String> rowsBeside(List<String> lines, UnaryOperator<String> env) {
+    /** {@code lines} with the logo to their left whatever the terminal, for {@link #beside}. */
+    private static List<String> rowsBeside(List<String> lines, UnaryOperator<String> env) {
         var rows = forTerminal(env);
         var out = new ArrayList<String>();
         for (int i = 0; i < Math.max(rows.size(), lines.size()); i++) {
             var row = i < rows.size() ? rows.get(i) : " ".repeat(WIDTH);
             var line = i < lines.size() ? lines.get(i) : "";
             out.add(line.isEmpty() ? row.stripTrailing() : row + GAP + line);
+        }
+        return out;
+    }
+
+    /**
+     * {@code lines} with the logo to their left whatever the terminal, as text the output seam
+     * draws (#3163): for the first run's welcome, whose box is laid out around the logo, so
+     * colour off draws its rows plain.
+     */
+    public static List<TerminalText> rowsBesideText(List<TerminalText> lines, UnaryOperator<String> env) {
+        var rows = rows(env);
+        var out = new ArrayList<TerminalText>();
+        for (int i = 0; i < Math.max(rows.size(), lines.size()); i++) {
+            // Every row ends in a drawn cell, so a row alone needs nothing stripped
+            var row = i < rows.size() ? rows.get(i) : TerminalText.line(" ".repeat(WIDTH));
+            if (i >= lines.size() || lines.get(i).text().isEmpty()) out.add(row);
+            else out.add(TerminalText.concat(row, TerminalText.literal(GAP), lines.get(i)));
         }
         return out;
     }
@@ -110,21 +121,20 @@ public final class Logo {
      * {@code row} from {@link #FROM} to {@link #TO}, cell by cell; a space takes no colour. Only
      * for a terminal {@link BuildOutput#ansi()} holds for, which {@link #forTerminal} asked.
      */
-    private static String gradient(String row, ColorDepth depth) {
-        var out = new StringBuilder();
+    private static TerminalText gradient(String row, ColorDepth depth) {
+        var cells = new ArrayList<TerminalText>();
         int last = Math.max(1, row.length() - 1);
         for (int i = 0; i < row.length(); i++) {
-            var cell = row.charAt(i);
-            if (cell == ' ') {
-                out.append(cell);
+            var cell = TerminalText.line(row.charAt(i));
+            if (row.charAt(i) == ' ') {
+                cells.add(cell);
                 continue;
             }
             var colour = ColorDepth.mix(FROM, TO, i / (double) last);
-            out.append(depth == ColorDepth.TRUECOLOR
-                    ? "\033[1;38;2;" + colour.r() + ";" + colour.g() + ";" + colour.b() + "m" // raw ANSI: the logo's gradient, a colour per cell
-                    : "\033[1;38;5;" + ColorDepth.nearestIndexed(colour.r(), colour.g(), colour.b()) + "m") // raw ANSI: the logo's gradient in the palette
-                    .append(cell).append(BuildOutput.RESET);
+            cells.add(depth == ColorDepth.TRUECOLOR
+                    ? TerminalText.boldRgb(colour.r(), colour.g(), colour.b(), cell)
+                    : TerminalText.boldIndexed(ColorDepth.nearestIndexed(colour.r(), colour.g(), colour.b()), cell));
         }
-        return out.toString();
+        return TerminalText.concat(cells.toArray(TerminalText[]::new));
     }
 }

@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.option.Option;
 import org.aesh.command.option.OptionList;
 import org.junit.jupiter.api.Test;
@@ -172,7 +173,7 @@ class InitAnswersTest {
         assertEquals(InitCommand.Services.INSTALL_PROXY, unanswered.linuxServices(false));
         assertEquals(InitCommand.Services.START_PROXY, no.linuxServices(false));
         assertEquals(InitCommand.Services.INSTALLED, unanswered.linuxServices(true));
-        assertTrue(String.join("\n", InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY)).contains("isx init --service"));
+        assertTrue(String.join("\n", TerminalText.texts(InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY))).contains("isx init --service"));
         // A --no-sudo run names a re-run that asks sudo for nothing
         var withoutSudo = new NoTerminal();
         withoutSudo.noSudo = true;
