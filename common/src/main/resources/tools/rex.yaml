@@ -28,9 +28,11 @@ downloads:
 
 # The server runs in agentuser's systemd user manager: systemd-pam and dbus-broker let logind start it
 # in a container, and lingering starts it at boot, so it outlives every login.
+# socat relays each connection isx-proxy's Tailscale bridge makes to the server's socket (#3393).
 packages:
   - systemd-pam
   - dbus-broker
+  - socat
 
 run:
   - dnf install -y /tmp/rex-dl/rex.rpm
