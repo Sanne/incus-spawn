@@ -111,17 +111,19 @@ final class StandaloneApp {
         if (port < 0) throw new TailscaleUnavailable(Reason.FAILED, ipnport + " names no port");
         var proof = dir.resolve("sameuserproof-" + port);
         String token;
+        var readOnly = false;
         try {
             token = read(proof).strip();
         } catch (AccessDeniedException e) {
             token = readOnlyToken(dir, port, unreadable(proof, e));
+            readOnly = true;
         } catch (NoSuchFileException e) {
             throw new TailscaleUnavailable(Reason.UNREACHABLE, proof + " is missing", e);
         } catch (IOException e) {
             throw unreadable(proof, e);
         }
         if (token.isEmpty()) throw new TailscaleUnavailable(Reason.FAILED, proof + " is empty");
-        return Endpoint.loopback(port, token);
+        return Endpoint.loopback(port, token, readOnly);
     }
 
     /** The token for users who are no administrators, or {@code denied} where the app predates it. */

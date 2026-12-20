@@ -63,16 +63,17 @@ final class LocalApiClient implements TailscaleClient {
 
     /**
      * Where a LocalAPI answers, named for a message, and the token it wants as the password of
-     * HTTP Basic authentication, or null for none.
+     * HTTP Basic authentication, or null for none; {@code readOnly} when that token is the
+     * standalone app's read-only one, which gets no certificate.
      */
-    record Endpoint(ProtocolFamily family, SocketAddress address, String where, String token) {
+    record Endpoint(ProtocolFamily family, SocketAddress address, String where, String token, boolean readOnly) {
         static Endpoint unix(Path socket) {
-            return new Endpoint(StandardProtocolFamily.UNIX, UnixDomainSocketAddress.of(socket), socket.toString(), null);
+            return new Endpoint(StandardProtocolFamily.UNIX, UnixDomainSocketAddress.of(socket), socket.toString(), null, false);
         }
 
-        static Endpoint loopback(int port, String token) {
+        static Endpoint loopback(int port, String token, boolean readOnly) {
             var address = new InetSocketAddress(InetAddress.ofLiteral("127.0.0.1"), port);
-            return new Endpoint(StandardProtocolFamily.INET, address, "127.0.0.1:" + port, token);
+            return new Endpoint(StandardProtocolFamily.INET, address, "127.0.0.1:" + port, token, readOnly);
         }
 
         @Override
@@ -90,11 +91,44 @@ final class LocalApiClient implements TailscaleClient {
     private final Locator locator;
     private final Duration quick;
     private final Duration issue;
+    /** This process's uid and user name, which tailscaled compares with its operator. */
+    private final java.util.function.IntSupplier uid;
+    private final java.util.function.Supplier<String> userName;
 
     LocalApiClient(Locator locator, Duration quick, Duration issue) {
+        this(locator, quick, issue, LocalApiClient::processUid, () -> System.getProperty("user.name", ""));
+    }
+
+    LocalApiClient(Locator locator, Duration quick, Duration issue,
+                   java.util.function.IntSupplier uid, java.util.function.Supplier<String> userName) {
         this.locator = locator;
         this.quick = quick;
         this.issue = issue;
+        this.uid = uid;
+        this.userName = userName;
+    }
+
+    /** Whether {@code uid} owns {@code socket}; false where its owner cannot be read. */
+    private static boolean ownedBy(Path socket, int uid) {
+        try {
+            return uid >= 0 && (Integer) Files.getAttribute(socket, "unix:uid") == uid;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * This process's effective uid, or -1 where it cannot be read: never taken for root. Read from
+     * {@code /proc/self/status}, since the kernel shows root as the owner of {@code /proc/self} for
+     * a process that is not dumpable.
+     */
+    private static int processUid() {
+        var uid = dev.incusspawn.lifecycle.InstanceLifecycle.effectiveUid(Path.of("/proc/self/status"));
+        try {
+            return uid == null ? -1 : Integer.parseInt(uid);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** A client of the first of {@code sockets} present, looked for again before each request. */
@@ -140,6 +174,30 @@ final class LocalApiClient implements TailscaleClient {
         if (info.pathBoolean("Missing", false)) return CertState.MISSING;
         // An error that is neither: isx cannot tell whether a name was ever published.
         return CertState.UNKNOWN;
+    }
+
+    /**
+     * Learned from the endpoint and tailscaled's prefs, never by asking for the certificate. At a
+     * socket tailscaled gives it to root and to its operator; a uid its {@code TS_PERMIT_CERT_UID}
+     * names gets it too, which isx cannot read, so such a user is told it is not the operator. A
+     * tailscaled run as this user, such as one in userspace networking, owns its socket, and how it
+     * treats its own user is not the operator check, so isx cannot tell.
+     */
+    @Override
+    public CertAccess certAccess() throws TailscaleUnavailable {
+        var endpoint = locator.locate();
+        if (endpoint.token() != null) return endpoint.readOnly() ? CertAccess.ADMINISTRATORS_ONLY : CertAccess.ALLOWED;
+        if (uid.getAsInt() == 0) return CertAccess.ALLOWED;
+        if (endpoint.address() instanceof UnixDomainSocketAddress socket && ownedBy(socket.getPath(), uid.getAsInt())) {
+            return CertAccess.UNKNOWN;
+        }
+        var response = get(endpoint, "/localapi/v0/prefs", quick);
+        // A tailscaled that will not say who its operator is leaves isx unable to tell
+        if (response.code != 200) return CertAccess.UNKNOWN;
+        var operator = json(response, "tailscaled's prefs").pathText("OperatorUser", "");
+        var user = userName.get();
+        return !operator.isEmpty() && (operator.equals(user) || operator.equals(Integer.toString(uid.getAsInt())))
+                ? CertAccess.ALLOWED : CertAccess.NOT_OPERATOR;
     }
 
     @Override

@@ -203,4 +203,52 @@ class LocalApiClientTest {
             assertFalse(client.admits(client.status(), PHONE));
         }
     }
+    // ---- whether isx may read the certificate, without asking for it ----
+
+    private static final String PREFS = "/localapi/v0/prefs";
+
+    private TailscaleClient clientAs(int uid, String user) {
+        var socket = dir.resolve("tailscaled.sock");
+        return new LocalApiClient(() -> LocalApiClient.firstSocket(List.of(socket)),
+                Duration.ofSeconds(5), Duration.ofSeconds(5), () -> uid, () -> user);
+    }
+
+    /** A uid that does not own the test's socket, as tailscaled's socket is root's. */
+    private int notTheSocketsOwner() throws Exception {
+        return (Integer) Files.getAttribute(dir.resolve("tailscaled.sock"), "unix:uid") + 1000;
+    }
+
+    @Test
+    void tailscalesOperatorMayReadTheCertificate() throws Exception {
+        try (var api = api().answer(PREFS, 200, "{\"OperatorUser\":\"alice\"}")) {
+            assertEquals(TailscaleClient.CertAccess.ALLOWED, clientAs(notTheSocketsOwner(), "alice").certAccess());
+            assertEquals(TailscaleClient.CertAccess.NOT_OPERATOR, clientAs(notTheSocketsOwner() + 1, "bob").certAccess());
+            assertFalse(api.requested.stream().anyMatch(p -> p.startsWith("/localapi/v0/cert")), api.requested.toString());
+        }
+    }
+
+    @Test
+    void withoutAnOperatorOnlyRootMayReadTheCertificate() throws Exception {
+        try (var api = api().answer(PREFS, 200, "{\"OperatorUser\":\"\"}")) {
+            assertEquals(TailscaleClient.CertAccess.NOT_OPERATOR, clientAs(notTheSocketsOwner(), "alice").certAccess());
+            assertEquals(TailscaleClient.CertAccess.ALLOWED, clientAs(0, "root").certAccess());
+        }
+    }
+
+    @Test
+    void aTailscaledRunAsThisUserIsNotTakenForOneThatRefusesIt() throws Exception {
+        // A userspace tailscaled run as the user owns its socket and names no operator
+        try (var api = api().answer(PREFS, 200, "{\"OperatorUser\":\"\"}")) {
+            var owner = (Integer) Files.getAttribute(dir.resolve("tailscaled.sock"), "unix:uid");
+            org.junit.jupiter.api.Assumptions.assumeTrue(owner != 0, "root is allowed before the owner is asked");
+            assertEquals(TailscaleClient.CertAccess.UNKNOWN, clientAs(owner, "alice").certAccess());
+        }
+    }
+
+    @Test
+    void prefsTailscaledWillNotShowLeaveItUnknown() throws Exception {
+        try (var api = api().answer(PREFS, 403, "prefs access denied\n")) {
+            assertEquals(TailscaleClient.CertAccess.UNKNOWN, clientAs(notTheSocketsOwner(), "alice").certAccess());
+        }
+    }
 }
