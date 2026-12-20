@@ -331,6 +331,22 @@ In a loop, a pause stays only where the pause is the test: it paces a producer, 
 Such a pause says so on its line with a `// pause is the test:` comment.
 `PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
 
+## A test moves the clock instead of waiting it out
+
+Most of `mvn test`'s time once went to tests waiting for real time to pass: a backoff, a `Retry-After`, a stall budget (#3425).
+The tests run one class at a time, and stay that way, since parallel test JVMs could collide on ports, `/tmp` or Git daemons.
+So the time-dependent code reads the time from a clock it is given, and a test moves that clock on instead of sleeping.
+In the proxy that clock is `ProxyClock`, held by `Upstream.clock` and read by the caches built on it, the time each request started included.
+It gives a monotonic reading, the wall clock and the timers, since a backoff on the event loop is a timer.
+A test gives the proxy an `AdvancingClock` (proxy tests), which runs with the system clock until the test calls `advance`.
+That adds to every later reading and fires at once each timer then due, on the context that set it.
+`advancePastTimer` first waits until the code has set a timer of the expected length, so the test advances only once the code is waiting.
+A clock that ran with the system clock is what lets the same test class keep tests of real sockets beside these.
+The price is that a moved clock stays moved for the rest of the class, which is harmless as long as every reading of the migrated classes goes through it.
+`ClockGateTest` holds that: in the classes its `MIGRATED` list names, a direct reading of the system clock or a timer set on Vert.x itself fails, unless a `// system clock:` comment says why it must stay.
+An HTTP date in a `Retry-After` is one, since it names the real time.
+The list grows as each slow test class moves to the clock.
+
 ## Site previews: built without secrets, deployed without PR code
 
 Every PR the AI assistant opens comes from its fork (`Sanne-ai-bot/incus-spawn`), and a fork's `pull_request` run gets no secret, so a preview that built and deployed in one job never ran for any of them (#2180).

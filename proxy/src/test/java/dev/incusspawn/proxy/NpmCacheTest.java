@@ -220,7 +220,7 @@ class NpmCacheTest {
 
     /** Whether a download of "hello" is committed under the given digest, as fetchCacheAndServe would. */
     static boolean commits(Path tmp, String digest) throws Exception {
-        return commits(tmp.resolve("blob"), ArtifactCacheHandler.Verification.ofDigest(digest));
+        return commits(tmp.resolve("blob"), ArtifactCacheHandler.Verification.ofDigest(digest, Instant.now()));
     }
 
     /** Whether a download of "hello" is committed as {@code target} under {@code verification}, as finalizeCacheFile would. */

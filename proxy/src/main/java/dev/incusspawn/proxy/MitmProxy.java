@@ -1542,7 +1542,7 @@ public class MitmProxy {
 
     private void routeRequest(HttpServerRequest clientReq) {
         // When the client last heard from us, for waits that must end before its idle timeout
-        var started = System.nanoTime();
+        var started = upstream.clock.nanoTime();
         try {
             var domain = extractDomain(clientReq);
             var host = CallerCheck.hostOf(clientReq);

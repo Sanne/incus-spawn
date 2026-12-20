@@ -62,6 +62,9 @@ class Upstream {
     /** What upstream's 429s have cost the host, per domain (#2303), for {@code /activity}. */
     final Throttles throttles = new Throttles();
 
+    /** Where this class and the caches built on it read the time and set their timers (#3425); tests move it on. */
+    volatile ProxyClock clock = ProxyClock.SYSTEM; // system clock: the production default, which a test replaces
+
     HttpClient upstreamClient;
     // Cache confirmations (HEADs, sidecars) get their own pool, so a cache hit never
     // queues behind large downloads on upstreamClient's
@@ -75,7 +78,7 @@ class Upstream {
         static DnsEntry resolving(Future<String> f, String previous) {
             return new DnsEntry(null, 0, f, new AtomicReference<>(previous));
         }
-        boolean isValid() { return ip != null && expiresAtNanos - System.nanoTime() > 0; }
+        boolean isValid(long now) { return ip != null && expiresAtNanos - now > 0; }
         boolean isResolving() { return inflight != null; }
     }
     private final ConcurrentHashMap<String, DnsEntry> dns = new ConcurrentHashMap<>();
@@ -100,7 +103,7 @@ class Upstream {
      */
     private void pruneDns() {
         int target = maxDnsHosts / 2;
-        dns.entrySet().removeIf(e -> !e.getValue().isResolving() && !e.getValue().isValid());
+        dns.entrySet().removeIf(e -> !e.getValue().isResolving() && !e.getValue().isValid(clock.nanoTime()));
         if (dns.size() <= target) return;
         for (var e : dns.entrySet()) {
             if (dns.size() <= target) return;
@@ -109,7 +112,7 @@ class Upstream {
     }
 
     private DnsEntry resolved(String ip) {
-        return new DnsEntry(ip, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null);
+        return new DnsEntry(ip, clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null);
     }
 
     // Overridable for tests
@@ -296,13 +299,13 @@ class Upstream {
     <T> Future<T> sendProbe(HttpClientRequest req,
                             BiFunction<HttpClientResponse, Runnable, Future<T>> exchange) {
         var connection = req.connection();
-        long sent = System.nanoTime();
+        long sent = clock.nanoTime();
         var lastRead = probeLastReadOf(connection, sent);
-        Runnable read = () -> lastRead.set(System.nanoTime());
+        Runnable read = () -> lastRead.set(clock.nanoTime());
         long idleNanos = TimeUnit.SECONDS.toNanos(probeReadIdleSeconds);
         // Over when the response has ended, not when the exchange has: it may go on to follow a redirect.
         // Cancels its active timer immediately so completed probes do not stay pinned in HashedWheelTimer.
-        var idleTimer = new ProbeIdleTimer(vertx, connection, lastRead, sent, idleNanos);
+        var idleTimer = new ProbeIdleTimer(vertx, clock, connection, lastRead, sent, idleNanos);
         var result = req.send().compose(resp -> {
             throttles.answered(tallied(req), status(resp));
             read.run();
@@ -333,6 +336,7 @@ class Upstream {
         private static final long UNSCHEDULED = -1L;
 
         private final Vertx vertx;
+        private final ProxyClock clock;
         private final HttpConnection connection;
         private final java.util.concurrent.atomic.AtomicLong lastRead;
         private final long sent;
@@ -341,9 +345,10 @@ class Upstream {
         private long timerId = UNSCHEDULED;
         private boolean cancelled;
 
-        ProbeIdleTimer(Vertx vertx, HttpConnection connection, java.util.concurrent.atomic.AtomicLong lastRead,
+        ProbeIdleTimer(Vertx vertx, ProxyClock clock, HttpConnection connection, java.util.concurrent.atomic.AtomicLong lastRead,
                        long sent, long idleNanos) {
             this.vertx = vertx;
+            this.clock = clock;
             this.connection = connection;
             this.lastRead = lastRead;
             this.sent = sent;
@@ -352,7 +357,7 @@ class Upstream {
 
         synchronized void schedule(long delayNanos) {
             if (cancelled) return;
-            timerId = vertx.setTimer(Math.max(1, TimeUnit.NANOSECONDS.toMillis(delayNanos)), this::onTick);
+            timerId = clock.setTimer(vertx, Math.max(1, TimeUnit.NANOSECONDS.toMillis(delayNanos)), this::onTick);
         }
 
         void cancel() {
@@ -363,7 +368,7 @@ class Upstream {
                 id = timerId;
                 timerId = UNSCHEDULED;
             }
-            if (id >= 0) vertx.cancelTimer(id);
+            if (id >= 0) clock.cancelTimer(vertx, id);
         }
 
         private void onTick(long firedId) {
@@ -373,7 +378,7 @@ class Upstream {
             }
             long last = lastRead.get();
             long ref = last - sent < 0 ? sent : last;
-            long idle = System.nanoTime() - ref;
+            long idle = clock.nanoTime() - ref;
             if (idle >= idleNanos) connection.close();
             else schedule(idleNanos - idle);
         }
@@ -414,7 +419,7 @@ class Upstream {
         // A backoff is a cached repository's, on 443: another port of its host is another server,
         // such as a mirror, whose refusals say nothing about it (#2681)
         if (options.getPort() != 443 || !backoffDomains.contains(host)) return connected;
-        var sent = System.nanoTime();
+        var sent = clock.nanoTime();
         // Every request to a caching domain that keeps one, whatever its purpose, keeps its backoff current: a
         // failed connect or a 429 starts it, and only another answer or its end ends it, since a request on a
         // pooled connection is handed out without any network I/O.
@@ -463,7 +468,7 @@ class Upstream {
      * when it is logged.
      */
     boolean startBackoff(String host, Duration length) {
-        var now = System.nanoTime();
+        var now = clock.nanoTime();
         var until = now + length.toNanos();
         var started = new boolean[1];
         backoffs.compute(host, (h, previous) -> {
@@ -487,7 +492,7 @@ class Upstream {
     boolean inBackoff(String domain) {
         var backoff = backoffs.get(domain);
         if (backoff == null) return false;
-        if (backoff.until() - System.nanoTime() > 0) return true;
+        if (backoff.until() - clock.nanoTime() > 0) return true;
         backoffs.remove(domain, backoff);
         return false;
     }
@@ -495,7 +500,7 @@ class Upstream {
     /** For tests: how long the domain's backoff has left, zero when it is off. */
     Duration backoffLeft(String domain) {
         var backoff = backoffs.get(domain);
-        return backoff == null ? Duration.ZERO : Duration.ofNanos(Math.max(0, backoff.until() - System.nanoTime()));
+        return backoff == null ? Duration.ZERO : Duration.ofNanos(Math.max(0, backoff.until() - clock.nanoTime()));
     }
 
     private static boolean isTimeout(Throwable e) {
@@ -509,8 +514,8 @@ class Upstream {
     private final Map<String, java.util.concurrent.atomic.AtomicInteger> openConnections = new ConcurrentHashMap<>();
     /** How often at most the proxy logs that every connection of a pool was in use. */
     static final long POOL_WARNING_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
-    // When the last pool-wait warning was logged (System.nanoTime), so a burst logs once per interval
-    private final java.util.concurrent.atomic.AtomicLong lastPoolWarning = new java.util.concurrent.atomic.AtomicLong(System.nanoTime() - POOL_WARNING_INTERVAL_NANOS);
+    // When the last pool-wait warning was logged (clock.nanoTime), so a burst logs once per interval
+    private final java.util.concurrent.atomic.AtomicLong lastPoolWarning = new java.util.concurrent.atomic.AtomicLong(clock.nanoTime() - POOL_WARNING_INTERVAL_NANOS);
 
     private static String poolKey(String address, int port, String host) {
         return address + ":" + port + "/" + host;
@@ -571,7 +576,7 @@ class Upstream {
 
     /** Logs {@code message}, at most once per {@link #POOL_WARNING_INTERVAL_NANOS} with any other pool warning. */
     private void warnPoolFull(String message) {
-        long now = System.nanoTime();
+        long now = clock.nanoTime();
         long last = lastPoolWarning.get();
         if (now - last >= POOL_WARNING_INTERVAL_NANOS && lastPoolWarning.compareAndSet(last, now)) ProxyLog.warn(message);
     }
@@ -586,13 +591,13 @@ class Upstream {
     Future<String> resolveHost(String host) {
         var cached = dns.get(host);
         if (cached != null) {
-            if (cached.isValid()) return Future.succeededFuture(cached.ip());
+            if (cached.isValid(clock.nanoTime())) return Future.succeededFuture(cached.ip());
             if (cached.isResolving()) return cached.inflight();
         }
         if (cached == null && dns.size() >= maxDnsHosts) pruneDns();
         var claimed = new AtomicReference<Promise<String>>();
         var entry = dns.compute(host, (h, existing) -> {
-            if (existing != null && (existing.isValid() || existing.isResolving()))
+            if (existing != null && (existing.isValid(clock.nanoTime()) || existing.isResolving()))
                 return existing;
             var promise = Promise.<String>promise();
             claimed.set(promise);
@@ -625,7 +630,7 @@ class Upstream {
                         promise.complete(chosen.get());
                     });
         }
-        return entry.isValid()
+        return entry.isValid(clock.nanoTime())
                 ? Future.succeededFuture(entry.ip())
                 : entry.inflight();
     }
@@ -644,7 +649,7 @@ class Upstream {
     /** What is left of the client's silence budget, counted from {@code since}. */
     long silenceLeftMillis(long since) {
         return TimeUnit.SECONDS.toMillis(clientSilenceBudgetSeconds)
-                - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - since);
+                - TimeUnit.NANOSECONDS.toMillis(clock.nanoTime() - since);
     }
 
     /** {@link #silenceLeftMillis} as a timeout, which must be positive. */
@@ -670,12 +675,12 @@ class Upstream {
     // How long probeClient keeps an idle connection; design/proxy.md says why not longer
     private static final int PROBE_KEEP_ALIVE_SECONDS = 60;
 
-    // Per caching domain, its backoff (System.nanoTime): a failed connect or a 429
+    // Per caching domain, its backoff (clock.nanoTime): a failed connect or a 429
     // starts it (requestWithAsyncDns keeps this). While it lasts, a request with a cached copy to fall
     // back on uses it at once instead of each waiting out a connect timeout or being refused again.
     final Map<String, Backoff> backoffs = new ConcurrentHashMap<>();
 
-    /** A domain's backoff: when it began and until when it lasts, both {@code System.nanoTime}. */
+    /** A domain's backoff: when it began and until when it lasts, both {@code clock.nanoTime()}. */
     record Backoff(long since, long until) {}
 
     // --- Generic relay (non-cacheable) ---
@@ -983,7 +988,7 @@ class Upstream {
         }
 
         void touch() {
-            clientActive = System.nanoTime();
+            clientActive = clock.nanoTime();
         }
 
         void uploading(boolean uploading) {
@@ -998,7 +1003,7 @@ class Upstream {
 
         private void stop() {
             over = true;
-            vertx.cancelTimer(timer);
+            clock.cancelTimer(vertx, timer);
         }
 
         private void check() {
@@ -1007,7 +1012,7 @@ class Upstream {
             if (uploading || holdingResponse || (upResp != null && upResp.isHeld())) touch();
             var left = silenceLeftMillis(clientActive);
             if (left > 0) {
-                timer = vertx.setTimer(left, id -> check());
+                timer = clock.setTimer(vertx, left, id -> check());
                 return;
             }
             stop();
@@ -1320,7 +1325,7 @@ class Upstream {
      * counting from now, through the wait for upstream's answer and its body (#1059).
      */
     RelayWatchdog watch(HttpServerRequest clientReq, String domain, io.vertx.core.Handler<Void> onEnd) {
-        return new RelayWatchdog(clientReq, domain, false, System.nanoTime(), null, onEnd);
+        return new RelayWatchdog(clientReq, domain, false, clock.nanoTime(), null, onEnd);
     }
 
     void pipeResponse(HttpClientResponse upResp, HttpServerResponse clientResp, RelayWatchdog watchdog) {

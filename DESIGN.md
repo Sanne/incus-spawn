@@ -247,6 +247,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
 - [Testing](design/testing.md)
   - What earns a test
   - Waiting for another thread or process
+  - A test moves the clock instead of waiting it out
   - Site previews: built without secrets, deployed without PR code
   - The Mac Mini runs the trusted macOS jobs
   - A fresh isx instance runs unit-tests for trusted code

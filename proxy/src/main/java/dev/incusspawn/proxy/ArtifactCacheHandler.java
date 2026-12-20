@@ -270,7 +270,7 @@ class ArtifactCacheHandler {
                         serveOpenFile(clientReq.response(), open.channel(), digest);
                     } else {
                         fetchCacheAndServe(clientReq, started, domain, cacheFile, imageRef,
-                                Verification.ofDigest(digest));
+                                Verification.ofDigest(digest, upstream.clock.now()));
                     }
                 }).onFailure(err -> {
                     ProxyLog.trace("Cache check error: " + err.getMessage());
@@ -297,7 +297,7 @@ class ArtifactCacheHandler {
     // How often one manifest is checked for being public, at most: the check is three requests
     private static final long PUBLIC_CHECK_INTERVAL_NANOS = TimeUnit.HOURS.toNanos(6);
     static final int MAX_PUBLIC_CHECKS = 4096;
-    /** When this proxy last checked each manifest ({@code domain/name@digest}) for being public (nanoTime). */
+    /** When this proxy last checked each manifest ({@code domain/name@digest}) for being public (the clock's nanoTime). */
     final ConcurrentHashMap<String, Long> publicChecks = new ConcurrentHashMap<>();
 
     /**
@@ -463,7 +463,7 @@ class ArtifactCacheHandler {
                     return;
                 }
                 new CachingDownload(clientReq, domain, started, upResp, ManifestCache.copy(digest), ref,
-                        Verification.ofManifest(digest, type)).start();
+                        Verification.ofManifest(digest, type, upstream.clock.now())).start();
                 if (tag != null) {
                     vertx.executeBlocking(() -> {
                         ManifestCache.recordTag(tag, digest);
@@ -498,7 +498,7 @@ class ArtifactCacheHandler {
      */
     private void checkPublicInBackground(String domain, String name, String digest, String type) {
         var key = domain + "/" + name + "@" + digest;
-        var now = System.nanoTime();
+        var now = upstream.clock.nanoTime();
         if (!claimPublicCheck(key, now)) return;
         var path = "/v2/" + name + "/manifests/" + digest;
         anonymousManifestHead(domain, path, type, null).compose(ArtifactCacheHandler::answered).compose(first -> {
@@ -693,7 +693,7 @@ class ArtifactCacheHandler {
     static final long CLIENT_READ_TIMEOUT_MILLIS = 30_000;
     // What a 429's wait leaves the client at least, for the ask after it
     private static final long THROTTLE_MIN_LEFT_MILLIS = 5_000;
-    /** When each domain's next fetch waiting out a 429 may ask again (nanoTime), one schedule per domain. */
+    /** When each domain's next fetch waiting out a 429 may ask again (the clock's nanoTime), one schedule per domain. */
     private final ConcurrentHashMap<String, Long> throttleSchedule = new ConcurrentHashMap<>();
 
     /**
@@ -710,7 +710,7 @@ class ArtifactCacheHandler {
         upResp.exceptionHandler(ignored -> {});
         upResp.request().reset();
         ProxyLog.trace("Upstream throttled " + ref + " (429), asking again in " + delay + "ms");
-        vertx.setTimer(delay, t -> {
+        upstream.clock.setTimer(vertx, delay, t -> {
             if (clientReq.response().closed()) return;
             again.run();
         });
@@ -726,7 +726,7 @@ class ArtifactCacheHandler {
      * {@link #CLIENT_READ_TIMEOUT_MILLIS}, both counted from the client's request ({@code started}).
      */
     long throttleDelay(String domain, long started, String retryAfter, int throttled) {
-        var now = System.nanoTime();
+        var now = upstream.clock.nanoTime();
         var advised = retryAfterMillis(retryAfter);
         var wait = Math.max(THROTTLE_MIN_WAIT_MILLIS,
                 advised >= 0 ? advised : THROTTLE_BASE_MILLIS << Math.min(throttled, 4));
@@ -756,6 +756,7 @@ class ArtifactCacheHandler {
                 return text.length() > 9 ? Long.MAX_VALUE / 4 : Long.parseLong(text) * 1000;
             }
             var date = ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME);
+            // system clock: an HTTP date names the real time, whichever clock then waits it out
             return Math.max(0, date.toInstant().toEpochMilli() - System.currentTimeMillis());
         } catch (DateTimeParseException e) {
             return -1;
@@ -902,7 +903,7 @@ class ArtifactCacheHandler {
         // When the client last heard from us (from its request on, head wait included), and
         // upstream's last sign of life
         private long clientActive;
-        private long upstreamActive = System.nanoTime();
+        private long upstreamActive = upstream.clock.nanoTime();
         // Vert.x numbers timers from 0, so -1 means none is set
         private long stallTimer = -1;
 
@@ -989,7 +990,7 @@ class ArtifactCacheHandler {
                     discardTempFile();
                 } else {
                     // Upstream sat paused on us while the file opened: that was no stall
-                    upstreamActive = System.nanoTime();
+                    upstreamActive = upstream.clock.nanoTime();
                     resumeWhenWritable();
                 }
             }).onFailure(err -> {
@@ -1029,13 +1030,13 @@ class ArtifactCacheHandler {
         private void attach(HttpClientResponse response) {
             var upResp = new ResponseHold(response);
             current = upResp;
-            upstreamActive = System.nanoTime();
+            upstreamActive = upstream.clock.nanoTime();
             upResp.hold();
             upResp.handler(chunk -> {
                 if (upResp != current) return;
                 received += chunk.length();
                 resumes = 0;
-                clientActive = upstreamActive = System.nanoTime();
+                clientActive = upstreamActive = upstream.clock.nanoTime();
                 if (!uncached && received > claimedBytes) {
                     var more = Math.max(received - claimedBytes, CLAIM_STEP);
                     if (!claim.grow(more)) {
@@ -1075,7 +1076,7 @@ class ArtifactCacheHandler {
                 clientResp.drainHandler(v -> {
                     // The client took what we had: it was not left waiting. A disk that drains
                     // tells it nothing, so only this renews its budget
-                    clientActive = System.nanoTime();
+                    clientActive = upstream.clock.nanoTime();
                     resumeWhenWritable();
                 });
             } else if (fileBackedUp()) {
@@ -1084,7 +1085,7 @@ class ArtifactCacheHandler {
                 if (waitingForDrain) {
                     // Paused on us, upstream did not stall
                     waitingForDrain = false;
-                    upstreamActive = System.nanoTime();
+                    upstreamActive = upstream.clock.nanoTime();
                 }
                 current.release();
                 // Checked again now, not an idle period after the pause began
@@ -1128,7 +1129,7 @@ class ArtifactCacheHandler {
             if (current == null || waitingForDrain || file == null) {
                 wait = idleMillis();
             } else {
-                var quiet = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - upstreamActive);
+                var quiet = TimeUnit.NANOSECONDS.toMillis(upstream.clock.nanoTime() - upstreamActive);
                 // However little budget is left, upstream just let go of gets a moment to send
                 var grace = MIN_RESUME_MILLIS - quiet;
                 String why;
@@ -1149,7 +1150,7 @@ class ArtifactCacheHandler {
                     return;
                 }
             }
-            stallTimer = vertx.setTimer(wait, id -> {
+            stallTimer = upstream.clock.setTimer(vertx, wait, id -> {
                 stallTimer = -1;
                 if (!failed && !done) watchForStalls();
             });
@@ -1157,7 +1158,7 @@ class ArtifactCacheHandler {
 
         private void cancelStallTimer() {
             if (stallTimer >= 0) {
-                vertx.cancelTimer(stallTimer);
+                upstream.clock.cancelTimer(vertx, stallTimer);
                 stallTimer = -1;
             }
         }
@@ -1223,7 +1224,7 @@ class ArtifactCacheHandler {
             // At once after a stall or a broken body; after a failed resume, give the network a moment
             if (resumeFailed) {
                 var backoff = Math.min(TimeUnit.SECONDS.toMillis(resumes - 1), resumeBudgetMillis());
-                vertx.setTimer(Math.max(1, backoff), id -> resume());
+                upstream.clock.setTimer(vertx, Math.max(1, backoff), id -> resume());
             } else {
                 resume();
             }
@@ -1728,8 +1729,8 @@ class ArtifactCacheHandler {
     /** Upstream's answer for a version document, and when it was asked for: the ask that answered, after a retry. */
     record NpmLookup(SidecarAnswer answer, Instant askedAt) {
         /** No ask at all (a backoff): the answer is as of now. */
-        static NpmLookup unreachable() {
-            return new NpmLookup(SidecarAnswer.UNREACHABLE, Instant.now());
+        static NpmLookup unreachable(Instant now) {
+            return new NpmLookup(SidecarAnswer.UNREACHABLE, now);
         }
     }
 
@@ -1759,12 +1760,12 @@ class ArtifactCacheHandler {
         runForNpmPackage(packageName, () -> {
             var etagFile = npmPackageEtagFile(packageName);
             var packageEtag = etagFile == null ? null : readFileOrNull(etagFile);
-            return npmCacheState(cacheFile, packageEtag, npmTiers(), Instant.now());
+            return npmCacheState(cacheFile, packageEtag, npmTiers(), upstream.clock.now());
         }).compose(state -> {
             if (state.hit() != null) return Future.succeededFuture(state.hit());
             // A copy to fall back on is served at once during a backoff, as for Maven/Gradle; with none, the registry is still asked
             var lookup = state.cached() && inBackoff(domain)
-                    ? Future.succeededFuture(NpmLookup.unreachable())
+                    ? Future.succeededFuture(NpmLookup.unreachable(upstream.clock.now()))
                     : fetchNpmVersion(domain, packageName, version, started,
                             state.cached() ? () -> false : () -> !clientReq.response().closed());
             // Ordered by when upstream was asked, not by when the request came in
@@ -1839,7 +1840,7 @@ class ArtifactCacheHandler {
         // Checked when it runs, not when it is queued: past the cap it may start after a backoff began.
         // Timed from then too, not from the request it followed: no client waits on it.
         inBackground(cacheFile, () -> inBackoff(domain) ? Future.succeededFuture()
-                : fetchNpmVersion(domain, packageName, version, System.nanoTime(), () -> false)
+                : fetchNpmVersion(domain, packageName, version, upstream.clock.nanoTime(), () -> false)
                         .compose(l -> l.answer().unreachable() ? Future.succeededFuture() : runForNpmPackage(packageName, () -> {
                             reconcileNpmCopy(cacheFile, ref, l.answer(), l.askedAt());
                             return null;
@@ -1991,7 +1992,7 @@ class ArtifactCacheHandler {
                                               BooleanSupplier clientWaits, int throttled) {
         var path = "/" + packageName.replace("/", "%2F") + "/" + version;
         Supplier<Future<NpmLookup>> ask = () -> npmLookups.join(domain + path, () -> {
-            var asked = Instant.now();
+            var asked = upstream.clock.now();
             return fetchSmallBody(domain, path, MAX_NPM_VERSION_BYTES).map(answer -> new NpmLookup(answer, asked));
         });
         return ask.get().compose(lookup -> {
@@ -2005,7 +2006,7 @@ class ArtifactCacheHandler {
             if (delay < 0) return Future.succeededFuture(lookup);
             ProxyLog.trace("Upstream throttled " + domain + path + " (429), asking again in " + delay + "ms");
             var again = Promise.<NpmLookup>promise();
-            vertx.setTimer(delay, t -> {
+            upstream.clock.setTimer(vertx, delay, t -> {
                 // Not asked again for a client that left meanwhile
                 if (!clientWaits.getAsBoolean()) again.complete(lookup);
                 else fetchNpmVersion(domain, packageName, version, started, clientWaits, throttled + 1).onComplete(again);
@@ -2147,8 +2148,8 @@ class ArtifactCacheHandler {
          * A content digest known up front, {@code sha256:<hex>} (OCI blobs). Content-addressed,
          * so nothing beside the blob vouches for it, and when it was looked up does not matter.
          */
-        static Verification ofDigest(String digest) {
-            return ofDigest(digest, VerifiedArtifactStore.NOTHING_ALONGSIDE, Instant.now());
+        static Verification ofDigest(String digest, Instant now) {
+            return ofDigest(digest, VerifiedArtifactStore.NOTHING_ALONGSIDE, now);
         }
 
         /**
@@ -2170,8 +2171,8 @@ class ArtifactCacheHandler {
          * A container image manifest of digest {@code digest} (#2306), committed with its media type
          * beside it, which goes to the client in place of a blob's {@code application/octet-stream}.
          */
-        static Verification ofManifest(String digest, String type) {
-            var blob = ofDigest(digest, ManifestCache.alongside(type), Instant.now());
+        static Verification ofManifest(String digest, String type, Instant now) {
+            var blob = ofDigest(digest, ManifestCache.alongside(type), now);
             return new Verification(blob.checksum(), blob.expected(), false, blob.alongside(), blob.lookedUp(),
                     (clientResp, upResp) -> {
                         clientResp.putHeader("Content-Type", type);
@@ -2194,8 +2195,8 @@ class ArtifactCacheHandler {
          * A Maven/Gradle artifact, committed with the checksum it was verified against. That
          * checksum comes with or after the download, so the download's start is its lookup.
          */
-        static Verification ofArtifact(Sidecar checksum, Function<HttpClientResponse, Future<byte[]>> expected) {
-            return new Verification(checksum, expected, true, VerifiedArtifactStore.NOTHING_ALONGSIDE, Instant.now(),
+        static Verification ofArtifact(Sidecar checksum, Function<HttpClientResponse, Future<byte[]>> expected, Instant now) {
+            return new Verification(checksum, expected, true, VerifiedArtifactStore.NOTHING_ALONGSIDE, now,
                     (clientResp, upResp) -> {
                         // Pass on the checksums upstream sent with these bytes (Maven smart checksums)
                         for (var header : SMART_CHECKSUM_HEADERS) {
@@ -2404,9 +2405,9 @@ class ArtifactCacheHandler {
             if (context == null || Vertx.currentContext() == context) resumed.complete();
             else context.runOnContext(v -> resumed.complete());
         };
-        var timer = vertx.setTimer(mirrorWaitMillis(started), id -> resume.run());
+        var timer = upstream.clock.setTimer(vertx, mirrorWaitMillis(started), id -> resume.run());
         pending.future().onComplete(ar -> {
-            vertx.cancelTimer(timer);
+            upstream.clock.cancelTimer(vertx, timer);
             resume.run();
         });
         return resumed.future();
@@ -2461,7 +2462,7 @@ class ArtifactCacheHandler {
      * the configured ones ({@link Revalidation#tiersOr}).
      */
     private ArtifactCacheTiers.Tier trustTier(Revalidation revalidation, VerifiedArtifactStore.CachedCopy cached) {
-        return revalidation.tiersOr(artifactCacheTiers).tierOf(cached.confirmedAt(), Instant.now());
+        return revalidation.tiersOr(artifactCacheTiers).tierOf(cached.confirmedAt(), upstream.clock.now());
     }
 
     /** The tiers npm tarballs are judged by: config.yaml's, else the default. */
@@ -2528,7 +2529,7 @@ class ArtifactCacheHandler {
 
     private void scheduleCacheStats() {
         if (cacheStatsPending.compareAndSet(false, true)) {
-            vertx.setTimer(cacheStatsIntervalMs, id -> logCacheStats());
+            upstream.clock.setTimer(vertx, cacheStatsIntervalMs, id -> logCacheStats());
         }
     }
 
@@ -2663,7 +2664,7 @@ class ArtifactCacheHandler {
     }
 
     private Future<Confirmed> confirmNow(String domain, String path, Revalidation revalidation, ArtifactTarget target) {
-        var lookedUp = Instant.now();
+        var lookedUp = upstream.clock.now();
         var probed = inBackoff(domain)
                 ? Future.succeededFuture(SidecarAnswer.UNREACHABLE)
                 : probe(domain, path, revalidation, target);
@@ -2785,7 +2786,7 @@ class ArtifactCacheHandler {
     private Future<HostImport> importHostCopy(String domain, String path, Revalidation revalidation, ArtifactTarget target,
                                               Path hostCopy, String ref) {
         var checksum = target.checksum();
-        var lookedUp = Instant.now();
+        var lookedUp = upstream.clock.now();
         return probe(domain, path, revalidation, target).compose(answer -> {
             if (answer == SidecarAnswer.UNREACHABLE || answer.status() != 200 || checksum.hex(answer.body()) == null) {
                 return Future.succeededFuture(new HostImport(answer, null));
@@ -2843,7 +2844,7 @@ class ArtifactCacheHandler {
         var checksum = target.checksum();
         // The probe client's own timeouts outlast Gradle's read timeout: the mirror gets its share
         var settled = new java.util.concurrent.atomic.AtomicBoolean();
-        var timer = vertx.setTimer(mirrorWaitMillis(started), t -> {
+        var timer = upstream.clock.setTimer(vertx, mirrorWaitMillis(started), t -> {
             if (!settled.compareAndSet(false, true)) return;
             restMirror(mirror.authority());
             ProxyLog.trace("Mirror " + mirror.authority() + " did not answer for " + ref + " in time, asking " + domain);
@@ -2851,7 +2852,7 @@ class ArtifactCacheHandler {
         });
         fetchSidecar(mirror.host(), mirror.port(), mirror.tls(), mirror.path() + checksum.extension).onSuccess(answer -> {
             if (!settled.compareAndSet(false, true)) return;
-            vertx.cancelTimer(timer);
+            upstream.clock.cancelTimer(vertx, timer);
             if (clientReq.response().closed()) return;
             var hex = answer.status() == 200 ? checksum.hex(answer.body()) : null;
             if (hex == null) {
@@ -2925,12 +2926,12 @@ class ArtifactCacheHandler {
      * that hangs leaves the repository at least a quarter of it.
      */
     private long mirrorWaitMillis(long started) {
-        var readLeft = CLIENT_READ_TIMEOUT_MILLIS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        var readLeft = CLIENT_READ_TIMEOUT_MILLIS - TimeUnit.NANOSECONDS.toMillis(upstream.clock.nanoTime() - started);
         return Math.max(1, Math.min(upstream.timeoutLeftMillis(started), readLeft) / 2);
     }
 
     // Mirrors that failed, hung or throttled, by host and port (two on one host are apart), and the
-    // System.nanoTime until which they are not asked
+    // clock's nanoTime until which they are not asked
     final Map<String, Long> mirrorBackoffs = new ConcurrentHashMap<>();
 
     // Downloads whose client has been answered while the copy is still being committed (#2491)
@@ -2939,13 +2940,13 @@ class ArtifactCacheHandler {
     private boolean mirrorResting(String authority) {
         var until = mirrorBackoffs.get(authority);
         if (until == null) return false;
-        if (until - System.nanoTime() > 0) return true;
+        if (until - upstream.clock.nanoTime() > 0) return true;
         mirrorBackoffs.remove(authority, until);
         return false;
     }
 
     private void restMirror(String authority) {
-        mirrorBackoffs.put(authority, System.nanoTime() + TimeUnit.SECONDS.toNanos(Upstream.UNREACHABLE_BACKOFF_SECONDS));
+        mirrorBackoffs.put(authority, upstream.clock.nanoTime() + TimeUnit.SECONDS.toNanos(Upstream.UNREACHABLE_BACKOFF_SECONDS));
     }
 
     /**
@@ -2981,7 +2982,7 @@ class ArtifactCacheHandler {
                     if (revalidation.header() != null) warnHeaderless(domain, path, revalidation);
                     if (revalidation.servesOnlyConfirmed() && revalidation.header() != null) return Future.succeededFuture(null);
                     return fetchSidecar(domain, sidecarPath).map(answer -> answer.status() == 200 ? answer.body() : null);
-                }));
+                }, upstream.clock.now()));
     }
 
     /**
@@ -2997,7 +2998,7 @@ class ArtifactCacheHandler {
     private void serveSidecar(HttpServerRequest clientReq, String domain, Revalidation revalidation,
                               Sidecar sidecar, ArtifactTarget target) {
         var artifact = target.artifact();
-        afterCommit(artifact, System.nanoTime()).compose(committed ->
+        afterCommit(artifact, upstream.clock.nanoTime()).compose(committed ->
                 vertx.executeBlocking(() -> VerifiedArtifactStore.cachedCopy(artifact, target.checksum(), sidecar), false)
         ).onComplete(ar -> {
             var cached = ar.succeeded() ? ar.result() : null;
@@ -3071,7 +3072,7 @@ class ArtifactCacheHandler {
     private Future<SidecarReply> settleSidecar(String domain, String path, Revalidation revalidation, Sidecar sidecar,
                                                ArtifactTarget target, boolean askedAgain) {
         var artifact = target.artifact();
-        var lookedUp = Instant.now();
+        var lookedUp = upstream.clock.now();
         return fetchSidecar(domain, path).compose(answer -> {
             if (answer == SidecarAnswer.UNREACHABLE) {
                 return Future.succeededFuture(new SidecarReply(502, null, List.of(), "Upstream unreachable", !askedAgain));
@@ -3144,7 +3145,7 @@ class ArtifactCacheHandler {
                                                                    VerifiedArtifactStore.FileState answered,
                                                                    Revalidation revalidation, Sidecar sidecar,
                                                                    SidecarAnswer sidecarAnswer) {
-        var lookedUp = Instant.now();
+        var lookedUp = upstream.clock.now();
         return fetchChecksumHeader(domain, artifactPath, revalidation).compose(header -> {
             if (!header.fromHeader()) {
                 return Future.succeededFuture(VerifiedArtifactStore.Outcome.UNCHANGED);

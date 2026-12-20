@@ -511,6 +511,10 @@ Key design:
   Never set a `closeHandler` on an `upstreamClient` connection: `Upstream.countOpen` owns its one close handler, and a later one replaces the decrement, so the count never falls and every timeout to that host reads as a full pool for good.
   `~/.m2` imports copy/reflink, never hardlink.
   Commit/reconcile/evict go through `VerifiedArtifactStore`'s striped lock; don't touch the cache files around it
+- **The caches read the time from `Upstream.clock` (#3425).**
+  In the classes `ClockGateTest.MIGRATED` names, read the time and set or cancel a timer through `ProxyClock`, never `System.nanoTime()`, `Instant.now()` or `vertx.setTimer`.
+  A time handed to them, such as `routeRequest`'s `started`, comes from the same clock, or a test that moves it on compares two clocks.
+  A use that must stay on the system clock says why with a `// system clock:` comment (design/testing.md "A test moves the clock instead of waiting it out").
 - **Proxy lifecycle locking**: `ProxyService` guards mutating operations (`restart`, `stop`, `install`, `uninstall`, `startService`, `reinstallIfChanged`, `upgradeIfNeeded`) with a `HostLock` (`proxy.lock` in `configDir()`).
   Public methods acquire the lock then delegate to private `*Locked()` variants, because `HostLock` is not reentrant.
   When adding new operations that modify proxy service state, follow the same pattern.
