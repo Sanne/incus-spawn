@@ -84,7 +84,7 @@ class ToolReachTest {
                 run_as_user: [ "true", "true" ]
                 """));
         assertEquals(List.of("download", "download", "run", "run"), reach.stream().map(TemplateReach::kind).toList());
-        assertTrue(reach.get(0).detail().endsWith("with no sha256 to check it against"), reach.get(0).detail());
+        assertTrue(reach.get(0).detail().endsWith("without a sha256 to check it against"), reach.get(0).detail());
         assertTrue(reach.get(1).detail().endsWith("checked against its sha256"), reach.get(1).detail());
         assertEquals("runs 2 commands as the agent's user at build", reach.get(3).detail());
     }

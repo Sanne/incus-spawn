@@ -71,7 +71,7 @@ public final class ToolReach {
             var d = downloads.get(i);
             var sha = d.getSha256();
             reach.add(new TemplateReach("download", "downloads[" + i + "]", "downloads " + d.getUrl()
-                    + (sha == null || sha.isBlank() ? " with no sha256 to check it against" : ", checked against its sha256")));
+                    + (sha == null || sha.isBlank() ? " without a sha256 to check it against" : ", checked against its sha256")));
         }
         var repos = def.getPackageRepos();
         for (int i = 0; i < repos.size(); i++) {
