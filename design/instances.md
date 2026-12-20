@@ -230,6 +230,10 @@ Each piece of work on the path belongs to one of three classes, and its class de
 A branch reads config.yaml and scans the tool directories once, in its preflight, and hands that read to every later step: the proofs, the CA check, the account-identity reconcile and the action's resolver (#3374).
 A step that read them again would make the person wait for the same files several times in a row.
 What this gives up: a change to config.yaml made while the branch runs reaches it only at its next start.
+Its preflight also loads the CA and, with host CA propagation on, reads the host's own CAs and blocklist once, and the CA check after the start compares the branch's stamp with that read (#3382).
+Only a stamp that does not match it makes the check read them again, under the trust lock, before it repairs the instance.
+A preflight that asked the person a question keeps no set, so the check reads it afresh.
+What this gives up: a host CA added or blocklisted while the branch copies reaches the branch at its next use, as it reaches every other instance.
 
 A check that guards against a rare fault follows the same rule.
 It runs beside the start, or only when something isx already read shows the fault, and it does not add a step that every branch waits for.
