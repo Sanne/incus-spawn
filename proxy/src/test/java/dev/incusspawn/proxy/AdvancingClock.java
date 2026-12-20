@@ -8,44 +8,57 @@ import io.vertx.core.Vertx;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A {@link ProxyClock} that runs with the system clock and that a test moves forward (#3425).
- * {@link #advance} adds to every later reading and fires at once each timer it brings due, on the
- * context that set it, so a test waits out a backoff or a budget without the wall-clock wait.
+ * {@link #advance} adds to every later monotonic reading and fires at once each timer it brings due,
+ * on the context that set it, so a test waits out a backoff or a budget without the wall-clock wait.
  * Until a test advances it, it reads and fires as {@link ProxyClock#SYSTEM} does, so code that
  * shares it with real sockets still sees time pass.
+ * A clock shared by a test class never moves back, so each test starts with {@link #forget}: an
+ * advance then fires only the timers that test's code set, never one left by an earlier test, such
+ * as an hour-long summary timer.
  */
 final class AdvancingClock implements ProxyClock {
 
-    private record Pending(Vertx vertx, Context context, long dueNanos, Handler<Long> handler) {}
+    /** A timer set through this clock: when it is due on this clock, and the delay the code asked for. */
+    record Timer(Vertx vertx, Context context, long dueNanos, long delayMillis, Handler<Long> handler) {}
 
     private final AtomicLong offsetNanos = new AtomicLong();
-    private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
+    private final Map<Long, Timer> pending = new ConcurrentHashMap<>();
+    /** Every timer set since the last {@link #forget}, fired or not. */
+    private final List<Timer> set = new CopyOnWriteArrayList<>();
 
     @Override
     public long nanoTime() {
         return System.nanoTime() + offsetNanos.get();
     }
 
+    /**
+     * The real wall clock, which {@link #advance} does not move: the caches' confirmation times are
+     * file times, which {@link VerifiedArtifactStore} compares with the real time.
+     */
     @Override
     public Instant now() {
-        return Instant.now().plusNanos(offsetNanos.get());
+        return Instant.now(); // system clock: see above
     }
 
     @Override
     public long setTimer(Vertx vertx, long delayMillis, Handler<Long> handler) {
-        var context = vertx.getOrCreateContext();
-        var due = nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+        var timer = new Timer(vertx, vertx.getOrCreateContext(),
+                nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis), delayMillis, handler);
         long id = vertx.setTimer(delayMillis, fired -> {
             pending.remove(fired);
             handler.handle(fired);
         });
-        pending.put(id, new Pending(vertx, context, due, handler));
+        pending.put(id, timer);
+        set.add(timer);
         return id;
     }
 
@@ -53,6 +66,15 @@ final class AdvancingClock implements ProxyClock {
     public boolean cancelTimer(Vertx vertx, long id) {
         pending.remove(id);
         return vertx.cancelTimer(id);
+    }
+
+    /**
+     * Leaves every timer set so far to the system clock alone: {@link #advance} no longer fires it.
+     * A test sharing this clock with earlier ones calls it first.
+     */
+    void forget() {
+        pending.clear();
+        set.clear();
     }
 
     /**
@@ -76,22 +98,43 @@ final class AdvancingClock implements ProxyClock {
                 });
     }
 
-    /** How long until a timer of {@code delay} is due, or null when none is set: one set within the last second. */
-    private Duration untilTimer(Duration delay) {
+    /** Whether {@code timer} asked for {@code delay}, or up to a second less, as a wait counted from an earlier start does. */
+    private static boolean asked(Timer timer, Duration delay) {
+        return timer.delayMillis() <= delay.toMillis() && timer.delayMillis() > delay.toMillis() - 1_000;
+    }
+
+    /** Whether a pending timer asked for {@code delay}, or up to a second less. */
+    boolean waits(Duration delay) {
+        return pending.values().stream().anyMatch(t -> asked(t, delay));
+    }
+
+    /**
+     * Moves time just past the earliest pending timer that asked for {@code delay}, or up to a
+     * second less, so it fires; false, with time left as it was, when none is pending.
+     */
+    boolean advanceIfWaiting(Duration delay) {
         var now = nanoTime();
-        var latest = delay.toNanos();
-        var earliest = latest - TimeUnit.SECONDS.toNanos(1);
-        return pending.values().stream().mapToLong(t -> t.dueNanos() - now).filter(left -> left > earliest && left <= latest)
-                .min().stream().mapToObj(Duration::ofNanos).findFirst().orElse(null);
+        var left = pending.values().stream().filter(t -> asked(t, delay)).mapToLong(t -> t.dueNanos() - now).min();
+        if (left.isEmpty()) return false;
+        advance(Duration.ofNanos(Math.max(0, left.getAsLong())).plusMillis(1));
+        return true;
     }
 
     /**
      * Waits until the code has set a timer of {@code delay}, which says it is waiting, then moves
-     * time just past it, so it fires. Only a timer set within the last second matches, so a longer
-     * one set earlier, such as a budget's, is not taken for it.
+     * time just past it, so it fires. A timer is matched by the delay it asked for, never by the
+     * time it has left, which real time shortens.
      */
     void advancePastTimer(String what, Duration delay) throws Exception {
-        var left = Eventually.poll(what, () -> untilTimer(delay));
-        advance(left.plusMillis(1));
+        Eventually.await(what, () -> advanceIfWaiting(delay));
+    }
+
+    /**
+     * When each timer set since the last {@link #forget} that asked for {@code from} to {@code to}
+     * is due on this clock, earliest first, whether it fired or not.
+     */
+    List<Long> dueTimes(Duration from, Duration to) {
+        return set.stream().filter(t -> t.delayMillis() >= from.toMillis() && t.delayMillis() <= to.toMillis())
+                .map(Timer::dueNanos).sorted().toList();
     }
 }
