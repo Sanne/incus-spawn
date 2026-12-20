@@ -3833,6 +3833,33 @@ class BuildCommandTest {
         });
     }
 
+    /**
+     * A chain set up in one instance gives each layer its own group, and the one Verifying group
+     * at the end says it covers them all (#1935): a bare "Applying layer" note sat between the
+     * groups, and the Verifying group read as the last layer's alone.
+     */
+    @Test
+    void aChainBuiltInOneInstanceGroupsEachLayerAndVerifiesAllLayers() throws Exception {
+        var base = new ImageDef();
+        base.setName("tpl-base");
+        var child = new ImageDef();
+        child.setName("tpl-child");
+
+        var events = RecordingOutput.during(() -> {
+            try (var group = BuildCommand.layerGroup(List.of(base, child), child)) {
+                group.step(dev.incusspawn.util.TerminalText.literal("inside"));
+            }
+            assertNull(BuildCommand.layerGroup(List.of(child), child), "a chain of one needs no layer group");
+        }).events();
+
+        assertEquals(List.of(
+                new RecordingOutput.Event(RecordingOutput.Kind.GROUP, "Layer", List.of("tpl-child")),
+                new RecordingOutput.Event(RecordingOutput.Kind.STEP, "inside", List.of()),
+                new RecordingOutput.Event(RecordingOutput.Kind.GROUP_END, null, List.of())), events);
+        assertEquals("Verifying all layers", BuildCommand.verifyingTitle(List.of(base, child)).text());
+        assertEquals("Verifying", BuildCommand.verifyingTitle(List.of(child)).text());
+    }
+
     @Test
     void mergeToolsReplacesReconfiguredAncestorToolSoSetEnvDoesNotConflict() {
         var setup = new ToolSetup() {

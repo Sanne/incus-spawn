@@ -42,6 +42,7 @@ import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.tool.ToolVerifier;
 import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -104,6 +105,7 @@ import static dev.incusspawn.command.GuestProvisioning.writeEnvFile;
 import static dev.incusspawn.command.SkillInstaller.installSkills;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.util.TerminalText.lines;
 
 
@@ -2046,6 +2048,20 @@ public class BuildCommand extends BaseCommand {
     }
 
     /**
+     * The group a layer's Packages, Tools and Repositories sit in when a build sets up a chain
+     * of several in one instance (#1935), so no line between them has to say which layer it is
+     * about; none for a chain of one.
+     */
+    static Output.Group layerGroup(List<ImageDef> chain, ImageDef layer) {
+        return chain.size() > 1 ? BuildOutput.group(literal("Layer"), line(layer.getName())) : null;
+    }
+
+    /** The one Verifying group at the end covers every layer of a chain set up in one instance. */
+    static TerminalText verifyingTitle(List<ImageDef> chain) {
+        return chain.size() > 1 ? ToolVerifier.TITLE_ALL_LAYERS : ToolVerifier.TITLE;
+    }
+
+    /**
      * Merges a child layer's resolved tools onto the tools inherited from earlier layers.
      * Reconfiguring an ancestor's tool replaces its earlier entry in place so the effective
      * list carries each tool once with its newest parameters instead of emitting duplicate
@@ -2287,30 +2303,29 @@ public class BuildCommand extends BaseCommand {
         var projectTools = SkillInstaller.ProjectTools.of(toolDefLoader);
         var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
-            if (chain.size() > 1) {
-                BuildOutput.note(format("Applying layer: %s", line(layer.getName())));
-            }
-            removePackages(container, layer);
-            var toolResolution = collectEffectiveTools(layer, defs);
-            enablePackageRepos(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
-            installAllPackages(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
+            try (var layerGroup = layerGroup(chain, layer)) {
+                removePackages(container, layer);
+                var toolResolution = collectEffectiveTools(layer, defs);
+                enablePackageRepos(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
+                installAllPackages(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
 
-            allTools = mergeTools(allTools, toolResolution.effective());
-            writeEnvFile(container, imageDef, defs, allTools, canonicalName);
-            bakedBySetup.addAll(runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs)));
-            maskServices(container, layer);
-            installSkills(container, layer, defs, toolResolution.effective(), projectTools);
-            // Before the layer's primes, which may use a JDK its tools just installed, run
-            // isx-trust themselves, or need it run again (RepoCloner.runPrime).
-            trust.bindInstalledRuntimes(layer);
-            cloneRepos(container, layer, defs, machineType);
+                allTools = mergeTools(allTools, toolResolution.effective());
+                writeEnvFile(container, imageDef, defs, allTools, canonicalName);
+                bakedBySetup.addAll(runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs)));
+                maskServices(container, layer);
+                installSkills(container, layer, defs, toolResolution.effective(), projectTools);
+                // Before the layer's primes, which may use a JDK its tools just installed, run
+                // isx-trust themselves, or need it run again (RepoCloner.runPrime).
+                trust.bindInstalledRuntimes(layer);
+                cloneRepos(container, layer, defs, machineType);
+            }
         }
         updateClaudeJsonTrust(container, imageDef, defs);
         updateCodexTrust(container, imageDef, defs);
         updateAntigravityTrust(container, imageDef, defs);
         var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities(), bakedBySetup);
         // The last layer's env file already holds every tool: nothing since changed what it writes
-        GuestProvisioning.verifyTools(container, allTools, true);
+        GuestProvisioning.verifyTools(container, allTools, true, verifyingTitle(chain));
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
         McpServerRegistration.register(container, imageDef, defs, allTools);
         GuestProvisioning.markClaudeAutocompactNoticeShown(container);

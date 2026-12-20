@@ -357,6 +357,8 @@ A passed verify's first output line is the tool's version, shown on the tool's o
 Verifying is the one place a version is shown: a version in a step label came from the tool's free-text description, and a note under the install came from whichever setup chose to print one, so two numbers for one tool could disagree and some tools showed none.
 Every built-in tool that puts something in the image declares a verify, or `ToolVerifyDeclaredTest` names why it cannot.
 A CLI whose `--version` writes into agentuser's home (Copilot's unpacked package, Codex's helper links, Gemini CLI's temporary files, gh's device id, opencode's directories) has none, since the image would ship what it wrote.
+A build that sets up a whole chain in one instance (a VM, or a container without its parent) gives each layer a `Layer` group holding its packages, tools and repositories, and titles the one Verifying group at the end `Verifying all layers`.
+Without that, a bare note separated the layers, and the single Verifying group read as the last layer's, though it lists every layer's tools.
 
 **logind is opt-in per tool** (#1520): the container base image ships no system bus (`install_weak_deps=False`), and since incus-spawn-images#31 its logind is condition-skipped until one is installed.
 So a tool that relies on logind (lingering, a user unit under `~/.config/systemd/user`) lists `dbus-broker` and `systemd-pam` in `packages:`, as podman and headroom do: the bus lets logind start at boot and start the lingering user's manager, and `systemd-pam` ships the `systemd-user` PAM stack `user@.service` runs.

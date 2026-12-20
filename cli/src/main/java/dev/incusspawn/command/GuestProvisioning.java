@@ -321,13 +321,18 @@ public class GuestProvisioning {
      * {@link BuildCommand#mergeTools} has replaced that entry by the reconfigured one.
      */
     static void verifyTools(Container container, List<ResolvedTool> tools, boolean includeReconfigured) {
+        verifyTools(container, tools, includeReconfigured, ToolVerifier.TITLE);
+    }
+
+    /** {@link #verifyTools(Container, List, boolean)} under {@code title}, such as {@link ToolVerifier#TITLE_ALL_LAYERS}. */
+    static void verifyTools(Container container, List<ResolvedTool> tools, boolean includeReconfigured, TerminalText title) {
         var checks = tools.stream()
                 .filter(t -> includeReconfigured || !t.reconfigureOnly())
                 .map(t -> new ToolVerifier.Check(t.name(), t.setup().verifyCommand(t.parameters()),
                         t.setup().verifyAsRoot()))
                 .filter(check -> check.command() != null)
                 .toList();
-        ToolVerifier.verifyAll(container, checks);
+        ToolVerifier.verifyAll(container, checks, title);
     }
 
     /** Refreshes what isx owns of each tool this layer inherits without setting it up again. */
