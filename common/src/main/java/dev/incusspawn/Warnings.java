@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Warnings from code that has no caller to hand it a sink.
@@ -30,7 +31,26 @@ public final class Warnings {
     /** What each output has reported; weak, so an output no longer bound takes its memory along. */
     private static final Map<Output, Set<String>> REPORTED = Collections.synchronizedMap(new WeakHashMap<>());
 
+    /** Whether this thread's warnings are withheld ({@link #withheld}). */
+    private static final ThreadLocal<Boolean> WITHHELD = ThreadLocal.withInitial(() -> false);
+
     private Warnings() {}
+
+    /**
+     * Runs {@code work} with this thread's warnings withheld, and returns its result: for a check
+     * that reads again what another command reports on, as the workshop resolves the proxy's tools,
+     * whose problems the proxy itself warns about. Other threads report as before, where binding
+     * a silent output ({@link BuildOutput#bind}) would silence every thread.
+     */
+    public static <T> T withheld(Supplier<T> work) {
+        boolean outer = WITHHELD.get();
+        WITHHELD.set(true);
+        try {
+            return work.get();
+        } finally {
+            WITHHELD.set(outer);
+        }
+    }
 
     /**
      * Report a warning, unless the bound output already reported the same message: each line of
@@ -58,7 +78,7 @@ public final class Warnings {
      * its {@link Output#destinations()} that has not.
      */
     public static void warn(Output output, TerminalText message) {
-        if (message == null || message.isBlank()) return;
+        if (message == null || message.isBlank() || WITHHELD.get()) return;
         for (var destination : output.destinations()) {
             if (reported(destination).add(message.text())) {
                 destination.warnAside(message);

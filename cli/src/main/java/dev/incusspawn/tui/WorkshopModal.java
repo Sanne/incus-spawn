@@ -101,6 +101,9 @@ final class WorkshopModal {
     private Boolean confirmingProxy;
     /** Which of the session's proxy changes the person is asked about now: each takes its own yes. */
     private int proxyAsked;
+    /** The last frame's screen height and text width, which decide whether the proxy question was drawn whole. */
+    private int drawnHeight = Integer.MAX_VALUE;
+    private int drawnTextWidth = MAX_WIDTH - 4;
     /** The session whose last read failed, so the poll does not read it again until it changes. */
     private String readFailedFor;
     private final List<Said> said = new ArrayList<>();
@@ -257,6 +260,8 @@ final class WorkshopModal {
         if (confirmingProxy != null) {
             boolean build = confirmingProxy;
             if (key.isChar('y') || key.isChar('Y')) {
+                // A yes covers only what was drawn: a question cut off by the screen's height takes none
+                if (!proxyQuestionFits()) return true;
                 // A yes covers the one change shown; the save waits for a yes to every one
                 if (++proxyAsked < session.proxyChanges().size()) return true;
                 confirmingProxy = null;
@@ -417,8 +422,15 @@ final class WorkshopModal {
     void render(Frame frame, Rect screen) {
         int width = Math.min(MAX_WIDTH, screen.width() - 4);
         int textWidth = width - 4; // borders and horizontal padding
+        drawnHeight = screen.height();
+        drawnTextWidth = textWidth;
         var content = session == null ? listLines(textWidth) : sessionLines(textWidth - 1);
         var foot = footLines(textWidth);
+        if (confirmingProxy != null && !proxyQuestionFits()) {
+            foot = new ArrayList<>();
+            foot(foot, textWidth, Glyphs.WARNING + " ", colour(modal.warn()),
+                    "The proxy question is taller than this terminal: make it taller to read it all and answer, or press n.");
+        }
         var hints = hints();
         int wanted = content.size() + foot.size() + (foot.isEmpty() ? 0 : 1) + 4;
         int height = Math.min(wanted, screen.height() - 2);
@@ -638,6 +650,18 @@ final class WorkshopModal {
         }
     }
 
+    private static String listed(List<String> items, String empty) {
+        return OutputFormat.oneLine(items.isEmpty() ? empty : String.join(", ", items));
+    }
+
+    /**
+     * Whether the proxy question, as the last frame's width lays it out, fits the last frame's
+     * height above the hints, so a yes is given only to rules that were drawn.
+     */
+    private boolean proxyQuestionFits() {
+        return footLines(drawnTextWidth).size() + 5 <= drawnHeight - 2;
+    }
+
     /** What the last action said, the work under way, or the discard's question, above the keys. */
     private List<Line> footLines(int width) {
         var lines = new ArrayList<Line>();
@@ -657,15 +681,28 @@ final class WorkshopModal {
                 var change = changes.get(proxyAsked);
                 var after = change.after();
                 foot(lines, width, Glyphs.WARNING + " ", colour(modal.warn()), "Let the host's proxy add your credentials for "
-                        + OutputFormat.oneLine(change.entry().name()) + "?");
-                foot(lines, width, "  ", text(), "Requests for: " + OutputFormat.oneLine(after.domains().isEmpty()
-                        ? "no domain" : String.join(", ", after.domains())));
-                foot(lines, width, "  ", text(), "From your accounts of: " + OutputFormat.oneLine(after.namespaces().isEmpty()
-                        ? "no account" : String.join(", ", after.namespaces())));
-                if (!after.borrowed().isEmpty()) {
-                    foot(lines, width, "  ", colour(theme.statusWarning()), "It reads credentials another tool owns: "
-                            + OutputFormat.oneLine(String.join(", ", after.borrowed())));
+                        + listed(change.tools(), "") + "?");
+                if (!after.isEmpty()) {
+                    foot(lines, width, "  ", text(), "Requests for: " + listed(after.shownDomains(), "no domain"));
+                    foot(lines, width, "  ", text(), "From your accounts of: " + listed(after.namespaces(), "no account"));
+                    if (!after.borrowed().isEmpty()) {
+                        foot(lines, width, "  ", colour(theme.statusWarning()), "It reads credentials another tool owns: "
+                                + listed(after.borrowed(), ""));
+                    }
                 }
+                if (!change.before().isEmpty()) {
+                    foot(lines, width, "  ", dim(), (after.isEmpty() ? "Its rules, which this removes, covered requests for: "
+                            : "Before this change, requests for: ") + listed(change.before().shownDomains(), "no domain"));
+                }
+                change.broughtForward().forEach((tool, proxy) -> {
+                    foot(lines, width, "  ", colour(theme.statusWarning()), "The rules of the tool " + OutputFormat.oneLine(tool)
+                            + " may then take effect: requests for " + listed(proxy.shownDomains(), "no domain")
+                            + ", from your accounts of " + listed(proxy.namespaces(), "no account"));
+                    if (!proxy.borrowed().isEmpty()) {
+                        foot(lines, width, "  ", colour(theme.statusWarning()), OutputFormat.oneLine(tool)
+                                + " reads credentials another tool owns: " + listed(proxy.borrowed(), ""));
+                    }
+                });
             }
             return lines;
         }

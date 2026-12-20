@@ -137,32 +137,162 @@ public final class OverlayValidator {
     /**
      * A staged tool that changes what the host's proxy is told (#3341): a create or edit whose
      * {@code proxy:} block is new or differs from the one the host reads now, or a delete that
-     * brings forward another file's different block. Removing a block is none: the proxy then adds
-     * fewer credentials. A person confirms each one apart from the rest of the review.
+     * brings forward another file's different block. Removing or changing a block is one too when
+     * another tool's block shares a namespace or a domain with the old one, since the proxy may serve
+     * that block once this one is out of its way ({@code broughtForward}). Removing a block alone is
+     * none: the proxy then adds fewer credentials. A person confirms each one apart from the rest of
+     * the review.
      *
-     * @param before the block the host reads now for the tool's name ({@link ToolReach.Proxy#NONE} for none)
-     * @param after  the block it reads after the change, never empty
+     * @param before         the block the host reads now for the tool's name ({@link ToolReach.Proxy#NONE} for none)
+     * @param after          the block it reads after the change, empty when the change removes it
+     * @param broughtForward by tool name, the other tools' blocks that may come into effect
      */
-    public record ProxyChange(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
+    public record ProxyChange(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after,
+                              Map<String, ToolReach.Proxy> broughtForward) {
         public ProxyChange {
             Objects.requireNonNull(entry, "entry");
             Objects.requireNonNull(before, "before");
             Objects.requireNonNull(after, "after");
+            broughtForward = java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(broughtForward));
+        }
+
+        public ProxyChange(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
+            this(entry, before, after, Map.of());
         }
 
         /**
-         * What a confirmation names: the entry and a digest of the block confirmed, so a block
+         * What a confirmation names: the entry and a digest of every block confirmed, so a block
          * that changed since it was shown is never applied on an earlier yes.
          */
         public String key() {
-            return entry.id() + "@" + DestinationPolicy.sha256Hex(after.fingerprint().getBytes(StandardCharsets.UTF_8));
+            var confirmed = new StringBuilder(after.fingerprint());
+            broughtForward.forEach((name, proxy) -> confirmed.append("\nforward ").append(name.length()).append(':')
+                    .append(name).append('\n').append(proxy.fingerprint()));
+            return entry.id() + "@" + DestinationPolicy.sha256Hex(confirmed.toString().getBytes(StandardCharsets.UTF_8));
         }
 
-        /** The change, or null when {@code after} leaves the proxy as {@code before} had it or tells it nothing. */
-        static ProxyChange of(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
-            if (after.isEmpty() || after.fingerprint().equals(before.fingerprint())) return null;
-            return new ProxyChange(entry, before, after);
+        /** The tools whose rules a yes lets the proxy apply: this entry's when it keeps a block, then those brought forward. */
+        public List<String> tools() {
+            var all = new ArrayList<String>();
+            if (!after.isEmpty()) all.add(entry.name());
+            all.addAll(broughtForward.keySet());
+            return List.copyOf(all);
         }
+
+        /** Every domain a yes lets the proxy add a credential to, as a person reads it. */
+        public List<String> shownDomains() {
+            var all = new java.util.LinkedHashSet<>(after.shownDomains());
+            broughtForward.values().forEach(p -> all.addAll(p.shownDomains()));
+            return List.copyOf(all);
+        }
+
+        /** Every namespace whose accounts a yes lets those credentials come from. */
+        public List<String> namespaces() {
+            var all = new java.util.LinkedHashSet<>(after.namespaces());
+            broughtForward.values().forEach(p -> all.addAll(p.namespaces()));
+            return List.copyOf(all);
+        }
+
+        /** The change, or null when it leaves the proxy as it was or only tells it less. */
+        static ProxyChange of(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after,
+                              Map<String, ToolReach.Proxy> broughtForward) {
+            if (broughtForward.isEmpty() && (after.isEmpty() || after.fingerprint().equals(before.fingerprint()))) return null;
+            return new ProxyChange(entry, before, after, broughtForward);
+        }
+
+        static ProxyChange of(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
+            return of(entry, before, after, Map.of());
+        }
+    }
+
+    /**
+     * The other tools of {@code tools} whose proxy block may come into effect when the block
+     * {@code before} of {@code name} ({@code live}'s) is removed or changed: the proxy may have
+     * skipped it for {@code before}'s sake, since a {@code config-namespace} is served by its first
+     * tool and a domain by its first entry. A tool that only borrows from a namespace is never
+     * skipped for it, so it is not named for that. Domains are compared as written and as
+     * {@code config.yaml} resolves them ({@code served}), since a {@code ${key}} domain is dropped
+     * when its value is a domain another tool writes. Conservative: one serving other paths of a
+     * shared domain is named too, and so is a staged tool, as {@code tools} holds it after the
+     * change. None when {@code before} is unchanged.
+     */
+    private static Map<String, ToolReach.Proxy> broughtForward(String name, ToolSetup live, ToolReach.Proxy before,
+                                                               ToolReach.Proxy after, ToolDefLoader tools, ServedDomains served) {
+        if (before.isEmpty() || before.fingerprint().equals(after.fingerprint())) return Map.of();
+        var beforeNamespace = configNamespace(live);
+        var beforeDomains = new HashSet<>(before.domains());
+        beforeDomains.addAll(served.before(name));
+        var forward = new java.util.TreeMap<String, ToolReach.Proxy>();
+        tools.allToolSetups().forEach((other, setup) -> {
+            if (other.equals(name)) return;
+            var proxy = ToolReach.proxy(setup);
+            if (proxy.isEmpty()) return;
+            boolean shares = !beforeNamespace.isBlank() && beforeNamespace.equals(configNamespace(setup))
+                    || proxy.domains().stream().anyMatch(beforeDomains::contains)
+                    || served.after(other).stream().anyMatch(beforeDomains::contains)
+                    || served.unknown() && proxy.domains().stream().anyMatch(ToolProxyResolver::isConfiguredDomain);
+            if (shares) forward.put(other, proxy);
+        });
+        return forward;
+    }
+
+    /**
+     * The domains each tool's entries take across {@code config.yaml}'s accounts, as the proxy
+     * resolves them, for the host's tools before the change and for the tools after it; each read
+     * once, on the first tool change that asks. When the config cannot be resolved, {@link #unknown()}
+     * says so, and every tool with a domain from {@code config.yaml} is taken to share one.
+     */
+    private static final class ServedDomains {
+        private final SpawnConfig config;
+        private final ToolDefLoader beforeTools;
+        private final ToolDefLoader afterTools;
+        private Map<String, Set<String>> before;
+        private Map<String, Set<String>> after;
+        private boolean unknown;
+
+        ServedDomains(SpawnConfig config, ToolDefLoader beforeTools, ToolDefLoader afterTools) {
+            this.config = config;
+            this.beforeTools = beforeTools;
+            this.afterTools = afterTools;
+        }
+
+        Set<String> before(String tool) {
+            if (before == null) before = read(beforeTools);
+            return before.getOrDefault(tool, Set.of());
+        }
+
+        Set<String> after(String tool) {
+            if (after == null) after = read(afterTools);
+            return after.getOrDefault(tool, Set.of());
+        }
+
+        boolean unknown() {
+            before("");
+            after("");
+            return unknown;
+        }
+
+        private Map<String, Set<String>> read(ToolDefLoader tools) {
+            var byTool = new HashMap<String, Set<String>>();
+            try {
+                // The proxy reports what it skips; this check only compares what it serves
+                var served = dev.incusspawn.Warnings.withheld(() -> ToolProxyResolver.resolveAcrossAccounts(config,
+                        ToolProxyResolver.proxyToolSetups(config, tools)));
+                for (var resolved : served) {
+                    byTool.computeIfAbsent(resolved.toolName(), k -> new HashSet<>()).add(resolved.domain());
+                }
+            } catch (RuntimeException e) {
+                // A config the proxy cannot resolve either: ask about every tool that reads a domain from it
+                unknown = true;
+            }
+            return byTool;
+        }
+    }
+
+    /** The {@code config-namespace} of {@code setup}'s proxy block; blank when it has none. */
+    private static String configNamespace(ToolSetup setup) {
+        var proxy = setup == null ? null : setup.proxy();
+        return proxy == null ? "" : proxy.getConfigNamespace();
     }
 
     /** Validation result for one staged entry in the overlay. */
@@ -400,13 +530,14 @@ public final class OverlayValidator {
         var allTools = allToolSetups(tools, cdiTools);
         var servedTools = ToolProxyResolver.proxyToolSetups(config, tools);
 
+        var served = new ServedDomains(config, toolTargets, tools);
         var entryResults = new ArrayList<EntryValidation>(stagedEntries.size());
         var exposedTools = new LinkedHashMap<String, String>();
         for (var entry : stagedEntries) {
             if (entry.kind() == DefinitionKind.TOOL) {
                 entryResults.add(entry.operation() == Operation.DELETE
-                        ? validateToolDelete(entry, toolTargets, tools, overlay, exposedTools)
-                        : validateToolWrite(entry, parsedTools.get(entry.id()), toolTargets, tools, config));
+                        ? validateToolDelete(entry, toolTargets, tools, overlay, exposedTools, served)
+                        : validateToolWrite(entry, parsedTools.get(entry.id()), toolTargets, tools, config, served));
             } else if (entry.operation() == Operation.DELETE) {
                 entryResults.add(validateDelete(entry, liveDefs, targets, overlay, cycleErrors, describe));
             } else {
@@ -463,7 +594,7 @@ public final class OverlayValidator {
      * against, what it downloads unchecked, which accounts its proxy needs, and its reach.
      */
     private static EntryValidation validateToolWrite(StagedEntry entry, ToolDef parsed, ToolDefLoader targets,
-                                                     ToolDefLoader tools, SpawnConfig config) {
+                                                     ToolDefLoader tools, SpawnConfig config, ServedDomains served) {
         var findings = new ArrayList<TemplateFinding>();
         var live = targets.allToolSetups().get(entry.name());
         var stale = staleToolTarget(entry, live, live == null ? null : targets.getSource(entry.name()));
@@ -505,7 +636,7 @@ public final class OverlayValidator {
         var afterReach = ToolReach.of(parsed);
         var proxyBefore = entry.operation() == Operation.EDIT ? ToolReach.proxy(live) : ToolReach.Proxy.NONE;
         return new EntryValidation(entry, findings, afterReach, ReachDelta.between(before, afterReach), missing,
-                ProxyChange.of(entry, proxyBefore, after));
+                ProxyChange.of(entry, proxyBefore, after, broughtForward(entry.name(), live, proxyBefore, after, tools, served)));
     }
 
     /**
@@ -538,7 +669,8 @@ public final class OverlayValidator {
      * that name, is named: isx build refuses that template.
      */
     private static EntryValidation validateToolDelete(StagedEntry entry, ToolDefLoader targets, ToolDefLoader tools,
-                                                      Map<String, ImageDef> overlay, Map<String, String> exposedOut) {
+                                                      Map<String, ImageDef> overlay, Map<String, String> exposedOut,
+                                                      ServedDomains served) {
         var findings = new ArrayList<TemplateFinding>();
         var name = entry.name();
         var live = targets.allToolSetups().get(name);
@@ -565,8 +697,10 @@ public final class OverlayValidator {
         }
         var before = ToolReach.of(live);
         var after = ToolReach.of(exposed);
+        var proxyBefore = ToolReach.proxy(live);
+        var proxyAfter = ToolReach.proxy(exposed);
         return new EntryValidation(entry, findings, after, ReachDelta.between(before, after), List.of(),
-                ProxyChange.of(entry, ToolReach.proxy(live), ToolReach.proxy(exposed)));
+                ProxyChange.of(entry, proxyBefore, proxyAfter, broughtForward(name, live, proxyBefore, proxyAfter, tools, served)));
     }
 
     private static EntryValidation validateDelete(StagedEntry entry, Map<String, ImageDef> liveDefs,

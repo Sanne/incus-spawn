@@ -28,6 +28,28 @@ class WarningsTest {
         assertEquals(List.of("back to the outer output"), outer);
     }
 
+    /** Withheld work drops its own thread's warnings, and only while it runs; another thread still reports. */
+    @Test
+    void withheldWorkDropsOnlyItsOwnThreadsWarnings() throws Exception {
+        try (var ignored = BuildOutput.bind(channel)) {
+            var result = Warnings.withheld(() -> {
+                Warnings.warn("withheld");
+                var other = new Thread(() -> Warnings.warn("from another thread"));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return "done";
+            });
+            Warnings.warn("after the work");
+            assertEquals("done", result);
+        }
+
+        assertEquals(List.of("from another thread", "after the work"), received);
+    }
+
     @Test
     void anOutputReportsAMessageOnce() {
         try (var ignored = BuildOutput.bind(channel)) {
