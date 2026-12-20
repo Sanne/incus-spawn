@@ -55,6 +55,7 @@ public final class FakeIncusDaemon implements IncusTransport {
     public record Exec(List<String> command, Map<String, String> environment) {}
     private final List<String> refusedWrites = new ArrayList<>();
     private final Map<String, Runnable> writeHooks = new LinkedHashMap<>();
+    private final List<Runnable> startHooks = new ArrayList<>();
     private boolean refuseDeletes;
     /** Bridged-NIC ACLs by default, as every Incus isx is tested against has them (#1979). */
     private final List<String> apiExtensions = new ArrayList<>(List.of(NIC_ACL_EXTENSION, SWAP_BYTES_EXTENSION));
@@ -333,6 +334,12 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** Refuse every change to a custom volume's config, as Incus does to one a running instance holds. */
     public synchronized FakeIncusDaemon refuseVolumeUpdate(int status, String error) {
         volumeUpdateRefusal = error(status, error);
+        return this;
+    }
+
+    /** On any instance start, run {@code hook} first, on the starter's thread. */
+    public synchronized FakeIncusDaemon onStart(Runnable hook) {
+        startHooks.add(hook);
         return this;
     }
 
@@ -1537,6 +1544,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             var action = request.path("action").asText("");
             boolean force = request.path("force").asBoolean(false);
             stateActions.add(name + " " + action + (force ? " force" : ""));
+            if (action.equals("start")) startHooks.forEach(Runnable::run);
             if (action.equals("stop") && !force && shutdownIgnored.contains(name)) return badRequest();
             // As Incus refuses it: a second start is how two isx processes collide on one box (#1065)
             if (action.equals("start") && "Running".equals(instance.path("status").asText(""))) {

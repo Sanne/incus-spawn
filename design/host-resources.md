@@ -72,7 +72,7 @@ They are removed from stopped templates to avoid host-path dependencies and re-a
 
 ### Devices are attached before start
 
-Every disk device a build or branch attaches from the host is added while the instance is still **stopped**: the `readonly` mounts, the `overlay` lower layers and the DNF cache volume (`HostResourceSetup.attachBuildDevices` and `GuestProvisioning.attachDnfCache`, both in the create→start window of `buildFromScratch` and `buildFromParent`), the host resources re-attached at branch time (`integrateWithHost`, already before `prefetchAndStart`), and the `--inbox` directory (`InstanceLifecycle.attachInbox`).
+Every disk device a build or branch attaches from the host is added while the instance is still **stopped**: the `readonly` mounts, the `overlay` lower layers and the DNF cache volume (`HostResourceSetup.attachBuildDevices` and `GuestProvisioning.attachDnfCache`, both in the create→start window of `buildFromScratch` and `buildFromParent`), and the host resources re-attached at branch time and the `--inbox` directory, both in the branch's one settings write before `prefetchAndStart` (`BranchDevices`).
 Only the in-guest work waits for start: `copy` pushes, the `mount -t overlay` over the attached lower layer, and `installOverlayService`, all in `HostResourceSetup.applyForBuild` (#828).
 The reasons:
 
@@ -202,7 +202,7 @@ The rules:
 - **Branching from an older template fails.**
   A template built before the rule can still carry such a mount in `user.incus-spawn.host-resources`.
   `requireBranchableTemplate` refuses to branch from it before `incus copy`, so no half-made branch is left behind, and the error says to fix and rebuild the template.
-  `applyForInstance` checks again before attaching anything, as a backstop.
+  `planForInstance` checks again before planning any device, as a backstop.
 - **Existing instances still start.**
   The start path (`prepareForStart`) does not check: such an instance has been working with that mount, and failing its start would be a surprise with no rebuild on that path.
 - **An absolute source without `path:` is also its target.**
@@ -256,7 +256,7 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
   `collectEffective` rebuilds every entry, so a `confined-to` written in YAML is discarded.
 - **Re-checked at every use.**
   The project is a working tree, and a later `git pull` can turn a checked directory into a symlink.
-  `verifyConfined()` runs again in `attachBuildDevices` and `applyForBuild`, `applyForInstance` (branch), and `removeStaleDevices` (every start).
+  `verifyConfined()` runs again in `attachBuildDevices` and `applyForBuild`, `planForInstance` (branch), and `removeStaleDevices` (every start).
   There a violation removes the device and warns instead of failing the start.
 - **Enforced before the build starts.**
   `BuildCommand.buildSingleImage` calls `collectEffective` before creating anything, so a rejected template leaves no half-built container.

@@ -277,41 +277,53 @@ class HostResourceSetupTest {
         assertDoesNotThrow(() -> HostResourceSetup.requireBranchableTemplate(incus, "tpl-ok"));
     }
 
+    /**
+     * What a branch does with {@code resources}: plans them into one update from one read,
+     * writes it and reports. Returns the instance as written.
+     */
+    static io.hyperfoil.tools.jjq.value.JqValue branchWith(dev.incusspawn.incus.FakeIncusDaemon daemon, String name,
+                                                           List<ImageDef.HostResource> resources) {
+        var incus = daemon.client();
+        var read = incus.readInstance(name);
+        var update = new dev.incusspawn.incus.InstanceUpdate();
+        var reports = HostResourceSetup.planForInstance(name, resources,
+                dev.incusspawn.incus.MachineType.CONTAINER, read.metadata(), update);
+        incus.update(name, read, update);
+        reports.forEach(Runnable::run);
+        return daemon.instance(name);
+    }
+
+    private static List<String> writes(dev.incusspawn.incus.FakeIncusDaemon daemon) {
+        return daemon.requests().stream().filter(r -> r.startsWith("PUT ") || r.startsWith("PATCH ")).toList();
+    }
+
     @Test
-    void applyForInstanceRefusesASystemMountBeforeAttachingAnything() {
-        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+    void planForInstanceRefusesASystemMountBeforePlanningAnything() {
+        var update = new dev.incusspawn.incus.InstanceUpdate();
         assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
-                () -> HostResourceSetup.applyForInstance(incus, "b", List.of(
+                () -> HostResourceSetup.planForInstance("b", List.of(
                         new ImageDef.HostResource(System.getProperty("java.io.tmpdir"), "/opt/ok", "readonly"),
                         new ImageDef.HostResource("~/src", "/etc/x", "overlay")),
-                        dev.incusspawn.incus.MachineType.CONTAINER, null));
-        org.mockito.Mockito.verifyNoInteractions(incus);
+                        dev.incusspawn.incus.MachineType.CONTAINER, JqValues.parseStrict("{}"), update));
+        assertTrue(update.isEmpty());
     }
 
     @Test
-    void applyForInstanceRemovesOnlyADeviceItsReadHolds(@org.junit.jupiter.api.io.TempDir Path shared) {
+    void aBranchAttachesItsResourceWithoutRemovingADeviceItsReadDoesNotHold(@TempDir Path shared) {
         var hr = new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly");
         var device = HostResourceSetup.deviceName("/home/agentuser/shared");
-        var held = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(
-                "{\"devices\":{\"" + device + "\":{\"type\":\"disk\"}}}");
-        var bare = io.hyperfoil.tools.jjq.value.JqValues.parseStrict("{\"devices\":{}}");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("b", Map.of());
 
-        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
-        HostResourceSetup.applyForInstance(incus, "b", List.of(hr), dev.incusspawn.incus.MachineType.CONTAINER, held);
-        org.mockito.Mockito.verify(incus).devicesRemoveAll("b", List.of(device));
-
-        // Removing a device the read does not hold would read the instance again for nothing
-        var fresh = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
-        HostResourceSetup.applyForInstance(fresh, "b", List.of(hr), dev.incusspawn.incus.MachineType.CONTAINER, bare);
-        org.mockito.Mockito.verify(fresh, org.mockito.Mockito.never()).devicesRemoveAll(
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
-        org.mockito.Mockito.verify(fresh).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
-                org.mockito.ArgumentMatchers.eq(device), org.mockito.ArgumentMatchers.eq("disk"),
-                org.mockito.ArgumentMatchers.any(String[].class));
+        var after = branchWith(daemon, "b", List.of(hr));
+        // A PATCH: removing a device the read does not hold would cost a whole-instance PUT
+        assertEquals(List.of("PATCH /1.0/instances/b"), writes(daemon));
+        assertEquals(shared.toString(), after.path("devices").path(device).path("source").asText());
+        assertEquals("/home/agentuser/shared", after.path("devices").path(device).path("path").asText());
+        assertEquals("true", after.path("devices").path(device).path("readonly").asText());
     }
 
     @Test
-    void applyForInstanceRemovesEveryHeldDeviceInOneWriteBeforeAttachingThem(@TempDir Path dir) throws Exception {
+    void aBranchReplacesEveryHeldDeviceInOneWrite(@TempDir Path dir) throws Exception {
         var first = Files.createDirectory(dir.resolve("first"));
         var second = Files.createDirectory(dir.resolve("second"));
         var resources = List.of(
@@ -319,23 +331,26 @@ class HostResourceSetupTest {
                 new ImageDef.HostResource(second.toString(), "/home/agentuser/second", "readonly"));
         var firstDevice = HostResourceSetup.deviceName("/home/agentuser/first");
         var secondDevice = HostResourceSetup.deviceName("/home/agentuser/second");
-        var held = JqValues.parseStrict("{\"devices\":{\"" + firstDevice + "\":{\"type\":\"disk\"},\""
-                + secondDevice + "\":{\"type\":\"disk\"}}}");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("b", Map.of())
+                .device("b", firstDevice, Map.of("type", "disk", "source", "/old", "path", "/old"))
+                .device("b", secondDevice, Map.of("type", "disk", "source", "/old", "path", "/old"));
 
-        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
-        HostResourceSetup.applyForInstance(incus, "b", resources, dev.incusspawn.incus.MachineType.CONTAINER, held);
+        var after = branchWith(daemon, "b", resources);
+        // Each removal read and wrote the instance, and each attach wrote it again
+        assertEquals(List.of("PUT /1.0/instances/b"), writes(daemon));
+        assertEquals(first.toString(), after.path("devices").path(firstDevice).path("source").asText());
+        assertEquals(second.toString(), after.path("devices").path(secondDevice).path("source").asText());
+    }
 
-        // Each removal read and wrote the instance: one write removes both, then both are attached
-        var order = org.mockito.Mockito.inOrder(incus);
-        order.verify(incus).devicesRemoveAll("b", List.of(firstDevice, secondDevice));
-        order.verify(incus).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
-                org.mockito.ArgumentMatchers.eq(firstDevice), org.mockito.ArgumentMatchers.eq("disk"),
-                org.mockito.ArgumentMatchers.any(String[].class));
-        order.verify(incus).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
-                org.mockito.ArgumentMatchers.eq(secondDevice), org.mockito.ArgumentMatchers.eq("disk"),
-                org.mockito.ArgumentMatchers.any(String[].class));
-        org.mockito.Mockito.verify(incus).devicesRemoveAll(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any());
+    @Test
+    void aBranchDropsAHeldDeviceWhoseSourceIsGone(@TempDir Path dir) {
+        var gone = dir.resolve("gone").toString();
+        var device = HostResourceSetup.deviceName("/home/agentuser/gone");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("b", Map.of())
+                .device("b", device, Map.of("type", "disk", "source", gone, "path", "/home/agentuser/gone"));
+
+        var after = branchWith(daemon, "b", List.of(new ImageDef.HostResource(gone, "/home/agentuser/gone", "readonly")));
+        assertTrue(after.path("devices").path(device).isMissingNode(), after.path("devices")::toString);
     }
 
     @Test

@@ -72,20 +72,30 @@ public final class InstanceLifecycle {
      * @param accounts credential account pins to stamp, which clear any the copy carried that
      *                 they do not name; empty leaves the copied pins as they are
      * @param accountOrigins who chose each of {@code accounts}, recorded beside the pin
-     * @param kvm      whether KVM passthrough is configured next; if not, KVM devices and
-     *                 metadata inherited from the source are dropped
+     * @param kvm      whether KVM passthrough is configured, in the same write ({@code devices});
+     *                 if not, KVM devices and metadata inherited from the source are dropped
      * @param extraConfig further {@code config} keys the caller stamps on its branch, in the
      *                 same write; applied last
      * @param startsNow whether the caller starts the branch and pushes a VM's {@code .network}
      *                 file itself; if not, a VM is marked to get it from {@link #ensureReady}
+     * @param devices  the devices the branch is given in the same write
      */
     public record BranchSettings(String cpu, String memory, String disk, NetworkMode networkMode,
                                  String parent, Map<String, String> accounts,
                                  Map<String, dev.incusspawn.config.AccountOrigin> accountOrigins,
-                                 boolean kvm, Map<String, String> extraConfig, boolean startsNow) {
+                                 boolean kvm, Map<String, String> extraConfig, boolean startsNow,
+                                 BranchDevices devices) {
         public BranchSettings {
             accountOrigins = accountOrigins == null ? Map.of() : Map.copyOf(accountOrigins);
             extraConfig = extraConfig == null ? Map.of() : Map.copyOf(extraConfig);
+            devices = devices == null ? BranchDevices.NONE : devices;
+        }
+
+        public BranchSettings(String cpu, String memory, String disk, NetworkMode networkMode,
+                              String parent, Map<String, String> accounts,
+                              Map<String, dev.incusspawn.config.AccountOrigin> accountOrigins,
+                              boolean kvm, Map<String, String> extraConfig, boolean startsNow) {
+            this(cpu, memory, disk, networkMode, parent, accounts, accountOrigins, kvm, extraConfig, startsNow, null);
         }
 
         public BranchSettings(String cpu, String memory, String disk, NetworkMode networkMode,
@@ -120,8 +130,8 @@ public final class InstanceLifecycle {
      * the bridge, which its preflight has usually made already for the proxy's health check.
      *
      * @return the instance as its one read found it, with the {@link Metadata#PARENT} and
-     *         {@link BranchSettings#extraConfig} the write set: what {@link #integrateWithHost}
-     *         reads from it is none of what the write changes otherwise
+     *         {@link BranchSettings#extraConfig} the write set: what the host checkouts' git
+     *         remotes read from it is none of what the write changes otherwise
      */
     public static JqValue configureBranch(IncusClient incus, String name, BranchSettings settings, BridgeRead bridgeRead) {
         var mode = settings.networkMode();
@@ -131,7 +141,13 @@ public final class InstanceLifecycle {
         // it depends on the instance, so a retry does not read it again
         var bridge = mode == NetworkMode.AIRGAP ? null : bridgeRead.require();
         var configured = new JqValue[1];
-        IncusClient.retryWhileChanged(() -> configured[0] = configureBranchOnce(incus, name, settings, bridge));
+        // Planned again from each read a retry makes, so only the last plan is reported
+        var after = new java.util.ArrayList<Runnable>();
+        IncusClient.retryWhileChanged(() -> {
+            after.clear();
+            configured[0] = configureBranchOnce(incus, name, settings, bridge, after);
+        });
+        after.forEach(Runnable::run);
         var instance = configured[0];
         if (settings.parent() != null) instance = withConfig(instance, Metadata.PARENT, settings.parent());
         for (var entry : settings.extraConfig().entrySet()) {
@@ -153,7 +169,7 @@ public final class InstanceLifecycle {
     }
 
     private static JqValue configureBranchOnce(IncusClient incus, String name, BranchSettings settings,
-                                               BridgeAddress bridge) {
+                                               BridgeAddress bridge, List<Runnable> after) {
         var mode = settings.networkMode();
         var read = incus.readInstance(name);
         var instance = read.metadata();
@@ -217,6 +233,7 @@ public final class InstanceLifecycle {
                     AccountSelection.fromConfig(instance.path("config"))));
         }
         if (!settings.kvm()) KvmPassthrough.removeKvm(instance, update);
+        after.addAll(settings.devices().plan(name, instance, settings.kvm(), update));
         // A copy carries its source's ownership stamps, isx mcp's and an external owner's. A branch of an agent's instance
         // (say, one it handed over with keep_instance) belongs to whoever made the branch, and
         // must not be mistaken for the dead session's orphan and reaped.
@@ -1582,97 +1599,8 @@ public final class InstanceLifecycle {
         out.warn(format("The inbox %s is back, so it is mounted again at ~/inbox, read-only.", line(hostPath)));
     }
 
-    /**
-     * Apply host resource devices and (for instances) add git remotes.
-     */
-    public static void integrateWithHost(IncusClient incus, String name, InstanceType instanceType,
-                                         MachineType machineType) {
-        integrateWithHost(incus, name, instanceType, machineType, null, null);
-    }
-
-    /**
-     * As {@link #integrateWithHost(IncusClient, String, InstanceType, MachineType)}, reusing an
-     * already-loaded config and template map to avoid re-reading them on {@code isx branch}.
-     */
-    public static void integrateWithHost(IncusClient incus, String name, InstanceType instanceType,
-                                         MachineType machineType,
-                                         SpawnConfig loadedConfig,
-                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
-        integrateWithHost(incus, name, incus.instanceMetadataOrThrow(name), instanceType, machineType,
-                loadedConfig, loadedDefs);
-    }
-
-    /**
-     * As above, from {@code instance}, a read of the branch that holds its host resources, host
-     * repositories, template and build source: {@link #configureBranch}'s, which is made after
-     * the copy and before anything changes them, so {@code isx branch} does not read it again.
-     */
-    public static void integrateWithHost(IncusClient incus, String name, JqValue instance, InstanceType instanceType,
-                                         MachineType machineType, SpawnConfig loadedConfig,
-                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
-        integrateWithHostInBackground(incus, name, instance, instanceType, machineType, loadedConfig, loadedDefs)
-                .finish(BuildOutput.bound());
-    }
-
-    /**
-     * As {@link #integrateWithHost(IncusClient, String, JqValue, InstanceType, MachineType, SpawnConfig, Map)},
-     * but the host checkouts' git remotes are added in the background, so the branch can start
-     * meanwhile: the caller {@linkplain AutoRemoteService.Pending#finish finishes} them before it
-     * returns, whether or not it succeeded.
-     */
-    public static AutoRemoteService.Pending integrateWithHostInBackground(IncusClient incus, String name, JqValue instance,
-                                                                         InstanceType instanceType, MachineType machineType,
-                                                                         SpawnConfig loadedConfig,
-                                                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
-        // First, so the scan of the code directories overlaps the Incus requests below
-        var remotes = instanceType == InstanceType.INSTANCE
-                ? AutoRemoteService.addRemotesInBackground(name, instance, loadedConfig, loadedDefs)
-                : AutoRemoteService.Pending.NONE;
-        try {
-            var hrJson = instance.path("config").path(Metadata.HOST_RESOURCES).asText("");
-            var hostResources = HostResourceSetup.deserialize(hrJson);
-            if (!hostResources.isEmpty()) {
-                BuildOutput.step("Applying host resources.");
-                HostResourceSetup.applyForInstance(incus, name, hostResources, machineType, instance);
-            }
-            if (instanceType == InstanceType.INSTANCE) {
-                var buildSourceJson = instance.path("config").path(Metadata.BUILD_SOURCE).asText("");
-                ZmxSocketForward.configureIfShared(incus, name, machineType, buildSourceJson, BuildOutput.bound());
-            }
-        } catch (RuntimeException | Error e) {
-            // Reported, and finished before a cleanup looks for the remotes; not nested in a step
-            // the failure left live
-            BuildOutput.abandonStep();
-            try {
-                remotes.finish(BuildOutput.bound());
-            } catch (Error finishing) {
-                // The failure being reported is the first one
-                e.addSuppressed(finishing);
-            }
-            throw e;
-        }
-        return remotes;
-    }
-
     static final String INBOX_DEVICE = "inbox";
     static final String INBOX_PATH = "/home/agentuser/inbox";
-
-    /**
-     * Attach the {@code --inbox} directory, before start (#828): on a VM a device present at start
-     * gets its own PCIe root port instead of one of the 8 spare hotplug slots.
-     */
-    public static void attachInbox(IncusClient incus, String name, Path inboxPath) {
-        if (inboxPath == null) return;
-        if (!java.nio.file.Files.isDirectory(inboxPath)) {
-            BuildOutput.warn(format("The inbox %s is not a directory, so it is not mounted.", line(inboxPath)));
-            return;
-        }
-        BuildOutput.step(format("Mounting inbox: %s.", line(inboxPath.toAbsolutePath())));
-        incus.deviceAdd(name, INBOX_DEVICE, "disk",
-                "source=" + HostResourceSetup.translateForVm(inboxPath.toAbsolutePath().toString()),
-                "path=" + INBOX_PATH,
-                "readonly=true");
-    }
 
     private static volatile String cachedUid;
 

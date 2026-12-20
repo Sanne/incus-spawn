@@ -53,9 +53,14 @@ class BranchHostRemotesTest {
     }
 
     /** Airgapped and not started, so the branch is only its configuration. */
-    private static void branch(FakeIncusDaemon daemon, Path inbox) {
+    private static void branch(FakeIncusDaemon daemon) {
+        branch(daemon, false);
+    }
+
+    /** Airgapped, and started when {@code start} says so: a test then fails the start. */
+    private static void branch(FakeIncusDaemon daemon, boolean start) {
         var request = new BranchFlow.Request("tpl-app", "dev-1", false, false, NetworkMode.AIRGAP,
-                inbox, null, null, null, List.of(), false, Map.of(), null);
+                null, null, null, null, List.of(), start, Map.of(), null);
         BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, ImageDef.loadAll()));
     }
 
@@ -65,7 +70,7 @@ class BranchHostRemotesTest {
 
     @Test
     void aBranchHasItsRemotesWhenItReturns() throws Exception {
-        var said = RecordingOutput.during(() -> branch(daemon(), null));
+        var said = RecordingOutput.during(() -> branch(daemon()));
 
         assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg).contains(added());
         assertThat(runGit(checkout, "remote", "get-url", "dev-1")).contains("isx://dev-1//home/agentuser/app");
@@ -73,12 +78,11 @@ class BranchHostRemotesTest {
 
     @Test
     void aFailedBranchIsDoneWithItsRemotesBeforeItFails() throws Exception {
-        // The inbox is attached after the remotes started, and its write is refused
-        var inbox = Files.createDirectories(Path.of(System.getProperty("user.home")).resolve("inbox"));
-        var daemon = daemon().refuseWritesContaining(InstanceLifecycle.INBOX_PATH);
+        // The start comes after the remotes started, and fails
+        var daemon = daemon().failStartWithDevice("root", "Failed to start");
 
         var said = RecordingOutput.during(() ->
-                assertThatThrownBy(() -> branch(daemon, inbox)).isInstanceOf(RuntimeException.class));
+                assertThatThrownBy(() -> branch(daemon, true)).isInstanceOf(RuntimeException.class));
 
         // Reported only by the wait, so the failure came after it
         assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg).contains(added());
@@ -87,8 +91,8 @@ class BranchHostRemotesTest {
 
     /**
      * The branch's start does not wait for the remotes: the add is held (its checkout's Git config
-     * includes a pipe nobody has written to) until the branch has reached the inbox, a step of the
-     * configured branch that follows the remotes' start. Where the remotes were added first, the
+     * includes a pipe nobody has written to) until the branch has reached its start, which
+     * follows the remotes' start. Where the remotes were added first, the
      * add finishes before the branch gets there, and the watchdog only keeps that run from hanging.
      */
     @Test
@@ -96,11 +100,11 @@ class BranchHostRemotesTest {
         var gate = Path.of(System.getProperty("user.home")).resolve("gate");
         runProcess("mkfifo", gate.toString());
         runGit(checkout, "config", "include.path", gate.toString());
-        var inbox = Files.createDirectories(Path.of(System.getProperty("user.home")).resolve("inbox"));
         var reached = new java.util.concurrent.CountDownLatch(1);
-        var remoteAddedAtInbox = new java.util.concurrent.atomic.AtomicBoolean();
-        var daemon = daemon().onWriteContaining(InstanceLifecycle.INBOX_PATH, () -> {
-            remoteAddedAtInbox.set(readConfig().contains("[remote \"dev-1\"]"));
+        var remoteAddedAtStart = new java.util.concurrent.atomic.AtomicBoolean();
+        // The start fails, so the branch ends there, past the point the test is about
+        var daemon = daemon().failStartWithDevice("root", "Failed to start").onStart(() -> {
+            remoteAddedAtStart.set(readConfig().contains("[remote \"dev-1\"]"));
             reached.countDown();
         });
         // Opens the pipe for each Git process that reads the config, once the branch has got past
@@ -115,7 +119,7 @@ class BranchHostRemotesTest {
             }
         });
         try {
-            RecordingOutput.during(() -> branch(daemon, inbox));
+            RecordingOutput.during(() -> assertThatThrownBy(() -> branch(daemon, true)).isInstanceOf(RuntimeException.class));
         } finally {
             feeder.interrupt();
             // The pipe is not served any more: Git must not read it again
@@ -123,7 +127,7 @@ class BranchHostRemotesTest {
                     readConfig().replaceAll("(?m)^\\[include\\]\\R\\s*path = .*\\R", ""));
         }
 
-        assertThat(remoteAddedAtInbox).as("the remote was already added when the branch attached its inbox").isFalse();
+        assertThat(remoteAddedAtStart).as("the remote was already added when the branch started").isFalse();
         assertThat(runGit(checkout, "remote")).contains("dev-1");
     }
 

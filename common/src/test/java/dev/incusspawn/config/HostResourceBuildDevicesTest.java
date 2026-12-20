@@ -182,20 +182,19 @@ class HostResourceBuildDevicesTest {
         var resources = List.of(
                 new ImageDef.HostResource(dotted.toString(), "/home/agentuser/a.b", "readonly"),
                 new ImageDef.HostResource(dashed.toString(), "/home/agentuser/a-b", "readonly"));
-        var incus = mock(IncusClient.class);
+        var shared = HostResourceSetup.deviceName("/home/agentuser/a-b");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("i", java.util.Map.of())
+                .device("i", shared, java.util.Map.of("type", "disk", "source", "/old", "path", "/home/agentuser/a-b"));
 
-        HostResourceSetup.applyForInstance(incus, "i", resources, MachineType.CONTAINER, null);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.Collection<String>> removedLists = ArgumentCaptor.forClass(java.util.Collection.class);
-        // One write removes them all, before either is attached
-        verify(incus).devicesRemoveAll(eq("i"), removedLists.capture());
-        var removed = removedLists.getAllValues().stream().flatMap(java.util.Collection::stream).toList();
-        assertTrue(removed.contains(HostResourceSetup.deviceName("/home/agentuser/a-b")), removed.toString());
-        var added = ArgumentCaptor.forClass(String.class);
-        verify(incus, times(2)).deviceAdd(eq("i"), added.capture(), eq("disk"), any(String[].class));
-        assertEquals(2, Set.copyOf(added.getAllValues()).size(), added.getAllValues().toString());
-        assertTrue(removed.containsAll(added.getAllValues()), removed.toString());
+        var devices = HostResourceSetupTest.branchWith(daemon, "i", resources).path("devices");
+        // Each attached under its own name, and the name they shared gone in the same write
+        var names = HostResourceSetup.HostDeviceNames.of(resources);
+        var attached = List.of(names.of(resources.get(0)), names.of(resources.get(1)));
+        assertEquals(2, Set.copyOf(attached).size(), attached::toString);
+        assertFalse(attached.contains(shared), attached::toString);
+        assertTrue(devices.path(shared).isMissingNode(), devices::toString);
+        assertEquals(dotted.toString(), devices.path(attached.get(0)).path("source").asText(), devices::toString);
+        assertEquals(dashed.toString(), devices.path(attached.get(1)).path("source").asText(), devices::toString);
     }
 
     /**

@@ -16,6 +16,7 @@ import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.HostNetworkChecks;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.git.AutoRemoteService;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -828,18 +829,18 @@ public final class BranchFlow {
         var machineType = defaults.machineType();
         var configured = InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
-                preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()), preflight.bridgeOf(incus));
+                preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start(),
+                new BranchDevices(true, req.inbox(), hostPathExists)), preflight.bridgeOf(incus));
         announceAccountSelection(preflight.accounts(), preflight.proxy());
-        // From the configuration's own read: nothing since has changed what integration reads.
+        // From the configuration's own read: nothing since has changed what the remotes read.
         // The host checkouts' git remotes are added while the branch starts: nothing in the
         // instance needs them, and with many checkouts they took a visible share of the wait
-        var remotes = InstanceLifecycle.integrateWithHostInBackground(incus, name, configured,
-                InstanceType.INSTANCE, machineType, preflight.settings(), preflight.defs());
+        var remotes = AutoRemoteService.addRemotesInBackground(name, configured, preflight.settings(), preflight.defs());
         // Finished before any return: reported among the branch's steps, and complete before the
         // shell takes the terminal or a failed branch's cleanup looks for its remotes
         RuntimeSetup.RuntimeConfig started;
         try {
-            started = startConfigured(incus, preflight, secret, placeholders, machineType, enableKvm);
+            started = startConfigured(incus, preflight, secret, placeholders, machineType);
         } catch (RuntimeException | Error e) {
             // The failure may have struck mid-step, and the remotes' own step must not nest in it
             BuildOutput.abandonStep();
@@ -855,24 +856,16 @@ public final class BranchFlow {
         return started;
     }
 
-    /** The configured branch's KVM, inbox and, unless the request says otherwise, its start. */
+    /** The configured branch's start, unless the request says otherwise. */
     private static RuntimeSetup.RuntimeConfig startConfigured(IncusClient incus, Preflight preflight,
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
-                                                              MachineType machineType, boolean enableKvm) {
+                                                              MachineType machineType) {
         var req = preflight.request();
         var name = req.name();
         var networkMode = req.networkMode();
-        // Inherited KVM passthrough was already dropped by configureBranch when not enabled.
-        if (enableKvm) {
-            var whyNot = KvmPassthrough.configureKvm(incus, name, hostPathExists);
-            if (whyNot != null) whyNot.warn(BuildOutput.bound(), "Continuing without KVM, so VMs inside this instance will not start.");
-        }
-
-        // Before the --no-start return: the inbox is plain device config, so it is there
-        // however the instance is later started (#852).
-        InstanceLifecycle.attachInbox(incus, name, req.inbox());
-
+        // Its KVM and inbox came in configureBranch's write, before the --no-start return: the
+        // inbox is plain device config, so it is there however the instance is later started (#852).
         if (!req.start()) return null;
 
         // Pre-fetch config while instance is stopped — the Incus daemon blocks
