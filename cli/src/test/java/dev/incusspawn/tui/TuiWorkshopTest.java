@@ -80,8 +80,8 @@ class TuiWorkshopTest {
         }
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
         };
         tui.workshopStore = store;

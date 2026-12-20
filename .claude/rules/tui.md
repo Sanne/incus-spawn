@@ -11,7 +11,8 @@ paths:
 
 # TUI
 
-**Never call a blocking seam from a key handler or `render`** (#3359, design/terminal.md "Nothing on the UI thread blocks"): an Incus request, a host or guest process, or a read of `config.yaml` goes off the UI thread, through `openWhenRead`, a background task or the reload runners, and its result comes back through `onUiThread`.
+**Never call a blocking seam from a key handler or `render`** (#3359, design/terminal.md "Nothing on the UI thread blocks"): an Incus request, a host or guest process, or a read of `config.yaml` goes off the UI thread, through `openWhenRead` or `actWhenRead`, a background task or the reload runners, and its result comes back through `onUiThread`.
+A key that acts once a read answers passes the rest of its work as the `act` of `actWhenRead`, `whenPresent`, `whenShellReady` or `whenProxyServes`, never as code after the call.
 The TUI tests fail when the UI thread reaches one, even when the handler caught the failure, so a read in place shows up as a failing test, never as a freeze a person finds.
 A call that must stay says why with `UiThread.allowBlocking("why", ...)`.
 A new executor a test swaps for one that runs in place wraps its task in `UiThread.leaving`, and a new seam that blocks checks `UiThread.check` once, where every caller passes through it.
@@ -118,9 +119,9 @@ Light-refresh failures never open the error modal: they show one status line (`l
 Vanished targets are handled at two points.
 After any reload, `closeDialogIfTargetVanished()` closes a dialog whose instance (`dialogTarget()`: delete confirm, rename, branch source, F3 details via `detailInstanceName`, F9 actions) is no longer in `liveInstanceNames`, saying "`<name>` no longer exists".
 The detail/actions dialogs follow the table selection, so without this they would silently switch to another row.
-And right before acting, `vanished(name)` checks (instance action keys via `isInstanceActionKey`, template branch/delete, the confirm/rename/branch/actions dialogs' Enter).
+And right before acting, `whenPresent(name, act)` checks (instance action keys via `isInstanceActionKey`, template branch/delete, the confirm/rename/branch/actions dialogs' Enter), and runs `act` only when the instance exists.
 While `listIsCurrent()` -- subscribed, and no refresh requested, in flight or waiting to be applied -- it answers from `liveInstanceNames` with no Incus call, so a wedged daemon can't freeze the UI on a keypress.
-Otherwise it does one `incus.exists()`, and `anyVanished()` checks several marked instances with one `incus.instanceNames()`.
+Otherwise it does one `incus.exists()` off the UI thread, and `whenAllPresent()` checks several marked instances with one `incus.instanceNames()`.
 `ShellLaunch.shellInto()` re-checks the status itself, covering an event still in transit.
 A failed existence check lets the action proceed rather than blocking the UI.
 

@@ -876,15 +876,26 @@ public class Tui {
             // Says where the cursor landed after a shell, a branch or an action
             if (returnedTo != null) motion.flash(MainScreen.instanceKey(returnedTo));
             returnedTo = null;
+            awake = runner;
             runner.run((event, tui) -> {
                 boolean redraw = event == Motion.FrameEvent.NEXT ? motion.frameDue() : handleEvent(event, tui);
                 motion.pump(tui);
                 return redraw;
             }, this::render);
         } finally {
+            awake = null;
             motion.stop();
         }
     }
+
+    /**
+     * Wakes the UI thread for what a read left on {@link #onUiThread}, so a key waiting on its
+     * answer acts as soon as it lands rather than at the next tick, up to 100 ms later (#3363).
+     */
+    enum Wake implements dev.tamboui.tui.event.Event { LANDED }
+
+    /** The runner drawing now, which {@link Wake#LANDED} is sent to; null between sessions and in tests. */
+    volatile TuiRunner awake;
 
     /** Draws the TUI until the user quits; overridable so a test can stand in for the terminal. */
     void runTuiLoop() {
@@ -1254,6 +1265,7 @@ public class Tui {
     }
 
     private boolean dispatchEvent(Event event, TuiRunner tui, TableState tableState) {
+        if (event == Wake.LANDED) return runUiTasks();
         if (event instanceof TickEvent) {
             if (deferredBuildForBranch && !proxyRestartInProgress) {
                 var status = proxyRestartStatus;
@@ -1414,25 +1426,22 @@ public class Tui {
             return true;
         }
         if (!key.hasCtrl() && key.isCharIgnoreCase('c')) {
+            // Scanned off the UI thread under its progress line, which goes when the scan ends (#3363)
             progressMessage = "Scanning the storage pool";
-            tui.draw(frame -> render(frame, tableState));
-            CleanCommand.CleanScan cleanScan;
-            try {
-                // It draws its progress line first, and then waits on Incus (#3363)
-                cleanScan = UiThread.allowBlocking("the clean's pool scan, under its progress line, not yet moved off: #3363",
-                        () -> CleanCommand.scanPool(incus));
-            } catch (Exception e) {
-                progressMessage = null;
-                statusMessage = "Failed to clean the pool: " + e.getMessage();
-                return true;
-            }
-            progressMessage = null;
-            if (cleanScan == null) {
-                statusMessage = "There is no copy-on-write storage pool to clean.";
-            } else {
-                clean = new CleanModal(modal, theme, cleanScan);
-                mode = Mode.CLEAN_CONFIRM;
-            }
+            actWhenRead(() -> {
+                try {
+                    return java.util.Optional.ofNullable(CleanCommand.scanPool(incus));
+                } finally {
+                    onUiThread.add(() -> progressMessage = null);
+                }
+            }, cleanScan -> {
+                if (cleanScan.isEmpty()) {
+                    statusMessage = "There is no copy-on-write storage pool to clean.";
+                } else {
+                    clean = new CleanModal(modal, theme, cleanScan.get());
+                    mode = Mode.CLEAN_CONFIRM;
+                }
+            }, "Failed to clean the pool: ");
             return true;
         }
         if (key.isChar('/')) {
@@ -1507,8 +1516,7 @@ public class Tui {
         // F5 with marks: the row under the cursor may not be built at all, so each option checks
         // the templates it builds instead
         if (key.isKey(KeyCode.F5) && !markedTemplates.isEmpty()) {
-            if (showProxyError()) return true;
-            openBuildMenu(template);
+            whenProxyServes(() -> openBuildMenu(template));
             return true;
         }
 
@@ -1526,8 +1534,7 @@ public class Tui {
 
         // F5: Open build menu
         if (key.isKey(KeyCode.F5)) {
-            if (showProxyError()) return true;
-            openBuildMenu(template);
+            whenProxyServes(() -> openBuildMenu(template));
             return true;
         }
 
@@ -1538,8 +1545,7 @@ public class Tui {
                 mode = Mode.CONFIRM_BUILD_FOR_BRANCH;
                 return true;
             }
-            if (vanished(template.name())) return true;
-            openBranchModal(template.name());
+            whenPresent(template.name(), () -> openBranchModal(template.name()));
             return true;
         }
 
@@ -1561,8 +1567,7 @@ public class Tui {
                 statusMessage = "Template " + template.name() + " is not built, so there is nothing to destroy.";
                 return true;
             }
-            if (vanished(template.name())) return true;
-            openDeleteConfirm(template.name());
+            whenPresent(template.name(), () -> openDeleteConfirm(template.name()));
             return true;
         }
 
@@ -1661,24 +1666,33 @@ public class Tui {
             statusMessage = busy(selected);
             return true;
         }
-        if (isInstanceActionKey(key, selected) && vanished(selected.name())) return true;
+        if (isInstanceActionKey(key, selected)) {
+            whenPresent(selected.name(), () -> actOnInstance(key, selected, tui));
+            return true;
+        }
+        return actOnInstance(key, selected, tui);
+    }
 
+    /** What {@code key} does to the selected instance, once one that acts knows it exists; whether it does anything. */
+    private boolean actOnInstance(KeyEvent key, InstanceInfo selected, TuiRunner tui) {
         // F8 or Delete: Destroy instance
         if (isDestroyKey(key)) {
             openDeleteConfirm(selected.name());
             return true;
         }
         if (key.isKey(KeyCode.F2) && key.hasShift()) {
-            if (joinTask(selected)) tui.quit();
+            joinTask(selected, tui::quit);
             return true;
         }
         // F2: a shell; n: a shell in a new session, independent of the others (#2059)
         if (key.isKey(KeyCode.F2) || key.isChar('n')) {
             var target = new ActionContext(selected.name(), selected.machineType());
-            if (showProxyErrorIfNeeded(target)) return true;
-            pendingAction = key.isChar('n') ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
-            pendingActionTarget = target;
-            tui.quit();
+            var session = key.isChar('n') ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
+            whenShellReady(target, () -> {
+                pendingAction = session;
+                pendingActionTarget = target;
+                tui.quit();
+            });
             return true;
         }
         if (key.isChar('a')) {
@@ -1686,8 +1700,9 @@ public class Tui {
             return true;
         }
         if (key.isKey(KeyCode.ENTER)) {
-            if (showProxyErrorIfNeeded(new ActionContext(selected.name(), selected.machineType()))) return true;
-            if (dispatchDefaultAction(selected)) tui.quit();
+            whenShellReady(new ActionContext(selected.name(), selected.machineType()), () -> {
+                if (dispatchDefaultAction(selected)) tui.quit();
+            });
             return true;
         }
         if (key.isKey(KeyCode.F4)) {
@@ -1778,7 +1793,11 @@ public class Tui {
             statusMessage = busy(busy.get());
             return;
         }
-        if (anyVanished(marked.stream().map(InstanceInfo::name).toList())) return;
+        whenAllPresent(marked.stream().map(InstanceInfo::name).toList(), () -> actOnMarked(key, marked));
+    }
+
+    /** {@link #actOnMarkedInstances} once the marked instances are known to exist. */
+    private void actOnMarked(KeyEvent key, List<InstanceInfo> marked) {
         if (isDestroyKey(key)) {
             deleteConfirm = DeleteConfirm.ofSeveral(modal, derivedFirst(marked.stream().map(InstanceInfo::name).toList()),
                     DeleteConfirm.Kind.INSTANCE);
@@ -1978,25 +1997,41 @@ public class Tui {
      * returns.
      */
     private <T> void openWhenRead(java.util.function.Supplier<T> read, java.util.function.Consumer<T> open) {
+        actWhenRead(read, open, "Failed to open the dialog: ");
+    }
+
+    /**
+     * {@link #openWhenRead} for a key that acts rather than opens: an action key's last checks read
+     * Incus, the proxy or the guest off the UI thread, and it acts when they land (#3363). A failed
+     * read says {@code failed} and why on the status line.
+     */
+    private <T> void actWhenRead(java.util.function.Supplier<T> read, java.util.function.Consumer<T> act, String failed) {
         long opening = ++dialogOpenings;
         var from = mode;
         readForDialog(() -> {
             try {
                 var value = read.get();
                 onUiThread.add(() -> {
-                    if (opening == dialogOpenings && mode == from) open.accept(value);
+                    if (opening == dialogOpenings && mode == from) act.accept(value);
                 });
             } catch (RuntimeException e) {
-                // A key that opens nothing still says why
+                // A key that does nothing still says why
                 onUiThread.add(() -> {
-                    if (opening == dialogOpenings && mode == from) statusMessage = "Failed to open the dialog: " + BaseCommand.failure(e);
+                    if (opening == dialogOpenings && mode == from) statusMessage = failed + BaseCommand.failure(e);
                 });
             } finally {
-                needsRepaint.set(true);
+                landed();
             }
         });
         // A reader that ran it already, as the tests' does, opens it now
         runUiTasks();
+    }
+
+    /** After a read left its answer on {@link #onUiThread}: repaint, and wake the UI thread for it. */
+    private void landed() {
+        needsRepaint.set(true);
+        var runner = awake;
+        if (runner != null) runner.dispatch(Wake.LANDED);
     }
 
     private boolean handleBranchEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
@@ -2074,10 +2109,22 @@ public class Tui {
             return;
         }
         // Read for the proxy check, then shared with the branch, as isx branch reads it once
-        var bridge = branch.branchNetworkMode() != NetworkMode.AIRGAP ? BridgeRead.of(incus) : null;
+        if (branch.branchNetworkMode() == NetworkMode.AIRGAP) {
+            confirmBranch(config, name, null, tui);
+            return;
+        }
+        var bridge = BridgeRead.of(incus);
+        // The proxy is read off the UI thread too (#3363), and the dialog stays open meanwhile
+        actWhenRead(() -> proxyStatus(bridge, config), status -> {
+            // A name typed while the proxy was read is checked again, so the dialog's is the one branched
+            if (!name.equals(branch.name())) confirmBranch(config, tui);
+            else if (!proxyBlocks(status)) confirmBranch(config, name, bridge, tui);
+        }, "Failed to check the proxy: ");
+    }
+
+    /** The branch dialog's Enter, past the proxy: {@code bridge} is null for an airgapped branch, which needs no proxy. */
+    private void confirmBranch(SpawnConfig config, String name, BridgeRead bridge, TuiRunner tui) {
         if (bridge != null) {
-            if (UiThread.allowBlocking("the branch confirm's proxy check, not yet moved off: #3363",
-                    () -> showProxyError(bridge, config))) return;
             // With the accounts chosen above, and the source's as the dialog read them when it
             // opened: no Incus round trip. BranchFlow.preflight re-checks live state.
             var credError = branchInherited == null ? "" : BranchFlow.credentialProblem(
@@ -2094,11 +2141,16 @@ public class Tui {
             mode = Mode.BROWSE;
             return;
         }
-        if (vanished(branchSourceName)) return;
-        branchBridge = bridge;
-        pendingAction = PendingAction.BRANCH;
-        pendingActionTarget = new ActionContext(name, null);
-        tui.quit();
+        whenPresent(branchSourceName, () -> {
+            if (!name.equals(branch.name())) {
+                confirmBranch(config, tui);
+                return;
+            }
+            branchBridge = bridge;
+            pendingAction = PendingAction.BRANCH;
+            pendingActionTarget = new ActionContext(name, null);
+            tui.quit();
+        });
     }
 
     /**
@@ -2230,12 +2282,11 @@ public class Tui {
             }
         }
         if (!renaming && !editChangesPurpose()) return;
-        if (vanished(renameSourceName)) return;
-        if (renaming && isRunning(renameSourceName)) {
-            mode = Mode.CONFIRM_STOP_FOR_RENAME;
-            return;
-        }
-        startEdit(false);
+        var source = renameSourceName;
+        whenPresent(source, () -> {
+            if (renaming && isRunning(source)) mode = Mode.CONFIRM_STOP_FOR_RENAME;
+            else startEdit(false);
+        });
     }
 
     /** Whether the edit dialog holds a new name: Enter and the stop-first confirm ask the same. */
@@ -2432,14 +2483,14 @@ public class Tui {
                 destroyBatch(allNames, DeleteConfirm.Kind.TEMPLATE);
             } else if ("--all-instances".equals(target)) {
                 destroyBatch(entries.stream().map(InstanceInfo::name).toList(), DeleteConfirm.Kind.INSTANCE);
-            } else if (!vanished(target)) {
-                execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
+            } else {
+                whenPresentConfirmed(target, () -> execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
                         Metadata.OP_DELETING,
                         () -> {
                             incus.delete(target, true);
                             InstanceLifecycle.removeHostIntegration(target, drawing);
                             InstanceDestroyer.refreshProxy();
-                        });
+                        }));
             }
         }
         mode = Mode.BROWSE;
@@ -2653,27 +2704,27 @@ public class Tui {
     private boolean handleConfirmStopForRenameEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
         // Back where the edit was opened from: the table, or the details (#2621)
         mode = editReturn;
-        if ((key.isChar('y') || key.isChar('Y')) && !vanished(renameSourceName)) startEdit(true);
+        if (key.isChar('y') || key.isChar('Y')) whenPresent(renameSourceName, () -> startEdit(true));
         return true;
     }
 
     private boolean handleConfirmBuildForBranchEvent(KeyEvent key, TuiRunner tui) {
         if (key.isChar('y') || key.isChar('Y') || key.isKey(KeyCode.ENTER)) {
-            if (showProxyError()) {
-                if (mode == Mode.ERROR) {
-                    return true;
+            // The confirmation stays up while the proxy is read, off the UI thread (#3363)
+            var source = branchSourceName;
+            actWhenRead(() -> proxyStatus(BridgeRead.of(incus), null), status -> {
+                if (proxyBlocks(status)) {
+                    if (mode == Mode.ERROR) return;
+                    if (proxyRestartInProgress) deferredBuildForBranch = true;
+                    mode = Mode.BROWSE;
+                    return;
                 }
-                if (proxyRestartInProgress) {
-                    deferredBuildForBranch = true;
-                }
+                pendingAction = PendingAction.BUILD_THEN_BRANCH;
+                pendingBuildArgs = new String[]{source};
+                returnToTemplate = source;
                 mode = Mode.BROWSE;
-                return true;
-            }
-            pendingAction = PendingAction.BUILD_THEN_BRANCH;
-            pendingBuildArgs = new String[]{branchSourceName};
-            returnToTemplate = branchSourceName;
-            mode = Mode.BROWSE;
-            tui.quit();
+                tui.quit();
+            }, "Failed to check the proxy: ");
         } else {
             mode = Mode.BROWSE;
         }
@@ -2922,63 +2973,57 @@ public class Tui {
                 yield true;
             }
             case ACCOUNTS -> {
-                var selected = selectedEntry(instanceTableState);
-                if (selected == null || vanished(selected.name())) yield true;
-                if (isBusy(selected)) {
-                    statusMessage = busy(selected);
-                    yield true;
-                }
-                openAccountsModal(selected.name(), Mode.INSTANCE_DETAIL);
+                whenSelectedPresent(selected -> {
+                    if (isBusy(selected)) statusMessage = busy(selected);
+                    else openAccountsModal(selected.name(), Mode.INSTANCE_DETAIL);
+                });
                 yield true;
             }
             case PURPOSE -> {
-                var selected = selectedEntry(instanceTableState);
-                if (selected == null || vanished(selected.name())) yield true;
-                if (isBusy(selected)) {
-                    statusMessage = busy(selected);
-                    yield true;
-                }
-                openEdit(selected, EditDialog.Field.PURPOSE, Mode.INSTANCE_DETAIL);
+                whenSelectedPresent(selected -> {
+                    if (isBusy(selected)) statusMessage = busy(selected);
+                    else openEdit(selected, EditDialog.Field.PURPOSE, Mode.INSTANCE_DETAIL);
+                });
                 yield true;
             }
             case JOIN_TASK -> {
-                var selected = selectedEntry(instanceTableState);
-                if (selected == null || vanished(selected.name())) yield true;
-                if (isBusy(selected)) {
-                    statusMessage = busy(selected);
-                    yield true;
-                }
-                if (joinTask(selected)) {
-                    mode = Mode.BROWSE;
-                    tui.quit();
-                }
+                whenSelectedPresent(selected -> {
+                    if (isBusy(selected)) statusMessage = busy(selected);
+                    else joinTask(selected, () -> {
+                        mode = Mode.BROWSE;
+                        tui.quit();
+                    });
+                });
                 yield true;
             }
             case SHELL, SHELL_NEW_SESSION -> {
-                var selected = selectedEntry(instanceTableState);
-                if (selected != null) {
-                    if (vanished(selected.name())) yield true;
+                var session = outcome == InstanceDetailView.Outcome.SHELL_NEW_SESSION
+                        ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
+                whenSelectedPresent(selected -> {
                     var target = new ActionContext(selected.name(), selected.machineType());
-                    if (showProxyErrorIfNeeded(target)) yield true;
-                    pendingAction = outcome == InstanceDetailView.Outcome.SHELL_NEW_SESSION
-                            ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
-                    pendingActionTarget = target;
-                    mode = Mode.BROWSE;
-                    tui.quit();
-                }
+                    whenShellReady(target, () -> {
+                        pendingAction = session;
+                        pendingActionTarget = target;
+                        mode = Mode.BROWSE;
+                        tui.quit();
+                    });
+                });
                 yield true;
             }
             case DEFAULT_ACTION -> {
-                var selected = selectedEntry(instanceTableState);
-                if (selected != null) {
-                    if (vanished(selected.name())) yield true;
-                    if (showProxyErrorIfNeeded(new ActionContext(selected.name(), selected.machineType()))) yield true;
+                whenSelectedPresent(selected -> whenShellReady(new ActionContext(selected.name(), selected.machineType()), () -> {
                     mode = Mode.BROWSE;
                     if (dispatchDefaultAction(selected)) tui.quit();
-                }
+                }));
                 yield true;
             }
         };
+    }
+
+    /** {@link #whenPresent} for the instance the details show: the table's selection, when there is one. */
+    private void whenSelectedPresent(java.util.function.Consumer<InstanceInfo> act) {
+        var selected = selectedEntry(instanceTableState);
+        if (selected != null) whenPresent(selected.name(), () -> act.accept(selected));
     }
 
     private boolean handleInfoEvent(KeyEvent key, TuiRunner tui) {
@@ -3035,57 +3080,57 @@ public class Tui {
 
     /**
      * Shift+F2: join the delegated task in {@code selected} (#1509), as {@code isx shell --task}
-     * does. One task leaves its conversation pending (true: the caller quits the runner), several
-     * open the picker, and anything else says why on the status line. The tasks are read here, on
-     * the keypress, never while rendering the table.
+     * does. One task leaves its conversation pending and runs {@code pending}, which quits the
+     * runner, several open the picker, and anything else says why on the status line. The tasks are
+     * read on the keypress, off the UI thread, never while rendering the table.
      */
-    private boolean joinTask(InstanceInfo selected) {
+    private void joinTask(InstanceInfo selected, Runnable pending) {
         if (selected.mcp() == null) {
             statusMessage = selected.name() + " was not made by isx mcp: it has no delegated task to join";
-            return false;
+            return;
         }
         if (!isRunning(selected)) {
             statusMessage = selected.name() + " is stopped; isx shell " + selected.name() + " --task starts it and joins its task";
-            return false;
+            return;
         }
         var target = new ActionContext(selected.name(), selected.machineType());
-        List<TaskJoin.Entry> tasks;
-        try {
-            tasks = UiThread.allowBlocking("Shift+F2's read of the instance's tasks, not yet moved off: #3363",
-                    () -> TaskJoin.read(incus, selected.name()));
-        } catch (RuntimeException e) {
-            statusMessage = e.getMessage();
-            return false;
-        }
-        var outcome = TaskJoin.resolve(tasks, null);
-        if (outcome instanceof TaskJoin.Outcome.Join join) return joinPending(join.entry(), target);
-        if (outcome instanceof TaskJoin.Outcome.Several several) {
-            taskPicker.open(several.entries(), target, mode);
-            mode = Mode.TASK_PICKER;
-        } else {
-            statusMessage = TaskJoin.refusal(outcome, selected.name());
-        }
-        return false;
+        whenTasksRead(selected.name(), tasks -> {
+            var outcome = TaskJoin.resolve(tasks, null);
+            if (outcome instanceof TaskJoin.Outcome.Join join) {
+                joinPending(join.entry(), target, pending);
+            } else if (outcome instanceof TaskJoin.Outcome.Several several) {
+                taskPicker.open(several.entries(), target, mode);
+                mode = Mode.TASK_PICKER;
+            } else {
+                statusMessage = TaskJoin.refusal(outcome, selected.name());
+            }
+        });
+    }
+
+    /** The instance's tasks, read off the UI thread, then {@code act} on them; a failed read says why (#3363). */
+    private void whenTasksRead(String instance, java.util.function.Consumer<List<TaskJoin.Entry>> act) {
+        actWhenRead(() -> TaskJoin.read(incus, instance), act, "");
     }
 
     /**
      * Leave {@code entry}'s conversation pending in {@code target}, once the proxy check passes
-     * (only now: a refusal needs no proxy); whether it is pending.
+     * (only now: a refusal needs no proxy), then run {@code pending}.
      */
-    private boolean joinPending(TaskJoin.Entry entry, ActionContext target) {
+    private void joinPending(TaskJoin.Entry entry, ActionContext target, Runnable pending) {
         // Again here, for the picker: a stop or destroy may have started since it opened.
         var instance = (allEntries != null ? allEntries : entries).stream()
                 .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
         if (instance != null && isBusy(instance)) {
             statusMessage = busy(instance);
-            return false;
+            return;
         }
-        if (showProxyErrorIfNeeded(target)) return false;
-        pendingAction = PendingAction.SHELL_WITH_COMMAND;
-        pendingShellCommand = entry.guestCommand();
-        pendingCommandOnly = true;
-        pendingActionTarget = target;
-        return true;
+        whenShellReady(target, () -> {
+            pendingAction = PendingAction.SHELL_WITH_COMMAND;
+            pendingShellCommand = entry.guestCommand();
+            pendingCommandOnly = true;
+            pendingActionTarget = target;
+            pending.run();
+        });
     }
 
     private boolean handleTaskPickerEvent(KeyEvent key, TuiRunner tui) {
@@ -3098,25 +3143,22 @@ public class Tui {
             }
             case JOIN -> {
                 var target = taskPicker.target();
-                if (vanished(target.instanceName())) yield true;
-                mode = taskPicker.returnMode();
-                // Read again: a turn may have started since the picker opened.
-                TaskJoin.Outcome outcome;
-                try {
-                    outcome = TaskJoin.resolve(UiThread.allowBlocking("the task picker's fresh read of the tasks, not yet moved off: #3363",
-                            () -> TaskJoin.read(incus, target.instanceName())), taskPicker.selected().id());
-                } catch (RuntimeException e) {
-                    statusMessage = e.getMessage();
-                    yield true;
-                }
-                if (outcome instanceof TaskJoin.Outcome.Join join) {
-                    if (joinPending(join.entry(), target)) {
-                        mode = Mode.BROWSE;
-                        tui.quit();
-                    }
-                } else {
-                    statusMessage = TaskJoin.refusal(outcome, target.instanceName());
-                }
+                var chosen = taskPicker.selected().id();
+                whenPresent(target.instanceName(), () -> {
+                    mode = taskPicker.returnMode();
+                    // Read again: a turn may have started since the picker opened.
+                    whenTasksRead(target.instanceName(), tasks -> {
+                        var outcome = TaskJoin.resolve(tasks, chosen);
+                        if (outcome instanceof TaskJoin.Outcome.Join join) {
+                            joinPending(join.entry(), target, () -> {
+                                mode = Mode.BROWSE;
+                                tui.quit();
+                            });
+                        } else {
+                            statusMessage = TaskJoin.refusal(outcome, target.instanceName());
+                        }
+                    });
+                });
                 yield true;
             }
         };
@@ -3132,10 +3174,11 @@ public class Tui {
             }
             case RUN -> {
                 var actionsContext = actionsMenu.context();
-                if (vanished(actionsContext.instanceName())) yield true;
                 var action = actionsMenu.selectedAction();
-                mode = Mode.BROWSE;
-                if (dispatchAction(action, actionsContext)) tui.quit();
+                whenPresent(actionsContext.instanceName(), () -> {
+                    mode = Mode.BROWSE;
+                    if (dispatchAction(action, actionsContext)) tui.quit();
+                });
                 yield true;
             }
         };
@@ -3795,7 +3838,7 @@ public class Tui {
      * Set a status message from a background thread.
      * The message will be applied in the render loop.
      */
-    private void setStatusMessage(String msg) {
+    void setStatusMessage(String msg) {
         pendingStatusMessage.set(msg);
     }
 
@@ -3855,8 +3898,7 @@ public class Tui {
                 statusMessage = busy(selected);
                 return true;
             }
-            if (vanished(selected.name())) return true;
-            if (joinTask(selected)) tui.quit();
+            whenPresent(selected.name(), () -> joinTask(selected, tui::quit));
             return true;
         }
         if (key.isKey(KeyCode.ENTER) || key.isKey(KeyCode.ESCAPE) || key.isCtrlC()) {
@@ -5013,47 +5055,85 @@ public class Tui {
     }
 
     /**
-     * Last-moment check before acting on an instance. While {@link #listIsCurrent()} the listing
-     * answers, with no Incus call, so a wedged daemon can't freeze the UI on a keypress (the only
-     * gap left is an event still in transit, which the action's own error handling -- and
-     * shellInto's re-check -- cover). Otherwise one existence check. On a vanished instance, say so
-     * and refresh instead of letting the action fail with a raw Incus error. A failed check lets
-     * the action proceed, so an Incus hiccup never blocks the UI.
+     * Last-moment check before acting on an instance: {@code act} runs on the UI thread once it is
+     * known to exist. While {@link #listIsCurrent()} the listing answers at once, with no Incus call
+     * (the only gap left is an event still in transit, which the action's own error handling -- and
+     * shellInto's re-check -- cover). Otherwise one existence check, off the UI thread, so a wedged
+     * daemon never freezes a key (#3363); the action follows when it lands, while the screen is
+     * still where the key was pressed. On a vanished instance, say so and refresh instead of letting
+     * the action fail with a raw Incus error. A failed check lets the action proceed, so an Incus
+     * hiccup never blocks it.
      */
-    private boolean vanished(String name) {
-        boolean exists;
+    private void whenPresent(String name, Runnable act) {
         if (listIsCurrent()) {
-            exists = liveInstanceNames.contains(name);
-        } else {
-            try {
-                // Only while the event feed is down or off, one existence check (#3363)
-                exists = UiThread.allowBlocking("the existence check while the listing is not current, not yet moved off: #3363",
-                        () -> incus.exists(name));
-            } catch (RuntimeException e) {
-                return false;
-            }
+            actIfPresent(name, liveInstanceNames.contains(name), act);
+            return;
         }
-        if (exists) return false;
-        sayVanished(name);
-        return true;
+        actWhenRead(() -> {
+            try {
+                return incus.exists(name);
+            } catch (RuntimeException e) {
+                return true;
+            }
+        }, exists -> actIfPresent(name, exists, act), "Failed to act: ");
     }
 
     /**
-     * {@link #vanished} for several instances, the first one gone said. When the listing cannot
+     * {@link #whenPresent} for an action the person already confirmed, such as a destroy: it follows
+     * its check whatever the screen does meanwhile, since a key pressed after the confirmation does
+     * not take it back.
+     */
+    private void whenPresentConfirmed(String name, Runnable act) {
+        if (listIsCurrent()) {
+            actIfPresent(name, liveInstanceNames.contains(name), act);
+            return;
+        }
+        readForDialog(() -> {
+            boolean exists;
+            try {
+                exists = incus.exists(name);
+            } catch (RuntimeException e) {
+                exists = true;
+            }
+            boolean found = exists;
+            onUiThread.add(() -> actIfPresent(name, found, act));
+            landed();
+        });
+        runUiTasks();
+    }
+
+    private void actIfPresent(String name, boolean exists, Runnable act) {
+        if (exists) act.run();
+        else sayVanished(name);
+    }
+
+    /**
+     * {@link #whenPresent} for several instances, the first one gone said. When the listing cannot
      * answer, several are checked with one listing request rather than one check each.
      */
-    private boolean anyVanished(List<String> names) {
-        if (names.size() < 2 || listIsCurrent()) return names.stream().anyMatch(this::vanished);
-        java.util.Set<String> existing;
-        try {
-            existing = UiThread.allowBlocking("the existence check while the listing is not current, not yet moved off: #3363",
-                    incus::instanceNames);
-        } catch (RuntimeException e) {
-            return false;
+    private void whenAllPresent(List<String> names, Runnable act) {
+        if (names.size() < 2) {
+            if (names.isEmpty()) act.run();
+            else whenPresent(names.getFirst(), act);
+            return;
         }
+        if (listIsCurrent()) {
+            actIfAllPresent(names, liveInstanceNames, act);
+            return;
+        }
+        actWhenRead(() -> {
+            try {
+                return incus.instanceNames();
+            } catch (RuntimeException e) {
+                return java.util.Set.copyOf(names);
+            }
+        }, existing -> actIfAllPresent(names, existing, act), "Failed to act: ");
+    }
+
+    private void actIfAllPresent(List<String> names, java.util.Set<String> existing, Runnable act) {
         var gone = names.stream().filter(name -> !existing.contains(name)).findFirst();
-        gone.ifPresent(this::sayVanished);
-        return gone.isPresent();
+        if (gone.isPresent()) sayVanished(gone.get());
+        else act.run();
     }
 
     /** Says the instance no longer exists and refreshes the listing. */
@@ -5306,7 +5386,12 @@ public class Tui {
     /** Whether the bridge's DNS overrides were checked this session; package-private for a test that starts after it. */
     volatile boolean dnsVerified;
 
-    /** @param config config.yaml as the caller read it, or null to read it here */
+    /**
+     * Once a session, rewrite the bridge's DNS overrides when they are stale. Off the UI thread,
+     * as part of the proxy's read: it asks Incus, and may read config.yaml.
+     *
+     * @param config config.yaml as the caller read it, or null to read it here
+     */
     private void tryFixStaleDns(SpawnConfig config) {
         if (dnsVerified) return;
         dnsVerified = true;
@@ -5332,21 +5417,34 @@ public class Tui {
         thread.start();
     }
 
-    boolean showProxyError() {
-        return showProxyError(BridgeRead.of(incus), null);
+    /**
+     * The proxy's status, from the caller's read of the bridge, and the stale-DNS repair once a
+     * session when it runs. Off the UI thread, since it asks Incus and the proxy (#3363); {@code
+     * config} is config.yaml as the caller read it, or null to read it here when needed.
+     * Package-private so the characterisation tests can stand in for the host's proxy (#959).
+     */
+    ProxyHealthCheck.ProxyStatus proxyStatus(BridgeRead bridge, SpawnConfig config) {
+        var proxyStatus = ProxyHealthCheck.check(incus, bridge);
+        if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) tryFixStaleDns(config);
+        return proxyStatus;
     }
 
     /**
-     * Whether the proxy keeps an action from going ahead, saying why. From the caller's read of the
-     * bridge, and its {@code config} (null to read it here when needed), which it shares with what follows.
-     * Package-private so the characterisation tests can stand in for the host's proxy (#959).
+     * Reads the proxy off the UI thread, then on it runs {@code act} when the proxy lets an action
+     * go ahead, or says why not, as {@link #proxyBlocks} does.
      */
-    boolean showProxyError(BridgeRead bridge, SpawnConfig config) {
-        var proxyStatus = ProxyHealthCheck.check(incus, bridge);
-        if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) {
-            tryFixStaleDns(config);
-            return false;
-        }
+    private void whenProxyServes(Runnable act) {
+        actWhenRead(() -> proxyStatus(BridgeRead.of(incus), null), status -> {
+            if (!proxyBlocks(status)) act.run();
+        }, "Failed to check the proxy: ");
+    }
+
+    /**
+     * Whether a proxy in {@code proxyStatus} keeps an action from going ahead, saying why; on the
+     * UI thread, from {@link #proxyStatus}'s read. A proxy that is down is restarted in the background.
+     */
+    private boolean proxyBlocks(ProxyHealthCheck.ProxyStatus proxyStatus) {
+        if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) return false;
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.WAITING_FOR_DNS) {
             setStatusMessage("Proxy running, waiting to set up DNS");
             return true;
@@ -5392,26 +5490,44 @@ public class Tui {
         return true;
     }
 
-    private boolean showProxyErrorIfNeeded(ActionContext target) {
-        // The shell's checks before the TUI lends the terminal still wait on Incus here (#3363)
-        return UiThread.allowBlocking("the shell's pre-start checks, not yet moved off: #3363",
-                () -> proxyErrorShown(target));
+    /**
+     * What a shell needs before the TUI lends it the terminal, read off the UI thread (#3363): the
+     * instance's network mode, the proxy unless it is airgapped, and with a proxy that runs, the
+     * firewall and subnet advisories and the repairs {@code isx shell} makes. Then on the UI thread,
+     * {@code act} runs, or an error or the proxy's state is shown instead.
+     */
+    private void whenShellReady(ActionContext target, Runnable act) {
+        actWhenRead(() -> shellReadiness(target), ready -> {
+            // Again now: a stop, restart or destroy may have started while the checks read
+            var instance = (allEntries != null ? allEntries : entries).stream()
+                    .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
+            if (instance != null && isBusy(instance)) {
+                statusMessage = busy(instance);
+            } else if (ready.incusFailure() != null) {
+                errorMessage = "Cannot reach Incus: " + ready.incusFailure();
+                mode = Mode.ERROR;
+            } else if (ready.proxy() == null || !proxyBlocks(ready.proxy())) {
+                act.run();
+            }
+        }, "Failed to check the instance: ");
     }
 
-    private boolean proxyErrorShown(ActionContext target) {
+    /** What {@link #whenShellReady} read: the proxy's status, null for an airgapped instance, or why Incus failed. */
+    private record ShellReadiness(ProxyHealthCheck.ProxyStatus proxy, String incusFailure) {}
+
+    private ShellReadiness shellReadiness(ActionContext target) {
         try {
             var networkModeStr = incus.configGet(target.name(), Metadata.NETWORK_MODE);
-            if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return false;
-            if (showProxyError()) return true;
+            if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return new ShellReadiness(null, null);
+            var proxy = proxyStatus(BridgeRead.of(incus), null);
+            if (proxy != ProxyHealthCheck.ProxyStatus.RUNNING) return new ShellReadiness(proxy, null);
             // As isx shell warns, but into the log: the TUI still owns the terminal here
             warnIfFirewallStopped((title, diagnostic) -> warningLog.add(title + "\n" + diagnostic));
             shellLaunch.repairBeforeUse(target.name(), target.machineType());
             showSubnetWarning();
-            return false;
+            return new ShellReadiness(proxy, null);
         } catch (IncusException e) {
-            errorMessage = "Cannot reach Incus: " + e.getMessage();
-            mode = Mode.ERROR;
-            return true;
+            return new ShellReadiness(null, e.getMessage());
         }
     }
 

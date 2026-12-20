@@ -122,12 +122,12 @@ final class ShellLaunch {
      * makes them. Runs on the TUI's own screen, where printing would draw over it: a warning (a
      * mount dropped because its host directory is gone, #852; spoofing protection refused; an
      * unusable allocation lock) goes to the warning log, which the status line announces when
-     * the shell returns to the TUI, and progress goes nowhere, since nothing can render until
-     * this returns.
+     * the shell returns to the TUI, and progress goes nowhere. It runs off the UI thread, before
+     * the key's shell goes ahead (#3363).
      */
     void repairBeforeUse(String name, MachineType machineType) {
         InstancePrep.repairBeforeUse(tui.incus, name, machineType, new InstancePrep.Notices(tui.drawing,
-                (title, detail) -> tui.statusMessage = title.text() + ": " + detail.text()));
+                (title, detail) -> tui.setStatusMessage(title.text() + ": " + detail.text())));
     }
 
     void shellInto(ActionContext target) {

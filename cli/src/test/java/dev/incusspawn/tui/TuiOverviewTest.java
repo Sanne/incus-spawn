@@ -106,8 +106,8 @@ class TuiOverviewTest {
                         + "\"incarnation\":\"" + WS + "\",\"repo\":\"Sanne/incus-spawn\",\"number\":2287}") + "\n");
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
 
             // The header lays out around the version: a snapshot holds still across builds
@@ -123,6 +123,8 @@ class TuiOverviewTest {
         };
         tui.eventLogReader = () -> EventLogReader.read(file);
         // `r` reloads in place, so a test reads what it loaded at once
+        // An action key's last checks read off the UI thread; here in place, so a key acts at once
+        tui.dialogReader = Runnable::run;
         tui.fullReloadRunner = Runnable::run;
         tui.overviewExecutor = reads::add;
         tui.overviewMergeExecutor = merges::add;

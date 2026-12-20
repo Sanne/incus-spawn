@@ -46,13 +46,15 @@ class TuiBackgroundRefreshTest {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(100, 24))
                 .shutdownHook(false).noTick().build());
         var tui = new Tui() {
-            @Override boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) { return false; }
+            @Override dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) { return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING; }
             @Override String displayVersion() { return "1.2.3"; }
             @Override String currentVersion() { return "1.2.3"; }
             @Override void refreshHealth() { healthChecks.incrementAndGet(); }
         };
         tui.liveRefreshEnabled = liveRefreshEnabled;
         tui.liveRefreshRunner = queuedFetches::add;
+        // An action key's last checks read off the UI thread; here in place, unless a test holds them
+        tui.dialogReader = Runnable::run;
         tui.useDefinitions(new LinkedHashMap<>(), new ToolDefLoader(List.of()), List.of());
         tui.startSession(daemon.client(), new BackgroundTaskManager(tasks), new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
@@ -392,7 +394,7 @@ class TuiBackgroundRefreshTest {
         daemon.clearRequests();
 
         tui.handleEvent(KeyEvent.ofChar('y'), runner);
-        // The one read is the existence check every action makes while no event feed is up
+        // Its one read, the existence check every action makes while no event feed is up, is the reader's
         assertEquals(List.of(), daemon.requests().stream().filter(r -> !r.startsWith("GET ")).toList(),
                 "the key stops and renames nothing on the UI thread");
         assertEquals(Tui.Mode.BROWSE, tui.mode(), "the table is back while the task runs");
@@ -420,12 +422,17 @@ class TuiBackgroundRefreshTest {
         daemon.clearRequests();
 
         tui.handleEvent(KeyEvent.ofKey(KeyCode.F4), runner);
-        // The key's one request is the existence check every action makes while no event feed is up
-        int onKey = daemon.requests().size();
+        assertEquals(List.of(), daemon.requests(), "the key asks Incus nothing on the UI thread");
+        // First the existence check every action makes while no event feed is up (#3363)
+        assertEquals(1, reads.size());
+        reads.removeFirst().run();
+        assertEquals(List.of("GET /1.0/instances/ws"), daemon.requests());
+        tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(1, reads.size());
         assertEquals(Tui.Mode.BROWSE, tui.mode(), "the table stays live while it reads");
+        daemon.clearRequests();
         reads.removeFirst().run();
-        assertEquals(onKey + 1, daemon.requests().size(), "the source is read by the reader, not on the UI thread");
+        assertFalse(daemon.requests().isEmpty(), "the source is read by the reader, not on the UI thread");
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(Tui.Mode.BRANCH, tui.mode());
 
@@ -449,6 +456,9 @@ class TuiBackgroundRefreshTest {
         tui.dialogReader = reads::add;
         tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
         tui.handleEvent(KeyEvent.ofChar('a'), runner);
+        // The existence check, then the dialog's own read
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
         reads.removeFirst().run();
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(Tui.Mode.ACCOUNTS, tui.mode());

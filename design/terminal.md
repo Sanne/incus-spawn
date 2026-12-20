@@ -472,6 +472,12 @@ For a VM the branch dialog also reads there the host's CPU count and memory size
 Enter in the accounts dialog reads config.yaml and the instance the same way before the change is checked (#3354).
 The dialog stays on screen and says it is checking, holds the selection it sent, and still closes on Esc, which drops the late answer.
 The check itself runs on the UI thread on what was read, since its setups come from the shared tool loader.
+An action key's last checks read the same way, and the key acts when they land (#3363).
+A shell's network mode, proxy check and repairs, Shift+F2's read of the tasks, F5's and the branch dialog's proxy checks, and `c`'s pool scan, under its progress line, all wait off the UI thread.
+A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
+What this gives up: a key that opens another dialog, or a second action key, pressed before the first one's read lands drops the first, which does nothing.
+A destroy the person already confirmed is the exception, and follows its check whatever the screen does meanwhile.
+A shell whose checks land after a stop, restart or destroy of its instance began does not open, and the status line says why.
 F3 on a template shows its repositories at once and looks for their host checkouts off the UI thread, saying so until each answer lands.
 Re-entry after a shell reloads before its first frame, since nothing of the TUI is on screen to keep live.
 What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.
@@ -496,6 +502,7 @@ A production watchdog that logs a slow tick's stack would catch what no test rea
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.
 While the subscription is up and every received event has been applied, the listing itself answers -- asking Incus on each keypress would let a wedged daemon freeze the UI -- and only otherwise does the check cost one `GET /1.0/instances/<name>`.
+That request runs off the UI thread, and the action follows when it lands, only while the screen is still where the key was pressed (#3363).
 An action on several marked instances checks them all with one `GET /1.0/instances`, whose answer holds only their names.
 The one gap, an event still in transit, is covered by the action's own error handling and by the shell path re-checking before it connects.
 Dialogs whose target disappears are closed with the same notice on the next refresh.
