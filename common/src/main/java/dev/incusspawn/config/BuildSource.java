@@ -65,6 +65,22 @@ public class BuildSource {
     public String getTrackedImageTag() { return trackedImageTag; }
     public void setTrackedImageTag(String trackedImageTag) { this.trackedImageTag = trackedImageTag; }
 
+    /**
+     * The tools the build was given: those each definition of the chain lists, and what the YAML
+     * tools among them require. {@link #getToolInstances()} holds only the tools given parameters.
+     */
+    public java.util.LinkedHashSet<String> listedTools() {
+        var listed = new java.util.LinkedHashSet<String>();
+        for (var def : definitions.values()) {
+            for (var toolRef : def.getTools()) listed.add(toolRef.getName());
+        }
+        for (var toolDef : tools.values()) {
+            if (toolDef.getRequires() == null) continue;
+            for (var dep : toolDef.getRequires()) listed.add(dep.getName());
+        }
+        return listed;
+    }
+
     public Map<String, ToolInstance> getToolInstances() { return toolInstances; }
     public void setToolInstances(Map<String, ToolInstance> instances) {
         this.toolInstances = instances != null ? instances : new LinkedHashMap<>();

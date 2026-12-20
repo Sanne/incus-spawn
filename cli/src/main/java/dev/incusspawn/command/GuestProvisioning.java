@@ -867,7 +867,11 @@ public class GuestProvisioning {
     }
 
     static void updateCodexTrust(Container container, ImageDef imageDef, Map<String, ImageDef> defs) {
-        var repos = chainRepos(imageDef, defs);
+        trustInCodex(container, chainRepos(imageDef, defs));
+    }
+
+    /** {@link #updateCodexTrust} for {@code repos} as given. */
+    static void trustInCodex(Container container, List<ImageDef.RepoEntry> repos) {
         if (repos.isEmpty()) return;
 
         var catResult = container.readIfPresent(CODEX_CONFIG_PATH);
@@ -897,7 +901,11 @@ public class GuestProvisioning {
      * a JSON object is left alone with a warning, as Claude's is.
      */
     static void updateAntigravityTrust(Container container, ImageDef imageDef, Map<String, ImageDef> defs) {
-        var repos = chainRepos(imageDef, defs);
+        trustInAntigravity(container, chainRepos(imageDef, defs));
+    }
+
+    /** {@link #updateAntigravityTrust} for {@code repos} as given. */
+    static void trustInAntigravity(Container container, List<ImageDef.RepoEntry> repos) {
         if (repos.isEmpty()) return;
 
         var path = AntigravitySetup.SETTINGS_PATH;
@@ -949,7 +957,11 @@ public class GuestProvisioning {
      * Update .claude.json to pre-trust cloned repo directories and register GitHub repo paths.
      */
     static void updateClaudeJsonTrust(Container container, ImageDef imageDef, Map<String, ImageDef> defs) {
-        var repos = chainRepos(imageDef, defs);
+        trustInClaude(container, chainRepos(imageDef, defs));
+    }
+
+    /** {@link #updateClaudeJsonTrust} for {@code repos} as given. */
+    static void trustInClaude(Container container, List<ImageDef.RepoEntry> repos) {
         if (repos.isEmpty()) return;
 
         var catResult = container.readIfPresent(CLAUDE_JSON_PATH);
