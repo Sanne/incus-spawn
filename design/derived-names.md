@@ -45,17 +45,22 @@ The proxy's npm, Maven and Gradle caches name every file this way, on Linux too,
 A copy cached before this encoding could still be served under the wrong name on a Mac.
 There `JSONStream/` answers for `jsonstream/`, and a lower-case entry may hold what the other case stored, its stored digest and ETag included.
 A hit within the tiers, or an offline serve, trusts those.
-So once per cache root, before it listens, the proxy takes out what was stored the old way and writes the root's `.case-apart` marker (`ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries`).
+So once per cache root the proxy takes out what was stored the old way and writes the root's `.case-apart` marker (`ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries`).
+It does so once it holds its ports, so an older proxy it replaces no longer writes there, and until then it relays every request under an unmarked root uncached (`holdUnsweptRoots`).
 It asks the root's disk whether it folds case, with a probe file, rather than asking the platform.
 On a disk that folds case it takes out every entry, since nothing stored before tells the two cases apart.
 On a disk that tells case apart it takes out only the entries whose name the encoding changes, since no request reaches them any more.
 It follows a root that is a link to where it leads.
-It only moves the entries into the root's `.case-apart-trash`, and deletes that once the proxy listens, so startup pays for the walk and a rename per entry, not the delete.
-A root it could not sweep keeps no marker and is swept again at the next start.
+It moves the entries into a batch of its own in the root's `.case-apart-trash`, so a sweep a crash cut short does not meet its own names again, and deletes the trash afterwards.
+The private repositories' key and its directory stay, and only their partitions are taken out.
+A root it could not sweep keeps no marker, is not cached while this proxy runs, and is swept again at the next start.
+One window stays open: a commit the replaced proxy had already queued can land after the marker, under its old name, and on a Mac that entry would answer for the other case.
+It needs an upgrade during a download whose commit is still queued when the old proxy frees its ports, a matter of milliseconds.
+A later start does not look again, since that would walk every cache at every start.
 
 What it gives up: on a Mac the whole npm, Maven and Gradle cache is downloaded again once.
 On Linux every copy whose name has an upper-case letter is, such as each `*.Final` version of a Maven artifact.
-The first start after the change walks each Linux cache before it listens (docs/dev/PERFORMANCE-NOTES.md "The cache sweep for names kept case apart").
+While the first start after the change walks each Linux cache, its requests are not cached (docs/dev/PERFORMANCE-NOTES.md "The cache sweep for names kept case apart").
 An encoded name such as `^j^s^o^n^stream` is harder to read than the package's own.
 
 ## Where isx derives an identifier, and which can collide

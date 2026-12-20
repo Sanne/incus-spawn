@@ -3046,8 +3046,9 @@ No answer reached half of the 4,096-token cap, so `messagesBody` kept `max_token
 ## The cache sweep for names kept case apart (issue #3225)
 
 Measured 2026-12-20 on a Linux box (NVMe, btrfs, warm page cache), with a synthetic Maven cache of 160,000 files in 40,000 version directories, 15,000 of them `*.Final`.
-The walk the proxy makes before it listens took 0.47 s.
-Deleting the 15,000 directories (75,000 entries) took 0.94 s, which is why the sweep only renames them before listening and deletes them afterwards.
+The walk the proxy makes once it holds its ports took 0.47 s.
+Deleting the 15,000 directories (75,000 entries) took 0.94 s, which is why the sweep only renames them and deletes them afterwards.
+The proxy relays a root's requests uncached until its sweep is done, and the sweep ends before the proxy's ready step, so neither figure delays `isx proxy start`'s health wait.
 On a disk that folds case, a Mac's, the sweep does not walk: it renames each top-level entry of the root, a handful.
 Not measured: a cold page cache, or a real Mac.
 

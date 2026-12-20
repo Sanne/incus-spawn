@@ -1142,8 +1142,8 @@ public class MitmProxy {
             }
         }
 
-        // Before anything listens, so no request is served a copy stored for another case
-        var caseFoldedTrash = ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries();
+        // Until swept, below, a cache root's requests are relayed uncached (#3225)
+        ArtifactCacheHandler.holdUnsweptRoots();
 
         // MITM TLS server with SNI
         var serverOptions = mitmServerOptions().setHost(bindAddress).setPort(requestedMitmPort);
@@ -1179,6 +1179,10 @@ public class MitmProxy {
         // Before onReady, which points bridge DNS at them. A port that cannot be bound is said
         // and skipped: it never stops the proxy.
         if (!stopping) hostPortRelay.listen(exposedHostPorts);
+
+        // Once the ports are this proxy's, so an older one no longer writes to the caches, and
+        // before onReady, so a test or a new instance meets the caches swept
+        var caseFoldedTrash = stopping ? List.<java.nio.file.Path>of() : ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries();
 
         boolean ready;
         synchronized (lifecycleLock) {

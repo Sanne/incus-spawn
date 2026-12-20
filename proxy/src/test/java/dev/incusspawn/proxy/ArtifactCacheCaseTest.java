@@ -106,6 +106,29 @@ class ArtifactCacheCaseTest {
     }
 
     @Test
+    void onADiskThatFoldsCaseThePrivateCachesKeyStays(@TempDir Path root) throws IOException {
+        var key = write(root.resolve(".private/.key"));
+        var partition = write(root.resolve(".private/0123456789abcdef0123456789abcdef/repo.example.com/a.jar"));
+
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, true);
+
+        assertTrue(Files.exists(key));
+        assertFalse(Files.exists(partition));
+    }
+
+    @Test
+    void aSweepCutShortIsRunAgainWithoutClashing(@TempDir Path root) throws IOException {
+        // A crash after moving entries, before the marker: the trash already holds a batch
+        write(root.resolve(ArtifactCacheHandler.CASE_APART_TRASH + "/0/x"));
+        var legacy = write(root.resolve("jsonstream/.etag"));
+
+        ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries(root, true);
+
+        assertFalse(Files.exists(legacy));
+        assertTrue(Files.exists(root.resolve(ArtifactCacheHandler.CASE_APART_MARKER)));
+    }
+
+    @Test
     void aLinkedRootIsSweptWhereItLeads(@TempDir Path home) throws IOException {
         var elsewhere = home.resolve("other-disk/npm");
         var legacy = write(elsewhere.resolve("JSONStream/-/JSONStream-1.0.3.tgz"));
@@ -134,6 +157,19 @@ class ArtifactCacheCaseTest {
         try (var left = Files.list(dir)) {
             assertEquals(0, left.count());
         }
+    }
+
+    @Test
+    void aRootIsNotCachedUntilItIsSwept() {
+        var root = ArtifactCacheHandler.mavenCacheFile("repo.maven.apache.org", "/maven2/a.jar").getParent().getParent().getParent();
+        ArtifactCacheHandler.holdUnswept(root);
+        try {
+            assertNull(ArtifactCacheHandler.mavenCacheFile("repo.maven.apache.org", "/maven2/a.jar"));
+        } finally {
+            ArtifactCacheHandler.sweep(root, false);
+        }
+        assertEquals(root.resolve("repo.maven.apache.org/maven2/a.jar"),
+                ArtifactCacheHandler.mavenCacheFile("repo.maven.apache.org", "/maven2/a.jar"));
     }
 
     private static Path write(Path file) throws IOException {
