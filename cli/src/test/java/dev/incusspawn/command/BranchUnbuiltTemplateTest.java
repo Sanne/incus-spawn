@@ -42,7 +42,7 @@ class BranchUnbuiltTemplateTest {
         }
 
         @Override
-        Map<String, ImageDef> loadDefinitions() {
+        Map<String, ImageDef> loadDefinitions(dev.incusspawn.config.SpawnConfig settings) {
             return defs;
         }
 

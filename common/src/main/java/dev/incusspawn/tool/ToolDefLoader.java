@@ -422,6 +422,17 @@ public class ToolDefLoader {
         }
     }
 
+    /**
+     * How many times this process has scanned the tool directories: a branch scans them once and
+     * hands its loader on (#3374), which {@code BranchReadsConfigOnceTest} counts here.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger SCANS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** {@link #SCANS}: how many times this process has scanned the tool directories. */
+    public static int scans() {
+        return SCANS.get();
+    }
+
     private LayeredDefinitions<YamlToolSetup> load() {
         var current = published;
         if (current != null) return current;
@@ -434,6 +445,7 @@ public class ToolDefLoader {
                 warnings = loadedWarnings;
                 loadFailures = loadedFailures;
                 loadBuiltins();
+                SCANS.incrementAndGet();
                 var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
                 userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
                 if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {

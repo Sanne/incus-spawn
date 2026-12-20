@@ -236,14 +236,31 @@ public final class ProofToken {
     }
 
     /**
+     * {@link #declaredWithConfig()} from what the caller already read: {@code config} and the
+     * tools the proxy serves under it ({@link ToolProxyResolver#proxyToolSetups}), which take a
+     * project's own definition as the trusted one of its name. A branch passes its preflight's,
+     * so it reads neither again (#3374). A failure to read the placeholders is taken as
+     * {@link #declaredInBackground()} takes it.
+     */
+    public static Declared declaredFrom(SpawnConfig config, Map<String, ? extends ToolSetup> served) {
+        return new Declared(config, placeholdersOrNone(served::values));
+    }
+
+    /**
      * The declared placeholders, or none of them with a warning when they cannot be read:
      * static ones, which prove nothing. The config stays the caller's, apart from this
      * failure.
      */
     private static List<Placeholder> placeholdersOrNone(SpawnConfig config) {
+        return placeholdersOrNone(() -> ToolProxyResolver.proxyToolSetups(config,
+                ToolDefLoader.withoutProjectTools(config.getSearchPaths())).values());
+    }
+
+    /** The placeholders {@code served} declares, or none of them with a warning when they cannot be read. */
+    private static List<Placeholder> placeholdersOrNone(
+            java.util.function.Supplier<? extends Collection<? extends ToolSetup>> served) {
         try {
-            return declaredBy(ToolProxyResolver.proxyToolSetups(config,
-                    ToolDefLoader.withoutProjectTools(config.getSearchPaths())).values());
+            return declaredBy(served.get());
         } catch (RuntimeException e) {
             Warnings.warn(format("Could not read the tools' credential placeholders, so for this start the instance"
                     + " cannot use the host's accounts: %s", line(e.getMessage())));
