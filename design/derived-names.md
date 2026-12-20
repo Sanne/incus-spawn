@@ -33,6 +33,23 @@ A collision then still needs an astronomical number of inputs, where a 31-bit ha
 The inventory below found a handful of derivations, and a gate cannot tell a derived identifier from any other string built by concatenation.
 `.claude/rules/build.md` names the type for a contributor who adds a derivation instead.
 
+## File names on a case-insensitive disk
+
+A Mac's disk is case-insensitive by default, so `JSONStream` and `jsonstream` name one file there, while npm holds them as two packages.
+The Mac runner saw the proxy serve one's tarball for the other, from one cached file and one stored package ETag (#3225).
+`DerivedName.caseApart` names such a file instead: an upper-case letter becomes `^` and the letter in lower case, `^` becomes `^^`, and any character outside printable ASCII becomes `^{hex}` of its code point.
+Its result holds no upper-case letter and no character Unicode could fold or normalize, so no case-insensitive disk merges two of them.
+A name in lower-case ASCII without `^` keeps its form, so the many cached files under such names stay where they are.
+The proxy's npm, Maven and Gradle caches name every file this way, on Linux too, so one encoding is tested on every host.
+
+A copy cached before this encoding under a name it changes, such as `JSONStream/`, would still answer on a Mac for the lower-case name a request now maps to.
+So the proxy deletes every such entry once per cache root, before it listens, and then writes the root's `.case-apart` marker (`ArtifactCacheHandler.deleteCaseFoldedLegacyEntries`).
+A root it could not sweep keeps no marker and is swept again at the next start.
+
+What it gives up: every copy cached under a name with an upper-case letter is deleted once, on Linux too, and the next request downloads it again.
+The first start after the change walks each cache once, which a large Maven cache makes slower.
+An encoded name such as `^j^s^o^n^stream` is harder to read than the package's own.
+
 ## Where isx derives an identifier, and which can collide
 
 The inventory taken for #3196, with what each site does now.
@@ -56,4 +73,6 @@ The inventory taken for #3196, with what each site does now.
 A name chosen at random, such as an `isx mcp` instance's, does not derive from its input at all.
 An account's host session is a directory named after the account, and account names that differ only in case are refused, so no two accounts share one on macOS (design/accounts.md).
 
-**Collisions this inventory found that need a change of their own** are tracked as issues rather than moved here: a case-insensitive macOS file system merges file names that differ only in case, which the proxy's npm and Maven caches may meet, and a template's build names a temporary instance and a failed one by adding a fixed suffix, which an instance a person named that way can already hold.
+The proxy's npm, Maven and Gradle caches name a file after the request's path through `DerivedName.caseApart` (see "File names on a case-insensitive disk").
+
+**Collisions this inventory found that need a change of their own** are tracked as issues rather than moved here: a template's build names a temporary instance and a failed one by adding a fixed suffix, which an instance a person named that way can already hold.

@@ -88,4 +88,29 @@ class DerivedNameTest {
         assertThrows(IllegalArgumentException.class, () -> new DerivedName.Kind("escaping", 64, "-_"));
         assertThrows(IllegalArgumentException.class, () -> new DerivedName.Kind("no dash", 64, "."));
     }
+
+    @Test
+    void caseApartKeepsALowerCaseNameAsItIs() {
+        assertEquals("org/apache/maven/maven-core/3.9.9/maven-core-3.9.9.jar",
+                DerivedName.caseApart("org/apache/maven/maven-core/3.9.9/maven-core-3.9.9.jar"));
+        assertEquals("@types/node/-/node-20.0.0.tgz", DerivedName.caseApart("@types/node/-/node-20.0.0.tgz"));
+    }
+
+    @Test
+    void caseApartNamesNeverMeetOnACaseInsensitiveDisk() {
+        var inputs = List.of("JSONStream", "jsonstream", "JsonStream", "^json^stream", "^jsonstream",
+                "^^jsonstream", "jsonstream^", "caf\u00e9", "cafe\u0301", "CAF\u00c9", "caf^{e9}", "a\u212a", "ak",
+                "a\nb", "a^{a}b", "\ud83d\ude00", "\ud83d");
+        var seen = new HashMap<String, String>();
+        for (var input : inputs) {
+            var name = DerivedName.caseApart(input);
+            assertEquals(name.toLowerCase(java.util.Locale.ROOT), name, input);
+            assertTrue(name.chars().allMatch(c -> c >= 0x20 && c <= 0x7e), name);
+            var previous = seen.put(name, input);
+            assertNull(previous, input + " and " + previous + " both became " + name);
+        }
+        assertEquals("^j^s^o^n^stream", DerivedName.caseApart("JSONStream"));
+        assertEquals("caf^{e9}", DerivedName.caseApart("caf\u00e9"));
+        assertEquals("^^", DerivedName.caseApart("^"));
+    }
 }

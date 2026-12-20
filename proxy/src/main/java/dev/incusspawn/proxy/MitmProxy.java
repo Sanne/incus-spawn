@@ -1142,6 +1142,9 @@ public class MitmProxy {
             }
         }
 
+        // Before anything listens, so no request is served a copy named for another case
+        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries();
+
         // MITM TLS server with SNI
         var serverOptions = mitmServerOptions().setHost(bindAddress).setPort(requestedMitmPort);
 
