@@ -362,6 +362,7 @@ Say what kind a message is: a `step`, a `warn` with its advice as details (never
 Indent with `group`, never with leading spaces.
 Under a header, work done is a live step, work skipped a `note`, the answer a `step`, and `success` closes the block; labels are bare (`"Launching x"`, never `"Launching x..."`), which `StepLabelGateTest` holds (#1791).
 Shared code the TUI runs while it draws (`lifecycle/`, `incus/`) takes an `Output` from its caller, never a `Consumer<String>`; code with no caller to ask, such as a definition loader, reports through `Warnings.warn()`.
+On the build path a line inside a section goes through that section's `Output.Group`, and a tool setup writes its own lines through the Tools group it is handed (`SectionOutputGateTest`, `BuildTranscriptsTest`, #1935).
 `RawOutputGateTest` (`cli`) enforces it: only its gate classes (`EXEMPT` and the build-time `graal/*Feature` classes) touch the raw streams, the console or `printStackTrace()`, and no print literal is indented by hand.
 It counts a logger, `Thread.dumpStack()` and reflection on `System` as raw stream use, and lets only named files hand a child process the terminal or open `/dev/tty`.
 Code that hands the terminal over or draws on it whole takes the streams from `TerminalStreams`, and only the files the test names may.
