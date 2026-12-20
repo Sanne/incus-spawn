@@ -443,6 +443,51 @@ class VmStopTest {
         assertExited();
     }
 
+    /**
+     * A Mac that has not rebooted since isx 0.5.3 or earlier still runs that release's VM under
+     * vfkit (#2378). isx no longer adopts it, but every command that would start, stop or change
+     * the VM beside it is refused, and the pid file and socket the previous release stops it by
+     * are kept, by a status read and a refused stop alike. Another state directory's vfkit is not
+     * refused. Linux only, as above.
+     */
+    @Test
+    @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
+    void aVfkitVmOnTheseDisksIsRefusedAndItsFilesKept() throws Exception {
+        stopStandIn();
+        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempHome.toString());
+        Files.createDirectories(Environment.vmStateDir());
+        var vfkit = tempHome.resolve("vfkit");
+        Files.copy(Path.of("/bin/sh").toRealPath(), vfkit);
+        vfkit.toFile().setExecutable(true);
+        var other = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
+                "--device", "virtio-blk,path=/elsewhere/disk.img"));
+        try {
+            assertFalse(VmManager.runningOrAdopted(), "another state directory's vfkit holds other disks");
+
+            vm = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
+                    "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
+            Files.writeString(Environment.vmPidFile(), Long.toString(vm.pid()));
+            Files.writeString(Environment.vmVsockSocket(), "");
+
+            assertFalse(VmManager.isRunning(), "isx does not adopt it");
+            assertFalse(VmManager.state().running());
+            var refused = assertThrows(VmException.class, VmManager::runningOrAdopted);
+            assertTrue(refused.getMessage().contains("older isx") && refused.getMessage().contains(Long.toString(vm.pid())),
+                    refused.getMessage());
+            var out = dev.incusspawn.util.RecordingOutput.during(() ->
+                    assertEquals(VmManager.StopResult.FAILED, VmManager.stop()));
+            assertFalse(out.events(dev.incusspawn.util.RecordingOutput.Kind.ERROR).isEmpty(), out.events().toString());
+
+            assertTrue(vm.isAlive(), "isx does not stop it");
+            assertEquals(Long.toString(vm.pid()), Files.readString(Environment.vmPidFile()));
+            assertTrue(Files.exists(Environment.vmVsockSocket()), "its socket is kept for the release that stops it");
+        } finally {
+            other.destroyForcibly();
+        }
+    }
+
     @Test
     void noHypervisorOnTheseDisksIsAdoptedWhenNoneRuns() throws IOException {
         Files.delete(Environment.vmPidFile());
