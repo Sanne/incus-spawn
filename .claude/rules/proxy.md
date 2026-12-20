@@ -304,6 +304,10 @@ Key design:
   Keep the pending cap and the listing re-check before the exec, which refuses while the registry's listing is unavailable.
   It binds the host's Tailscale addresses alone, never a wildcard, and relays through one `GuestExec` of the constant `GUEST_COMMAND`: nothing from the stream may choose the instance or the command, and the port the connection arrived on names the instance.
   No other proxy class may reach that exec, which `RexBridgeExecGateTest` holds, and the targets come from the registry's listing, never a table of the proxy's own (design/proxy.md "The Rex bridge over Tailscale").
+- **isx shows each instance's Tailscale URL from what the bridge publishes (#3394).**
+  The proxy writes `RexBridgeState` (the host's name, the subnet, the port range) and never reads it back; it deletes it whenever a check finds it serves nothing, never on a stop, which a restart follows.
+  The URL and whether an instance is served come from `RexBridgeState.port` and `RexIntegration.Bridging`, the rules the listeners use: never derive either a second way, or isx shows a URL the bridge does not serve.
+  `RexIntegration` edits only the Rex host it added, checked by id under the instance's label before every `rex hosts edit` (design/proxy.md "Each instance's Tailscale URL is shown from what the bridge publishes").
 - **`security.ipv4_filtering` is load-bearing**, not incidental hardening: without it a container can re-address itself as a neighbour and spend that neighbour's credentials, so the whole model would be decorative.
   Set by `InstanceLifecycle.configureBranch` (a refused setting is retried without it and warned about, never fails the branch), re-armed on every stopped start by `InstanceLifecycle.prepareForStart` (package-private, reached only through `startForUse` and VM agent recovery; both shells get there through `InstancePrep.repairBeforeUse` and `readyForUse` -- `IpFilteringRearmTest`, `InstancePrepTest`), which also restores it on instances the fallback below turned off.
   **Setting it succeeds even where it cannot be enforced**.

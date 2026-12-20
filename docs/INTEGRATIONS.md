@@ -74,6 +74,26 @@ Start it with `isx start agent-1` or `isx shell agent-1`, and Rex reaches it aga
 
 In the TUI, the instance's details (F3) say isx added it to Rex.
 
+### Rex on your other devices
+
+When the proxy serves your instances over Tailscale ([Rex on your other devices](CONFIGURATION.md#rex-on-your-other-devices)), the first start of each instance prints its URL.
+It also prints the command that adds it to Rex on another device of yours:
+
+```shell
+rex hosts add -- agent-1 https://<host>.<tailnet>.ts.net:<port>
+```
+
+Later starts print nothing, unless the URL changed.
+`isx list --format=json` shows the URL as `rex_tailscale_url`, and the TUI's instance details (F3) show it too.
+
+When the host has Rex, isx adds the instance with both addresses, `ssh://agent-1` and the URL.
+When the URL changes or the proxy stops serving it, the next start updates that host in Rex, so no device keeps a stale address.
+isx changes only the host it added: if you replaced it with your own, isx leaves Rex alone.
+
+Another device sees the hosts isx added only if it follows the same Rex home.
+Each device is its own home unless you set one, and Rex itself calls home servers work in progress.
+Without a shared home, run the printed command on the other device.
+
 ## Orca
 
 [Orca](https://github.com/stablyai/orca) can run each workspace on a machine of its own, through an environment recipe.

@@ -193,6 +193,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Exposed host ports
   - The host's Tailscale
   - The Rex bridge over Tailscale
+  - Each instance's Tailscale URL is shown from what the bridge publishes
   - A throttled answer reaches the client as upstream sent it (#2309)
   - Vertex AI: container in Vertex mode vs standard mode
 - [Credential accounts and proofs](design/accounts.md)

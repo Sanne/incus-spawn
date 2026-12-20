@@ -392,6 +392,43 @@ Listing its port does not change how instances reach it.
 On Linux the proxy cannot bind such a port on its own address, and `isx doctor` warns that instances reach whatever program holds the port.
 On macOS the proxy binds the port all the same, so instances reach the service through the proxy and there is nothing to warn about.
 
+## Rex on your other devices
+
+When your host runs Tailscale, the proxy can serve each running `rex` instance's Rex to your other devices on the tailnet.
+Each instance gets its own URL, `https://<host>.<tailnet>.ts.net:<port>`, and keeps it across a stop and a start.
+[Driving isx from other tools](INTEGRATIONS.md#rex-on-your-other-devices) shows where isx tells you the URL.
+
+```yaml
+rex:
+  tailscale: auto
+  tailscale-port-range: 41000-41999
+```
+
+| `tailscale` | What the proxy does |
+|---|---|
+| `auto` (the default) | Serves only where Tailscale runs, your user owns the host's node and the tailnet has HTTPS on, and says nothing otherwise |
+| `true` | Serves where it can, and its log says why when it cannot |
+| `false` | Serves nothing, and asks Tailscale nothing |
+
+`tailscale-port-range` holds the ports the proxy may listen on.
+An instance's port follows from its address on the bridge, and an instance beyond the range gets none.
+A section isx cannot read turns the bridge off, with a warning.
+To keep one template's instances on this computer, set the `rex` tool's `tailscale` parameter to `false` ([Tools](TOOLS.md#rex-sessions-from-the-hosts-rex)).
+
+### What serving Rex over Tailscale gives away
+
+Only the Tailscale user who owns the host gets in, from a device other than the host.
+Other members of a shared tailnet, tagged devices and the host itself are refused.
+
+An instance answers under the host's `ts.net` name and its certificate.
+A browser that visits that URL sends the instance any cookie set for that name, on any port.
+
+A Rex server can ask things of the client attached to it, such as opening a URL or a file there, forwards and copies.
+Attaching a client to an instance trusts that instance this far, as attaching over `ssh://` on the host already does.
+
+The certificate for the host's name comes from Tailscale.
+The first one Tailscale issues publishes that name in public certificate transparency logs, which is what turning HTTPS on in the tailnet accepts.
+
 ## Host CA propagation
 
 By default an instance trusts only the isx CA and Fedora's roots.
