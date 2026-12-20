@@ -98,4 +98,13 @@ class WorkshopDiscardTest {
 
         assertEquals(List.of("workshop-gone"), CleanCommand.abandonedWorkshops(daemon.client().listJsonConfig(), store));
     }
+
+    @Test
+    void withoutAStagingDirectoryThePoolCleanTakesNoWorkshopInstance() {
+        // As under another home, through sudo: every session would look gone
+        var daemon = new FakeIncusDaemon().container("workshop-kept", Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()));
+
+        assertEquals(List.of(), CleanCommand.abandonedWorkshops(daemon.client().listJsonConfig(),
+                new StagingStore(tmp.resolve("elsewhere"))));
+    }
 }
