@@ -594,7 +594,7 @@ public class ToolsCommand extends BaseCommand {
         String format;
 
         /** One thing the check found: an error, which a build fails or skips on, or a warning. */
-        record Finding(boolean error, String message) {
+        public record Finding(boolean error, String message) {
             String severity() { return error ? "error" : "warning"; }
         }
 
@@ -697,7 +697,7 @@ public class ToolsCommand extends BaseCommand {
         }
 
         /** As {@link #checkFile}, for {@code yaml}, the text of the file named {@code fileName}. */
-        static String checkText(String yaml, String fileName, ToolDefLoader loader, List<Finding> findings) {
+        public static String checkText(String yaml, String fileName, ToolDefLoader loader, List<Finding> findings) {
             var result = ToolDefValidator.validate(yaml, fileName);
             result.errors().forEach(e -> findings.add(new Finding(true, e)));
             result.warnings().forEach(w -> findings.add(new Finding(false, w)));

@@ -2,6 +2,7 @@ package dev.incusspawn.workshop;
 
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.command.BuildTools;
+import dev.incusspawn.command.ToolsCommand;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.BaseImagePin;
@@ -14,8 +15,10 @@ import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.config.TemplateValidator;
 import dev.incusspawn.incus.InstanceNames;
 import dev.incusspawn.proxy.ToolProxyResolver;
+import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
+import dev.incusspawn.tool.ToolReach;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.OutputFormat;
@@ -23,7 +26,9 @@ import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
 import dev.incusspawn.workshop.WorkshopManifest.Operation;
 import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +51,12 @@ import java.util.function.UnaryOperator;
  * ({@link BuildTools}), missing-account checks ({@link CredentialCheck}), parent-cycle and
  * dangling-parent / orphaned-child checks, inherited repo conflict checks and {@link TemplateReach}
  * deltas so host review can spotlight newly added host reach.
+ *
+ * <p>Staged tools (#3341) are checked first, each as {@code isx tools validate} checks a file, over
+ * the tools as they would read after the change; templates are then checked over those same tools,
+ * so a session can stage a new tool and a template that installs it together. A tool's reach is
+ * {@link ToolReach}'s, and a change to what its {@code proxy:} block tells the host's proxy is a
+ * {@link ProxyChange}, which an apply refuses until a person confirmed it on its own.
  */
 public final class OverlayValidator {
 
@@ -123,13 +134,45 @@ public final class OverlayValidator {
         }
     }
 
+    /**
+     * A staged tool that changes what the host's proxy is told (#3341): a create or edit whose
+     * {@code proxy:} block is new or differs from the one the host reads now, or a delete that
+     * brings forward another file's different block. Removing a block is none: the proxy then adds
+     * fewer credentials. A person confirms each one apart from the rest of the review.
+     *
+     * @param before the block the host reads now for the tool's name ({@link ToolReach.Proxy#NONE} for none)
+     * @param after  the block it reads after the change, never empty
+     */
+    public record ProxyChange(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
+        public ProxyChange {
+            Objects.requireNonNull(entry, "entry");
+            Objects.requireNonNull(before, "before");
+            Objects.requireNonNull(after, "after");
+        }
+
+        /**
+         * What a confirmation names: the entry and a digest of the block confirmed, so a block
+         * that changed since it was shown is never applied on an earlier yes.
+         */
+        public String key() {
+            return entry.id() + "@" + DestinationPolicy.sha256Hex(after.fingerprint().getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** The change, or null when {@code after} leaves the proxy as {@code before} had it or tells it nothing. */
+        static ProxyChange of(StagedEntry entry, ToolReach.Proxy before, ToolReach.Proxy after) {
+            if (after.isEmpty() || after.fingerprint().equals(before.fingerprint())) return null;
+            return new ProxyChange(entry, before, after);
+        }
+    }
+
     /** Validation result for one staged entry in the overlay. */
     public record EntryValidation(
             StagedEntry entry,
             List<TemplateFinding> findings,
             List<TemplateReach> reach,
             ReachDelta reachDelta,
-            List<CredentialCheck.Missing> missingCredentials
+            List<CredentialCheck.Missing> missingCredentials,
+            ProxyChange proxyChange
     ) {
         public EntryValidation {
             Objects.requireNonNull(entry, "entry");
@@ -137,6 +180,12 @@ public final class OverlayValidator {
             reach = List.copyOf(reach);
             Objects.requireNonNull(reachDelta, "reachDelta");
             missingCredentials = List.copyOf(missingCredentials);
+        }
+
+        /** A template's, or a tool's that leaves the proxy as it was. */
+        public EntryValidation(StagedEntry entry, List<TemplateFinding> findings, List<TemplateReach> reach,
+                               ReachDelta reachDelta, List<CredentialCheck.Missing> missingCredentials) {
+            this(entry, findings, reach, reachDelta, missingCredentials, null);
         }
 
         public List<TemplateFinding> errors() {
@@ -160,12 +209,24 @@ public final class OverlayValidator {
     public record OverlayValidationResult(
             List<EntryValidation> entries,
             List<TemplateFinding> globalFindings,
-            Map<String, ImageDef> overlaidDefs
+            Map<String, ImageDef> overlaidDefs,
+            Map<String, String> exposedTools
     ) {
         public OverlayValidationResult {
             entries = List.copyOf(entries);
             globalFindings = List.copyOf(globalFindings);
             overlaidDefs = Map.copyOf(overlaidDefs);
+            exposedTools = Map.copyOf(exposedTools);
+        }
+
+        public OverlayValidationResult(List<EntryValidation> entries, List<TemplateFinding> globalFindings,
+                                       Map<String, ImageDef> overlaidDefs) {
+            this(entries, globalFindings, overlaidDefs, Map.of());
+        }
+
+        /** Every staged tool that changes what the host's proxy is told, in the entries' order. */
+        public List<ProxyChange> proxyChanges() {
+            return entries.stream().map(EntryValidation::proxyChange).filter(Objects::nonNull).toList();
         }
 
         public boolean hasErrors() {
@@ -233,16 +294,25 @@ public final class OverlayValidator {
      * or null to leave it out; {@code describe} says where a definition comes from in a finding.
      */
     public record View(Map<String, ImageDef> targets, UnaryOperator<ImageDef> exposed,
-                       Function<ImageDef, String> describe) {
+                       Function<ImageDef, String> describe, ToolDefLoader toolTargets) {
         public View {
             Objects.requireNonNull(targets, "targets");
             Objects.requireNonNull(exposed, "exposed");
             Objects.requireNonNull(describe, "describe");
         }
 
+        /**
+         * With the check's own tools as the real ones. {@code toolTargets}, when set, are the host's
+         * real tools, read only to tell whether a staged tool still fits its file and what the host
+         * reads now in its place, never quoted in a finding.
+         */
+        public View(Map<String, ImageDef> targets, UnaryOperator<ImageDef> exposed, Function<ImageDef, String> describe) {
+            this(targets, exposed, describe, null);
+        }
+
         /** The host as it is: every definition whole, named by its file. */
         public static View whole(Map<String, ImageDef> liveDefs) {
-            return new View(liveDefs, UnaryOperator.identity(), OverlayValidator::describeSource);
+            return new View(liveDefs, UnaryOperator.identity(), OverlayValidator::describeSource, null);
         }
     }
 
@@ -264,6 +334,11 @@ public final class OverlayValidator {
         Objects.requireNonNull(config, "config");
         Objects.requireNonNull(toolDefLoader, "toolDefLoader");
         Objects.requireNonNull(cdiTools, "cdiTools");
+
+        // Tools first: the templates are checked over the tools as they read after the change
+        var toolTargets = view.toolTargets() != null ? view.toolTargets() : toolDefLoader;
+        var parsedTools = new HashMap<String, ToolDef>();
+        var tools = overlaidTools(stagedEntries, toolDefLoader, toolTargets, parsedTools);
 
         var overlay = new LinkedHashMap<String, ImageDef>(liveDefs);
         var parsedDefs = new HashMap<String, ImageDef>();
@@ -322,31 +397,176 @@ public final class OverlayValidator {
         }
 
         var cycleErrors = detectParentCycles(overlay);
-        var allTools = allToolSetups(toolDefLoader, cdiTools);
-        var servedTools = ToolProxyResolver.proxyToolSetups(config, toolDefLoader);
+        var allTools = allToolSetups(tools, cdiTools);
+        var servedTools = ToolProxyResolver.proxyToolSetups(config, tools);
 
         var entryResults = new ArrayList<EntryValidation>(stagedEntries.size());
+        var exposedTools = new LinkedHashMap<String, String>();
         for (var entry : stagedEntries) {
-            if (entry.kind() != DefinitionKind.TEMPLATE) {
-                entryResults.add(new EntryValidation(
-                        entry,
-                        List.of(TemplateFinding.error(null,
-                                "Staging kind '" + entry.kind().wireName() + "' is not supported yet")),
-                        List.of(),
-                        ReachDelta.between(List.of(), List.of()),
-                        List.of()));
-                continue;
-            }
-            if (entry.operation() == Operation.DELETE) {
+            if (entry.kind() == DefinitionKind.TOOL) {
+                entryResults.add(entry.operation() == Operation.DELETE
+                        ? validateToolDelete(entry, toolTargets, tools, overlay, exposedTools)
+                        : validateToolWrite(entry, parsedTools.get(entry.id()), toolTargets, tools, config));
+            } else if (entry.operation() == Operation.DELETE) {
                 entryResults.add(validateDelete(entry, liveDefs, targets, overlay, cycleErrors, describe));
             } else {
                 entryResults.add(validateWrite(entry, parsedDefs.get(entry.id()), liveDefs, overlay,
-                        cycleErrors, config, toolDefLoader, cdiTools, allTools, servedTools, targets, describe));
+                        cycleErrors, config, tools, cdiTools, allTools, servedTools, targets, describe));
             }
         }
 
         var globalFindings = validateLiveDescendants(editedNames, stagedNames, overlay, cycleErrors);
-        return new OverlayValidationResult(entryResults, globalFindings, overlay);
+        return new OverlayValidationResult(entryResults, globalFindings, overlay, exposedTools);
+    }
+
+    /**
+     * {@code loader}'s tools as they read once the staged tools are applied: the files the tool
+     * deletes and edits replace left unread, and each staged create and edit that parses, gives its
+     * staged name and is not refused read last, from its target. {@code parsed} gets each staged
+     * tool's definition by entry id. {@code loader} itself when nothing is staged for a tool.
+     */
+    private static ToolDefLoader overlaidTools(List<StagedEntry> stagedEntries, ToolDefLoader loader,
+                                               ToolDefLoader targets, Map<String, ToolDef> parsed) {
+        var without = new HashSet<Path>();
+        var staged = new LinkedHashMap<String, ToolDefLoader.Staged>();
+        for (var entry : stagedEntries) {
+            if (entry.kind() != DefinitionKind.TOOL) continue;
+            if (entry.operation() == Operation.DELETE) {
+                if (!"built-in".equals(targets.getSource(entry.name()))) without.add(entry.targetPath());
+                continue;
+            }
+            if (entry.operation() == Operation.EDIT) without.add(entry.targetPath());
+            var def = parseTool(entry.candidateYaml());
+            if (def == null) continue;
+            parsed.put(entry.id(), def);
+            if (entry.name().equals(def.getName()) && ToolDefValidator.refusal(def) == null) {
+                staged.put(entry.name(), new ToolDefLoader.Staged(def, entry.targetPath()));
+            }
+        }
+        if (without.isEmpty() && staged.isEmpty()) return loader;
+        return loader.overlaid(without, staged);
+    }
+
+    /** {@code yaml} as a tool definition, or null when it does not parse; the check says why. */
+    private static ToolDef parseTool(String yaml) {
+        if (yaml == null) return null;
+        try {
+            return ToolDef.loadFromStream(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * A staged tool create or edit: the findings {@code isx tools validate} gives its file, over the
+     * tools as they read after the change, then whether it still fits the file it was staged
+     * against, what it downloads unchecked, which accounts its proxy needs, and its reach.
+     */
+    private static EntryValidation validateToolWrite(StagedEntry entry, ToolDef parsed, ToolDefLoader targets,
+                                                     ToolDefLoader tools, SpawnConfig config) {
+        var findings = new ArrayList<TemplateFinding>();
+        var live = targets.allToolSetups().get(entry.name());
+        var stale = staleToolTarget(entry, live, live == null ? null : targets.getSource(entry.name()));
+        if (stale != null) findings.add(TemplateFinding.error(null, stale));
+        if (entry.candidateYaml() == null) {
+            findings.add(TemplateFinding.error(null, "Staged " + entry.operation().wireName()
+                    + " for tool '" + entry.name() + "' has no candidate YAML"));
+            return new EntryValidation(entry, findings, List.of(), ReachDelta.between(List.of(), List.of()), List.of());
+        }
+        var checked = new ArrayList<ToolsCommand.Validate.Finding>();
+        ToolsCommand.Validate.checkText(entry.candidateYaml(), entry.targetPath().getFileName().toString(), tools, checked);
+        for (var f : checked) {
+            var message = OutputFormat.oneLine(f.message());
+            findings.add(f.error() ? TemplateFinding.error(null, message) : TemplateFinding.warning(null, message));
+        }
+        var missing = new ArrayList<CredentialCheck.Missing>();
+        var after = ToolReach.Proxy.NONE;
+        if (parsed != null) {
+            if (parsed.getName() != null && !parsed.getName().isBlank() && !entry.name().equals(parsed.getName())) {
+                findings.add(TemplateFinding.error("name", "Tool 'name' (" + OutputFormat.oneLine(parsed.getName())
+                        + ") does not match staged name '" + entry.name() + "'"));
+            }
+            ToolDefValidator.lingersThroughLoginctl(parsed).forEach(w -> findings.add(TemplateFinding.warning(null, w)));
+            var downloads = parsed.getDownloads();
+            for (int i = 0; i < downloads.size(); i++) {
+                var sha = downloads.get(i).getSha256();
+                if (sha != null && !sha.isBlank()) continue;
+                findings.add(TemplateFinding.warning("downloads[" + i + "]", "downloads[" + i + "] has no sha256, so a build"
+                        + " installs whatever " + OutputFormat.oneLine(String.valueOf(downloads.get(i).getUrl()))
+                        + " serves; add the checksum its publisher gives"));
+            }
+            after = ToolReach.proxy(parsed.getProxy());
+            for (var ns : after.namespaces()) {
+                if (!AccountResolver.accountNames(config, ns).isEmpty()) continue;
+                missing.add(new CredentialCheck.Missing(ns, "isx account add " + ns, List.of(), false));
+            }
+        }
+        var before = entry.operation() == Operation.EDIT && live != null ? ToolReach.of(live) : List.<TemplateReach>of();
+        var afterReach = ToolReach.of(parsed);
+        var proxyBefore = entry.operation() == Operation.EDIT ? ToolReach.proxy(live) : ToolReach.Proxy.NONE;
+        return new EntryValidation(entry, findings, afterReach, ReachDelta.between(before, afterReach), missing,
+                ProxyChange.of(entry, proxyBefore, after));
+    }
+
+    /**
+     * Why a staged tool create or edit no longer fits the host's tools, or null, as
+     * {@link #staleTarget} says it of a template. Names no file: the session may not see it.
+     */
+    private static String staleToolTarget(StagedEntry entry, ToolSetup live, String liveSource) {
+        var name = "'" + entry.name() + "'";
+        if (entry.operation() == Operation.CREATE) {
+            return live == null ? null : "Tool " + name + " was defined on the host after it was staged;"
+                    + " a create would write a second definition of it";
+        }
+        if (entry.overridesBuiltIn() && entry.baseSha256() == null) {
+            if (live == null) return "Built-in tool " + name + " no longer exists, so there is nothing to override";
+            return "built-in".equals(liveSource) ? null : "Tool " + name + " is no longer the built-in it overrides;"
+                    + " the override would write a second definition of it";
+        }
+        if (live == null) return "Tool " + name + " no longer exists on the host, so there is no file for its edit to change";
+        if ("built-in".equals(liveSource) || !Path.of(liveSource).toAbsolutePath().normalize()
+                .equals(entry.targetPath().toAbsolutePath().normalize())) {
+            return "Tool " + name + " is now defined by another file than the one its edit rewrites;"
+                    + " restage the edit against the file now in effect";
+        }
+        return null;
+    }
+
+    /**
+     * A staged tool delete: it must still delete the file the host reads for the name, and what
+     * that brings forward is its reach after. A template that installs it, with nothing left of
+     * that name, is named: isx build refuses that template.
+     */
+    private static EntryValidation validateToolDelete(StagedEntry entry, ToolDefLoader targets, ToolDefLoader tools,
+                                                      Map<String, ImageDef> overlay, Map<String, String> exposedOut) {
+        var findings = new ArrayList<TemplateFinding>();
+        var name = entry.name();
+        var live = targets.allToolSetups().get(name);
+        var liveSource = live == null ? null : targets.getSource(name);
+        if (live == null) {
+            findings.add(TemplateFinding.error("delete", "Tool '" + name + "' does not exist"));
+        } else if ("built-in".equals(liveSource)) {
+            findings.add(TemplateFinding.error("delete", "Cannot delete built-in tool '" + name + "'"));
+        } else if (!Path.of(liveSource).toAbsolutePath().normalize().equals(entry.targetPath().toAbsolutePath().normalize())) {
+            findings.add(TemplateFinding.error("delete", "Tool '" + name + "' is now defined by another file than the one"
+                    + " the delete removes; restage the delete against the file now in effect"));
+        }
+        var exposed = tools.allToolSetups().get(name);
+        if (exposed != null) {
+            exposedOut.put(name, tools.getSource(name));
+        } else {
+            overlay.values().stream()
+                    .filter(def -> def.getTools() != null && def.getTools().stream()
+                            .anyMatch(ref -> ref != null && name.equals(ref.getName())))
+                    .map(ImageDef::getName)
+                    .sorted()
+                    .forEach(t -> findings.add(TemplateFinding.warning("delete", "Template '" + OutputFormat.oneLine(t)
+                            + "' installs tool '" + name + "', so isx build refuses it until a tool of that name is defined")));
+        }
+        var before = ToolReach.of(live);
+        var after = ToolReach.of(exposed);
+        return new EntryValidation(entry, findings, after, ReachDelta.between(before, after), List.of(),
+                ProxyChange.of(entry, ToolReach.proxy(live), ToolReach.proxy(exposed)));
     }
 
     private static EntryValidation validateDelete(StagedEntry entry, Map<String, ImageDef> liveDefs,

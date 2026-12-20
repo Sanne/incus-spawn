@@ -131,6 +131,11 @@ class WorkshopReview {
         return DestinationPolicy.of(config);
     }
 
+    /** Runs {@code isx account add <namespace>}'s step at this terminal; its exit code. */
+    int addAccount(String namespace) throws Exception {
+        return new InitCommand().addCredential(namespace);
+    }
+
     /** Opens {@code file} in the person's editor; its exit code. */
     int edit(Path file) throws IOException, InterruptedException {
         return TemplatesCommand.launchEditor(file);
@@ -506,9 +511,7 @@ class WorkshopReview {
             var outside = round.outside().get(entry.id());
             var checked = validation.forEntry(entry.id()).orElse(null);
             try (var group = BuildOutput.group(concat(operationLabel(entry.operation()), literal(" "), line(entry.name())),
-                    destination == null ? literal("outside the directories a workshop may write")
-                            : destination.layer() == DestinationPolicy.Layer.USER ? literal("in your templates")
-                            : literal("in a checkout of your templates"))) {
+                    line(place(entry, destination)))) {
                 stepWrapped(format("File: %s", shown(entry.targetPath())));
                 if (outside != null) findingLines(format("Applying it is refused: %s", line(outside)));
                 if (!entry.summary().isBlank()) stepWrapped(format("The agent says: %s", line(entry.summary())));
@@ -516,6 +519,7 @@ class WorkshopReview {
                 if (checked != null) {
                     if (showReach(checked)) widening.add(entry.name());
                     showFindings(checked);
+                    if (checked.proxyChange() != null) findingLines(literal(PROXY_NOTE));
                 }
             }
         }
@@ -527,8 +531,8 @@ class WorkshopReview {
             else BuildOutput.warn(said[0], rest);
         }
         if (!widening.isEmpty()) {
-            warnWrapped(format("%s reach more of the host than before: %s",
-                            literal(widening.size() == 1 ? "One proposal makes its template" : "These proposals make their templates"),
+            warnWrapped(format("%s more of the host than before: %s",
+                            literal(widening.size() == 1 ? "One proposal reaches" : "These proposals reach"),
                             line(String.join(", ", widening))),
                     literal("Read each 'Host reach' above before you apply them."));
         }
@@ -537,6 +541,17 @@ class WorkshopReview {
                     literal("Edit a file with e, pick the files without errors with p, or ask the agent to fix them."));
         }
         return round;
+    }
+
+    /** What a proposal's heading says of a tool that changes the proxy, under its findings. */
+    static final String PROXY_NOTE = "It changes which requests the host's proxy adds your credentials to,"
+            + " so applying it asks you to confirm that on its own.";
+
+    /** Where a proposal's file is, as its heading says it. */
+    static String place(StagedEntry entry, DestinationPolicy.TrustedDestination destination) {
+        var what = entry.kind() == DefinitionKind.TOOL ? "tools" : "templates";
+        if (destination == null) return "outside the directories a workshop may write";
+        return destination.layer() == DestinationPolicy.Layer.USER ? "in your " + what : "in a checkout of your " + what;
     }
 
     private static TerminalText operationLabel(Operation operation) {
@@ -560,7 +575,8 @@ class WorkshopReview {
             case CREATE -> {
                 var lines = entry.candidateYaml().lines().toList();
                 // The schema line isx itself puts first is left out: a comment for editors, which every new file gets
-                var from = !lines.isEmpty() && lines.getFirst().equals(SchemaModeline.TEMPLATE.line()) ? 1 : 0;
+                var modeline = entry.kind() == DefinitionKind.TOOL ? SchemaModeline.TOOL : SchemaModeline.TEMPLATE;
+                var from = !lines.isEmpty() && lines.getFirst().equals(modeline.line()) ? 1 : 0;
                 yield new Content("The new file:", false, null, whole(lines.subList(from, lines.size())));
             }
             case EDIT -> {
@@ -572,10 +588,16 @@ class WorkshopReview {
                 var diff = LineDiff.of(base, entry.candidateYaml());
                 if (diff.isEmpty()) yield new Content("It leaves the file as it is.", false, null, List.of());
                 yield new Content(entry.overridesBuiltIn() && entry.baseSha256() == null
-                        ? "Changes to the built-in template, saved as your own copy:"
+                        ? "Changes to the built-in " + entry.kind().wireName() + ", saved as your own copy:"
                         : "Changes to the file:", false, null, diff);
             }
             case DELETE -> {
+                if (entry.kind() == DefinitionKind.TOOL) {
+                    var source = validation.exposedTools().get(entry.name());
+                    yield new Content("It deletes this file.", false, source == null ? null
+                            : "Then " + ("built-in".equals(source) ? "isx's built-in" : "the definition from " + source)
+                                    + " is used for " + entry.name() + ".", List.of());
+                }
                 var exposed = validation.overlaidDefs().get(entry.name());
                 yield new Content("It deletes this file.", false, exposed == null ? null
                         : "Then the definition from " + exposed.getSource() + " is used for " + entry.name() + ".", List.of());
@@ -600,9 +622,12 @@ class WorkshopReview {
     private static String baseOf(StagedEntry entry) {
         try {
             if (entry.overridesBuiltIn() && entry.baseSha256() == null) {
-                var filename = ImageDef.builtinFilenameFor(entry.name());
-                if (filename == null) return null;
-                try (InputStream in = ImageDef.class.getClassLoader().getResourceAsStream("images/" + filename)) {
+                var tool = entry.kind() == DefinitionKind.TOOL;
+                var filename = tool ? ToolDefLoader.builtinToolFilename(entry.name()) : ImageDef.builtinFilenameFor(entry.name());
+                // A tool isx defines in code has no file: the whole override is new
+                if (filename == null) return tool ? "" : null;
+                var resource = (tool ? ToolDefLoader.RESOURCE_DIR : "images/") + filename;
+                try (InputStream in = ImageDef.class.getClassLoader().getResourceAsStream(resource)) {
                     return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 }
             }
@@ -704,8 +729,8 @@ class WorkshopReview {
             }
             var key = answer.strip().toLowerCase(java.util.Locale.ROOT);
             switch (key) {
-                case "a" -> { return apply(id, round.ordered(), round, true); }
-                case "s" -> { return apply(id, round.ordered(), round, false); }
+                case "a" -> { return apply(id, round.ordered(), round, round.validation(), true); }
+                case "s" -> { return apply(id, round.ordered(), round, round.validation(), false); }
                 case "p" -> { return pick(id, round); }
                 case "e" -> {
                     if (editOne(id, round)) return null;
@@ -729,10 +754,15 @@ class WorkshopReview {
      * definitions read again under it; then builds when asked. The outcome, or null to show the
      * session again after a refusal.
      */
-    private Outcome apply(String id, List<StagedEntry> chosen, Round round, boolean thenBuild) throws IOException {
+    private Outcome apply(String id, List<StagedEntry> chosen, Round round, OverlayValidationResult checked,
+                          boolean thenBuild) throws IOException {
+        var chosenIds = chosen.stream().map(StagedEntry::id).collect(java.util.stream.Collectors.toSet());
+        var changes = checked.proxyChanges().stream().filter(c -> chosenIds.contains(c.entry().id())).toList();
+        var confirmed = confirmProxy(changes);
+        if (confirmed == null) return null;
         ApplyResult result;
         try {
-            result = applyShown(id, chosen);
+            result = applyShown(id, chosen, confirmed);
         } catch (StagingApplier.PartialApplyException e) {
             BuildOutput.error(TerminalText.lines(messageOf(e)));
             return null;
@@ -749,6 +779,13 @@ class WorkshopReview {
                 BuildOutput.error(literal("the proposals did not pass the check:"), wrapped(details));
                 return null;
             }
+            case ApplyResult.ProxyUnconfirmed unconfirmed -> {
+                var details = new ArrayList<TerminalText>();
+                unconfirmed.changes().forEach(c -> details.add(line(c.entry().name())));
+                details.add(literal("Every file is as it was. The session is shown again as it is now."));
+                BuildOutput.error(literal("a tool's proxy rules changed since you confirmed them:"), wrapped(details));
+                return null;
+            }
             case ApplyResult.Conflict conflict -> {
                 var details = new ArrayList<TerminalText>();
                 for (var c : conflict.conflicts()) details.add(format("%s: %s", line(c.entry().name()), line(c.reason())));
@@ -758,6 +795,7 @@ class WorkshopReview {
             }
             case ApplyResult.Applied applied -> {
                 reportApplied(applied, round);
+                offerAccounts(applied, checked);
                 if (!thenBuild) return Outcome.SAVED;
                 var names = builtAfter(applied);
                 if (names.isEmpty()) return Outcome.APPLIED;
@@ -778,12 +816,77 @@ class WorkshopReview {
         }
     }
 
-    /** Writes {@code chosen}, exactly as shown, under the lock every apply holds, with the host's definitions read again under it. */
-    ApplyResult applyShown(String id, List<StagedEntry> chosen) throws IOException {
+    /**
+     * Writes {@code chosen}, exactly as shown, under the lock every apply holds, with the host's
+     * definitions read again under it. {@code confirmedProxy} names the proxy changes the person
+     * confirmed on their own ({@link OverlayValidator.ProxyChange#key()}); any other refuses the apply.
+     */
+    ApplyResult applyShown(String id, List<StagedEntry> chosen, Set<String> confirmedProxy) throws IOException {
         return StagingApplier.applyReviewed(store, id, chosen, () -> {
             var config = config();
             return new StagingApplier.HostView(policy(config), liveDefs(config), config, tools(config), cdiTools());
-        });
+        }, confirmedProxy);
+    }
+
+    /**
+     * Shows each of {@code changes}, the domains the proxy adds credentials to and the accounts they
+     * come from, and asks about each apart from the rest, where Enter declines. The keys of the
+     * confirmed ones; null when one was declined, so nothing is written.
+     */
+    private Set<String> confirmProxy(List<OverlayValidator.ProxyChange> changes) {
+        if (changes.isEmpty()) return Set.of();
+        var keys = new LinkedHashSet<String>();
+        for (var change : changes) {
+            showProxyChange(change);
+            if (!BaseCommand.askYesNo(prompts, "Let the host's proxy add these credentials for " + change.entry().name() + "?", false)) {
+                warnWrapped(format("Nothing was written: the proxy rules of %s were not confirmed.", line(change.entry().name())),
+                        literal("Pick the other files with p, or ask the agent to leave out its 'proxy:' section."));
+                return null;
+            }
+            keys.add(change.key());
+        }
+        return keys;
+    }
+
+    /** What one proxy change tells the host's proxy: its domains, the accounts, and what it borrows. */
+    private static void showProxyChange(OverlayValidator.ProxyChange change) {
+        var after = change.after();
+        try (var group = BuildOutput.group(styled(BuildOutput.YELLOW, literal("Proxy credentials")), line(change.entry().name()))) {
+            stepWrapped(format("The host's proxy will add credentials to requests for: %s",
+                    line(after.domains().isEmpty() ? "no domain" : String.join(", ", after.domains()))));
+            stepWrapped(format("They come from your accounts of: %s",
+                    line(after.namespaces().isEmpty() ? "no account" : String.join(", ", after.namespaces()))));
+            if (!after.borrowed().isEmpty()) {
+                findingLines(format("It reads credentials another tool owns: %s", line(String.join(", ", after.borrowed()))));
+            }
+            if (!change.before().isEmpty()) {
+                stepWrapped(format("Before this change, requests for %s got them.",
+                        line(change.before().domains().isEmpty() ? "no domain" : String.join(", ", change.before().domains()))));
+            }
+        }
+    }
+
+    /**
+     * For each tool just written whose proxy needs an account no namespace holds yet, offers to set
+     * one up, where Enter declines. The proxy reads the new tool files by itself.
+     */
+    private void offerAccounts(ApplyResult.Applied applied, OverlayValidationResult checked) {
+        var namespaces = new LinkedHashSet<String>();
+        for (var change : applied.changes()) {
+            if (change.entry().kind() != DefinitionKind.TOOL || change.operation() == Operation.DELETE) continue;
+            checked.forEntry(change.entry().id()).ifPresent(v -> v.missingCredentials().forEach(m -> namespaces.add(m.credential())));
+        }
+        for (var namespace : namespaces) {
+            if (prompts == null || !BaseCommand.askYesNo(prompts, "Set up an account for '" + namespace + "' now?", false)) {
+                BuildOutput.note(format("'isx account add %s' sets up its account.", line(namespace)));
+                continue;
+            }
+            try {
+                addAccount(namespace);
+            } catch (Exception e) {
+                BuildOutput.warn(format("The account was not set up: %s", TerminalText.lines(messageOf(e))));
+            }
+        }
     }
 
     /** The templates an apply wrote, which a build after it builds. */
@@ -852,6 +955,7 @@ class WorkshopReview {
                 warnWrapped(format("%s reaches more of the host: %s", line(entry.entry().name()), describe(reach)));
             }
         }
+        var subsetCheck = check;
         BuildOutput.gap();
         prompts.say("a  Apply them and build their templates");
         prompts.say("s  Save them only, without building");
@@ -860,8 +964,8 @@ class WorkshopReview {
             var choice = prompts.ask(Prompts.choiceEnterDoes("go back"));
             if (choice == null || choice.isBlank()) return null;
             switch (choice.strip().toLowerCase(java.util.Locale.ROOT)) {
-                case "a" -> { return apply(id, subset, round, true); }
-                case "s" -> { return apply(id, subset, round, false); }
+                case "a" -> { return apply(id, subset, round, subsetCheck, true); }
+                case "s" -> { return apply(id, subset, round, subsetCheck, false); }
                 default -> prompts.say("Please answer a or s.");
             }
         }
@@ -886,7 +990,7 @@ class WorkshopReview {
             if (answer <= 0) return true;
             entry = editable.get(answer - 1);
         }
-        var file = store.sessionDir(id).resolve("edit-" + entry.name() + ".yaml");
+        var file = store.sessionDir(id).resolve("edit-" + fileStem(entry) + ".yaml");
         try {
             HostFile.at(file).remadeWhenLost().notFollowingLinks().ownerOnly().replace(entry.candidateYaml());
             int code;
@@ -931,7 +1035,7 @@ class WorkshopReview {
      */
     private void keepEdit(String id, StagedEntry entry, String edited) {
         var kept = store.stagingRoot().toAbsolutePath().getParent().resolve("workshop-edits")
-                .resolve(id + "-" + entry.name() + ".yaml");
+                .resolve(id + "-" + fileStem(entry) + ".yaml");
         try {
             Files.createDirectories(kept.getParent());
             HostFile.at(kept).remadeWhenLost().notFollowingLinks().ownerOnly().replace(edited);
@@ -940,6 +1044,11 @@ class WorkshopReview {
             return;
         }
         stepWrapped(format("Your text is kept in %s, to copy from in a new edit.", shown(kept)));
+    }
+
+    /** A file name for {@code entry}'s text: its name, a tool's after {@code tool-}, apart from a template of that name. */
+    private static String fileStem(StagedEntry entry) {
+        return entry.kind() == DefinitionKind.TOOL ? "tool-" + entry.name() : entry.name();
     }
 
     private Outcome discard(String id, Round round) throws IOException {

@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.workshop.DestinationPolicy;
+import dev.incusspawn.workshop.OverlayValidator;
 import dev.incusspawn.workshop.OverlayValidator.ReachDelta;
 import dev.incusspawn.workshop.StagingApplier;
 import dev.incusspawn.workshop.StagingApplier.ApplyResult;
@@ -71,10 +72,11 @@ public final class WorkshopDesk {
      * @param note      what follows the lead, or null
      * @param reach     what the template reaches on the host after the change
      * @param findings  the check's errors, warnings and missing accounts, each a sentence
+     * @param proxy     what a tool tells the host's proxy that it did not before, or null
      */
     public record Proposal(StagedEntry entry, String file, String place, boolean refused, String lead,
                            boolean leadIsFinding, String note, List<Line> lines, ReachDelta reach,
-                           List<String> errors, List<String> findings) {
+                           List<String> errors, List<String> findings, OverlayValidator.ProxyChange proxy) {
 
         /** {@code NEW}, {@code EDIT} or {@code DELETE}. */
         public String operation() {
@@ -91,6 +93,11 @@ public final class WorkshopDesk {
                           List<PendingReadRequest> reads, List<Proposal> proposals,
                           List<String> errors, List<String> warnings, List<String> widening, boolean hasErrors,
                           WorkshopReview.Round round) {
+
+        /** The tools among the proposals that change what the host's proxy is told: each needs its own yes. */
+        public List<OverlayValidator.ProxyChange> proxyChanges() {
+            return proposals.stream().map(Proposal::proxy).filter(Objects::nonNull).toList();
+        }
 
         /** What the save writes: exactly what was shown. */
         List<StagedEntry> shown() {
@@ -163,9 +170,7 @@ public final class WorkshopDesk {
         for (var entry : round.ordered()) {
             var destination = round.destinations().get(entry.id());
             var outside = round.outside().get(entry.id());
-            var place = destination == null ? "Applying it is refused: " + outside
-                    : destination.layer() == DestinationPolicy.Layer.USER ? "in your templates"
-                    : "in a checkout of your templates";
+            var place = destination == null ? "Applying it is refused: " + outside : WorkshopReview.place(entry, destination);
             var content = WorkshopReview.content(entry, validation);
             var lines = content.lines().stream().map(l -> new Line(l.mark(), l.text())).toList();
             var checked = validation.forEntry(entry.id()).orElse(null);
@@ -180,9 +185,11 @@ public final class WorkshopDesk {
                 checked.missingCredentials().forEach(m -> findings.add("It needs the " + m.credential()
                         + " account, which is not set up: '" + m.command() + "' sets it up."));
             }
+            var proxy = checked == null ? null : checked.proxyChange();
+            if (proxy != null) findings.add(WorkshopReview.PROXY_NOTE);
             proposals.add(new Proposal(entry, WorkshopReview.shown(entry.targetPath()).text(), place, destination == null,
                     content.lead(), content.leadIsFinding(), content.note(), lines, reach,
-                    List.copyOf(errors), List.copyOf(findings)));
+                    List.copyOf(errors), List.copyOf(findings), proxy));
         }
         var errors = new ArrayList<String>();
         var warnings = new ArrayList<String>();
@@ -218,12 +225,17 @@ public final class WorkshopDesk {
 
     /**
      * Writes the files {@code session} showed, exactly as shown; with {@code thenBuild}, names the
-     * templates to build, as {@code isx workshop review}'s apply does.
+     * templates to build, as {@code isx workshop review}'s apply does. {@code proxyConfirmed} says
+     * the person confirmed, on its own, each of {@link Session#proxyChanges()} as shown; without
+     * it a session holding one is refused and nothing is written.
      */
-    public Saved save(Session session, boolean thenBuild) {
+    public Saved save(Session session, boolean thenBuild, boolean proxyConfirmed) {
+        var confirmed = proxyConfirmed
+                ? session.proxyChanges().stream().map(OverlayValidator.ProxyChange::key).collect(Collectors.toSet())
+                : java.util.Set.<String>of();
         ApplyResult result;
         try {
-            result = review.applyShown(session.id(), session.shown());
+            result = review.applyShown(session.id(), session.shown(), confirmed);
         } catch (StagingApplier.PartialApplyException e) {
             return new Refused(WorkshopReview.messageOf(e), List.of());
         } catch (IOException | HostLock.HostLockException | IllegalArgumentException e) {
@@ -235,6 +247,12 @@ public final class WorkshopDesk {
                 failed.validation().allErrors().forEach(f -> details.add(f.message()));
                 details.add("Every file is as it was.");
                 yield new Refused("The proposals did not pass the check.", details);
+            }
+            case ApplyResult.ProxyUnconfirmed unconfirmed -> {
+                var details = new ArrayList<String>();
+                unconfirmed.changes().forEach(c -> details.add(c.entry().name() + ": " + String.join(", ", c.after().domains())));
+                details.add("Every file is as it was.");
+                yield new Refused("A tool's proxy rules were not confirmed as they are now.", details);
             }
             case ApplyResult.Conflict conflict -> {
                 var details = new ArrayList<String>();
