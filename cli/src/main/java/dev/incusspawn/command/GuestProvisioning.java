@@ -164,7 +164,7 @@ public class GuestProvisioning {
                 : format("%s to install", toInstall);
         try (var group = BuildOutput.group(TerminalText.literal("Packages"), pkgDetail)) {
             // list prints its items as given, and a template names its packages (#1610)
-            BuildOutput.list(allPackages.stream().map(OutputFormat::oneLine).toList());
+            group.list(allPackages.stream().map(OutputFormat::oneLine).toList());
             var rest = new ArrayList<String>(List.of("install", "-y"));
             rest.addAll(allPackages);
             // Label carries no count: the group header states the requested packages, while
@@ -292,9 +292,9 @@ public class GuestProvisioning {
             for (var resolved : tools) {
                 group.stepStart(resolution.line(resolved));
                 if (resolved.reconfigureOnly()) {
-                    resolved.setup().reconfigure(container, resolved.parameters(), accountSelection);
+                    resolved.setup().reconfigure(container, resolved.parameters(), accountSelection, group);
                 } else {
-                    resolved.setup().install(container, resolved.parameters(), accountSelection);
+                    resolved.setup().install(container, resolved.parameters(), accountSelection, group);
                 }
                 group.stepDone();
                 var namespace = resolved.setup().setupBakesIdentityOf();

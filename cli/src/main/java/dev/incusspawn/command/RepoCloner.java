@@ -17,6 +17,7 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.DerivedName;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalProgress;
 import dev.incusspawn.command.BuildProgress.StepProgress;
@@ -454,7 +455,7 @@ class RepoCloner {
                         },
                         (idx, frame) -> formatStepLine(labels.get(idx),
                                 repos.get(idx).sourceDescription(), states.get(idx), frame, "Ready"),
-                        idx -> reportPlain(labels.get(idx), states.get(idx)));
+                        idx -> reportPlain(reposGroup, labels.get(idx), states.get(idx)));
             } finally {
                 // Phase 3 (serial): remove any reference a worker could not detach.
                 try {
@@ -465,8 +466,8 @@ class RepoCloner {
                 }
             }
 
-            if (showTimings) preparationTimings.forEach((idx, timing) -> BuildOutput.note(format("%s: %s", line(labels.get(idx)), line(timing))));
-            cleanupDeferred.forEach(idx -> BuildOutput.note(format("%s: Git staging cleanup deferred", line(labels.get(idx)))));
+            if (showTimings) preparationTimings.forEach((idx, timing) -> reposGroup.note(format("%s: %s", line(labels.get(idx)), line(timing))));
+            cleanupDeferred.forEach(idx -> reposGroup.note(format("%s: Git staging cleanup deferred", line(labels.get(idx)))));
             // isx's words, then Git's quoted: the step lines hold one line each.
             preparationFailures.forEach((idx, failed) -> BuildOutput.warn(format(
                     repos.get(idx).isHostSource() ? "%s: %s." : "%s: %s; it is cloned inside the build instead.",
@@ -479,7 +480,7 @@ class RepoCloner {
 
             assertNoStepFailures(repos, states, "prepare");
             if (!hostSources.isEmpty()) HostRepoSources.record(incus, container.name(), hostSources);
-            settleIndexes(container, repos);
+            settleIndexes(container, repos, reposGroup);
         }
     }
 
@@ -491,11 +492,11 @@ class RepoCloner {
      * refreshed here, every branch of the template starts with an index that matches its files.
      * It waits at most a second and a half for the whole build, and its failure only costs the speed.
      */
-    private static void settleIndexes(Container container, List<ImageDef.RepoEntry> repos) {
+    private static void settleIndexes(Container container, List<ImageDef.RepoEntry> repos, Output.Group reposGroup) {
         try {
             container.shAsUser("agentuser", settleIndexScript(repos.stream().map(r -> expandHome(r.getPath())).toList()));
         } catch (RuntimeException e) {
-            BuildOutput.note(format("Git indexes not refreshed: %s", lines(failureText(e))));
+            reposGroup.note(format("Git indexes not refreshed: %s", lines(failureText(e))));
         }
     }
 
@@ -1224,9 +1225,9 @@ class RepoCloner {
      * Off an ANSI terminal, how one repository's preparation ended, as it ends: a step when it is
      * ready, a warning, with why, when it failed; why the batch failed is reported once it is over.
      */
-    private static void reportPlain(String label, StepProgress progress) {
+    private static void reportPlain(Output.Group reposGroup, String label, StepProgress progress) {
         if (progress != null && progress.state() == StepState.DONE) {
-            BuildOutput.step(progress.note() != null && !progress.note().isEmpty()
+            reposGroup.step(progress.note() != null && !progress.note().isEmpty()
                     ? format("Ready %s (%s)", line(label), line(progress.note())) : format("Ready %s", line(label)));
         } else {
             BuildOutput.warn(progress == null || progress.detail() == null || progress.detail().isEmpty()

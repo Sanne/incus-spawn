@@ -11,7 +11,8 @@ import dev.incusspawn.proxy.ChatGptAccounts;
 import dev.incusspawn.proxy.ChatGptPlaceholders;
 import dev.incusspawn.proxy.ChatGptSessionStore;
 import dev.incusspawn.proxy.InstanceSecret;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -197,13 +198,25 @@ public class CodexSetup implements ToolSetup {
 
     @Override
     public void install(Container c, java.util.Map<String, String> resolvedParams) {
+        install(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, java.util.Map<String, String> resolvedParams, java.util.Map<String, String> accountSelection,
+                        Output.Group tools) {
         installBinary(c);
-        configureSettings(c, resolvedParams);
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
     public void reconfigure(Container c, java.util.Map<String, String> resolvedParams) {
-        configureSettings(c, resolvedParams);
+        reconfigure(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, java.util.Map<String, String> resolvedParams, java.util.Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configureSettings(c, resolvedParams, tools);
     }
 
     @Override
@@ -235,8 +248,8 @@ public class CodexSetup implements ToolSetup {
      * here would silently override whatever OpenAI currently promotes -- and would age exactly
      * the way the old {@code o4-mini} default did. Same reasoning as the claude tool.
      */
-    private void configureSettings(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, Map<String, String> resolvedParams, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal("configuring"));
         var configToml = configToml(resolvedParams);
         var authJson = """
                 {

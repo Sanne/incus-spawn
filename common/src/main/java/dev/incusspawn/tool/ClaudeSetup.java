@@ -12,6 +12,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.ProofToken;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -313,11 +314,17 @@ public class ClaudeSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
+        install(c, resolvedParams, accountSelection, ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                        Output.Group tools) {
         installBinary(c);
         linkSkillsDir(c);
         var type = selectedAccountType(accountSelection);
         syncGcloudStub(c, type == SpawnConfig.ClaudeAccountType.VERTEX);
-        configureSettings(c, type, resolvedParams);
+        configureSettings(c, type, resolvedParams, tools);
     }
 
     @Override
@@ -367,9 +374,15 @@ public class ClaudeSetup implements ToolSetup {
 
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
+        reconfigure(c, resolvedParams, accountSelection, ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                            Output.Group tools) {
         var type = selectedAccountType(accountSelection);
         syncGcloudStub(c, type == SpawnConfig.ClaudeAccountType.VERTEX);
-        configureSettings(c, type, resolvedParams);
+        configureSettings(c, type, resolvedParams, tools);
     }
 
     /** The Claude account a build selected, or the default when it selected none; null when there is none. */
@@ -531,11 +544,12 @@ public class ClaudeSetup implements ToolSetup {
         var type = claudeConfig.isUseVertex() ? SpawnConfig.ClaudeAccountType.VERTEX
                 : claudeConfig.isOauthMode() ? SpawnConfig.ClaudeAccountType.OAUTH
                 : SpawnConfig.ClaudeAccountType.API_KEY;
-        configureSettings(c, type, params);
+        configureSettings(c, type, params, ToolSetup.outsideBuild(c));
     }
 
-    private void configureSettings(Container c, SpawnConfig.ClaudeAccountType accountType, Map<String, String> params) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, SpawnConfig.ClaudeAccountType accountType, Map<String, String> params,
+                                   Output.Group tools) {
+        tools.stepProgress(literal("configuring"));
         // Claude Code's telemetry stays on, deliberately (ClaudeSetupTest pins it).
         // DO_NOT_TRACK, DISABLE_TELEMETRY and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC each
         // also switch off the advisor and other server-flagged features (Claude Code 2.1.322),

@@ -4,6 +4,7 @@ import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.proxy.ProofToken;
+import dev.incusspawn.util.Output;
 
 import java.util.List;
 
@@ -500,6 +501,26 @@ public interface ToolSetup {
     }
 
     /**
+     * {@link #install(Container, java.util.Map, java.util.Map)} as the build runs it, in its step of
+     * the Tools group: {@code tools} is that group, and the only place a setup writes its progress
+     * ({@code tools.stepProgress}), so no line of a setup can land outside the section it is about
+     * (#1935). The build opens and closes the step itself, so a setup never labels it. A setup
+     * that reports no progress keeps the default.
+     */
+    default void install(Container container, java.util.Map<String, String> resolvedParams,
+                         java.util.Map<String, String> accountSelection, Output.Group tools) {
+        install(container, resolvedParams, accountSelection);
+    }
+
+    /**
+     * The section a setup reports into when it runs outside a build's Tools group (a test, or
+     * an entry point that never opened one): the output its container reports through.
+     */
+    static Output.Group outsideBuild(Container container) {
+        return Output.Group.of(container.out(), () -> {});
+    }
+
+    /**
      * Environment variable declarations contributed by this tool.
      * Returned entries are collected by the build system, merged with template
      * env entries, validated for conflicts, and written to
@@ -556,6 +577,15 @@ public interface ToolSetup {
     default void reconfigure(Container container, java.util.Map<String, String> resolvedParams,
                              java.util.Map<String, String> accountSelection) {
         reconfigure(container, resolvedParams);
+    }
+
+    /**
+     * {@link #reconfigure(Container, java.util.Map, java.util.Map)} in its step of the Tools group,
+     * as {@link #install(Container, java.util.Map, java.util.Map, Output.Group)} is.
+     */
+    default void reconfigure(Container container, java.util.Map<String, String> resolvedParams,
+                             java.util.Map<String, String> accountSelection, Output.Group tools) {
+        reconfigure(container, resolvedParams, accountSelection);
     }
 
     /**

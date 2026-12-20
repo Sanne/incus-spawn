@@ -3,7 +3,8 @@ package dev.incusspawn.tool;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -164,14 +165,26 @@ public class BobSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
+        install(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                        Output.Group tools) {
         var settings = buildUserSettings(resolvedParams, SpawnConfig.load().getBob());
         installBinary(c);
-        writeSettings(c, settings);
+        writeSettings(c, settings, tools);
     }
 
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams) {
-        configureSettings(c, resolvedParams);
+        reconfigure(c, resolvedParams, java.util.Map.of(), ToolSetup.outsideBuild(c));
+    }
+
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
+                            Output.Group tools) {
+        configureSettings(c, resolvedParams, tools);
     }
 
     private void installBinary(Container c) {
@@ -179,11 +192,15 @@ public class BobSetup implements ToolSetup {
     }
 
     void configureSettings(Container c, Map<String, String> resolvedParams) {
-        writeSettings(c, buildUserSettings(resolvedParams, SpawnConfig.load().getBob()));
+        configureSettings(c, resolvedParams, ToolSetup.outsideBuild(c));
     }
 
-    private void writeSettings(Container c, String settings) {
-        BuildOutput.stepProgress("configuring");
+    private void configureSettings(Container c, Map<String, String> resolvedParams, Output.Group tools) {
+        writeSettings(c, buildUserSettings(resolvedParams, SpawnConfig.load().getBob()), tools);
+    }
+
+    private void writeSettings(Container c, String settings, Output.Group tools) {
+        tools.stepProgress(TerminalText.literal("configuring"));
 
         c.sh("mkdir -p /home/agentuser/.bob/settings");
         c.writeFile(SETTINGS_PATH, settings);
