@@ -4,6 +4,7 @@ import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.WorkshopConfig;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.workshop.DestinationPolicy.DestinationPolicyException;
 import dev.incusspawn.workshop.DestinationPolicy.Layer;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
@@ -162,6 +163,57 @@ class DestinationPolicyTest {
         assertEquals(Layer.USER, overrideTarget.layer());
         assertTrue(overrideTarget.overridesBuiltIn());
         assertNull(overrideTarget.baseSha256());
+    }
+
+    /** #3341: tools go to the user's tools directory, a configured tools-dir or a search path's tools/, never elsewhere. */
+    @Test
+    void toolsResolveToTheirOwnDirectoriesAndRealFiles(@TempDir Path tmp) throws IOException {
+        var searchRoot = tmp.resolve("team");
+        var searchTools = searchRoot.resolve("tools");
+        Files.createDirectories(searchTools);
+        Files.createDirectories(searchRoot.resolve("images"));
+        var yaml = "name: team-cli\npackages: [jq]\n";
+        var source = searchTools.resolve("custom-name.yaml");
+        Files.writeString(source, yaml);
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(searchRoot.toString()));
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+        var policy = DestinationPolicy.of(config);
+
+        assertEquals(ToolDefLoader.userToolsDir().resolve("my-cli.yaml"),
+                policy.resolveToolCreate("my-cli", null, tools).targetPath());
+        var explicit = policy.resolveToolCreate("my-cli", searchTools.toString(), tools);
+        assertEquals(searchTools.resolve("my-cli.yaml"), explicit.targetPath());
+        assertEquals(Layer.SEARCH_PATH, explicit.layer());
+        assertThrows(DestinationPolicyException.class,
+                () -> policy.resolveToolCreate("my-cli", searchRoot.resolve("images").toString(), tools));
+        assertThrows(DestinationPolicyException.class, () -> policy.resolveToolCreate("team-cli", null, tools));
+
+        var edit = policy.resolveToolEdit("team-cli", tools);
+        assertEquals(source.toAbsolutePath().normalize(), edit.targetPath());
+        assertEquals(DestinationPolicy.sha256Hex(yaml.getBytes()), edit.baseSha256());
+        assertEquals(source.toAbsolutePath().normalize(), policy.resolveToolDelete("team-cli", tools).targetPath());
+
+        // A built-in, YAML or Java, is overridden by a file of the user's and never deleted
+        var yamlBuiltin = ToolDefLoader.builtinToolNames().getFirst();
+        var override = policy.resolveToolEdit(yamlBuiltin, tools);
+        assertEquals(ToolDefLoader.userToolsDir().resolve(ToolDefLoader.builtinToolFilename(yamlBuiltin)), override.targetPath());
+        assertTrue(override.overridesBuiltIn());
+        assertEquals(ToolDefLoader.userToolsDir().resolve("claude.yaml"), policy.resolveToolEdit("claude", tools).targetPath());
+        assertThrows(DestinationPolicyException.class, () -> policy.resolveToolDelete("claude", tools));
+        assertThrows(DestinationPolicyException.class, () -> policy.resolveToolDelete(yamlBuiltin, tools));
+
+        // A configured tools-dir is the default, and only a trusted tools directory may be one
+        config.useWorkshop(new WorkshopConfig(null, searchTools.toString()));
+        assertEquals(searchTools.resolve("my-cli.yaml"),
+                DestinationPolicy.of(config).resolveToolCreate("my-cli", null, tools).targetPath());
+        config.useWorkshop(new WorkshopConfig(null, searchRoot.resolve("images").toString()));
+        assertThrows(DestinationPolicyException.class,
+                () -> DestinationPolicy.of(config).resolveToolCreate("my-cli", null, tools));
+        // A staged tool's target is confined to a tools directory, never an images one
+        assertThrows(DestinationPolicyException.class, () -> policy.verifyTargetConfined(DefinitionKind.TOOL,
+                ImageDef.userImagesDir().resolve("my-cli.yaml")));
     }
 
     @Test
