@@ -1097,6 +1097,48 @@ class TuiCharacterisationTest {
         assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the shell still opens once its repairs end");
     }
 
+    /** Enter pressed again in the details while the first one's repairs run is refused, and the first shell still opens (review of #3447). */
+    @Test
+    void enterPressedTwiceInTheDetailsKeepsTheFirstShell() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F3));
+        assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode());
+        tui.dialogReader = reads::add;
+        press(tui, ENTER);
+        // The existence check, then the network mode and the proxy; the repairs' read is out
+        for (int step = 0; step < 2; step++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
+        }
+        press(tui, ENTER);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(1, reads.size(), "the second Enter starts no read of its own");
+        readsLand(tui, reads);
+        assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the first Enter's shell opens");
+        assertFalse(runner.isRunning());
+    }
+
+    /** Destroying every instance leaves alone one whose shell's repairs are running, since they may start it (review of #3447). */
+    @Test
+    void destroyingEveryInstanceSkipsOneWhoseShellsRepairsRun() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2));
+        for (int step = 0; step < 2; step++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
+        }
+        press(tui, KeyEvent.ofKey(KeyCode.F8, KeyModifiers.SHIFT));
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+        press(tui, KeyEvent.ofChar('y'));
+        editEnds(tui);
+        assertTrue(daemon.client().exists("work-1"), "the instance being repaired is skipped");
+        assertFalse(daemon.client().exists("vm-1"));
+    }
+
     /** An instance whose confirmed destroy is still checking is busy, so no key starts something on it (review of #3447). */
     @Test
     void anInstanceIsBusyWhileItsConfirmedDestroyChecks() {

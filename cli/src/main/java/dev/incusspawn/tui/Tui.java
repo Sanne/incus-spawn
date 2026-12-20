@@ -3008,6 +3008,7 @@ public class Tui {
                 yield true;
             }
             case SHELL, SHELL_NEW_SESSION -> {
+                if (refusedAsBusy()) yield true;
                 var session = outcome == InstanceDetailView.Outcome.SHELL_NEW_SESSION
                         ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
                 whenSelectedPresent(selected -> {
@@ -3022,6 +3023,7 @@ public class Tui {
                 yield true;
             }
             case DEFAULT_ACTION -> {
+                if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> whenShellReady(new ActionContext(selected.name(), selected.machineType()), () -> {
                     mode = Mode.BROWSE;
                     if (dispatchDefaultAction(selected)) tui.quit();
@@ -3029,6 +3031,17 @@ public class Tui {
                 yield true;
             }
         };
+    }
+
+    /**
+     * Whether the instance the details show is busy, saying so: checked before a shell's reads, as
+     * the table does, so a key repeated while the first one's repairs run leaves that shell alone.
+     */
+    private boolean refusedAsBusy() {
+        var selected = selectedEntry(instanceTableState);
+        if (selected == null || !isBusy(selected)) return false;
+        statusMessage = busy(selected);
+        return true;
     }
 
     /** {@link #whenPresent} for the instance the details show: the table's selection, when there is one. */
@@ -3782,7 +3795,7 @@ public class Tui {
 
     private boolean isBusy(InstanceInfo instance) {
         return hasPendingOp(instance) || backgroundTasks.hasRunningTask(instance.name())
-                || destroysChecking.contains(instance.name()) || shellsPreparing.contains(instance.name());
+                || destroysChecking.contains(instance.name());
     }
 
     /**
@@ -5527,14 +5540,18 @@ public class Tui {
             if (ready.proxy() == null) {
                 act.run();
             } else if (!proxyBlocks(ready.proxy())) {
-                // Busy while its repairs may start it, so no stop or destroy races them
-                shellsPreparing.add(target.instanceName());
+                // Claimed while its repairs may start it, as a stop or destroy claims it, so none races them
+                var name = target.instanceName();
+                if (!backgroundTasks.tryClaim(name)) {
+                    statusMessage = busy(name);
+                    return;
+                }
                 actWhenRead(() -> {
                     try {
                         return prepareShell(target);
                     } finally {
                         // Before the answer, which a later key may drop
-                        onUiThread.add(() -> shellsPreparing.remove(target.instanceName()));
+                        backgroundTasks.releaseClaim(name);
                     }
                 }, failure -> {
                     if (shellMayGo(target, failure)) act.run();
@@ -5571,9 +5588,6 @@ public class Tui {
             return new ShellReadiness(null, e.getMessage());
         }
     }
-
-    /** The instances whose repairs before a shell are running: busy meanwhile. */
-    private final java.util.Set<String> shellsPreparing = new java.util.HashSet<>();
 
     /** One lock per instance for the repairs before a shell: two keys must never run them at once, since they can start it. */
     private final java.util.concurrent.ConcurrentMap<String, Object> shellRepairs = new java.util.concurrent.ConcurrentHashMap<>();
