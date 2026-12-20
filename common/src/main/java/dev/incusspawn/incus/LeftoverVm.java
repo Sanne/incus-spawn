@@ -96,6 +96,39 @@ public record LeftoverVm(String instance, List<Long> pids, List<String> mounts) 
         }
     }
 
+    /** How long {@link #lasting} waits before it looks again. */
+    public static final long SECOND_LOOK_MS = 2_000;
+
+    /**
+     * The leftovers {@code host} shows for the instances {@code notRunning} names, those that are
+     * still there when both are read again after {@code pauseMs}: Incus mounts a VM's devices and
+     * starts its QEMU before it reports the VM running, so one look can catch a start in progress.
+     * Pauses only when the first look found something.
+     */
+    public static List<LeftoverVm> lasting(java.util.function.Supplier<Host> host, Predicate<String> notRunning,
+                                           long pauseMs) {
+        var first = host.get().leftovers(notRunning);
+        if (first.isEmpty()) return first;
+        try {
+            Thread.sleep(pauseMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        }
+        var again = host.get().leftovers(notRunning);
+        var lasting = new ArrayList<LeftoverVm>();
+        for (var before : first) {
+            for (var now : again) {
+                if (!now.instance().equals(before.instance())) continue;
+                // A process that ended and another that started are not the same leftover
+                var pids = now.pids().stream().filter(before.pids()::contains).toList();
+                var mounts = now.mounts().stream().filter(before.mounts()::contains).toList();
+                if (!pids.isEmpty() || !mounts.isEmpty()) lasting.add(new LeftoverVm(now.instance(), pids, mounts));
+            }
+        }
+        return lasting;
+    }
+
     /** The mount points under {@link #DEVICES_DIR} in {@code mountinfo}, by instance. */
     static Map<String, List<String>> deviceMounts(List<String> mountinfo) {
         var byInstance = new TreeMap<String, List<String>>();

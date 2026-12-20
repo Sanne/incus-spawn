@@ -23,6 +23,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.incus.HostSideStartFailure;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.ResourceLimits;
@@ -1218,6 +1219,15 @@ public class BuildCommand extends BaseCommand {
      * the build must not start; {@code isx project create} swaps the same way, and asks too.
      */
     static boolean reportStrandedStorage(IncusClient incus, String canonicalName, String tempName) {
+        return reportStrandedStorage(incus, canonicalName, tempName, false);
+    }
+
+    /**
+     * {@link #reportStrandedStorage(IncusClient, String, String)} for a caller that already holds
+     * {@code canonicalName}'s {@link TemplateLock#building}, when {@code buildLockHeld}.
+     */
+    static boolean reportStrandedStorage(IncusClient incus, String canonicalName, String tempName, boolean buildLockHeld) {
+        if (reportLeftoverVm(incus, canonicalName, tempName, buildLockHeld, leftoverSecondLookMs)) return true;
         var scan = incus.scanSubvolumes().orElse(null);
         if (scan == null) return false;
         var problems = new ArrayList<String>();
@@ -1237,6 +1247,82 @@ public class BuildCommand extends BaseCommand {
         details.add(TerminalText.literal("Run 'isx doctor' to inspect the storage pool."));
         BuildOutput.error(format("Cannot build %s:", line(canonicalName)), details.toArray(TerminalText[]::new));
         return true;
+    }
+
+    /** What this host shows of Incus's VM processes and device mounts; a test's stand-in replaces it. */
+    static volatile Supplier<LeftoverVm.Host> leftoverHost = LeftoverVm.Host::read;
+
+    /** How long {@link #reportLeftoverVm} waits before its second look; a test shortens it. */
+    static volatile long leftoverSecondLookMs = LeftoverVm.SECOND_LOOK_MS;
+
+    /**
+     * Refuses a build while a QEMU process Incus lost still runs under its build name (#3438). It
+     * holds that name's config drive mount, so the build would fail at its launch with "device or
+     * resource busy" and leave one more failed build. Only root can end it, so this names the
+     * command. Asks Incus nothing unless such a process shows; true once it has said why. Unless
+     * {@code buildLockHeld}, another isx's build of {@code canonicalName} runs that VM, even
+     * between its starts, so its process is not named; the build lock refuses this one later.
+     * One whose status Incus does not give is not named either.
+     */
+    static boolean reportLeftoverVm(IncusClient incus, String canonicalName, String tempName, boolean buildLockHeld,
+                                    long secondLookMs) {
+        LeftoverVm leftover;
+        try {
+            leftover = LeftoverVm.lasting(leftoverHost,
+                            name -> name.equals(tempName) && notRunning(statusOrThrow(incus, name))
+                                    && (buildLockHeld || !TemplateLock.buildInProgress(canonicalName)), secondLookMs)
+                    .stream().filter(l -> !l.pids().isEmpty()).findFirst().orElse(null);
+        } catch (RuntimeException cannotTell) {
+            return false;
+        }
+        if (leftover == null) return false;
+        BuildOutput.error(format("Cannot build %s: QEMU process %s, the VM of an earlier build of it, is still running.",
+                        line(canonicalName), line(pidList(leftover))),
+                format("Incus lost track of it, so it never stopped it, and every build of %s fails while it holds the build VM's config drive.",
+                        line(canonicalName)),
+                format("End it with '%s', which needs root, then build again.", line(leftover.killCommand())));
+        return true;
+    }
+
+    private static String pidList(LeftoverVm leftover) {
+        return String.join(" ", leftover.pids().stream().map(String::valueOf).toList());
+    }
+
+    /**
+     * {@code name}'s status, or "" when Incus answers that it has no such instance. Throws when
+     * Incus does not answer, so that is never taken for an instance it does not run.
+     */
+    static String statusOrThrow(IncusClient incus, String name) {
+        var meta = incus.instanceMetadataOrThrow(name);
+        return meta == null ? "" : meta.pathText("status", "");
+    }
+
+    /** Whether Incus reports an instance of this status, or none at all, as not running. */
+    static boolean notRunning(String status) {
+        return status.isEmpty() || "Stopped".equals(status);
+    }
+
+    /**
+     * Why a build instance's start failed, when what it failed on is a QEMU process or a mount an
+     * earlier start left on this host (#3438), or null. {@code failure} is the build's error line.
+     */
+    static String leftoverVmCause(String buildName, String canonicalName, String status, String failure) {
+        // Only for the busy mount: after any other failure, a host-side stop above all, the QEMU under
+        // this name can be this build's own in its teardown. A kill must never be suggested for it,
+        // and the failure's own cause line must stand
+        if (!notRunning(status) || !LeftoverVm.busyDeviceMount(failure, buildName)) return null;
+        var host = leftoverHost.get();
+        var pids = host.qemus().getOrDefault(buildName, java.util.List.of());
+        if (!pids.isEmpty()) {
+            var leftover = new LeftoverVm(buildName, pids, java.util.List.of());
+            return "QEMU process " + pidList(leftover) + ", the VM of an earlier build of " + canonicalName
+                    + ", is still running and holds the build VM's config drive: end it with '"
+                    + leftover.killCommand() + "', then build again";
+        }
+        var mounts = host.mounts().getOrDefault(buildName, java.util.List.of());
+        var mount = mounts.isEmpty() ? LeftoverVm.DEVICES_DIR + buildName : mounts.getFirst();
+        return "a process on this host holds " + mount + " open, most likely a VM an earlier build of "
+                + canonicalName + " left running: '" + LeftoverVm.holdersCommand(mount) + "' names it";
     }
 
     /**
@@ -1447,6 +1533,10 @@ public class BuildCommand extends BaseCommand {
     /** A VM build's whole QEMU monitor log as {@link #printBuildDiagnostics} last read it, or "" (#2675). */
     private String diagnosedVmLog = "";
 
+    /** The template and the error line of the failure {@link #printBuildDiagnostics} reports, or "". */
+    private String diagnosedTemplate = "";
+    private String diagnosedFailure = "";
+
     String printBuildDiagnostics(String buildName, boolean created) {
         diagnosedStatus = "";
         diagnosedVmLog = "";
@@ -1521,7 +1611,10 @@ public class BuildCommand extends BaseCommand {
                 appendDiag(diag, "  " + mem);
             }
 
-            if (hostSideCause != null) {
+            var leftoverCause = created ? leftoverVmCause(buildName, diagnosedTemplate, status, diagnosedFailure) : null;
+            if (leftoverCause != null) {
+                appendDiag(diag, "  Cause: " + leftoverCause);
+            } else if (hostSideCause != null) {
                 appendDiag(diag, "  Cause: " + hostSideCause);
             } else if ("Error".equals(status) || "Stopped".equals(status)) {
                 var cause = diagnoseInotifyExhaustion(incus);
@@ -1805,6 +1898,8 @@ public class BuildCommand extends BaseCommand {
         // Asked only now: Incus may be what failed, and the host report must exist before it is asked
         boolean created = buildContainerExists(buildName);
         // Scrubbed as the step output is: the LXC log and dmesg tails quote the guest
+        diagnosedTemplate = canonicalName;
+        diagnosedFailure = errorLine;
         var diagnostics = scrubbed(printBuildDiagnostics(buildName, created));
         var report = stepOutput.isEmpty()
                 ? errorLine + "\n\n" + diagnostics
