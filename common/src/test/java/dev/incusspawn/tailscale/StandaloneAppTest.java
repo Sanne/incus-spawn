@@ -56,7 +56,7 @@ class StandaloneAppTest {
     @Test
     void aWrongTokenAdmitsNobody() throws Exception {
         try (var api = new FakeLocalApi(TOKEN).answer(STATUS, 200, status())) {
-            var client = StandaloneApp.client(library(api.port(), "not-the-token"));
+            var client = StandaloneApp.client(app(false), library(api.port(), "not-the-token"));
             assertEquals(Reason.FAILED, assertThrows(TailscaleUnavailable.class, client::status).reason());
             assertFalse(client.admits(null, PHONE));
         }
@@ -67,7 +67,7 @@ class StandaloneAppTest {
         try (var api = new FakeLocalApi(TOKEN)
                 .answer("/localapi/v0/cert-status/" + HOST, 200, "{\"Valid\":true}\n")
                 .answer("/localapi/v0/cert/" + HOST + "?type=pair", 200, pemPair())) {
-            var client = StandaloneApp.client(library(api.port(), TOKEN));
+            var client = StandaloneApp.client(app(false), library(api.port(), TOKEN));
             assertEquals(CertState.CACHED, client.certState(HOST));
             assertEquals("EC", client.certificate(HOST).key().getAlgorithm());
         }
@@ -77,10 +77,47 @@ class StandaloneAppTest {
     void aRefusedCertificateNamesNoLinuxStep() throws Exception {
         try (var api = new FakeLocalApi(TOKEN).answer("/localapi/v0/cert/" + HOST + "?type=pair", 403, "denied\n")) {
             var e = assertThrows(TailscaleUnavailable.class,
-                    () -> StandaloneApp.client(library(api.port(), TOKEN)).certificate(HOST));
+                    () -> StandaloneApp.client(app(false), library(api.port(), TOKEN)).certificate(HOST));
             assertEquals(Reason.NO_CERT_PERMISSION, e.reason());
             assertFalse(e.getMessage().contains("--operator"), e.getMessage());
             assertTrue(e.getMessage().contains("denied"), "Tailscale's own words say why: " + e.getMessage());
+        }
+    }
+
+    @Test
+    void aUserWhoIsNoAdministratorUsesTheReadOnlyToken() throws Exception {
+        try (var api = new FakeLocalApi("read-only-proof").answer(STATUS, 200, status())
+                .answer("/localapi/v0/whois?addr=100.64.0.2", 200, whois("nPHONE", 12, OWNER, 0, null))
+                .answer("/localapi/v0/cert/" + HOST + "?type=pair", 403, "cert access denied\n")) {
+            var dir = library(api.port(), TOKEN);
+            unreadable(dir.resolve("sameuserproof-" + api.port()));
+            var client = StandaloneApp.client(app(false), dir);
+            assertTrue(assertThrows(TailscaleUnavailable.class, client::status).getMessage().contains("permission denied"),
+                    "an app that publishes no read-only token");
+
+            Files.writeString(dir.resolve("sameuserproof-ro-" + api.port()), "read-only-proof\n");
+            assertTrue(client.admits(client.status(), PHONE));
+            var refused = assertThrows(TailscaleUnavailable.class, () -> client.certificate(HOST));
+            assertEquals(Reason.NO_CERT_PERMISSION, refused.reason());
+            assertTrue(refused.getMessage().contains("administrators"), refused.getMessage());
+        }
+    }
+
+    /** Makes {@code file} what the administrators' token is to another user; skips the test for root. */
+    private static void unreadable(Path file) throws Exception {
+        Files.setPosixFilePermissions(file, java.util.Set.of());
+        org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(file), "root reads every file");
+    }
+
+    @Test
+    void anAppRemovedSinceIsAskedNothing() throws Exception {
+        try (var api = new FakeLocalApi(TOKEN).answer(STATUS, 200, status())) {
+            var app = app(false);
+            var client = TailscaleClient.forMac(app, library(api.port(), TOKEN));
+            client.status();
+            Files.move(app, tmp.resolve("Trash.app"));
+            assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, client::status).reason());
+            assertEquals(1, api.count("/"), "the token its files still hold is not sent");
         }
     }
 
@@ -96,7 +133,7 @@ class StandaloneAppTest {
         try (var api = new FakeLocalApi(TOKEN)) {
             port = api.port();
         }
-        var client = StandaloneApp.client(library(port, TOKEN));
+        var client = StandaloneApp.client(app(false), library(port, TOKEN));
         assertEquals(Reason.UNREACHABLE, assertThrows(TailscaleUnavailable.class, client::status).reason());
     }
 

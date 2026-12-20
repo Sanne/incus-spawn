@@ -71,7 +71,7 @@ public interface TailscaleClient {
     /** The client for a Mac whose Tailscale.app would be {@code app}, the standalone one naming its LocalAPI in {@code dir}. */
     static TailscaleClient forMac(java.nio.file.Path app, java.nio.file.Path dir) {
         if (AppStoreCliClient.isAppStoreBuild(app)) return new AppStoreCliClient(AppStoreCliClient.cliOf(app), AppStoreCliClient.QUICK, AppStoreCliClient.ISSUE);
-        if (StandaloneApp.isInstalled(app)) return StandaloneApp.client(dir);
+        if (StandaloneApp.isInstalled(app)) return StandaloneApp.client(app, dir);
         return Unsupported.INSTANCE;
     }
 
