@@ -117,8 +117,10 @@ final class AppStoreCliClient implements TailscaleClient {
         command.addAll(List.of(args));
         var outcome = Subprocess.command(command).timeout(limit).noInput().capture(MAX_OUTPUT, MAX_ERRORS).run();
         return switch (outcome) {
-            case Outcome.Exited exited when exited.out().truncated() ->
-                    throw new TailscaleUnavailable(Reason.FAILED, what + " answered more than " + MAX_OUTPUT + " bytes");
+            case Outcome.Exited exited when exited.out().truncated() -> throw new TailscaleUnavailable(Reason.FAILED,
+                    exited.out().stdoutBytes() > MAX_OUTPUT
+                            ? what + " answered more than " + MAX_OUTPUT + " bytes"
+                            : what + " printed more than " + MAX_ERRORS + " bytes of errors");
             case Outcome.Exited exited -> exited;
             case Outcome.TimedOut t ->
                     throw new TailscaleUnavailable(Reason.UNREACHABLE, what + ": no answer within " + limit.toSeconds() + " s");

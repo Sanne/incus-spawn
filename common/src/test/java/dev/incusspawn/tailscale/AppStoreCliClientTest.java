@@ -121,6 +121,15 @@ class AppStoreCliClientTest {
     }
 
     @Test
+    void tooMuchOnStderrIsNamedAsErrorsNotAsTheAnswer() throws Exception {
+        var app = app();
+        answer(app, "status", status(), "x".repeat(20 * 1024), 0);
+        var e = assertThrows(TailscaleUnavailable.class, () -> client(app).status());
+        assertEquals(Reason.FAILED, e.reason());
+        assertTrue(e.getMessage().contains("bytes of errors"), e.getMessage());
+    }
+
+    @Test
     void anAppThatIsNotRunningIsUnreachable() throws Exception {
         var app = app();
         answer(app, "status", null,
