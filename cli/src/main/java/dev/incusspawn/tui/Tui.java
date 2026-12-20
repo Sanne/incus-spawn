@@ -2982,6 +2982,7 @@ public class Tui {
                 yield true;
             }
             case ACCOUNTS -> {
+                if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
                     if (isBusy(selected)) statusMessage = busy(selected);
                     else openAccountsModal(selected.name(), Mode.INSTANCE_DETAIL);
@@ -2989,6 +2990,7 @@ public class Tui {
                 yield true;
             }
             case PURPOSE -> {
+                if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
                     if (isBusy(selected)) statusMessage = busy(selected);
                     else openEdit(selected, EditDialog.Field.PURPOSE, Mode.INSTANCE_DETAIL);
@@ -2996,6 +2998,7 @@ public class Tui {
                 yield true;
             }
             case JOIN_TASK -> {
+                if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
                     if (isBusy(selected)) statusMessage = busy(selected);
                     else joinTask(selected, () -> {
@@ -3032,8 +3035,8 @@ public class Tui {
     }
 
     /**
-     * Whether the instance the details show is busy, saying so: checked before a shell's reads, as
-     * the table does, so a key repeated while the first one's repairs run leaves that shell alone.
+     * Whether the instance the details show is busy, saying so: checked before a key's reads, as
+     * the table does, so a key pressed while a shell's repairs run leaves that shell alone.
      */
     private boolean refusedAsBusy() {
         var selected = selectedEntry(instanceTableState);
@@ -5525,7 +5528,7 @@ public class Tui {
      */
     private void whenShellReady(ActionContext target, Runnable act) {
         actWhenRead(() -> shellReadiness(target), ready -> {
-            if (!shellMayGo(target, ready.incusFailure())) return;
+            if (!shellMayGo(target, ready)) return;
             if (ready.proxy() == null) {
                 act.run();
             } else if (!proxyBlocks(ready.proxy())) {
@@ -5542,57 +5545,84 @@ public class Tui {
                         // Before the answer, which a later key may drop
                         backgroundTasks.releaseClaim(name);
                     }
-                }, failure -> {
-                    if (shellMayGo(target, failure)) act.run();
+                }, prepared -> {
+                    if (shellMayGo(target, prepared)) act.run();
                 }, "Failed to prepare the instance: ");
             }
         }, "Failed to check the instance: ");
     }
 
     /** Whether the shell still goes ahead after a step of its checks, saying why not: Incus failed, or a change to the instance began meanwhile. */
-    private boolean shellMayGo(ActionContext target, String incusFailure) {
+    private boolean shellMayGo(ActionContext target, ShellReadiness ready) {
         var instance = (allEntries != null ? allEntries : entries).stream()
                 .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
         if (instance != null && isBusy(instance)) {
             statusMessage = busy(instance);
             return false;
         }
-        if (incusFailure != null) {
-            errorMessage = "Cannot reach Incus: " + incusFailure;
+        if (ready.gone()) {
+            // Destroyed while its checks read: said as any action says it, not as an Incus failure
+            sayVanished(target.instanceName());
+            return false;
+        }
+        if (ready.incusFailure() != null) {
+            errorMessage = "Cannot reach Incus: " + ready.incusFailure();
             mode = Mode.ERROR;
             return false;
         }
         return true;
     }
 
-    /** What {@link #whenShellReady}'s first step read: the proxy's status, null for an airgapped instance, or why Incus failed. */
-    private record ShellReadiness(ProxyHealthCheck.ProxyStatus proxy, String incusFailure) {}
+    /**
+     * What a step of {@link #whenShellReady} found: the proxy's status (the first step's; null for an
+     * airgapped instance), or why Incus failed, or that the instance no longer exists.
+     */
+    private record ShellReadiness(ProxyHealthCheck.ProxyStatus proxy, String incusFailure, boolean gone) {
+        static final ShellReadiness READY = new ShellReadiness(null, null, false);
+
+        static ShellReadiness of(ProxyHealthCheck.ProxyStatus proxy) {
+            return new ShellReadiness(proxy, null, false);
+        }
+    }
+
+    /**
+     * Off the UI thread: a failed step, or one whose instance is gone, which one more request tells
+     * apart. Gone only when the listing answers without it: {@code exists} would read any refusal,
+     * a 500 included, as missing.
+     */
+    private ShellReadiness failed(ActionContext target, IncusException e) {
+        boolean gone;
+        try {
+            gone = !incus.instanceNames().contains(target.instanceName());
+        } catch (RuntimeException ignored) {
+            gone = false;
+        }
+        return new ShellReadiness(null, e.getMessage(), gone);
+    }
 
     private ShellReadiness shellReadiness(ActionContext target) {
         try {
             var networkModeStr = incus.configGet(target.name(), Metadata.NETWORK_MODE);
-            if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return new ShellReadiness(null, null);
-            return new ShellReadiness(proxyStatus(BridgeRead.of(incus), null), null);
+            if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return ShellReadiness.READY;
+            return ShellReadiness.of(proxyStatus(BridgeRead.of(incus), null));
         } catch (IncusException e) {
-            return new ShellReadiness(null, e.getMessage());
+            return failed(target, e);
         }
     }
 
-    /** One lock per instance for the repairs before a shell: two keys must never run them at once, since they can start it. */
-    private final java.util.concurrent.ConcurrentMap<String, Object> shellRepairs = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** {@link #whenShellReady}'s second step, off the UI thread: the advisories and the repairs; why Incus failed, or null. */
-    private String prepareShell(ActionContext target) {
+    /**
+     * {@link #whenShellReady}'s second step, off the UI thread: the advisories and the repairs. The
+     * instance's claim, taken before it, keeps two of them apart.
+     */
+    private ShellReadiness prepareShell(ActionContext target) {
         try {
             // As isx shell warns, but into the log: the TUI still owns the terminal here
             warnIfFirewallStopped((title, diagnostic) -> warningLog.add(title + "\n" + diagnostic));
-            synchronized (shellRepairs.computeIfAbsent(target.instanceName(), name -> new Object())) {
-                shellLaunch.repairBeforeUse(target.name(), target.machineType());
-            }
+            shellLaunch.repairBeforeUse(target.name(), target.machineType());
             showSubnetWarning();
-            return null;
+            return ShellReadiness.READY;
         } catch (IncusException e) {
-            return e.getMessage();
+            return failed(target, e);
         }
     }
 
