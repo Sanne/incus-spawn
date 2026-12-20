@@ -650,6 +650,30 @@ public class CleanCommand extends BaseCommand {
         return true;
     }
 
+    /**
+     * The workshop instances whose session the staging store no longer holds (#3339): the session
+     * was discarded or applied while its instance was kept, so nothing can return to it. An
+     * instance whose session cannot be read is kept, and so is every one when the staging
+     * directory is missing: run under another home, such as through sudo, every session would
+     * look gone.
+     */
+    static List<String> abandonedWorkshops(io.hyperfoil.tools.jjq.value.JqValue listing,
+                                           dev.incusspawn.workshop.StagingStore store) {
+        var abandoned = new ArrayList<String>();
+        if (!listing.isArray() || !java.nio.file.Files.isDirectory(store.stagingRoot())) return abandoned;
+        for (var node : listing.asList()) {
+            var session = WorkshopLaunch.sessionOf(node);
+            if (session == null) continue;
+            try {
+                if (store.load(session).isEmpty()) abandoned.add(node.pathText("name", ""));
+            } catch (IOException | RuntimeException e) {
+                // Kept: a session that cannot be read may still be one to return to
+            }
+        }
+        abandoned.removeIf(String::isEmpty);
+        return abandoned;
+    }
+
     static List<String> findFailedBuilds(IncusClient incus) {
         return findFailedBuilds(incus.list());
     }
@@ -792,7 +816,7 @@ public class CleanCommand extends BaseCommand {
 
     @CommandDefinition(
             name = "pool",
-            description = "Reclaim space from the storage pool (failed builds, unused images, build caches)",
+            description = "Reclaim space from the storage pool (failed builds, workshop instances whose session ended, unused images, build caches)",
             generateHelp = true
     )
     public static class Pool extends BaseCommand {
@@ -823,6 +847,7 @@ public class CleanCommand extends BaseCommand {
                 boolean found = false;
 
                 found |= cleanFailedBuilds(incus, dryRun, skipConfirmation);
+                found |= cleanAbandonedWorkshops(incus, new dev.incusspawn.workshop.StagingStore(), dryRun, skipConfirmation);
                 var images = scanImages(incus);
                 found |= cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation);
                 if (baseImages) {
@@ -847,6 +872,25 @@ public class CleanCommand extends BaseCommand {
 
                 return CommandResult.SUCCESS;
             }
+        }
+
+        private boolean cleanAbandonedWorkshops(IncusClient incus, dev.incusspawn.workshop.StagingStore store,
+                                                boolean dryRun, boolean skip) {
+            var abandoned = abandonedWorkshops(incus.listJsonConfig(), store);
+            if (abandoned.isEmpty()) return false;
+
+            groupOfSteps("Workshop instances whose session ended (" + abandoned.size() + ")", abandoned);
+
+            if (dryRun) {
+                BuildOutput.step("Would delete " + abandoned.size() + " workshop instance(s).");
+                return true;
+            }
+
+            if (!confirmDestructive("Delete " + abandoned.size() + " workshop instance(s)?", skip, "--skip-confirmation")) {
+                return true;
+            }
+            DestroyCommand.destroyNames(incus, abandoned);
+            return true;
         }
 
         private boolean cleanFailedBuilds(IncusClient incus, boolean dryRun, boolean skip) {
