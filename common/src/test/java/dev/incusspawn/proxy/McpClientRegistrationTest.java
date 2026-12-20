@@ -137,9 +137,16 @@ class McpClientRegistrationTest {
 
     /** Run the delivery as an isx start would, telling the guest {@code grant}; null sends none. */
     private void start(String grant) throws Exception {
+        start(grant, null);
+    }
+
+    /** {@link #start(String)}, also telling the guest whether it holds a workshop session ({@code workshop}; null sends none). */
+    private void start(String grant, String workshop) throws Exception {
         var env = new HashMap<String, String>();
         if (grant != null) env.put(McpClientRegistration.ENV, grant);
-        var pb = new ProcessBuilder("sh", "-c", script() + "\necho \"ready${" + McpClientRegistration.ENV + "}${isx_mcp}\"")
+        if (workshop != null) env.put(McpClientRegistration.WORKSHOP_ENV, workshop);
+        var pb = new ProcessBuilder("sh", "-c", script() + "\necho \"ready${" + McpClientRegistration.ENV + "}${isx_mcp}${"
+                + McpClientRegistration.WORKSHOP_ENV + "}${isx_ws}\"")
                 .redirectErrorStream(true);
         pb.environment().putAll(env);
         pb.environment().put("PATH", guestPath(root.resolve("shim")));
@@ -974,5 +981,78 @@ class McpClientRegistrationTest {
         assertEquals(List.of(), agentRuns());
         assertFalse(Files.exists(agyMarker()));
         assertFalse(Files.readString(agyConfig()).contains(ProxyConfig.MCP_DOMAIN));
+    }
+
+    /** The workshop server's entry in Claude Code's config, or null without one (#3339). */
+    private JqValue claudeWorkshopEntry() throws Exception {
+        if (!Files.exists(claudeConfig())) return null;
+        var entry = JqValues.parse(Files.readString(claudeConfig())).path("mcpServers").path(McpClientRegistration.WORKSHOP_SERVER_NAME);
+        return entry.isMissingNode() ? null : entry;
+    }
+
+    @Test
+    void aWorkshopInstancesStartRegistersTheWorkshopServerAndNotTheCoordinators() throws Exception {
+        installClaude();
+        writeBuiltClaudeConfig();
+        start("0", "1");
+
+        var entry = claudeWorkshopEntry();
+        assertNotNull(entry, Files.readString(claudeConfig()));
+        assertEquals("https://" + ProxyConfig.MCP_DOMAIN + "/workshop", entry.path("url").asText());
+        assertNull(claudeEntry(), "a workshop instance never gets the coordinator's server");
+        assertEquals("x", JqValues.parse(Files.readString(claudeConfig())).path("mcpServers").path("tool").path("command").asText());
+        assertTrue(Files.exists(root.resolve("var/lib/isx/mcp-workshop-registered")));
+        assertFalse(Files.exists(marker), "nor its marker");
+
+        Files.deleteIfExists(agentRuns);
+        start("0", "1");
+        assertEquals(List.of(), agentRuns(), "a start that changes nothing costs file tests alone");
+    }
+
+    @Test
+    void aCopyOfAWorkshopInstanceLosesTheWorkshopServerOnItsFirstStart() throws Exception {
+        installClaude();
+        writeBuiltClaudeConfig();
+        start("0", "1");
+
+        // No copy carries the stamp, so the host says 0, or an older caller says nothing
+        start("0", null);
+        assertNull(claudeWorkshopEntry(), Files.readString(claudeConfig()));
+        assertFalse(Files.exists(root.resolve("var/lib/isx/mcp-workshop-registered")));
+        assertEquals("x", JqValues.parse(Files.readString(claudeConfig())).path("mcpServers").path("tool").path("command").asText());
+    }
+
+    @Test
+    void theTwoServersAreReconciledApart() throws Exception {
+        installClaude();
+        writeBuiltClaudeConfig();
+        start("1", "0");
+        assertNotNull(claudeEntry());
+
+        // A coordinator's start that says it holds no workshop leaves the coordinator's entry alone
+        start("1", "0");
+        assertNotNull(claudeEntry());
+        assertNull(claudeWorkshopEntry());
+        assertEquals(List.of(), calls());
+    }
+
+    @Test
+    void aWorkshopInstanceRegistersTheWorkshopServerInPiAndOpencode() throws Exception {
+        installPi();
+        installOpencode();
+        start("0", "1");
+
+        assertTrue(piCalls().stream().anyMatch(c -> c.startsWith("mcp add " + McpClientRegistration.WORKSHOP_SERVER_NAME
+                + " --url https://" + ProxyConfig.MCP_DOMAIN + "/workshop ")), piCalls().toString());
+        var config = JqValues.parse(Files.readString(opencodeConfig()));
+        var entry = config.path("mcp").path(McpClientRegistration.WORKSHOP_SERVER_NAME);
+        assertEquals("https://" + ProxyConfig.MCP_DOMAIN + "/workshop", entry.path("url").asText(), Files.readString(opencodeConfig()));
+        assertTrue(config.path("mcp").path("isx").isMissingNode());
+
+        start("0", "0");
+        config = JqValues.parse(Files.readString(opencodeConfig()));
+        assertTrue(config.path("mcp").path(McpClientRegistration.WORKSHOP_SERVER_NAME).isMissingNode(), Files.readString(opencodeConfig()));
+        assertEquals("local", config.path("mcp").path("mine").path("type").asText());
+        assertTrue(piCalls().contains("mcp remove " + McpClientRegistration.WORKSHOP_SERVER_NAME + "|0"), piCalls().toString());
     }
 }

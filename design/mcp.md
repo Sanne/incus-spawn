@@ -734,6 +734,12 @@ The pieces, and why each is the way it is:
   The entry's header is `{file:/run/isx/instance-secret}`, which opencode reads when it loads its config, once per process, since it has nothing that runs per connection.
   That gives up two things: an opencode started before a rotation would keep the old secret, and opencode does not start at all while the file is missing.
   Neither costs in practice: a rotation is the start of a stopped instance, which no process outlives, and every way into the instance through isx or `ssh` delivers the secret first (#1975).
+- *A workshop instance's agents find the workshop server the same way (#3339).*
+  The same exec also gets `ISX_WORKSHOP`, `1` when the instance holds a `workshop-session` stamp, read from the instance the start already holds, as the grant is.
+  The script reconciles a second entry in each agent from it, named `isx-workshop` at `https://mcp.isx.internal/workshop`, with markers of its own (`/var/lib/isx/mcp-workshop-registered` and one per agent), so neither entry's reconcile ever touches the other's (`McpClientRegistration.Server`).
+  A copy of a workshop instance holds no stamp, so its first start removes the entry, as a coordinator's copy loses `isx`.
+  Both names are reserved: a tool's MCP server may not take either (`McpServer.problem`).
+  What it costs a start of any other instance: a few more of root's file tests, and no process.
 - *The playbook is served, not installed.*
   `isx mcp` offers the coordination workflow (create, delegate, `wait_any`, `get_diff`, review, destroy; limits; orphans) as an MCP prompt, `coordinate` (`McpPrompt`), which Claude Code shows as a slash command; `INSTRUCTIONS` stays the tool contract every client reads.
   A skill file in the rootfs was rejected: copies would inherit it, and it would drift from the server it describes, where a prompt exists only where the server is reachable and changes with it.

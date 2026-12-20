@@ -131,7 +131,7 @@ class BranchSetupWarningsTest {
         doReturn("10.166.11.250").when(incus).getContainerIpv4("dev-1");
         var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", "", null, null);
 
-        RuntimeSetup.setupRuntime(incus, "dev-1", NetworkMode.FULL, prefetched, null, false, List.of(),
+        RuntimeSetup.setupRuntime(incus, "dev-1", NetworkMode.FULL, prefetched, null, false, false, List.of(),
                 RecordingOutput.QUIET);
 
         assertEquals(List.of("dev-1,10.166.11.9 ssh-ed25519 " + key.blob() + " isx:dev-1"),

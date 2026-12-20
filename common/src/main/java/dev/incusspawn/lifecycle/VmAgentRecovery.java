@@ -116,7 +116,8 @@ public final class VmAgentRecovery {
                 var guestScript = (NetworkMode.isAirgapped(instance)
                         ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "") + GuestHostname.afterSecret(name, instance);
                 incus.waitForReady(name, MachineType.VM, guestScript,
-                        InstanceSecret.guestEnv(current, Metadata.isMcpCaller(instance), declared.join().placeholders()));
+                        InstanceSecret.guestEnv(current, Metadata.isMcpCaller(instance),
+                                Metadata.isWorkshopInstance(instance), declared.join().placeholders()));
                 return null;
             });
         }

@@ -879,7 +879,8 @@ public final class BranchFlow {
         // The grant is the request's own: a copy never carries its source's (configureBranch)
         var booted = InstanceLifecycle.withCurrentProofs(incus, name, secret, current -> {
             RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
-                    Metadata.isMcpCaller(req.extraConfig()), placeholders, BuildOutput.bound());
+                    Metadata.isMcpCaller(req.extraConfig()),
+                    Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
             // Or the first shell would take this boot for one isx did not start.
             return InstanceLifecycle.recordSecretBoot(incus, name, machineType, current.proofGeneration());
         });

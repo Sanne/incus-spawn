@@ -78,6 +78,53 @@ class McpClientRegistrationStartTest {
         assertTrue(startStopped("2026-10-05T10:00:00").stream().allMatch("0"::equals));
     }
 
+    @Test
+    void aWorkshopInstancesStartTellsTheGuestItHoldsAWorkshopSession() {
+        var config = new HashMap<String, String>();
+        config.put(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession());
+        var daemon = new FakeIncusDaemon().container(NAME, config).ipFiltering(NAME, "true");
+        assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(
+                daemon.clientWithShortReadyWait(), NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET));
+        var told = daemon.execs().stream()
+                .filter(e -> String.join(" ", e.command()).contains(InstanceSecret.GUEST_SCRIPT))
+                .map(e -> e.environment().get(McpClientRegistration.WORKSHOP_ENV) + e.environment().get(McpClientRegistration.ENV))
+                .toList();
+        assertFalse(told.isEmpty());
+        assertTrue(told.stream().allMatch("10"::equals), told.toString());
+        assertTrue(daemonToldNoWorkshop(), "a coordinator is told it holds none");
+    }
+
+    /** Whether a coordinator's start told the guest {@code 0} for the workshop: its own start, read again. */
+    private static boolean daemonToldNoWorkshop() {
+        var daemon = new FakeIncusDaemon().container(NAME, config(GRANT)).ipFiltering(NAME, "true");
+        assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(
+                daemon.clientWithShortReadyWait(), NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET));
+        return daemon.execs().stream()
+                .filter(e -> String.join(" ", e.command()).contains(InstanceSecret.GUEST_SCRIPT))
+                .allMatch(e -> "0".equals(e.environment().get(McpClientRegistration.WORKSHOP_ENV)));
+    }
+
+    @Test
+    void aWorkshopBranchIsToldToRegisterTheWorkshopServer() {
+        var daemon = new FakeIncusDaemon().container("tpl", Map.of(Metadata.PROFILE, "tpl-dev"));
+        var incus = spy(daemon.client());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> env = ArgumentCaptor.forClass(Map.class);
+        doReturn("").when(incus).pollUntilReadyOutput(eq("ws"), anyInt(), org.mockito.ArgumentMatchers.any(), env.capture(), any(String[].class));
+        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExec(eq("ws"), any(String[].class));
+        var request = new BranchFlow.Request("tpl", "ws", false, false, NetworkMode.FULL,
+                null, null, null, null, List.of(), true, Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()), null);
+        var original = BranchFlow.proxyHealthCheck;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
+        try {
+            BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
+        } finally {
+            BranchFlow.proxyHealthCheck = original;
+        }
+        assertEquals("1", env.getValue().get(McpClientRegistration.WORKSHOP_ENV));
+        assertEquals("0", env.getValue().get(McpClientRegistration.ENV));
+    }
+
     /** The environment the branch's setup exec gets, for a branch of a coordinator. */
     private static Map<String, String> branchSetupEnv(Boolean mcpClient) {
         var daemon = new FakeIncusDaemon().container("tpl", Map.of(Metadata.PROFILE, "tpl-dev"))
@@ -108,6 +155,7 @@ class McpClientRegistrationStartTest {
         // isx branch --from coord, or a fork made over MCP: the copy carries the source's
         // registration in its rootfs, and its first start is the branch's own
         assertEquals("0", branchSetupEnv(null).get(McpClientRegistration.ENV));
+        assertEquals("0", branchSetupEnv(null).get(McpClientRegistration.WORKSHOP_ENV));
     }
 
     @Test

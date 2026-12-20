@@ -251,6 +251,7 @@ A new start path that delivers a secret must say the grant too -- `McpClientRegi
 The coordination playbook is the `coordinate` MCP prompt (`McpPrompt`, `prompts/list`/`prompts/get`), never a file in the rootfs; keep it to tools that exist (`McpPromptTest`).
 `isx branch --mcp-client` then checks the endpoint from the guest, and that a supported agent's config holds the entry (`ANY_CONFIG_HAS_ENTRY`; `McpClientCheck`, one exec, warns and never fails the branch; guest output through `OutputFormat.oneLine`).
 Every start path's bit is pinned both ways, `1` for a coordinator and `0` otherwise (`McpClientRegistrationStartTest`, `InstanceListingMcpCallerTest` for the TUI listing).
+The same exec says `ISX_WORKSHOP` from the instance's `workshop-session` stamp, which reconciles the `isx-workshop` entry the same way (`McpClientRegistration.WORKSHOP`, #3339): a start path reads it from the instance it holds (`Metadata.isWorkshopInstance`), and a branch from its request.
 
 **Set up by `isx init` or `isx mcp setup`.**
 The "Agent Access over MCP" step (`InitCommand.setupMcp`, default off, skipped without a console) registers the server with `claude mcp add --scope user isx -- <launch>` when the host has `claude`, and asks, per template whose chain installs a coding agent (`ToolSetup.codingAgent()`), whether to approve it (#2178).
