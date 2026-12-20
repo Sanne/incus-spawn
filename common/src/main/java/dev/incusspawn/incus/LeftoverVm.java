@@ -38,9 +38,14 @@ public record LeftoverVm(String instance, List<Long> pids, List<String> mounts) 
         return "sudo kill " + pids.stream().map(String::valueOf).collect(Collectors.joining(" "));
     }
 
-    /** The command that names whatever holds {@code mount} open, which needs root to see a VM's. */
+    /**
+     * The command that names whatever holds {@code mount} open, which needs root to see a VM's: the
+     * PID of every process whose working directory or an open file lies under it. Never
+     * {@code fuser -m}, which names every process on the filesystem the mount's source lies on, the
+     * host's root filesystem when the pool is on it, so its {@code -k} would end them all.
+     */
     public static String holdersCommand(String mount) {
-        return "sudo fuser -vm " + mount;
+        return "sudo find /proc/[0-9]*/cwd /proc/[0-9]*/fd -lname \"" + mount + "*\"";
     }
 
     /**

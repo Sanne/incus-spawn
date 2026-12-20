@@ -43,7 +43,7 @@ class DoctorLeftoverVmTest {
         assertEquals("Run 'sudo kill 1557979', which needs root", lost.remediation().description());
         assertNull(lost.remediation().action(), "only root can signal it, so isx runs nothing");
         var mounted = findings.stream().filter(f -> f.label().startsWith("Devices")).findFirst().orElseThrow();
-        assertTrue(mounted.detail().contains("'sudo fuser -vm /var/lib/incus/devices/old-box/disk.home'"), mounted.detail());
+        assertTrue(mounted.detail().contains("'sudo find /proc/[0-9]*/cwd /proc/[0-9]*/fd -lname \"/var/lib/incus/devices/old-box/disk.home*\"'"), mounted.detail());
     }
 
     @Test
