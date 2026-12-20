@@ -125,9 +125,12 @@ class ArtifactCacheHandler {
     // Each credential's partition name, so a hit computes no HMAC; a handful of entries, one per credential seen
     private final ConcurrentHashMap<Credential, String> partitions = new ConcurrentHashMap<>();
 
+    /** The Maven cache's directory of private repositories' copies. */
+    private static final String PRIVATE_DIR = ".private";
+
     /** Where private repositories' copies live: one partition per credential, never a domain's name. */
     static Path privateCacheDir() {
-        return mavenCacheDir().resolve(".private");
+        return mavenCacheDir().resolve(PRIVATE_DIR);
     }
 
     /** The private repository on {@code domain} whose prefix holds {@code path}, or null. */
@@ -1670,7 +1673,7 @@ class ArtifactCacheHandler {
     static Path npmTarballCacheFile(String tarballPath) {
         var cacheDir = npmCacheDir();
         var cacheFile = cacheDir.resolve(DerivedName.caseApart(tarballPath)).normalize();
-        return cacheFile.startsWith(cacheDir) ? cacheFile : null;
+        return cacheFile.startsWith(cacheDir) ? unlessUnswept(cacheFile) : null;
     }
 
     /**
@@ -1682,7 +1685,7 @@ class ArtifactCacheHandler {
         if (name == null) return null;
         var cacheDir = npmCacheDir();
         var etagFile = cacheDir.resolve(DerivedName.caseApart(name)).resolve(".etag").normalize();
-        return etagFile.startsWith(cacheDir) ? etagFile : null;
+        return etagFile.startsWith(cacheDir) ? unlessUnswept(etagFile) : null;
     }
 
     static void storePackageEtag(String packageName, String etag) {
@@ -2377,9 +2380,8 @@ class ArtifactCacheHandler {
     /** services.gradle.org: only distribution archives, checked against the {@code .sha256} Gradle publishes. */
     private static ArtifactTarget gradleTarget(String path) {
         var matcher = GRADLE_DIST_PATTERN.matcher(path);
-        return matcher.matches()
-                ? new ArtifactTarget(gradleCacheDir().resolve(DerivedName.caseApart(matcher.group(1))), Sidecar.SHA256)
-                : null;
+        var artifact = matcher.matches() ? unlessUnswept(gradleCacheDir().resolve(DerivedName.caseApart(matcher.group(1)))) : null;
+        return artifact == null ? null : new ArtifactTarget(artifact, Sidecar.SHA256);
     }
 
     /**
@@ -3400,24 +3402,74 @@ class ArtifactCacheHandler {
     static final String CASE_APART_TRASH = ".case-apart-trash";
 
     /**
+     * The cache roots this proxy has not swept yet ({@link #holdUnsweptRoots}): every request under
+     * one is relayed uncached, so nothing stored the old way is served, or written beside it, before
+     * the sweep. A root whose sweep failed stays here until a later start sweeps it.
+     */
+    private static final Set<Path> unswept = ConcurrentHashMap.newKeySet();
+
+    private static List<Path> cacheRoots() {
+        return List.of(npmCacheDir(), mavenCacheDir(), gradleCacheDir());
+    }
+
+    /**
+     * Holds every cache root not marked swept, until {@link #takeOutCaseFoldedLegacyEntries()}
+     * sweeps it. Called before the proxy binds, while an older proxy may still be writing there.
+     */
+    static void holdUnsweptRoots() {
+        for (var root : cacheRoots()) {
+            if (!Files.exists(root.resolve(CASE_APART_MARKER))) unswept.add(root);
+        }
+    }
+
+    /** Holds {@code root} unswept, for a test. */
+    static void holdUnswept(Path root) {
+        unswept.add(root);
+    }
+
+    /** {@code file}, or null while its cache root is held unswept. */
+    private static Path unlessUnswept(Path file) {
+        if (file == null) return null;
+        for (var root : unswept) {
+            if (file.startsWith(root)) return null;
+        }
+        return file;
+    }
+
+    /**
      * Takes out of each cache root, once, what was stored there before cached names went through
      * {@link DerivedName#caseApart} and could now be served under another name (#3225), and returns
-     * the trash directories to delete. Runs before the proxy listens, so no request is served from
-     * one; it only moves entries aside, and {@link #deleteTrash} deletes them once the proxy
-     * listens. A root it could not sweep is swept again at the next start.
+     * the trash directories to delete. Runs once this proxy holds its ports, so no older proxy
+     * writes there after it, and until it has swept a root that root's requests are relayed
+     * uncached ({@link #holdUnsweptRoots}). It only moves entries aside, and {@link #deleteTrash}
+     * deletes them afterwards. A root it could not sweep is not cached, and swept again at the next
+     * start.
      */
     static List<Path> takeOutCaseFoldedLegacyEntries() {
         var trash = new ArrayList<Path>();
-        for (var root : List.of(npmCacheDir(), mavenCacheDir(), gradleCacheDir())) {
-            try {
-                var taken = takeOutCaseFoldedLegacyEntries(root);
-                if (taken != null) trash.add(taken);
-            } catch (IOException e) {
-                ProxyLog.warn("Could not take out cached files named before names kept case apart in " + root
-                        + ": " + e.getMessage() + ". Their copies may be served for a name that differs only in case.");
-            }
+        for (var root : cacheRoots()) {
+            var taken = sweep(root, null);
+            if (taken != null) trash.add(taken);
         }
         return trash;
+    }
+
+    /**
+     * Sweeps {@code root} and releases it to be cached again; returns its trash, or null. A root it
+     * could not sweep is warned about and stays held.
+     */
+    static Path sweep(Path root, Boolean foldsCase) {
+        try {
+            var taken = takeOutCaseFoldedLegacyEntries(root, foldsCase);
+            unswept.remove(root);
+            return taken;
+        } catch (IOException | RuntimeException e) {
+            // A RuntimeException too: a listing's read error arrives as an UncheckedIOException, and
+            // it must leave the root held, never stop the proxy from starting
+            ProxyLog.warn("Could not take out cached files named before names kept case apart in " + root
+                    + ": " + e.getMessage() + ". Its requests are not cached until a later start sweeps it.");
+            return null;
+        }
     }
 
     /**
@@ -3450,8 +3502,17 @@ class ArtifactCacheHandler {
         if (!Files.isDirectory(real)) throw new IOException(root + " is not a directory");
         var taken = new ArrayList<Path>();
         if (foldsCase != null ? foldsCase : foldsCase(real)) {
+            var privateDir = real.resolve(PRIVATE_DIR);
             try (var entries = Files.list(real)) {
-                entries.filter(entry -> !entry.equals(trash)).forEach(taken::add);
+                entries.filter(entry -> !entry.equals(trash) && !entry.equals(privateDir)).forEach(taken::add);
+            }
+            // The private cache's key, and the owner-only directory that holds it, stay: the key is
+            // already loaded, and only its partitions hold copies stored the old way
+            if (Files.isDirectory(privateDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                try (var entries = Files.list(privateDir)) {
+                    entries.filter(entry -> Files.isDirectory(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                            .forEach(taken::add);
+                }
             }
         } else {
             Files.walkFileTree(real, new SimpleFileVisitor<>() {
@@ -3475,9 +3536,11 @@ class ArtifactCacheHandler {
             ProxyLog.info("Taking out " + taken.size() + " cached entries of " + root
                     + " stored before names kept case apart");
             Files.createDirectories(trash);
+            // A batch of its own, so a sweep a crash cut short does not meet its own names when run again
+            var batch = Files.createTempDirectory(trash, "sweep-");
             int n = 0;
             for (var entry : taken) {
-                Files.move(entry, trash.resolve(Integer.toString(n++)));
+                Files.move(entry, batch.resolve(Integer.toString(n++)));
             }
         }
         HostFile.at(real.resolve(CASE_APART_MARKER)).durable().notFollowingLinks().readable().createOnce(out -> {});
@@ -3571,7 +3634,7 @@ class ArtifactCacheHandler {
     private static Path cacheFileUnder(Path root, String domain, String urlPath) {
         var domainRoot = root.resolve(domain);
         var file = domainRoot.resolve(DerivedName.caseApart(urlPath.substring(1))).normalize();
-        return file.startsWith(domainRoot) && !file.equals(domainRoot) ? file : null;
+        return file.startsWith(domainRoot) && !file.equals(domainRoot) ? unlessUnswept(file) : null;
     }
 
     static String formatSize(long bytes) {
