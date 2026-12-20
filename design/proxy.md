@@ -1932,7 +1932,7 @@ What this gives up: isx trusts whatever answers on that port, as Tailscale's CLI
 A local process that took the port while Tailscale was down would receive the token and could answer in Tailscale's place, admitting whom it named.
 Homebrew's `tailscaled` is read like Linux's, over the LocalAPI at its socket, `/var/run/tailscaled.socket` (`LocalApiClient.HOMEBREW_SOCKETS`).
 isx asks it when no `Tailscale.app` is installed, and the client looks for the app and the socket before each request.
-The proxy's Rex bridge follows a move between the two only while every look finds one of them: a look that finds neither reads "not installed", and the bridge does not look again until the proxy reloads its configuration or restarts.
+The proxy's Rex bridge follows a move between the two: a look in between that finds neither reads "not installed", and the bridge looks again a minute later.
 With the standalone app installed, isx asks the socket whenever it cannot read the app's port or token, or the port takes no connection within a second, as Tailscale's own CLI does.
 Homebrew's `tailscaled` keeps its state in `/Library/Tailscale` too, readable by root alone, so beside it isx usually cannot read the app's port and asks the socket.
 An App Store app installed while the proxy runs is read only after `isx proxy restart`, since the proxy makes its client once, at its start, and until then isx asks the socket.
@@ -2028,7 +2028,9 @@ A bridge subnet that cannot be read closes every listener, since no port can be 
 The subnet is read again when a target's address falls outside the one read before, since on a Mac a moved bridge does not restart the proxy.
 A listener opens for each target on each of the host's Tailscale addresses, never a wildcard address, and closes when the instance stops or is destroyed.
 A connection never starts an instance.
-Tailscale is looked at again on each reload, so a host without it pays nothing and one where it comes up later is noticed.
+Tailscale is looked at again on each reload and a minute after a look that found it not running or not installed, so one that comes up later is noticed (`RexTailscaleBridge.RETRY_MILLIS`).
+Homebrew's tailscaled has no socket while it starts or restarts, and the proxy may start before it at boot, so "not installed" is retried too.
+What this gives up: a host without Tailscale pays a check for its socket or its app once a minute.
 One look that gets no answer keeps the listeners and their open connections, and a second in a row closes them; meanwhile no new caller is admitted unless Tailscale answers for it.
 The certificate is asked for only once a target exists, so a host with no `rex` instance never publishes its name.
 
