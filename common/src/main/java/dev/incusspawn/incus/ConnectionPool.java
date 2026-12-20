@@ -117,6 +117,17 @@ final class ConnectionPool {
         });
     }
 
+    /**
+     * Closes every parked connection, of every path. A test that counts open connections calls it
+     * first, or one another test parked is reaped in the middle of the count (#3427).
+     */
+    synchronized void closeIdle() {
+        for (var q : idle.values()) {
+            for (var c : q) c.close();
+        }
+        idle.clear();
+    }
+
     /** Number of parked (idle) connections for a path — for tests/diagnostics. */
     synchronized int idleCount(String socketPath) {
         var q = idle.get(socketPath);
