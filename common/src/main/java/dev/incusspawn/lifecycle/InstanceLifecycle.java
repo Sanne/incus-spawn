@@ -933,7 +933,8 @@ public final class InstanceLifecycle {
         var answer = new String[1];
         var booted = withCurrentProofs(incus, name, secret, current -> {
             answer[0] = HostSideStart.retryOnce(name, out, startAgain, () -> incus.waitForReady(name, machineType,
-                    guestScript, InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders())));
+                    guestScript, InstanceSecret.guestEnv(current, mcpCaller, Metadata.isWorkshopInstance(instance),
+                            declared.join().placeholders())));
             return recordSecretBoot(incus, name, machineType, current.proofGeneration());
         });
         if (ssh) {
@@ -1275,7 +1276,8 @@ public final class InstanceLifecycle {
             var drop = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "";
             var delivery = withCurrentProofs(incus, name, secret, current -> {
                 var result = GuestExec.in(incus, name).within(DELIVERY_LIMIT)
-                        .root(InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()), "sh", "-c",
+                        .root(InstanceSecret.guestEnv(current, mcpCaller, Metadata.isWorkshopInstance(instance),
+                                declared.join().placeholders()), "sh", "-c",
                                 drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK)
                         .capture(GUEST_OUTPUT_BYTES).orThrow();
                 if (bootedAt != null && !secret.proofGeneration().equals(current.proofGeneration())) {

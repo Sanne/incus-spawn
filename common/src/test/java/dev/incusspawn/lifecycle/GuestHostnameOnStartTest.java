@@ -89,7 +89,7 @@ class GuestHostnameOnStartTest {
         var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "", "", null,
                 daemon.instance(NAME));
 
-        RuntimeSetup.setupRuntime(incus, NAME, NetworkMode.AIRGAP, prefetched, null, false, List.of(),
+        RuntimeSetup.setupRuntime(incus, NAME, NetworkMode.AIRGAP, prefetched, null, false, false, List.of(),
                 RecordingOutput.QUIET);
 
         assertTrue(String.join(" ", script.getValue()).contains(SETS_HOSTNAME));

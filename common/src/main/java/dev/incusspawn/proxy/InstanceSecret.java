@@ -314,9 +314,21 @@ public final class InstanceSecret {
      */
     public static Map<String, String> guestEnv(Delivery delivery, boolean mcpCaller,
                                                List<ProofToken.Placeholder> placeholders) {
+        return guestEnv(delivery, mcpCaller, false, placeholders);
+    }
+
+    /**
+     * {@link #guestEnv(Delivery, boolean, List)}, also saying whether the instance holds a
+     * {@link Metadata#WORKSHOP_SESSION} ({@link Metadata#isWorkshopInstance}), which registers the
+     * workshop's server in its agents and takes it out of every other instance's (#3339). Read
+     * from the instance the caller holds, like the grant.
+     */
+    public static Map<String, String> guestEnv(Delivery delivery, boolean mcpCaller, boolean workshop,
+                                               List<ProofToken.Placeholder> placeholders) {
         var env = new java.util.LinkedHashMap<String, String>();
         env.put(DELIVERY_ENV, requireHex(delivery.secret()));
         env.put(McpClientRegistration.ENV, mcpCaller ? "1" : "0");
+        env.put(McpClientRegistration.WORKSHOP_ENV, workshop ? "1" : "0");
         env.put(CredentialProof.DELIVERY_ENV, requireHex(delivery.proofSecret()));
         env.put(GENERATION_ENV, delivery.proofGeneration());
         env.put(PROOFS_DELIVERY_ENV, ProofToken.profile(delivery.proofSecret(), placeholders));

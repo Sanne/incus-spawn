@@ -45,6 +45,14 @@ public final class McpClientRegistration {
     public static final String SERVER_NAME = "isx";
     /** The exec environment variable that says the instance holds the grant: {@code 1}, and nothing else, does. */
     public static final String ENV = "ISX_MCP_CLIENT";
+    /**
+     * The name the workshop's server is registered under in an {@code isx workshop} instance's
+     * agents (#3339): not {@link #SERVER_NAME}, which is the coordinator's, so neither
+     * reconcile ever takes out the other's entry.
+     */
+    public static final String WORKSHOP_SERVER_NAME = dev.incusspawn.tool.McpServer.RESERVED_WORKSHOP_NAME;
+    /** The exec environment variable that says the instance holds a workshop session: {@code 1}, and nothing else, does. */
+    public static final String WORKSHOP_ENV = "ISX_WORKSHOP";
     private static final String MARKER_DIR = "/var/lib/isx";
     /** Root's record that isx registered the server in this rootfs's Claude Code: {@link #ENTRY_VERSION}, of the entry it registered. */
     static final String MARKER = MARKER_DIR + "/mcp-client-registered";
@@ -76,23 +84,163 @@ public final class McpClientRegistration {
     static final String HEADERS_HELPER = "printf '{\"" + InstanceSecret.HEADER + "\":\"%s\"}' \"$(cat "
             + InstanceSecret.GUEST_PATH + ")\"";
 
-    /** The server's entry, as {@code claude mcp add-json} takes it. */
-    static final String SERVER_JSON = JqObject.builder(3)
-            .put("type", "http")
-            .put("url", "https://" + ProxyConfig.MCP_DOMAIN + "/mcp")
-            .put("headersHelper", HEADERS_HELPER)
-            .build().toJsonString();
+    /**
+     * One server isx registers in an instance's agents, and the exec variable that says whether
+     * this start's instance should have it: the coordinator's {@code isx mcp} ({@link #COORDINATOR})
+     * or the workshop's ({@link #WORKSHOP}, #3339). Each has its own name, endpoint and markers, so
+     * reconciling one never touches the other's entry.
+     *
+     * @param name        the name the agents know it by
+     * @param path        its path at {@link ProxyConfig#MCP_DOMAIN}
+     * @param env         the exec variable whose {@code 1}, and nothing else, says the instance holds it
+     * @param shellVar    the script's own copy of {@code env}, unset with it
+     * @param markerStem  the stem of root's markers, one per agent
+     * @param description how Pi describes it to the model
+     */
+    record Server(String name, String path, String env, String shellVar, String markerStem, String description) {
+
+        String url() {
+            return "https://" + ProxyConfig.MCP_DOMAIN + path;
+        }
+
+        /** The entry, as {@code claude mcp add-json} takes it. */
+        String serverJson() {
+            return JqObject.builder(3)
+                    .put("type", "http")
+                    .put("url", url())
+                    .put("headersHelper", HEADERS_HELPER)
+                    .build().toJsonString();
+        }
+
+        /** A digest of {@link #serverJson}, which Claude Code's marker records. */
+        String entryVersion() {
+            return ToolDef.sha256hex("user " + name + " " + serverJson()).substring(0, 16);
+        }
+
+        /** Root's file test and bounded read of {@code config} for this server's endpoint. */
+        String configHasEntry(String config) {
+            return McpClientRegistration.configHasEntry(config, "grep -qF '" + ProxyConfig.MCP_DOMAIN + path + "\"'");
+        }
+
+        String marker(String agent) {
+            return MARKER_DIR + "/" + markerStem + (agent.isEmpty() ? "" : "-" + agent);
+        }
+
+        /** The header of the table {@code codex mcp add} writes for it, in Codex's {@code config.toml}. */
+        private String codexTable() {
+            return "[mcp_servers." + name + "]";
+        }
+
+        // A custom server may use the same endpoint. Check the table written by codex mcp add, and the timeout added to it.
+        String codexConfigHasEntry() {
+            return McpClientRegistration.configHasEntry(CodexSetup.CONFIG_PATH,
+                    "awk '/^\\[/{managed=($0==\"" + codexTable() + "\")} "
+                    + "managed && index($0,\"" + url() + "\\\"\") {found=1} "
+                    + "managed && /^[ \\t]*tool_timeout_sec[ \\t]*=/ {timed=1} END{exit !(found && timed)}'");
+        }
+
+        /** Codex's timeout edit for it ({@link McpClients#codexToolTimeoutScript}). */
+        String codexToolTimeoutScript() {
+            return McpClients.codexToolTimeoutScript(name, CODEX_TOOL_TIMEOUT_SECONDS);
+        }
+
+        /** The add, then the timeout it cannot set: one step, so a failed edit leaves the marker for the next start. */
+        String codexAddWithTimeout() {
+            return "codex mcp add " + name + " -- node --use-openssl-ca "
+                    + McpStdioBridge.PATH + " --url " + url() + " --header " + InstanceSecret.HEADER
+                    + " --header-file " + InstanceSecret.GUEST_PATH
+                    + " && isx_as_agent sh -c " + Container.shellQuote(codexToolTimeoutScript());
+        }
+
+        String codexEntryVersion() {
+            return ToolDef.sha256hex(codexAddWithTimeout()).substring(0, 16);
+        }
+
+        /**
+         * The arguments {@code pi mcp add} takes for the entry, after the server's name. Its tools
+         * are {@code direct}: declared to the model like Claude Code's, rather than Pi's default of
+         * reaching them only from codemode scripts, since each set is small and is the agent's
+         * main job in its instance.
+         */
+        List<String> piAddArgs() {
+            return List.of(
+                    "--url", url(),
+                    "--header", InstanceSecret.HEADER + "=" + PI_HEADER_VALUE,
+                    "--exposure", "direct",
+                    "--description", description);
+        }
+
+        String piEntryVersion() {
+            return ToolDef.sha256hex("pi " + name + " " + String.join(" ", piAddArgs())).substring(0, 16);
+        }
+
+        /**
+         * opencode's entry: a remote server whose header opencode reads from the secret's file when it
+         * loads its config, once per process ({@code {file:...}}), so an opencode started before a
+         * rotation keeps the old secret; every rotation is a start of a stopped instance, which no
+         * process outlives. A missing file fails opencode's config, and with it opencode, until isx
+         * delivers the secret again, which every way into the instance through isx does first.
+         * {@code oauth: false}, so a refusal is reported as one, never answered with an OAuth flow.
+         */
+        String opencodeServerJson() {
+            return JqObject.builder(4)
+                    .put("type", "remote")
+                    .put("url", url())
+                    .put("headers", JqObject.builder(1).put(InstanceSecret.HEADER, "{file:" + InstanceSecret.GUEST_PATH + "}").build())
+                    .put("oauth", false)
+                    .build().toJsonString();
+        }
+
+        String opencodeEntryVersion() {
+            return ToolDef.sha256hex("opencode " + name + " " + opencodeServerJson()).substring(0, 16);
+        }
+
+        /**
+         * Antigravity CLI's entry: it reads no variable, file or helper in its config, so the server is
+         * {@link McpStdioBridge}, a stdio server that reads the secret's file for each request. Nothing
+         * secret is in the entry. Registered only where the bridge is installed (a build of this
+         * version); an older image tries again after it is rebuilt.
+         */
+        String antigravityServerJson() {
+            return JqObject.builder(2)
+                    .put("command", "node")
+                    .put("args", io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder()
+                            .add(McpStdioBridge.PATH).add("--url").add(url())
+                            .add("--header").add(InstanceSecret.HEADER)
+                            .add("--header-file").add(InstanceSecret.GUEST_PATH).build())
+                    .build().toJsonString();
+        }
+
+        String antigravityEntryVersion() {
+            return ToolDef.sha256hex("antigravity " + name + " " + antigravityServerJson()).substring(0, 16);
+        }
+    }
+
+    /** The coordinator's {@code isx mcp}, for an instance holding {@link Metadata#MCP_CALLER} (#1182). */
+    static final Server COORDINATOR = new Server(SERVER_NAME, "/mcp", ENV, "isx_mcp", "mcp-client-registered",
+            "isx: create, run and delegate to disposable isx instances");
+
+    /**
+     * The workshop's server, for an instance holding {@link Metadata#WORKSHOP_SESSION} (#3339): its
+     * own name, so the coordinator's {@code isx} entry, which a workshop instance never holds, and
+     * this one are reconciled apart.
+     */
+    static final Server WORKSHOP = new Server(WORKSHOP_SERVER_NAME, "/workshop", WORKSHOP_ENV, "isx_ws",
+            "mcp-workshop-registered", "isx workshop: read isx's docs and definitions, and stage template proposals for review");
+
+    /** The coordinator's entry, as {@code claude mcp add-json} takes it. */
+    static final String SERVER_JSON = COORDINATOR.serverJson();
 
     /**
      * What the marker records: a digest of {@link #SERVER_JSON}, so a coordinator registered by
      * an isx whose entry differed (another URL or headers helper) is registered again on its next
      * start, at no cost to a start that finds it current.
      */
-    static final String ENTRY_VERSION = ToolDef.sha256hex("user " + SERVER_NAME + " " + SERVER_JSON).substring(0, 16);
+    static final String ENTRY_VERSION = COORDINATOR.entryVersion();
 
     /**
-     * Checks the agent's config for the endpoint. Reading the file lets start detect a removed
-     * entry without launching an MCP client or connecting to the server.
+     * Checks the agent's config for the coordinator's endpoint. Reading the file lets start detect
+     * a removed entry without launching an MCP client or connecting to the server.
      *
      * <p>The file is the agent's, read by root in an exec whose limit,
      * {@link dev.incusspawn.incus.IncusClient#READY_SCRIPT_LIMIT}, is far longer, so the
@@ -101,22 +249,13 @@ public final class McpClientRegistration {
      * read cut short answers "no entry", which costs a re-registration, never a hang.
      */
     static String configHasEntry(String config) {
-        return configHasEntry(config, "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'");
+        return COORDINATOR.configHasEntry(config);
     }
 
     private static String configHasEntry(String config, String filter) {
         return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
                 + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
     }
-
-    /** The header of the table {@code codex mcp add} writes for the server, in Codex's {@code config.toml}. */
-    private static final String CODEX_TABLE = "[mcp_servers." + SERVER_NAME + "]";
-
-    // A custom server may use the same endpoint. Check the table written by codex mcp add, and the timeout added to it.
-    private static final String CODEX_CONFIG_HAS_ENTRY = configHasEntry(CodexSetup.CONFIG_PATH,
-            "awk '/^\\[/{managed=($0==\"" + CODEX_TABLE + "\")} "
-            + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1} "
-            + "managed && /^[ \\t]*tool_timeout_sec[ \\t]*=/ {timed=1} END{exit !(found && timed)}'");
 
     /**
      * How long Codex waits for one call to the server, in seconds: a day. Codex ends every MCP
@@ -127,20 +266,13 @@ public final class McpClientRegistration {
      */
     public static final int CODEX_TOOL_TIMEOUT_SECONDS = 86400;
 
-    /** Codex's timeout edit for the server ({@link McpClients#codexToolTimeoutScript}), on the host as in an instance. */
+    /** Codex's timeout edit for the coordinator ({@link McpClients#codexToolTimeoutScript}), on the host as in an instance. */
     public static final String CODEX_TOOL_TIMEOUT_SCRIPT = McpClients.codexToolTimeoutScript(SERVER_NAME, CODEX_TOOL_TIMEOUT_SECONDS);
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",
-            configHasEntry(CLAUDE_CONFIG), CODEX_CONFIG_HAS_ENTRY, configHasEntry(PI_CONFIG),
+            configHasEntry(CLAUDE_CONFIG), COORDINATOR.codexConfigHasEntry(), configHasEntry(PI_CONFIG),
             configHasEntry(OPENCODE_CONFIG), configHasEntry(ANTIGRAVITY_CONFIG)) + "; }";
-
-    private static final String CODEX_ADD = "codex mcp add " + SERVER_NAME + " -- node --use-openssl-ca "
-            + McpStdioBridge.PATH + " --url https://" + ProxyConfig.MCP_DOMAIN + "/mcp --header " + InstanceSecret.HEADER
-            + " --header-file " + InstanceSecret.GUEST_PATH;
-    /** The add, then the timeout it cannot set: one step, so a failed edit leaves the marker for the next start. */
-    private static final String CODEX_ADD_WITH_TIMEOUT = CODEX_ADD + " && isx_as_agent sh -c " + Container.shellQuote(CODEX_TOOL_TIMEOUT_SCRIPT);
-    private static final String CODEX_ENTRY_VERSION = ToolDef.sha256hex(CODEX_ADD_WITH_TIMEOUT).substring(0, 16);
 
     /**
      * The value of Pi's header: Pi runs a value that starts with {@code !} as a command, per
@@ -148,58 +280,23 @@ public final class McpClientRegistration {
      */
     static final String PI_HEADER_VALUE = "!cat " + InstanceSecret.GUEST_PATH;
 
-    /**
-     * The arguments {@code pi mcp add} takes for the entry, after the server's name. Its tools
-     * are {@code direct}: declared to the model like Claude Code's, rather than Pi's default of
-     * reaching them only from codemode scripts, since driving isx is a coordinator's main job and
-     * the set is small.
-     */
-    static final List<String> PI_ADD_ARGS = List.of(
-            "--url", "https://" + ProxyConfig.MCP_DOMAIN + "/mcp",
-            "--header", InstanceSecret.HEADER + "=" + PI_HEADER_VALUE,
-            "--exposure", "direct",
-            "--description", "isx: create, run and delegate to disposable isx instances");
+    /** The arguments {@code pi mcp add} takes for the coordinator's entry, after the server's name. */
+    static final List<String> PI_ADD_ARGS = COORDINATOR.piAddArgs();
 
     /** {@link #ENTRY_VERSION} for Pi's entry. */
-    static final String PI_ENTRY_VERSION = ToolDef.sha256hex("pi " + SERVER_NAME + " " + String.join(" ", PI_ADD_ARGS))
-            .substring(0, 16);
+    static final String PI_ENTRY_VERSION = COORDINATOR.piEntryVersion();
 
-    /**
-     * opencode's entry: a remote server whose header opencode reads from the secret's file when it
-     * loads its config, once per process ({@code {file:...}}), so an opencode started before a
-     * rotation keeps the old secret; every rotation is a start of a stopped instance, which no
-     * process outlives. A missing file fails opencode's config, and with it opencode, until isx
-     * delivers the secret again, which every way into the instance through isx does first.
-     * {@code oauth: false}, so a refusal is reported as one, never answered with an OAuth flow.
-     */
-    static final String OPENCODE_SERVER_JSON = JqObject.builder(4)
-            .put("type", "remote")
-            .put("url", "https://" + ProxyConfig.MCP_DOMAIN + "/mcp")
-            .put("headers", JqObject.builder(1).put(InstanceSecret.HEADER, "{file:" + InstanceSecret.GUEST_PATH + "}").build())
-            .put("oauth", false)
-            .build().toJsonString();
+    /** opencode's entry for the coordinator ({@link Server#opencodeServerJson}). */
+    static final String OPENCODE_SERVER_JSON = COORDINATOR.opencodeServerJson();
 
     /** {@link #ENTRY_VERSION} for opencode's entry. */
-    static final String OPENCODE_ENTRY_VERSION = ToolDef.sha256hex("opencode " + SERVER_NAME + " " + OPENCODE_SERVER_JSON)
-            .substring(0, 16);
+    static final String OPENCODE_ENTRY_VERSION = COORDINATOR.opencodeEntryVersion();
 
-    /**
-     * Antigravity CLI's entry: it reads no variable, file or helper in its config, so the server is
-     * {@link McpStdioBridge}, a stdio server that reads the secret's file for each request. Nothing
-     * secret is in the entry. Registered only where the bridge is installed (a build of this
-     * version); an older image tries again after it is rebuilt.
-     */
-    static final String ANTIGRAVITY_SERVER_JSON = JqObject.builder(2)
-            .put("command", "node")
-            .put("args", io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder()
-                    .add(McpStdioBridge.PATH).add("--url").add("https://" + ProxyConfig.MCP_DOMAIN + "/mcp")
-                    .add("--header").add(InstanceSecret.HEADER)
-                    .add("--header-file").add(InstanceSecret.GUEST_PATH).build())
-            .build().toJsonString();
+    /** Antigravity CLI's entry for the coordinator ({@link Server#antigravityServerJson}). */
+    static final String ANTIGRAVITY_SERVER_JSON = COORDINATOR.antigravityServerJson();
 
     /** {@link #ENTRY_VERSION} for Antigravity CLI's entry. */
-    static final String ANTIGRAVITY_ENTRY_VERSION = ToolDef.sha256hex("antigravity " + SERVER_NAME + " " + ANTIGRAVITY_SERVER_JSON)
-            .substring(0, 16);
+    static final String ANTIGRAVITY_ENTRY_VERSION = COORDINATOR.antigravityEntryVersion();
 
     /**
      * Node, run as the agent, that sets ({@code add}) or deletes ({@code remove}) the server's
@@ -212,6 +309,12 @@ public final class McpClientRegistration {
      * that is missing is made by an {@code add}.
      */
     static String configEdit(String config, String key, String serverJson) {
+        return configEdit(config, key, SERVER_NAME, serverJson);
+    }
+
+    /** {@link #configEdit(String, String, String)} for the server named {@code name}. */
+    static String configEdit(String config, String key, String name, String serverJson) {
+        var entry = "m['" + name + "']";
         return "const fs=require('fs'),path=require('path');"
                 + "let f='" + config + "';try{f=fs.realpathSync(f)}catch(e){}"
                 + "const add=process.argv[1]==='add';let c={},mode=0o644;"
@@ -219,9 +322,9 @@ public final class McpClientRegistration {
                 + "catch(e){if(e.code!=='ENOENT')process.exit(1);if(!add)process.exit(0)}"
                 + "if(!c||typeof c!=='object'||Array.isArray(c))process.exit(1);"
                 + "const m=c." + key + "&&typeof c." + key + "==='object'&&!Array.isArray(c." + key + ")?c." + key + ":{};"
-                + "if(add)m." + SERVER_NAME + "=" + serverJson + ";"
-                + "else if(!m." + SERVER_NAME + ")process.exit(0);"
-                + "else delete m." + SERVER_NAME + ";"
+                + "if(add)" + entry + "=" + serverJson + ";"
+                + "else if(!" + entry + ")process.exit(0);"
+                + "else delete " + entry + ";"
                 + "c." + key + "=m;fs.mkdirSync(path.dirname(f),{recursive:true});"
                 + "const t=f+'.isx-'+process.pid;fs.writeFileSync(t,JSON.stringify(c,null,2)+'\\n',{mode});fs.renameSync(t,f)";
     }
@@ -245,7 +348,11 @@ public final class McpClientRegistration {
      * layout exits 1 with the file as it was, and the caller falls back to Claude Code's own
      * commands; nothing to change exits 0 and writes nothing.
      */
-    static final String CLAUDE_EDIT = """
+    static final String CLAUDE_EDIT = claudeEditScript(SERVER_NAME, SERVER_JSON);
+
+    /** {@link #CLAUDE_EDIT} for the server named {@code name}, whose entry is {@code serverJson}. */
+    static String claudeEditScript(String name, String serverJson) {
+        return """
             op=$1
             f=@CONFIG@
             k=$f.lock i=0
@@ -306,14 +413,13 @@ public final class McpClientRegistration {
             cp -p "$f" "$t" && printf '%s\n' "${o[@]}" > "$t" && mv -f "$t" "$f" && exit 0
             rm -f "$t"
             exit 1
-            """.replace("@CONFIG@", CLAUDE_CONFIG).replace("@NAME@", SERVER_NAME)
-            .replace("@ENTRY@", Container.shellQuote(SERVER_JSON));
+            """.replace("@CONFIG@", CLAUDE_CONFIG).replace("@NAME@", name)
+            .replace("@ENTRY@", Container.shellQuote(serverJson));
+    }
 
-    private static final String CLAUDE_REMOVE = "claude mcp remove --scope user " + SERVER_NAME;
-
-    /** {@link #CLAUDE_EDIT} for {@code op}, falling back to Claude Code's own commands when it was not made. */
-    private static String claudeEdit(String op, String fallback) {
-        return "bash -c " + Container.shellQuote(CLAUDE_EDIT) + " bash " + op + " || " + fallback;
+    /** {@link #claudeEditScript} for {@code op}, falling back to Claude Code's own commands when it was not made. */
+    private static String claudeEdit(Server server, String op, String fallback) {
+        return "bash -c " + Container.shellQuote(claudeEditScript(server.name(), server.serverJson())) + " bash " + op + " || " + fallback;
     }
 
     /** {@link #configEdit} for opencode's {@code mcp} object. */
@@ -349,8 +455,9 @@ public final class McpClientRegistration {
     private McpClientRegistration() {}
 
     /**
-     * Shell, run as root after the secret is in place, that brings each agent's registration in
-     * line with {@link #ENV}. Idempotent, since it rides in scripts retried until they answer, and
+     * Shell, run as root after the secret is in place, that brings each agent's registration of
+     * each server in line with its variable: {@link #ENV} for the coordinator's, {@link #WORKSHOP_ENV}
+     * for the workshop's. Idempotent, since it rides in scripts retried until they answer, and
      * best-effort like the delivery: an instance whose agent is missing or fails keeps that
      * agent's marker as it was, so the next start tries again, and the start goes on. A copy gets
      * one removal attempt per agent: its marker goes with it whatever the removal answered, so an
@@ -358,31 +465,44 @@ public final class McpClientRegistration {
      * no start after the first. Such a leftover entry reaches nothing: the copy has no stamp,
      * and the proxy refuses it.
      */
-    static final String GUEST_SCRIPT = "isx_mcp=$" + ENV + "; unset " + ENV + "; { " + AS_AGENT
-            // An edit of its config, else its own commands, removing first: add-json refuses a name already there
-            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, configHasEntry(CLAUDE_CONFIG),
-                    claudeEdit("remove", "isx_as_agent " + CLAUDE_REMOVE),
-                    claudeEdit("add", "{ isx_as_agent " + CLAUDE_REMOVE + "; isx_as_agent claude mcp add-json --scope user "
-                            + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON) + "; }"))
-            + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY,
-                    "codex mcp remove " + SERVER_NAME, CODEX_ADD_WITH_TIMEOUT)
+    static final String GUEST_SCRIPT = COORDINATOR.shellVar() + "=$" + ENV + "; " + WORKSHOP.shellVar() + "=$" + WORKSHOP_ENV
+            + "; unset " + ENV + " " + WORKSHOP_ENV + "; { " + AS_AGENT
+            + reconcileAll(COORDINATOR, MARKER, CODEX_MARKER, PI_MARKER, OPENCODE_MARKER, ANTIGRAVITY_MARKER)
+            + reconcileAll(WORKSHOP, WORKSHOP.marker(""), WORKSHOP.marker("codex"), WORKSHOP.marker("pi"),
+                    WORKSHOP.marker("opencode"), WORKSHOP.marker("antigravity"))
+            + "} >/dev/null 2>&1; unset " + COORDINATOR.shellVar() + " " + WORKSHOP.shellVar() + " isx_have; true";
+
+    /** The reconcile of {@code server} in each agent, with root's marker for each. */
+    private static String reconcileAll(Server server, String claudeMarker, String codexMarker, String piMarker,
+                                       String opencodeMarker, String antigravityMarker) {
+        var claudeRemove = "claude mcp remove --scope user " + server.name();
+        var opencodeEdit = configEdit(OPENCODE_CONFIG, "mcp", server.name(), server.opencodeServerJson());
+        var antigravityEdit = configEdit(ANTIGRAVITY_CONFIG, "mcpServers", server.name(), server.antigravityServerJson());
+        // An edit of its config, else its own commands, removing first: add-json refuses a name already there
+        return reconcile(server, onAgentPath("claude"), claudeMarker, server.entryVersion(), server.configHasEntry(CLAUDE_CONFIG),
+                    claudeEdit(server, "remove", "isx_as_agent " + claudeRemove),
+                    claudeEdit(server, "add", "{ isx_as_agent " + claudeRemove + "; isx_as_agent claude mcp add-json --scope user "
+                            + server.name() + " " + Container.shellQuote(server.serverJson()) + "; }"))
+            + reconcile(server, onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
+                    codexMarker, server.codexEntryVersion(), server.codexConfigHasEntry(),
+                    "codex mcp remove " + server.name(), server.codexAddWithTimeout())
             // pi mcp add replaces an entry of the same name, so only a copy removes it
-            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, configHasEntry(PI_CONFIG),
-                    "pi mcp remove " + SERVER_NAME,
-                    "pi mcp add " + SERVER_NAME + " "
-                            + String.join(" ", PI_ADD_ARGS.stream().map(Container::shellQuote).toList()))
+            + reconcile(server, onAgentPath("pi"), piMarker, server.piEntryVersion(), server.configHasEntry(PI_CONFIG),
+                    "pi mcp remove " + server.name(),
+                    "pi mcp add " + server.name() + " "
+                            + String.join(" ", server.piAddArgs().stream().map(Container::shellQuote).toList()))
             // Set in place, so it is never removed first either; the edit is Node's, which opencode's own
             // binary does not need, so an instance without it is left to try again rather than run a missing command
-            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, configHasEntry(OPENCODE_CONFIG),
-                    "node -e " + Container.shellQuote(OPENCODE_EDIT) + " remove",
-                    "node -e " + Container.shellQuote(OPENCODE_EDIT) + " add")
+            + reconcile(server, onAgentPath("opencode") + " && " + onAgentPath("node"), opencodeMarker,
+                    server.opencodeEntryVersion(), server.configHasEntry(OPENCODE_CONFIG),
+                    "node -e " + Container.shellQuote(opencodeEdit) + " remove",
+                    "node -e " + Container.shellQuote(opencodeEdit) + " add")
             // The same edit of agy's config; the bridge is root's file from the build, and an image without it waits for a rebuild
-            + reconcile(onAgentPath("agy") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, configHasEntry(ANTIGRAVITY_CONFIG),
-                    "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " remove",
-                    "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " add")
-            + "} >/dev/null 2>&1; unset isx_mcp isx_have; true";
+            + reconcile(server, onAgentPath("agy") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
+                    antigravityMarker, server.antigravityEntryVersion(), server.configHasEntry(ANTIGRAVITY_CONFIG),
+                    "node -e " + Container.shellQuote(antigravityEdit) + " remove",
+                    "node -e " + Container.shellQuote(antigravityEdit) + " add");
+    }
 
     /**
      * Shell reconciling one agent: {@code add} when granted and its marker or config does not
@@ -390,9 +510,9 @@ public final class McpClientRegistration {
      * run through {@code isx_as_agent}, only when {@code present}, root's test that what they run
      * is on the agent's PATH ({@link #onAgentPath}), holds.
      */
-    private static String reconcile(String present, String marker, String version, String hasEntry,
+    private static String reconcile(Server server, String present, String marker, String version, String hasEntry,
                                     String remove, String add) {
-        return "if [ \"$isx_mcp\" = 1 ]; then isx_have=; [ -e " + marker + " ] && read -r isx_have < " + marker + "; "
+        return "if [ \"$" + server.shellVar() + "\" = 1 ]; then isx_have=; [ -e " + marker + " ] && read -r isx_have < " + marker + "; "
                 + "{ [ \"$isx_have\" = " + version + " ] && " + hasEntry + "; } || { " + present
                 + " && { isx_as_agent " + add
                 + " && install -d -m 755 " + MARKER_DIR + " && printf '%s\\n' " + version + " > " + marker + "; }; }; "

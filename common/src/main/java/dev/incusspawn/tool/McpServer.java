@@ -36,6 +36,9 @@ public record McpServer(String name, String description, List<String> command, M
      */
     public static final String RESERVED_NAME = "isx";
 
+    /** The name that stays the workshop server's, which every start reconciles the same way (#3339). */
+    public static final String RESERVED_WORKSHOP_NAME = "isx-workshop";
+
     /** A parameter placeholder substitution left in place, since the parameter has no value. */
     private static final Pattern UNSET_PARAM = Pattern.compile("\\$\\{param_[^}]*}");
 
@@ -174,7 +177,9 @@ public record McpServer(String name, String description, List<String> command, M
         if (name == null || !NAME.matcher(name).matches()) {
             return "name must be lowercase letters, digits, '-' and '_', starting with a letter or digit";
         }
-        if (RESERVED_NAME.equals(name)) return "name 'isx' is reserved for isx's own MCP server";
+        if (RESERVED_NAME.equals(name) || RESERVED_WORKSHOP_NAME.equals(name)) {
+            return "name '" + name + "' is reserved for isx's own MCP server";
+        }
         var hasCommand = !entry.getCommand().isEmpty();
         var hasUrl = entry.getUrl() != null;
         if (hasCommand == hasUrl) return "must set exactly one of 'command' (stdio) or 'url' (HTTP)";

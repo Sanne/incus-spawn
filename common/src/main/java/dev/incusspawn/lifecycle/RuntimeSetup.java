@@ -158,6 +158,7 @@ public final class RuntimeSetup {
      * @param secret     the instance secret to put in place (#934), or null for none
      * @param mcpCaller  whether the instance holds the {@code mcp-caller} grant, which the same
      *                   exec reconciles its Claude Code registration with (#1182)
+     * @param workshop   whether it holds a workshop session, whose server the same exec registers (#3339)
      * @param placeholders the variables to give the secret's proof tokens in (#1106)
      * @param out        where the wait is shown, and a setup that may be incomplete or an SSH entry
      *                   that failed is reported, rather than bare stderr: the TUI keeps a branch's
@@ -165,7 +166,7 @@ public final class RuntimeSetup {
      */
     public static void setupRuntime(IncusClient incus, String name,
                                    NetworkMode networkMode, RuntimeConfig prefetched, InstanceSecret.Delivery secret,
-                                   boolean mcpCaller, List<ProofToken.Placeholder> placeholders,
+                                   boolean mcpCaller, boolean workshop, List<ProofToken.Placeholder> placeholders,
                                    Output out) {
         // Build a single setup script that handles readiness polling, home
         // ownership, terminfo, and tool readiness — all in one exec call.
@@ -175,7 +176,7 @@ public final class RuntimeSetup {
         var setupScript = buildSetupScript(prefetched, prefetched.buildSourceJson(), networkMode, sshKeys, secret != null,
                 GuestHostname.script(name, prefetched.instance()));
         out.stepStart("Waiting for the instance to start");
-        var env = secret != null ? InstanceSecret.guestEnv(secret, mcpCaller, placeholders) : Map.<String, String>of();
+        var env = secret != null ? InstanceSecret.guestEnv(secret, mcpCaller, workshop, placeholders) : Map.<String, String>of();
         long waiting = System.nanoTime();
         var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS,
                 setupRunLimit(prefetched.buildSourceJson()), env, "sh", "-c", setupScript);
