@@ -167,6 +167,14 @@ public class MitmProxy {
     private final HostPortRelay hostPortRelay;
     /** The ports {@code exposed-host-ports:} lists as of the last config read; none by default. */
     private volatile List<Integer> exposedHostPorts = List.of();
+    /** {@code rex:} of the config last read, for the Rex bridge (#3393). */
+    private volatile dev.incusspawn.config.RexConfig rexConfig = dev.incusspawn.config.RexConfig.DEFAULT;
+    /**
+     * Each running {@code rex} instance's Rex at the host's Tailscale address (#3393); null until
+     * {@link #setIncusClient}. Only its lifecycle is reached from here: nothing that routes a
+     * request holds it ({@code RexBridgeExecGateTest}).
+     */
+    private volatile RexTailscaleBridge rexBridge;
     /** What serves one instance's MCP session; tests replace the {@code isx} it runs. */
     private java.util.function.Function<String, List<String>> mcpCommand = McpBridge::isxMcp;
 
@@ -456,6 +464,9 @@ public class MitmProxy {
     public void setIncusClient(dev.incusspawn.incus.IncusClient incusClient) {
         var registry = new InstanceRegistry(incusClient);
         this.instanceRegistry = registry;
+        var rex = RexTailscaleBridge.forHost(incusClient, registry);
+        rex.configure(rexConfig);
+        this.rexBridge = rex;
         // Populate before serving: an empty snapshot cannot authorize any instance.
         // Off the event loop -- this runs during
         // startup, but keep the blocking call explicit so it stays that way.
@@ -718,6 +729,9 @@ public class MitmProxy {
         confirmedCache.useConfig(ToolProxyResolver.servedConfirmedCacheDomains(config, acrossAccounts, ProxyLog::warn),
                 config.confirmedCache().maxSize(ProxyLog::warn));
         exposedHostPorts = withoutOwnPorts(config.exposedHostPorts().ports(ProxyLog::warn));
+        rexConfig = config.rex(ProxyLog::warn);
+        var rex = rexBridge;
+        if (rex != null) rex.configure(rexConfig);
         return previous;
     }
 
@@ -1179,6 +1193,9 @@ public class MitmProxy {
         // Before onReady, which points bridge DNS at them. A port that cannot be bound is said
         // and skipped: it never stops the proxy.
         if (!stopping) hostPortRelay.listen(exposedHostPorts);
+        // Its listeners are on the host's Tailscale addresses, which nothing else here binds
+        var rex = rexBridge;
+        if (!stopping && rex != null) rex.start();
 
         // Once the ports are this proxy's, so an older one no longer writes to the caches, and
         // before onReady, so a test or a new instance meets the caches swept
@@ -1423,6 +1440,8 @@ public class MitmProxy {
             if (workshop != null) stopStep("Workshop bridge", workshop::stop);
             stopStep("Host route relay", hostRouteRelay::stop);
             stopStep("Host port relay", hostPortRelay::stop);
+            var rex = rexBridge;
+            if (rex != null) stopStep("Rex bridge", rex::stop);
             stopStep("Event log", () -> apiActivity.closeEvents(deadline));
             awaitClose("Health listener", healthHttpServer, healthDeadline(deadline));
         } finally {

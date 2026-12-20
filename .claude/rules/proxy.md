@@ -299,6 +299,11 @@ Key design:
 - **The host's Tailscale admits only its owner's other devices, fail closed (#3392).**
   `TailscaleClient.admits` and `Admission` refuse a tagged or ownerless host, the host's own node, a tagged or shared-in caller, an unknown address and any failure to ask; never turn one of those into an admission, since the host's own node is every local process.
   The certificate's key stays in memory, never in a file of isx's, and `rex.tailscale: auto` never asks for privilege nor reports on a start (design/proxy.md "The host's Tailscale").
+- **The Rex bridge checks the caller before TLS, and only it runs a guest command (#3393).**
+  `RexTailscaleBridge` closes a source outside Tailscale's ranges at the accept, then asks `TailscaleClient.admits` from the source address and closes a refused connection before its handshake; never read a caller's bytes first.
+  Keep the pending cap and the listing re-check before the exec, which refuses while the registry's listing is unavailable.
+  It binds the host's Tailscale addresses alone, never a wildcard, and relays through one `GuestExec` of the constant `GUEST_COMMAND`: nothing from the stream may choose the instance or the command, and the port the connection arrived on names the instance.
+  No other proxy class may reach that exec, which `RexBridgeExecGateTest` holds, and the targets come from the registry's listing, never a table of the proxy's own (design/proxy.md "The Rex bridge over Tailscale").
 - **`security.ipv4_filtering` is load-bearing**, not incidental hardening: without it a container can re-address itself as a neighbour and spend that neighbour's credentials, so the whole model would be decorative.
   Set by `InstanceLifecycle.configureBranch` (a refused setting is retried without it and warned about, never fails the branch), re-armed on every stopped start by `InstanceLifecycle.prepareForStart` (package-private, reached only through `startForUse` and VM agent recovery; both shells get there through `InstancePrep.repairBeforeUse` and `readyForUse` -- `IpFilteringRearmTest`, `InstancePrepTest`), which also restores it on instances the fallback below turned off.
   **Setting it succeeds even where it cannot be enforced**.

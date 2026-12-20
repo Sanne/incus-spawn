@@ -34,6 +34,17 @@ public record RexConfig(Tailscale tailscale, PortRange portRange) {
     /** No section: {@code auto}, and isx's own ports. */
     public static final RexConfig DEFAULT = new RexConfig(Tailscale.AUTO, null);
 
+    /**
+     * isx's own ports, when {@code tailscale-port-range} names none: room for a bridge subnet up to
+     * a {@code /22}, whose addresses are an instance's position in it (#3393).
+     */
+    public static final PortRange DEFAULT_PORT_RANGE = new PortRange(41000, 42023);
+
+    /** The ports the bridge listens on: the configured range, else {@link #DEFAULT_PORT_RANGE}. */
+    public PortRange ports() {
+        return portRange == null ? DEFAULT_PORT_RANGE : portRange;
+    }
+
     /** {@code rex.tailscale}. */
     public enum Tailscale {
         /**
