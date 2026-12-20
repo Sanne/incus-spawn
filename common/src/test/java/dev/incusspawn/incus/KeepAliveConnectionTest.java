@@ -181,6 +181,7 @@ class KeepAliveConnectionTest {
                 () -> conn.execute("GET", "/1.0", null, Map.of(), new byte[0], 5),
                 "a server-closed connection must surface as stale, not a generic error");
         assertEquals(KeepAliveConnection.State.DEAD, conn.state());
+        conn.close();
     }
 
     @Test
@@ -241,6 +242,7 @@ class KeepAliveConnectionTest {
                 "a parse error must surface as an I/O failure, which callers handle");
         assertEquals(KeepAliveConnection.State.DEAD, conn.state(),
                 "a connection that failed to parse a response must be marked DEAD, not reused");
+        conn.close();
     }
 
     @Test
