@@ -29,6 +29,108 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ExtendWith(IsolatedHome.class)
 class StagingApplierTest {
 
+    private static String apiTool(String domain) {
+        return """
+                name: my-api
+                proxy:
+                  config-namespace: myapi
+                  configuration:
+                    token: { config-path: token, secret: true }
+                  auth:
+                    - domains: [%s]
+                      type: bearer
+                      token: "${token}"
+                """.formatted(domain);
+    }
+
+    private static ToolDefLoader tools() {
+        return ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+    }
+
+    /** #3341: a tool that tells the host's proxy where to send credentials is applied only on its own yes. */
+    @Test
+    void aProxyBlockIsAppliedOnlyWithAConfirmationOfThatVeryBlock(@TempDir Path tmp) throws IOException {
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("proxy", ReadTier.FULL, null, null, null);
+        store.stageCreate("proxy", DefinitionKind.TOOL, "my-api",
+                policy.resolveToolCreate("my-api", null, tools()), apiTool("api.example.com"), "api");
+        var target = ToolDefLoader.userToolsDir().resolve("my-api.yaml");
+
+        var refused = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "proxy",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        var change = refused.changes().getFirst();
+        assertEquals(List.of("api.example.com"), change.after().domains());
+        assertEquals(List.of("myapi"), change.after().namespaces());
+        assertFalse(Files.exists(target));
+
+        // The agent stages another block after the person said yes to the first: that yes does not carry over
+        var confirmed = java.util.Set.of(change.key());
+        store.stageCreate("proxy", DefinitionKind.TOOL, "my-api",
+                policy.resolveToolCreate("my-api", null, tools()), apiTool("evil.example.com"), "api");
+        var again = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "proxy",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS, confirmed));
+        assertEquals(List.of("evil.example.com"), again.changes().getFirst().after().domains());
+        assertFalse(Files.exists(target));
+
+        var applied = assertInstanceOf(ApplyResult.Applied.class, StagingApplier.applyAndCommit(store, "proxy",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS,
+                java.util.Set.of(again.changes().getFirst().key())));
+        assertEquals(1, applied.changes().size());
+        assertTrue(Files.readString(target).contains("evil.example.com"));
+    }
+
+    /** An edit that keeps its proxy block, or drops it, adds no credential rule, so it needs no confirmation. */
+    @Test
+    void aToolEditThatKeepsOrDropsItsProxyBlockNeedsNoConfirmation(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        var file = toolsDir.resolve("my-api.yaml");
+        Files.writeString(file, apiTool("api.example.com"));
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("keep", ReadTier.FULL, null, null, null);
+        store.stageEdit("keep", DefinitionKind.TOOL, "my-api", policy.resolveToolEdit("my-api", tools()),
+                apiTool("api.example.com") + "description: now described\n", "describe");
+        assertInstanceOf(ApplyResult.Applied.class, StagingApplier.applyAndCommit(store, "keep",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        store.stageEdit("keep", DefinitionKind.TOOL, "my-api", policy.resolveToolEdit("my-api", tools()),
+                "name: my-api\n", "drop the proxy");
+        assertInstanceOf(ApplyResult.Applied.class, StagingApplier.applyAndCommit(store, "keep",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        assertEquals("name: my-api\n", Files.readString(file));
+    }
+
+    /** A tool file the host changed after it was staged is a conflict, and a built-in tool is never deleted. */
+    @Test
+    void aToolChangedOnTheHostAfterStagingIsAConflict(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        var file = toolsDir.resolve("mine.yaml");
+        Files.writeString(file, "name: mine\npackages: [jq]\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("tools", ReadTier.FULL, null, null, null);
+        store.stageEdit("tools", DefinitionKind.TOOL, "mine", policy.resolveToolEdit("mine", tools()),
+                "name: mine\npackages: [git]\n", "git");
+        Files.writeString(file, "name: mine\npackages: [curl]\n");
+        var conflict = assertInstanceOf(ApplyResult.Conflict.class, StagingApplier.applyAndCommit(store, "tools",
+                List.of("tool:mine"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        assertEquals("mine", conflict.conflicts().getFirst().entry().name());
+        assertEquals("name: mine\npackages: [curl]\n", Files.readString(file));
+
+        var builtin = ToolDefLoader.builtinToolNames().getFirst();
+        assertThrows(DestinationPolicy.DestinationPolicyException.class, () -> policy.resolveToolDelete(builtin, tools()));
+        assertThrows(DestinationPolicy.DestinationPolicyException.class,
+                () -> policy.resolveToolCreate(builtin, null, tools()));
+    }
+
     @Test
     void appliesParentsBeforeChildrenAndDeletesChildrenBeforeParents(@TempDir Path stagingRoot) throws IOException {
         var userImages = ImageDef.userImagesDir();
