@@ -66,7 +66,12 @@ jobs:
       - name: Checkout
         run: |
           git init -q .
-          git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA"
+          # A route to github.com can be down for minutes (#3417): three tries, 15 seconds apart.
+          for attempt in 1 2 3; do
+            git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 15
+          done
           git checkout -q --detach FETCH_HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -175,7 +180,12 @@ jobs:
       - name: Checkout
         run: |
           git init -q .
-          git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA"
+          # A route to github.com can be down for minutes (#3417): three tries, 15 seconds apart.
+          for attempt in 1 2 3; do
+            git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 15
+          done
           git checkout -q --detach FETCH_HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -357,7 +367,12 @@ jobs:
       - name: Checkout
         run: |
           git init -q .
-          git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA"
+          # A route to github.com can be down for minutes (#3417): three tries, 15 seconds apart.
+          for attempt in 1 2 3; do
+            git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 15
+          done
           git checkout -q --detach FETCH_HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -394,7 +409,12 @@ jobs:
       - name: Checkout
         run: |
           git init -q .
-          git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA"
+          # A route to github.com can be down for minutes (#3417): three tries, 15 seconds apart.
+          for attempt in 1 2 3; do
+            git fetch -q --depth 1 https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git "$GITHUB_SHA" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 15
+          done
           git checkout -q --detach FETCH_HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

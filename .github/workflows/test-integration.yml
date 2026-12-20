@@ -35,16 +35,28 @@ jobs:
   changes:
     if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 16
     outputs:
       unit: ${{ steps.select.outputs.unit }}
       full: ${{ steps.select.outputs.full }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The merge GitHub made and its two parents: the base and the pull request's head
+          fetch-depth: 2
+
+      - name: Wait before retrying the checkout
+        if: github.event_name == 'pull_request' && steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: github.event_name == 'pull_request' && steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
 
       - name: Select the jobs
@@ -75,7 +87,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 16
     continue-on-error: true
     permissions:
       actions: read     # the heartbeat workflow's runs
@@ -84,6 +96,18 @@ jobs:
       runner: ${{ steps.route.outputs.runner }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github
@@ -109,6 +133,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -174,7 +208,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 16
     permissions:
       actions: read     # the heartbeat workflow's runs
       contents: read
@@ -182,6 +216,18 @@ jobs:
       runner: ${{ steps.route.outputs.runner }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github
@@ -199,11 +245,12 @@ jobs:
   # standard label, free on a public repository; -xlarge is billed and would only buy speed. Not in
   # cancel-on-unit-failure's needs: a Mac-only failure leaves the Linux jobs worth finishing, and it
   # starts alongside unit-tests rather than after it, so a Linux failure still cancels it early.
-  # 30 minutes: green runs on macos-15 took 16 to 19 minutes, and 20 cancelled passing runs (#1839).
+  # 45 minutes: green runs on macos-15 took 16 to 19 minutes, 20 cancelled passing runs (#1839), and a
+  # retried checkout can take another 15 (#3417).
   unit-tests-macos:
     needs: [mac-route]
     runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       fell-back: ${{ steps.gate.outputs.fell-back }}
     steps:
@@ -229,7 +276,17 @@ jobs:
           esac
 
       - name: Checkout
+        id: checkout
+        continue-on-error: true
         if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -289,7 +346,7 @@ jobs:
     needs: [unit-tests-macos]
     if: ${{ !cancelled() && needs.unit-tests-macos.outputs.fell-back == 'true' }}
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       # The project's Mac runner takes a job only while the agent runner does not hold the Mac
       # (#2298). Its job-started hook records which for this job; one it gave up runs again on
@@ -313,7 +370,17 @@ jobs:
           esac
 
       - name: Checkout
+        id: checkout
+        continue-on-error: true
         if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -376,6 +443,16 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run the upstream engine's fixture tests
@@ -389,6 +466,16 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run the Mac kernel gate and record on a fixture repository
@@ -403,6 +490,16 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -481,6 +578,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -524,6 +631,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -578,9 +695,19 @@ jobs:
     name: launcher-linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     container: public.ecr.aws/docker/library/swift:6.1-noble@sha256:42b58c8cff07f45e6f083ade65743b5b147d0c01d4370d602fcf3c7b37dc1cac
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test the relay
@@ -606,7 +733,7 @@ jobs:
   launcher-macos:
     needs: [mac-route]
     runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       fell-back: ${{ steps.gate.outputs.fell-back }}
     steps:
@@ -632,7 +759,17 @@ jobs:
           esac
 
       - name: Checkout
+        id: checkout
+        continue-on-error: true
         if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the tests of the relay and of the launcher's own parts
@@ -687,7 +824,7 @@ jobs:
     needs: [launcher-macos]
     if: ${{ !cancelled() && needs.launcher-macos.outputs.fell-back == 'true' }}
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       # The project's Mac runner takes a job only while the agent runner does not hold the Mac
       # (#2298). Its job-started hook records which for this job; one it gave up runs again on
@@ -711,7 +848,17 @@ jobs:
           esac
 
       - name: Checkout
+        id: checkout
+        continue-on-error: true
         if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the tests of the relay and of the launcher's own parts
@@ -790,6 +937,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Restore appliance image
@@ -1034,6 +1191,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Oracle GraalVM 25.6
@@ -1123,6 +1290,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Incus
@@ -1692,6 +1869,16 @@ jobs:
       SHAPE: ${{ matrix.shape }}
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Enable KVM
@@ -1807,6 +1994,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Incus (deliberately WITHOUT 'incus admin init')
@@ -1917,9 +2114,21 @@ jobs:
     if: ${{ always() && (github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork) }}
     needs: [changes, linux-route, unit-tests, mac-route, unit-tests-macos, unit-tests-macos-fallback, upstream-engine-steps, kernel-mac-gate-steps, uber-jar-smoke, cancel-on-unit-failure, build-native-cli, build-native-proxy, build_appliance, launcher-linux, launcher-macos, launcher-macos-fallback, integration-tests, macos-role, isx-integration-tests-native, host-distro, fresh-daemon-init]
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 16
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github

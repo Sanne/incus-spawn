@@ -34,7 +34,8 @@ Under dash that failure is silent, since the shell runs the host's command of th
 `GitTestServer` holds its listening socket and serves each connection with `git daemon --inetd`, since a port released for a daemon to bind could be taken by a concurrent test first.
 Four run at a time, and on three CPUs the class takes 10 s instead of 36 s.
 The suite kept growing, and by November 2026 green runs on `macos-15` took 16 to 19 minutes, so a 20-minute limit cancelled runs with every test passed.
-So `unit-tests-macos` and its fallback now have 30 minutes, which still stops a hung run (#1839).
+So `unit-tests-macos` and its fallback were given 30 minutes, which still stops a hung run (#1839).
+A retried checkout can add about 15 minutes before the tests start, so they now have 45 (#3417).
 A class added to the concurrent set must share no state between its tests: no bound `Output`, system property or fixed port.
 
 **A docs-only change runs the docs gates** (#1960).
@@ -54,6 +55,17 @@ The second does not continue on error, so two failures still fail the job, and o
 A local action keeps the pair in one place with no third-party dependency in the release path.
 Diagnostic uploads keep a single attempt, since nothing downloads them.
 `WorkflowArtifactUploadRetryTest` checks both the action and that no deliverable upload bypasses it.
+
+**Every checkout is retried once.**
+A hosted runner has failed to reach github.com for all three of `actions/checkout`'s own fetches, about two minutes each, failing the job before it ran anything (#3417).
+So every `actions/checkout` step continues on error, and a short pause and a second checkout with the same pinned action and the same inputs run only when it failed.
+A local composite action cannot hold the pair, since its file reaches the runner only through the checkout, so each workflow writes the three steps out.
+A step's own `if:` is kept on its pause and retry, so a gated job's steps all still read the gate.
+The retry does not continue on error, so two failures still fail the job.
+A job that checks out has a time limit both attempts fit in, or the limit would end it before the retry runs.
+`release.yml` fetches the run's commit with `git fetch`, which retries nothing, so each of its checkouts runs the fetch in a loop that pauses between tries.
+The retry gives up when the route stays down for longer than its attempts last, and then the job still has to be re-run.
+`WorkflowCheckoutRetryTest` holds both shapes.
 
 **GraalVM's setup is cached and retried once.**
 Oracle's GraalVM download has answered `Unexpected HTTP response: 500` for longer than `setup-graalvm`'s own three tries, about 30 seconds, failing a job before any build step ran (#2873).

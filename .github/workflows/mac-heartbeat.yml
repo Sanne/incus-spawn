@@ -58,13 +58,26 @@ jobs:
     needs: [heartbeat]
     if: ${{ !cancelled() && vars.MAC_RUNNER_ENABLED == 'true' && github.repository == 'Sanne/incus-spawn' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 16
     continue-on-error: true
     permissions:
       actions: write    # dispatch the next run, and read the runs
       contents: read
     steps:
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github

@@ -85,7 +85,7 @@ class PreviewWorkflowTest {
     @Test
     void theBuildsCheckoutKeepsNoCredentialAndItUploadsTheSite() throws IOException {
         var checkouts = steps(BUILD).stream()
-                .filter(s -> s.pathText("uses", "").startsWith("actions/checkout@")).toList();
+                .filter(WorkflowCheckout::isFirstAttempt).toList();
         assertEquals(1, checkouts.size(), "preview.yml checks out once");
         var with = checkouts.getFirst().path("with");
         assertTrue(with.has("persist-credentials") && !with.path("persist-credentials").asBoolean(true),
