@@ -74,7 +74,14 @@ class WorkshopLaunch {
     private static final int CLONE_OUTPUT = 64 * 1024;
 
     /** What the command line asked for. */
-    record Options(String target, String repo, String from, String read) {}
+    record Options(String target, String repo, String from, String read, boolean verifyBuilds) {
+        Options(String target, String repo, String from, String read) {
+            this(target, repo, from, read, false);
+        }
+    }
+
+    /** A built template: the tools it was built with, and whether its instances are virtual machines. */
+    record Built(Set<String> tools, boolean vm) {}
 
     /** The template a workshop branches, and the agent it runs. */
     record Source(String template, WorkshopAgent agent) {}
@@ -108,16 +115,17 @@ class WorkshopLaunch {
         return WorkshopRepo.detect(dir);
     }
 
-    /** The built templates and the tools each was built with, from one listing. */
-    Map<String, Set<String>> builtTemplates() {
-        var built = new LinkedHashMap<String, Set<String>>();
+    /** The built templates, the tools each was built with and whether it is a VM, from one listing. */
+    Map<String, Built> builtTemplates() {
+        var built = new LinkedHashMap<String, Built>();
         for (var entry : incus().listJsonConfig().asList()) {
             var config = entry.path("config");
             if (!Metadata.TYPE_BASE.equals(config.pathText(Metadata.TYPE, ""))) continue;
             var name = entry.pathText("name", "");
             if (name.isEmpty() || name.endsWith(BuildCommand.REBUILDING_SUFFIX)) continue;
             var source = BuildSource.fromJson(config.pathText(Metadata.BUILD_SOURCE, null));
-            built.put(name, source == null ? Set.of() : Set.copyOf(source.listedTools()));
+            built.put(name, new Built(source == null ? Set.of() : Set.copyOf(source.listedTools()),
+                    dev.incusspawn.incus.MachineType.fromIncus(entry) == dev.incusspawn.incus.MachineType.VM));
         }
         return built;
     }
@@ -233,6 +241,42 @@ class WorkshopLaunch {
         return RuntimeServices.toolSetups();
     }
 
+    /** Whether isx runs on macOS, where --verify-builds cannot run. */
+    boolean macOS() {
+        return dev.incusspawn.Platform.isMacOS();
+    }
+
+    /** Whether this host's Incus runs virtual machines; empty when it does not say. Asked only to explain a refusal. */
+    java.util.Optional<Boolean> runsVirtualMachines() {
+        try {
+            return incus().supportsVirtualMachines();
+        } catch (RuntimeException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    /**
+     * Runs {@code script} as the agent in {@code instance}; its output, and null when it exited 0,
+     * else why not. Each stream keeps at most its last {@link #CLONE_OUTPUT} bytes, so a guest that
+     * writes without stopping until the limit cannot grow the host's memory; unlike a capture, what
+     * it printed is still read when the limit cuts it off.
+     */
+    String[] runAsAgentReading(String instance, String script, Duration limit) {
+        var out = new dev.incusspawn.util.TailBuffer(CLONE_OUTPUT);
+        var errors = new dev.incusspawn.util.TailBuffer(CLONE_OUTPUT);
+        var outcome = GuestExec.in(incus(), instance).within(limit).loginShell("agentuser", script)
+                .piped(InputStream.nullInputStream(), out, errors);
+        var said = out.text();
+        if (outcome instanceof GuestExec.Outcome.Exited exited) {
+            // Output past the cap is not read as a whole answer, whatever the exit
+            if (exited.success() && out.truncated()) return new String[] {said, "it printed more than " + CLONE_OUTPUT + " bytes"};
+            if (exited.success()) return new String[] {said, null};
+            var why = errors.text().strip();
+            return new String[] {said, why.isEmpty() ? "it exited with " + exited.code() : why};
+        }
+        return new String[] {said, "it did not finish in time"};
+    }
+
     // ── the flow ─────────────────────────────────────────────────────────────
 
     int run(Options options) throws IOException {
@@ -266,7 +310,15 @@ class WorkshopLaunch {
             }
             repo = new WorkshopRepo.Remote(url, null, WorkshopRepo.dirFor(url));
         }
-        var source = chooseSource(options.from());
+        if (options.verifyBuilds()) {
+            var refusal = WorkshopNested.hostRefusal(macOS());
+            if (refusal.isPresent()) {
+                var lines = refusal.get();
+                BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
+                return 1;
+            }
+        }
+        var source = chooseSource(options.from(), options.verifyBuilds());
         if (source == null) return 1;
         var config = config();
         if (tier == null) tier = askTier(config);
@@ -283,7 +335,8 @@ class WorkshopLaunch {
         try {
             var handed = repo != null && handOver(instance, repo) ? repo : null;
             if (handed != null) trustClone(instance, handed);
-            var brief = brief(options.target(), repo, handed, tier);
+            var nested = options.verifyBuilds() && readyNestedIsx(instance, config);
+            var brief = brief(options.target(), repo, handed, tier, nested);
             var briefFailure = runAsAgent(instance, "umask 077; cat > " + WorkshopAgent.BRIEF_PATH,
                     new ByteArrayInputStream(brief.getBytes(StandardCharsets.UTF_8)), BRIEF_LIMIT);
             if (briefFailure != null) {
@@ -388,9 +441,49 @@ class WorkshopLaunch {
 
     // ── the source ───────────────────────────────────────────────────────────
 
+    /**
+     * Readies the nested isx of a {@code --verify-builds} workshop: checks that it answers, and
+     * makes {@code inherit} its default for each namespace the host has an account for. Whether it
+     * answered; what failed is warned of, and the workshop goes on without it.
+     */
+    boolean readyNestedIsx(String instance, SpawnConfig config) {
+        BuildOutput.stepStart("Setting up the isx inside the instance");
+        var namespaces = WorkshopNested.inheritedNamespaces(config);
+        String[] ran;
+        try {
+            ran = runAsAgentReading(instance, WorkshopNested.guestScript(namespaces), NESTED_LIMIT);
+        } catch (RuntimeException e) {
+            // A failed exec is a nested isx that did not answer: the workshop goes on without it
+            ran = new String[] {"", BaseCommand.failure(e)};
+        }
+        var outcome = WorkshopNested.Outcome.of(ran[0]);
+        if (!outcome.ready()) {
+            BuildOutput.stepFail(lines(ran[1] == null ? "isx did not answer" : ran[1]));
+            BuildOutput.warn(literal("The isx inside the instance does not answer."),
+                    literal("The agent cannot build there, and still tries packages and commands."));
+            return false;
+        }
+        BuildOutput.stepDone();
+        // A script that answered and then did not finish may have set none of the namespaces it did not name
+        var notInherited = ran[1] == null ? outcome.notInherited() : namespaces;
+        if (!notInherited.isEmpty()) {
+            BuildOutput.warn(format("The isx inside did not take 'inherit' for: %s.", line(String.join(", ", notInherited))),
+                    literal("Its builds go without those accounts."));
+        }
+        return true;
+    }
+
+    /** How long readying the nested isx may take. */
+    private static final Duration NESTED_LIMIT = Duration.ofMinutes(2);
+
     /** The template to branch and its agent, or null once the error is said. */
     Source chooseSource(String from) {
-        Map<String, Set<String>> built;
+        return chooseSource(from, false);
+    }
+
+    /** The template to branch and its agent, one that can hold a nested isx when {@code nested}; null once the error is said. */
+    Source chooseSource(String from, boolean nested) {
+        Map<String, Built> built;
         try {
             built = builtTemplates();
         } catch (RuntimeException e) {
@@ -399,11 +492,22 @@ class WorkshopLaunch {
         }
         var preferred = config().getPreferredAgent();
         if (from != null) {
-            var tools = built.get(from);
-            if (tools == null) {
+            var template = built.get(from);
+            if (template == null) {
                 BuildOutput.error(format("template '%s' is not built.", line(from)), format("'isx build %s' builds it.", line(from)));
                 return null;
             }
+            if (nested && WorkshopNested.unfit(from, template) != null) {
+                // The template the workshop would take without --from is named to pass, else the definition to build one
+                built.values().removeIf(other -> !WorkshopNested.fits(other));
+                var fitting = pick(built, preferred);
+                var details = fitting != null
+                        ? List.of(format("Template '%s' fits: pass --from %s.", line(fitting.template()), line(fitting.template())))
+                        : WorkshopNested.offer();
+                BuildOutput.error(WorkshopNested.unfit(from, template), details.toArray(TerminalText[]::new));
+                return null;
+            }
+            var tools = template.tools();
             var agent = WorkshopAgent.of(tools, preferred);
             if (agent == null) {
                 BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", line(from)),
@@ -412,23 +516,38 @@ class WorkshopLaunch {
             }
             return new Source(from, agent);
         }
-        var defaultTools = built.get(DEFAULT_SOURCE);
-        if (defaultTools != null && WorkshopAgent.of(defaultTools, preferred) != null) {
-            return new Source(DEFAULT_SOURCE, WorkshopAgent.of(defaultTools, preferred));
+        if (nested) built.values().removeIf(template -> !WorkshopNested.fits(template));
+        var picked = pick(built, preferred);
+        if (picked != null) return picked;
+        if (nested) {
+            var lines = WorkshopNested.noTemplate(runsVirtualMachines());
+            BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
+            return null;
         }
-        Source fallback = null;
-        for (var entry : built.entrySet()) {
-            var agent = WorkshopAgent.of(entry.getValue(), preferred);
-            if (agent == null) continue;
-            if (agent.tool.equals(preferred)) return new Source(entry.getKey(), agent);
-            if (fallback == null) fallback = new Source(entry.getKey(), agent);
-        }
-        if (fallback != null) return fallback;
         BuildOutput.error(literal("the workshop needs a built template with a coding agent."),
                 format("'isx init' builds %s with your agent.", line(DEFAULT_SOURCE)),
                 literal("Or name another template with --from."),
                 format("The workshop runs %s.", line(String.join(", ", WorkshopAgent.toolNames()))));
         return null;
+    }
+
+    /**
+     * The template a workshop takes from {@code built} when none is named: {@link #DEFAULT_SOURCE}
+     * when it has an agent, else the first with the preferred agent, else the first with any; null for none.
+     */
+    private static Source pick(Map<String, Built> built, String preferred) {
+        var defaultTemplate = built.get(DEFAULT_SOURCE);
+        if (defaultTemplate != null && WorkshopAgent.of(defaultTemplate.tools(), preferred) != null) {
+            return new Source(DEFAULT_SOURCE, WorkshopAgent.of(defaultTemplate.tools(), preferred));
+        }
+        Source fallback = null;
+        for (var entry : built.entrySet()) {
+            var agent = WorkshopAgent.of(entry.getValue().tools(), preferred);
+            if (agent == null) continue;
+            if (agent.tool.equals(preferred)) return new Source(entry.getKey(), agent);
+            if (fallback == null) fallback = new Source(entry.getKey(), agent);
+        }
+        return fallback;
     }
 
     // ── the questions ────────────────────────────────────────────────────────
@@ -585,6 +704,11 @@ class WorkshopLaunch {
 
     /** The agent's first message: what the workshop is for, what it has, and the playbook. */
     static String brief(String target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier) {
+        return brief(target, asked, handed, tier, false);
+    }
+
+    /** The brief, with the nested isx's playbook when {@code nested}. */
+    static String brief(String target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier, boolean nested) {
         var text = new StringBuilder();
         text.append("You run in an isx workshop: a disposable isx instance where you help the user write isx templates.\n");
         text.append("The MCP server '").append(McpClientRegistration.WORKSHOP_SERVER_NAME)
@@ -609,6 +733,7 @@ class WorkshopLaunch {
             case METADATA -> "their names, parents, descriptions and tools";
             case FULL -> "whole";
         }).append(". A read past that records a request the user answers on the host.\n\n");
+        if (nested) text.append(WorkshopNested.brief());
         text.append("Follow this playbook, which the server also serves as its '").append(WorkshopPlaybook.PROMPT_NAME).append("' prompt:\n\n");
         text.append(WorkshopPlaybook.text()).append("\n\n");
         text.append("Start by saying in two sentences what you will do, then ask the user what the template is for.\n");

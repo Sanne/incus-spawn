@@ -44,10 +44,15 @@ public class WorkshopCommand extends BaseCommand {
             + " metadata (names, parents, descriptions and tools) or full (whole files, credentials replaced); asked when not given")
     String read;
 
+    @Option(name = "verify-builds", hasValue = false, description = "Run the workshop in a VM with an isx of its own,"
+            + " so the agent builds and tries a template before proposing it. Needs a template of 'type: vm' with the 'nested-isx' tool,"
+            + " on a Linux host with KVM")
+    boolean verifyBuilds;
+
     @Override
     protected CommandResult doExecute() throws Exception {
         return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal())
-                .run(new WorkshopLaunch.Options(target, repo, from, read)));
+                .run(new WorkshopLaunch.Options(target, repo, from, read, verifyBuilds)));
     }
 
     /**

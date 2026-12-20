@@ -104,8 +104,39 @@ record McpPrompt(String name, String description, String text) {
             When the staged change is complete, tell the user to review it: isx workshop review, or the \
             review that opens when the workshop ends.""");
 
+    /**
+     * The workshop's playbook for a clean-room build in the instance's own isx ({@code isx workshop
+     * --verify-builds}, #3342), which extends {@link #CRAFT_TEMPLATE}'s verification step.
+     */
+    static final McpPrompt VERIFY_BUILDS = new McpPrompt("verify-builds",
+            "How to build and branch a candidate template with the isx inside this instance before staging it",
+            """
+            Use this only when this instance runs an isx of its own: 'isx --version' answers and 'isx list' \
+            reaches its Incus. The user started the workshop with --verify-builds for it. That isx is \
+            separate from the user's host: what you build or branch with it stays in this instance.
+
+            1. Write the candidate where this isx reads it: ~/.config/incus-spawn/images/<name>.yaml for a \
+            template, ~/.config/incus-spawn/tools/<name>.yaml for a tool. Check it with \
+            'isx validate --kind=template <file>' or 'isx validate --kind=tool <file>'.
+            2. Build it: 'isx build <name>'. A first build downloads the base image and builds the \
+            parents, which takes minutes; later builds reuse them. The build runs each tool's 'verify:' \
+            command and shows what it printed under Verifying: give a tool you write one that proves it \
+            works, and read its result there. Fix what fails and build again.
+            3. Try it: 'isx branch <name>-check --from <name> --shell' is interactive, so for a check \
+            run 'isx branch <name>-check --from <name> --no-start', 'isx start <name>-check', then \
+            'isx exec <name>-check -- <command>' for each command the user's work needs, such as the \
+            project's build. Remove it afterwards with 'isx destroy <name>-check'.
+            4. Stage the file you built, unchanged, with stage_template or stage_tool, and tell the user \
+            what you built and ran and how long the build took.
+
+            Accounts here are 'inherit': an instance this isx makes uses this workshop's own accounts \
+            through the user's host, and never holds a credential. A tool whose 'proxy:' block works here \
+            changed only this isx's proxy: the user still confirms that block on the host. A build that \
+            downloads with a tool's sha256 does not check that the sha256 is right: it still comes from \
+            the publisher.""");
+
     /** The prompts the workshop server serves. */
-    static final List<McpPrompt> WORKSHOP = List.of(CRAFT_TEMPLATE);
+    static final List<McpPrompt> WORKSHOP = List.of(CRAFT_TEMPLATE, VERIFY_BUILDS);
 
     /** Its entry in {@code prompts/list}. */
     JqObject descriptor() {
