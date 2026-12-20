@@ -2011,7 +2011,7 @@ The port stays the same across a stop and a start, so an open Rex client reconne
 What this gives up:
 
 - An airgapped instance has no address, so it gets no listener.
-- A destroyed instance's port is reused by the next branch that takes its address; #3394 removes the host from Rex on destroy.
+- A destroyed instance's port is reused by the next branch that takes its address; isx removes the destroyed one's host from Rex and forgets the URL it showed (#3394).
 - An instance destroyed and made again under its name between two listings is not seen until the next listing; each connection checks the listing again just before its exec, by name and bridge address, so a listing that already has the change refuses it.
   While the last listing failed or hangs, no new connection is relayed, since the listing it would check may be stale; the listeners stay.
 - The port changes when the address does, as when `isx doctor` moves the bridge to another subnet.
@@ -2040,6 +2040,49 @@ MITM routing, the WebSocket relay, `McpBridge` and host routes run on what a gue
 
 **Deferred: an Incus proxy device for Linux containers**, a host socket leading to the guest's socket with no exec.
 If it is added, `isx` attaches it, never the proxy, and `BranchFlow` drops it in the copy request, or a branch would listen on its source's host socket.
+
+## Each instance's Tailscale URL is shown from what the bridge publishes
+
+A person needs an instance's URL to reach its Rex from another device, and isx gives it to the host's Rex too (#3394).
+The proxy publishes what its bridge serves in a host state file (`RexBridgeState`, at `Environment.rexBridgeStateFile`): the host's Tailscale name, the bridge's subnet and the port range.
+An instance's URL follows from these and its static address by the bridge's own port rule, and whether the bridge serves it at all by the rule its listeners follow (`RexIntegration.Bridging`), so the two cannot disagree.
+So a start, `isx list` and the TUI's details show the URL from one file read, with no Incus request and no Tailscale call.
+`isx list` reads the file only when some listed instance installs `rex`.
+
+The proxy writes the file while the host's Tailscale can carry the bridge: running, owned by a user, HTTPS on, and the subnet read.
+It does so before any `rex` instance exists, so the first instance's first start can show its URL; that costs a bridge read per reload on a host with Tailscale up, and asks for no certificate.
+It deletes the file when `rex.tailscale` is `false`, when Tailscale stops serving and when the certificate cannot be had, and writes it again only once a certificate is had, so a refused certificate does not flip each instance's URL as it stops and starts.
+A reload, or a Tailscale status other than the one the certificate was refused under, such as HTTPS turned on for the tailnet, lets it write the file again before then, since either may make a certificate possible.
+A Tailscale restart or a sleep that brings back the same status does not.
+A check that finds nothing changed writes nothing.
+A stopping proxy keeps the file, since the next one serves the same: deleting it would make every start before that proxy's first check edit Rex's host down to `ssh://` and back, and say the URL again.
+
+What this gives up:
+
+- The URL is shown from what the bridge would serve, not from an open listener.
+  A port another program holds, or a certificate Tailscale has not issued yet, still shows the URL; the proxy's log names the failure.
+- While no proxy runs, the URL is still shown, and answers nothing until the proxy is back; the next proxy's first check deletes the file if it serves nothing.
+- The first certificate is asked for only once the instance runs, so a start can show a URL a moment before it answers.
+
+**The first start the bridge serves an instance says its URL**, with or without Rex on the host, and the `rex hosts add` command that adds it on another device (`RexIntegration.showUrl`).
+A later start says nothing unless the URL changed.
+What the start saw is recorded in `.tailscale/<name>` beside Rex's records: the URL shown and the bridge's state, so `done` stays a read of host state, and a start with nothing changed runs nothing.
+The bridge's state is recorded only once Rex's host is in step with it, and as not settled until then, so a start killed while `rex hosts edit` runs leaves the edit to the next start.
+
+**With Rex on the host, isx gives it both endpoints and keeps them in step.**
+The first add is `rex hosts add -- <name> ssh://<name> <url>`, and the record's second line holds the endpoints Rex was given; a record from before has `ssh://<name>` alone.
+A start that finds the bridge changed compares them with what it now serves, so an instance added before the bridge, a renamed host, a moved port and a bridge turned off are all corrected.
+`rex hosts edit` takes a label, so isx reads `rex hosts list --json` first and edits only while the host under the instance's name still has the id isx recorded.
+A host the person put in its place, or the removal of isx's own, records the instance as not added, and isx leaves Rex alone from then on.
+`--endpoint` replaces all of a host's endpoints, so every edit passes the whole list.
+An edit that fails is warned about and tried again on the next start.
+
+**Another device sees the host only through a shared Rex home.**
+Each device is its own home unless set otherwise, and Rex's own help calls home servers work in progress, so the docs present it as a bonus; the printed command is the way that always works.
+
+**A template can keep its instances local** with the `rex` tool's `tailscale` parameter set to false.
+It only turns the bridge off for that template, never on: `config.yaml` alone decides whether the bridge runs.
+A build from before the parameter existed is bridged, as it was.
 
 ## A throttled answer reaches the client as upstream sent it (#2309)
 When a registry or an API rate-limits a request and the proxy has nothing better to offer, the client gets upstream's own answer.

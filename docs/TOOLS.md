@@ -799,6 +799,10 @@ tools:
 The server starts a session named `main` when it has none, so the host's Rex finds one to attach to.
 Set `session: false` to start no session.
 
+When your host runs Tailscale, the proxy serves the instance's Rex to your other devices ([Rex on your other devices](CONFIGURATION.md#rex-on-your-other-devices)).
+Set `tailscale: false` to keep this template's instances reachable from this computer alone.
+The parameter can only turn that off; `config.yaml` decides whether it runs at all.
+
 When `rex` is installed on the host too, on Linux or macOS, isx adds each instance to the host's Rex hosts on its first start.
 `rex -S <name>` then reaches the instance, and isx removes the host when it destroys the instance.
 A stopped instance stays stopped when Rex tries to reach it: start it with `isx start <name>`.

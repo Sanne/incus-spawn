@@ -1472,7 +1472,7 @@ For a clean log, redirect both streams or set `NO_COLOR=1`.
 
 ### Fields of `isx list`
 
-`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client`, `purpose` and `workshop_session`, in that order.
+`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client`, `purpose`, `workshop_session` and `rex_tailscale_url`, in that order.
 `mcp_state` and `mcp_purpose` are `null` (`-`) unless an [`isx mcp`](MCP.md#delegating-from-an-agent-on-your-host-mcp) session made the instance.
 `mcp_purpose` is then what the agent said the instance is for, or `null`, and `mcp_state` is one of:
 
@@ -1495,6 +1495,8 @@ What it may control depends on its template's definition, which `isx list` does 
 
 `workshop_session` is the id of the workshop session an instance serves, or `null`.
 The table shows `workshop` in the `OWNER` column of such an instance.
+
+`rex_tailscale_url` is where your other Tailscale devices reach the instance's Rex, or `null` ([Rex on your other devices](CONFIGURATION.md#rex-on-your-other-devices)).
 
 For names alone, use `isx list -q`:
 

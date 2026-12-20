@@ -908,6 +908,7 @@ A destroy while hc is not on the PATH keeps `.orphaned/<id>.<name>`, one file pe
 **Rex: the same host half, with no start on connect.**
 Rex's client keeps a list of hosts and reaches each one's server over SSH, so the `rex` tool takes the same seam (#2647).
 `RexIntegration` runs `rex hosts add <name> ssh://<name>` on the first start and `rex hosts remove` on destroy, when the host has `rex`, on Linux and macOS alike.
+When the proxy's Rex bridge serves the instance over Tailscale, the host is given that URL too and kept in step with it (design/proxy.md "Each instance's Tailscale URL is shown from what the bridge publishes").
 `rex hosts add` only writes to the user's home server and connects to nothing, so it costs a few milliseconds and never reaches the guest from a start.
 The endpoint is the instance's own Host block, which never starts it, rather than the start alias herdr gets.
 Rex has nothing like herdr's `machine disable`, so with the alias any Rex client that reached its hosts would start every stopped instance it lists, with no way for a stop to tell it otherwise.
