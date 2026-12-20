@@ -1984,8 +1984,11 @@ No half-close is promised: the macOS tunnel has none, and Incus cancels a reques
 A write to a client that has gone closes its connection, which ends the guest's input and so its `socat`.
 
 **The bridge has a connection cap of its own** (`RexTailscaleBridge.MAX_CONNECTIONS`).
-On a Mac every exec holds up to four of the VM tunnel's connections, which every isx command shares.
+On a Mac each relayed connection holds five of the VM tunnel's 192, which every isx command shares: the exec's four streams, its stdin open throughout, and its `/wait`.
+So 24 of them hold 120, and an `isx exec` beside 25 took 0.03 s, as it does alone.
 Past the cap a Rex client waits for a connection to end, so `isx shell` never does.
+An attached Rex app (1.0.1, measured on a Mac) keeps two connections and one more for each terminal of the session it shows, so one app on a session of 22 terminals takes the whole cap.
+Any other client then waits, and the `rex` command gives up after its 10 s.
 
 **The port is computed from the instance's address.**
 It is the range's first port plus the position of the instance's static address in the bridge's subnet (`RexTailscaleBridge.port`).

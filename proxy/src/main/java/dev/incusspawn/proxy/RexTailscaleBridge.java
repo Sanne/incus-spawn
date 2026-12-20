@@ -75,9 +75,9 @@ final class RexTailscaleBridge {
 
     /**
      * At most this many connections are relayed at once, all instances together; the next waits.
-     * On a Mac every exec holds up to four of the VM tunnel's connections, which every isx command
-     * shares (design/macos-and-vms.md "The launcher's relay"): 24 hold at most half of them, so a
-     * Rex client waits before {@code isx shell} ever does.
+     * On a Mac each holds five of the VM tunnel's 192 connections (its stdin stays open beside its
+     * {@code /wait}), which every isx command shares (design/macos-and-vms.md "The launcher's
+     * relay"): 24 hold 120, so a Rex client waits before {@code isx shell} ever does.
      */
     static final int MAX_CONNECTIONS = 24;
 
