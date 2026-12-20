@@ -12,7 +12,7 @@ public final class TailscaleUnavailable extends IOException {
     public enum Reason {
         /** isx has no client yet for this platform, or for this Tailscale install on it. */
         UNSUPPORTED_PLATFORM("isx does not read Tailscale on this platform yet"),
-        /** No LocalAPI socket or bundled CLI: Tailscale is not installed, or its daemon never ran. */
+        /** No LocalAPI socket, port or bundled CLI: Tailscale is not installed, or its daemon never ran. */
         NOT_INSTALLED("Tailscale is not installed on this computer"),
         /** The socket or the CLI is there, but Tailscale did not answer through it. */
         UNREACHABLE("Tailscale did not answer"),
@@ -22,7 +22,7 @@ public final class TailscaleUnavailable extends IOException {
         NOT_OWNED("this computer's Tailscale node belongs to no user (it is tagged)"),
         /** The tailnet has HTTPS certificates turned off, so none can be issued for this name. */
         HTTPS_DISABLED("HTTPS certificates are turned off for this tailnet"),
-        /** On Linux, only root and Tailscale's operator may read a certificate. */
+        /** Tailscale refused the certificate: on Linux only root and Tailscale's operator may read one. */
         NO_CERT_PERMISSION("isx may not read this computer's Tailscale certificate"),
         /** Anything else: a refused request, an answer isx could not read. */
         FAILED("Tailscale did not give isx what it asked for");

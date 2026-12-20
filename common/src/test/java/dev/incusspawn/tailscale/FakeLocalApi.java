@@ -2,6 +2,8 @@ package dev.incusspawn.tailscale;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -10,6 +12,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,14 +20,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * tailscaled's LocalAPI as a Unix socket serving canned answers by path, refusing a request
- * without tailscaled's Host header as tailscaled does.
+ * tailscaled's LocalAPI as a Unix socket, or a loopback port wanting a token, serving canned answers
+ * by path, refusing a request without tailscaled's Host header or the token as tailscaled does.
  */
 final class FakeLocalApi implements AutoCloseable {
 
     record Answer(int code, String body, boolean chunked) {}
 
     private final Path socket;
+    private final String token;
     private final ServerSocketChannel server;
     private final Map<String, Answer> answers = new ConcurrentHashMap<>();
     final List<String> requested = new CopyOnWriteArrayList<>();
@@ -32,9 +36,24 @@ final class FakeLocalApi implements AutoCloseable {
 
     FakeLocalApi(Path socket) throws IOException {
         this.socket = socket;
+        this.token = null;
         server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
         server.bind(UnixDomainSocketAddress.of(socket));
         acceptor = Thread.ofVirtual().start(this::serve);
+    }
+
+    /** A LocalAPI on a free loopback port, as the standalone macOS app serves it, wanting {@code token}. */
+    FakeLocalApi(String token) throws IOException {
+        this.socket = null;
+        this.token = token;
+        server = ServerSocketChannel.open(StandardProtocolFamily.INET);
+        server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+        acceptor = Thread.ofVirtual().start(this::serve);
+    }
+
+    /** The loopback port this server listens on. */
+    int port() throws IOException {
+        return ((InetSocketAddress) server.getLocalAddress()).getPort();
     }
 
     FakeLocalApi answer(String path, int code, String body) {
@@ -79,10 +98,20 @@ final class FakeLocalApi implements AutoCloseable {
         var path = lines[0].split(" ")[1];
         requested.add(path);
         var hostOk = false;
+        var tokenOk = token == null;
+        var basic = token == null ? null
+                : Base64.getEncoder().encodeToString((":" + token).getBytes(StandardCharsets.UTF_8));
         for (var line : lines) {
             if (line.strip().equalsIgnoreCase("Host: local-tailscaled.sock")) hostOk = true;
+            int colon = line.indexOf(':');
+            if (basic != null && colon > 0 && line.substring(0, colon).strip().equalsIgnoreCase("Authorization")
+                    && line.substring(colon + 1).strip().regionMatches(true, 0, "Basic ", 0, 6)
+                    && line.substring(colon + 1).strip().substring(6).equals(basic)) {
+                tokenOk = true;
+            }
         }
-        var answer = !hostOk ? new Answer(403, "invalid localapi request\n", false)
+        var answer = !tokenOk ? new Answer(403, "invalid localapi token\n", false)
+                : !hostOk ? new Answer(403, "invalid localapi request\n", false)
                 : answers.getOrDefault(path, new Answer(404, "404 page not found\n", false));
         var body = answer.body.getBytes(StandardCharsets.UTF_8);
         var out = new ByteArrayOutputStream();

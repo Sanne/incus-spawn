@@ -60,14 +60,19 @@ public interface TailscaleClient {
     }
 
     /**
-     * The client for this host: the LocalAPI socket on Linux, the App Store Tailscale.app's
-     * bundled CLI on macOS, none yet for macOS's other installs.
+     * The client for this host: the LocalAPI socket on Linux; on macOS, the App Store
+     * Tailscale.app's bundled CLI or the standalone app's loopback LocalAPI, none yet for Homebrew's.
      */
     static TailscaleClient forHost() {
-        if (dev.incusspawn.Platform.isMacOS()) {
-            return AppStoreCliClient.isAppStoreBuild(AppStoreCliClient.APP) ? AppStoreCliClient.macOs() : Unsupported.INSTANCE;
-        }
+        if (dev.incusspawn.Platform.isMacOS()) return forMac(AppStoreCliClient.APP, StandaloneApp.DIR);
         return LocalApiClient.linux();
+    }
+
+    /** The client for a Mac whose Tailscale.app would be {@code app}, the standalone one naming its LocalAPI in {@code dir}. */
+    static TailscaleClient forMac(java.nio.file.Path app, java.nio.file.Path dir) {
+        if (AppStoreCliClient.isAppStoreBuild(app)) return new AppStoreCliClient(AppStoreCliClient.cliOf(app), AppStoreCliClient.QUICK, AppStoreCliClient.ISSUE);
+        if (StandaloneApp.isInstalled(app, dir)) return StandaloneApp.client(dir);
+        return Unsupported.INSTANCE;
     }
 
     /** A platform isx cannot read Tailscale on yet: every question is unavailable. */
