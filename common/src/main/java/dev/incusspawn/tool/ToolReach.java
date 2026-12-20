@@ -36,18 +36,31 @@ public final class ToolReach {
      * @param borrowed    the {@code config.yaml} paths it reads from another namespace than its own
      * @param fingerprint every field of the block, so two blocks differ exactly when it does;
      *                    empty when the tool has no block, or an empty one
+     * @param sources     for each domain taken from {@code config.yaml} (a {@code ${key}}), where there
+     *                    it comes from, as a person reads it
      */
-    public record Proxy(List<String> domains, List<String> namespaces, List<String> borrowed, String fingerprint) {
+    public record Proxy(List<String> domains, List<String> namespaces, List<String> borrowed, String fingerprint,
+                        Map<String, String> sources) {
         public static final Proxy NONE = new Proxy(List.of(), List.of(), List.of(), "");
 
         public Proxy {
             domains = List.copyOf(domains);
             namespaces = List.copyOf(namespaces);
             borrowed = List.copyOf(borrowed);
+            sources = Map.copyOf(sources);
+        }
+
+        public Proxy(List<String> domains, List<String> namespaces, List<String> borrowed, String fingerprint) {
+            this(domains, namespaces, borrowed, fingerprint, Map.of());
         }
 
         public boolean isEmpty() {
             return fingerprint.isEmpty();
+        }
+
+        /** Each domain as a person reads it: one taken from config.yaml says where it comes from. */
+        public List<String> shownDomains() {
+            return domains.stream().map(d -> sources.containsKey(d) ? d + " (" + sources.get(d) + ")" : d).toList();
         }
     }
 
@@ -155,11 +168,29 @@ public final class ToolReach {
             var path = borrowedPath(proxy, entry);
             if (path != null) borrowed.add(path);
         }
+        var sources = new java.util.LinkedHashMap<String, String>();
         for (var a : proxy.getAuth()) {
             domains.addAll(a.getDomains());
             namespaces.addAll(authNamespaces(proxy, a));
+            for (var d : a.getDomains()) {
+                if (ToolProxyResolver.isConfiguredDomain(d)) sources.putIfAbsent(d, sourceOf(proxy, d));
+            }
         }
-        return new Proxy(List.copyOf(domains), List.copyOf(namespaces), borrowed, fingerprint);
+        return new Proxy(List.copyOf(domains), List.copyOf(namespaces), borrowed, fingerprint, sources);
+    }
+
+    /** Where in config.yaml the {@code ${key}} domain {@code domain} is read from. */
+    private static String sourceOf(ToolDef.ProxyDef proxy, String domain) {
+        var m = REF.matcher(domain);
+        var entry = m.find() ? proxy.getConfiguration().get(m.group(1)) : null;
+        if (entry == null) return "a value config.yaml does not hold";
+        if (entry.getValue() != null && !entry.getValue().isBlank()) return "set in the tool to " + entry.getValue();
+        var path = entry.getConfigPath();
+        if (path == null || path.isBlank()) return "a value config.yaml does not hold";
+        if (!proxy.getConfigNamespace().isBlank()) {
+            return "the '" + path + "' of your '" + proxy.getConfigNamespace() + "' account in config.yaml";
+        }
+        return "config.yaml's " + path;
     }
 
     /** {@link #proxy(ToolDef.ProxyDef)} of {@code setup}'s block; {@link Proxy#NONE} when it has none. */
