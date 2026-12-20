@@ -1931,10 +1931,11 @@ Files a removed app left in `/Library/Tailscale` are not enough, so isx does not
 What this gives up: isx trusts whatever answers on that port, as Tailscale's CLI does.
 A local process that took the port while Tailscale was down would receive the token and could answer in Tailscale's place, admitting whom it named.
 Homebrew's `tailscaled` is read like Linux's, over the LocalAPI at its socket, `/var/run/tailscaled.socket` (`LocalApiClient.HOMEBREW_SOCKETS`).
-isx asks it when no `Tailscale.app` is installed, and looks for the app and the socket before each request, so a running isx follows a move between the two.
+isx asks it when no `Tailscale.app` is installed, and the client looks for the app and the socket before each request.
+The proxy's Rex bridge follows a move between the two only while every look finds one of them: a look that finds neither reads "not installed", and the bridge does not look again until the proxy reloads its configuration or restarts.
 With the standalone app installed, isx asks the socket whenever it cannot read the app's port or token, or the port takes no connection within a second, as Tailscale's own CLI does.
 Homebrew's `tailscaled` keeps its state in `/Library/Tailscale` too, readable by root alone, so beside it isx usually cannot read the app's port and asks the socket.
-An App Store app installed while isx runs is read only after isx restarts, and until then isx asks the socket.
+An App Store app installed while the proxy runs is read only after `isx proxy restart`, since the proxy makes its client once, at its start, and until then isx asks the socket.
 isx tries that port first only while the socket is there, so a Mac with the app alone pays no extra connection.
 With the App Store app installed, isx asks only the app.
 Root, the Mac's administrators and Tailscale's operator may read the certificate, so isx run by any other user names `tailscale set --operator` when it is refused.
