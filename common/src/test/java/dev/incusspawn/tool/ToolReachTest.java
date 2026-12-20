@@ -47,6 +47,38 @@ class ToolReachTest {
                 + "api.example.com, uploads.example.com (paths /v1)"), reach.get(1).detail());
     }
 
+    /** A domain read from config.yaml is shown with where it is read from, so a person can check its value. */
+    @Test
+    void aDomainFromConfigSaysWhereItComesFrom() throws IOException {
+        var proxy = ToolReach.proxy(parse("""
+                name: my-api
+                proxy:
+                  config-namespace: myapi
+                  configuration:
+                    host: { config-path: host }
+                    token: { config-path: token, secret: true }
+                  auth:
+                    - domains: [api.example.com, "${host}"]
+                      type: bearer
+                      token: "${token}"
+                """).getProxy());
+        assertEquals(List.of("api.example.com", "${host}"), proxy.domains());
+        assertEquals(List.of("api.example.com", "${host} (the 'host' of your 'myapi' account in config.yaml)"),
+                proxy.shownDomains());
+        var global = ToolReach.proxy(parse("""
+                name: other
+                proxy:
+                  configuration:
+                    host: { config-path: other.host }
+                    token: { config-path: other.token, secret: true }
+                  auth:
+                    - domains: ["${host}"]
+                      type: bearer
+                      token: "${token}"
+                """).getProxy());
+        assertEquals(List.of("${host} (config.yaml's other.host)"), global.shownDomains());
+    }
+
     /** A path into another namespace, as copilot reads github.token, is named as borrowed. */
     @Test
     void aBorrowedConfigPathIsNamedWithItsNamespace() throws IOException {
