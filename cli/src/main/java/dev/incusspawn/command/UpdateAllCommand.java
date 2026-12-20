@@ -43,7 +43,7 @@ public class UpdateAllCommand extends BaseCommand {
     /** What a template that did not take its pinned address names, and how to retry it. */
     static final InstanceNetwork.AddressUse UPDATE_ADDRESS = new InstanceNetwork.AddressUse("Template", "'isx update-all'");
 
-    @Option(name = "prime", hasValue = false, description = "Also re-run each repository's prime command, such as 'mvn install -DskipTests'")
+    @Option(name = "prime", hasValue = false, description = "Also move each repository on to the branch it tracks and re-run its prime command, such as 'mvn install -DskipTests'")
     boolean prime;
 
     @Override
@@ -197,8 +197,8 @@ public class UpdateAllCommand extends BaseCommand {
                 if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system updates");
                 // Update globally installed npm packages (coding tools, etc.)
                 if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm updates");
-                // Git fetch in all repos (for project images)
-                if (!GuestUpdate.gitRepos(incus, copy)) failedSteps.add("git fetches");
+                // Fetch every clone; move each on only when its prime re-runs too, so sources and what it built agree (#3285)
+                if (!GuestUpdate.gitRepos(incus, copy, prime)) failedSteps.add(prime ? "git updates" : "git fetches");
                 var primeResult = handlePrimeCommands(incus, copy, chainPrimes(imageDef, defs));
                 if (primeResult.failed) failedSteps.add("prime commands");
                 primesSkipped[0] = primeResult.skipped;

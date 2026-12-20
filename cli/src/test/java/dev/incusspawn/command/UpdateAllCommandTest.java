@@ -103,6 +103,51 @@ class UpdateAllCommandTest {
     }
 
     /**
+     * A template's checkouts move on only when its primes run again (#3285): sources moved without
+     * them would be ahead of what the primes built, so a plain update only fetches.
+     */
+    @Test
+    void anUpdateMovesTheCheckoutsOnOnlyBeforeItsPrimesRunAgain() throws Exception {
+        var resolved = new LinkedHashMap<String, ImageDef>();
+        resolved.put(NAME, ImageDef.parseYaml("name: " + NAME + "\nrepos:\n  - url: https://github.com/a/b.git\n"
+                + "    path: ~/b\n    prime: ./prime.sh\n"));
+
+        var incus = incus();
+        guestScripts.clear();
+        assertEquals(0, new UpdateAllCommand().updateTemplates(incus, resolved, Map.of()));
+        assertTrue(guestScripts.contains(GuestUpdate.GIT_FETCH_SCRIPT));
+        assertFalse(guestScripts.contains(GuestUpdate.GIT_FAST_FORWARD_SCRIPT), "without --prime no checkout moves");
+
+        incus = incus();
+        guestScripts.clear();
+        var command = new UpdateAllCommand();
+        command.prime = true;
+        assertEquals(0, command.updateTemplates(incus, resolved, Map.of()));
+        int moved = guestScripts.indexOf(GuestUpdate.GIT_FAST_FORWARD_SCRIPT);
+        int primed = java.util.stream.IntStream.range(0, guestScripts.size())
+                .filter(i -> guestScripts.get(i).contains("./prime.sh")).findFirst().orElse(-1);
+        assertTrue(moved >= 0 && primed > moved, "the checkouts move before the primes run: " + guestScripts);
+        assertFalse(guestScripts.contains(GuestUpdate.GIT_FETCH_SCRIPT));
+    }
+
+    /** A clone the update could not move is named, and does not fail the update: its primes run on what it has. */
+    @Test
+    void aCloneTheUpdateCannotMoveIsNamedWithoutFailingIt() throws Exception {
+        var incus = incus();
+        doReturn(new IncusClient.ExecResult(0, "  Fetching /home/agentuser/b/\n" + GuestUpdate.KEPT + "changes /home/agentuser/b/\n", ""))
+                .when(incus).execInContainer(COPY, "agentuser", GuestUpdate.GIT_FAST_FORWARD_SCRIPT);
+        var command = new UpdateAllCommand();
+        command.prime = true;
+        var resolved = new LinkedHashMap<String, ImageDef>();
+        resolved.put(NAME, null);
+
+        var said = RecordingOutput.during(() -> assertEquals(0, command.updateTemplates(incus, resolved, Map.of())));
+
+        assertEquals(List.of("Kept /home/agentuser/b/ at its commit: it has local changes"),
+                said.events(RecordingOutput.Kind.NOTE).stream().map(RecordingOutput.Event::msg).filter(m -> m.startsWith("Kept")).toList());
+    }
+
+    /**
      * A template runs its prime commands as a build does, so it is pinned to an address with IP
      * spoofing protection as a build is (#1743): unfiltered, code in it could take a stopped
      * branch's address and be served that branch's credentials. Once stopped it gives it back.

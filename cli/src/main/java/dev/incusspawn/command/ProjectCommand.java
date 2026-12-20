@@ -311,8 +311,8 @@ public class ProjectCommand extends BaseCommand {
                     if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system update");
                     // Update globally installed npm packages (coding tools, etc.)
                     if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm update");
-                    // Git fetch in all repos
-                    if (!GuestUpdate.gitRepos(incus, copy)) failedSteps.add("git fetch");
+                    // Git fetch in all repos: no prime runs here, so no checkout moves (#3285)
+                    if (!GuestUpdate.gitRepos(incus, copy, false)) failedSteps.add("git fetch");
 
                     // Re-run pre-build if config available
                     if (projectConfig != null && !preBuild(incus, copy, projectConfig.getPreBuild())) {
