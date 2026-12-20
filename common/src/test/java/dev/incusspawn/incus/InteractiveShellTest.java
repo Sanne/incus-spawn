@@ -41,7 +41,7 @@ class InteractiveShellTest {
         // infocmp -x warns on stderr; merged into its stdout, the warning reached the guest's tic as terminfo source
         assertEquals("tmux-direct|tmux with direct colors,",
                 InteractiveShell.capture("sh", "-c", "echo 'warning: unknown capability' >&2; echo 'tmux-direct|tmux with direct colors,'"));
-        assertNull(InteractiveShell.hostTerminfo("xterm-256color"), "a stock term needs no terminfo from the host");
+        assertNull(Terminfo.fromHost("xterm-256color").join(), "a stock term needs no terminfo from the host");
     }
 
     @Test

@@ -82,7 +82,7 @@ final class InteractiveShell {
         try {
             // Inside the try, so a failed propagation still restores the title and tmux window
             if (!prep.terminfoHandled()) {
-                propagateTerminfo(container, term);
+                propagateTerminfo(container, prep.instanceId(), term);
             }
 
             var homeDir = "/home/" + user;
@@ -458,15 +458,6 @@ final class InteractiveShell {
     }
 
     /**
-     * The host's description of {@code term} as {@code infocmp -x} prints it on stdout, the source a
-     * guest's {@code tic} compiles, or null when the host has none, for a stock term too.
-     */
-    static String hostTerminfo(String term) {
-        if (term == null || term.isEmpty() || isStockTerm(term)) return null;
-        return capture("infocmp", "-x", term);
-    }
-
-    /**
      * How long each guest command of {@link #propagateTerminfo} may take before it is killed and
      * the shell goes on without the entry: root in the guest can block what it runs.
      * {@code infocmp} and {@code tic} each read or write one small file.
@@ -475,8 +466,12 @@ final class InteractiveShell {
     /** What a terminfo check keeps of the guest's output: one entry is a few KB. */
     private static final int TERMINFO_OUTPUT_BYTES = 64 * 1024;
 
-    private void propagateTerminfo(String container, String term) {
-        propagateTerminfo(incus, container, term);
+    private void propagateTerminfo(String container, String instanceId, String term) {
+        propagateTerminfo(incus, container, instanceId, term);
+    }
+
+    static void propagateTerminfo(IncusClient incus, String container, String term) {
+        propagateTerminfo(incus, container, null, term);
     }
 
     /**
@@ -484,18 +479,41 @@ final class InteractiveShell {
      * effort: a guest command that fails, runs past {@link #TERMINFO_LIMIT} or prints too much
      * leaves the guest without it, and the shell opens all the same. An exec Incus cannot run at
      * all, such as one to a VM whose agent is down, still throws: the shell could not open either.
+     *
+     * <p>An instance this process already saw hold the entry, or that the host has none to give,
+     * is not asked again: in the TUI only its first shell pays for the check (#3381).
+     *
+     * @param instanceId the instance's {@code volatile.uuid}, or null to check it every time
      */
-    static void propagateTerminfo(IncusClient incus, String container, String term) {
+    static void propagateTerminfo(IncusClient incus, String container, String instanceId, String term) {
+        propagateTerminfo(incus, container, instanceId, term, null);
+    }
+
+    /** @param read how the host is read the first time, or null for its {@code infocmp} */
+    static void propagateTerminfo(IncusClient incus, String container, String instanceId, String term,
+                                  java.util.function.Function<String, Terminfo.HostAnswer> read) {
         if (term == null || term.isEmpty() || isStockTerm(term)) return;
+        if (Terminfo.known(instanceId, term)) return;
+        // Read on the host while the guest is asked: it is the same answer for every instance
+        var fromHost = read == null ? Terminfo.answer(term) : Terminfo.answer(term, read);
         try {
             var check = GuestExec.in(incus, container).within(TERMINFO_LIMIT)
                     .root("infocmp", term).capture(TERMINFO_OUTPUT_BYTES);
-            // Killed at its limit, or already in the guest: its shell works without the entry, or with it
-            if (!(check instanceof GuestExec.Outcome.Exited exited) || exited.success()) return;
-            String terminfo = hostTerminfo(term);
+            // Killed at its limit: its shell works without the entry, and the next one asks again
+            if (!(check instanceof GuestExec.Outcome.Exited exited)) return;
+            if (exited.success()) {
+                Terminfo.remember(instanceId, term);
+                return;
+            }
+            var host = fromHost.join();
+            // infocmp said the host has none: no later shell can give it one either. A read that
+            // failed is not an answer, and the next shell asks again
+            if (host instanceof Terminfo.NoEntry) Terminfo.remember(instanceId, term);
+            String terminfo = host.source();
             if (terminfo == null) return;
-            GuestExec.in(incus, container).within(TERMINFO_LIMIT).root("sh", "-c",
+            var installed = GuestExec.in(incus, container).within(TERMINFO_LIMIT).root("sh", "-c",
                     "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF").capture(TERMINFO_OUTPUT_BYTES);
+            if (installed instanceof GuestExec.Outcome.Exited done && done.success()) Terminfo.remember(instanceId, term);
         } catch (ExecOutputTooLargeException guestHeldIt) {
             // It printed more than isx reads: its shell works without the entry
         }

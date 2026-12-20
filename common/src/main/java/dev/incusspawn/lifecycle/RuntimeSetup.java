@@ -9,6 +9,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.proxy.ProofToken;
@@ -23,6 +24,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -62,7 +64,19 @@ public final class RuntimeSetup {
 
     private static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
                                                   String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
-        var prefetched = prefetchRuntimeConfig(incus, name, prefetchedSubnetDiagnostic, hasSubnetDiag);
+        return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, hasSubnetDiag,
+                Terminfo.fromHost(System.getenv("TERM")));
+    }
+
+    /**
+     * @param terminfo the host's terminfo read for the terminal, which the start does not wait for:
+     *                 begun when the branch began, beside its copy, and taken only by the setup
+     *                 script after the start (#3381)
+     */
+    static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+                                          String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
+                                          CompletableFuture<String> terminfo) {
+        var prefetched = prefetchRuntimeConfig(incus, name, prefetchedSubnetDiagnostic, hasSubnetDiag, terminfo);
         BuildOutput.stepStart(machineType == MachineType.VM ? "Starting VM" : "Starting container");
         // The bound output, like the rest of BranchFlow's: the TUI branches on the released terminal
         // and copies its warnings into its log, since the shell after it draws over them.
@@ -77,11 +91,12 @@ public final class RuntimeSetup {
      * contention with the seccomp_notify handler that activates on start.
      */
     public static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name) {
-        return prefetchRuntimeConfig(incus, name, null, false);
+        return prefetchRuntimeConfig(incus, name, null, false, Terminfo.fromHost(System.getenv("TERM")));
     }
 
     private static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name,
-                                                       String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
+                                                       String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
+                                                       CompletableFuture<String> terminfo) {
         // One read for all four keys: configGet is a full instance GET per key. Kept, for the
         // account reconcile once the instance is up.
         var instance = incus.instanceMetadataOrThrow(name);
@@ -94,7 +109,6 @@ public final class RuntimeSetup {
         var subnetDiag = hasSubnetDiag
                 ? prefetchedSubnetDiagnostic
                 : (System.getenv("TMUX") != null ? BridgeSubnetCheck.detectConflictDiagnostic(incus) : null);
-        var terminfo = IncusClient.hostTerminfo(System.getenv("TERM"));
         return new RuntimeConfig(buildSourceJson, hasSshKeys, workdir, shellCommand,
                 subnetDiag, terminfo, config.getOrDefault(Metadata.STATIC_IP, ""),
                 config.getOrDefault(Metadata.STATIC_GATEWAY, ""),
@@ -102,19 +116,26 @@ public final class RuntimeSetup {
     }
 
     /**
+     * @param hostTerminfo  the host's terminfo source for the terminal, still being read, or null for none
      * @param staticIp      the address {@code configureBranch} assigned, or "" for none
      * @param staticGateway the bridge gateway {@code configureBranch} recorded, or "" for none
      * @param instance      the instance as read before the start, or null
      */
     public record RuntimeConfig(String buildSourceJson, boolean hasSshKeys,
                                 String workdir, String shellCommand,
-                                String subnetDiagnostic, String terminfo, String staticIp,
+                                String subnetDiagnostic, CompletableFuture<String> hostTerminfo, String staticIp,
                                 String staticGateway, String templateName, JqValue instance) {
 
+        /** The host's terminfo source the setup script installs, waiting for its read, or null for none. */
+        public String terminfo() {
+            return hostTerminfo == null ? null : hostTerminfo.join();
+        }
+
         public IncusClient.ShellPrep toShellPrep() {
+            var id = instance == null ? null : instance.path("config").path(IncusClient.ShellPrep.INSTANCE_ID).asText(null);
             return IncusClient.ShellPrep.fromPrefetched(
                     workdir, shellCommand, buildSourceJson, subnetDiagnostic,
-                    terminfo != null, templateName);
+                    terminfo() != null, templateName, id);
         }
     }
 

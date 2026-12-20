@@ -573,6 +573,26 @@ class InstanceLifecycleRequestBudgetTest {
                 () -> RuntimeSetup.prefetchRuntimeConfig(daemon.client(), NAME));
     }
 
+    /**
+     * The host's infocmp for a terminal the guest may lack is the setup script's alone, built after
+     * the start, so the start goes ahead while it runs (#3381).
+     */
+    @Test
+    void theStartDoesNotWaitForTheHostsTerminfo() {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
+        var stillReading = new java.util.concurrent.CompletableFuture<String>();
+        // Bounded: a start that waited for the read would never return, since nothing completes it
+        var prefetched = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> RuntimeSetup.prefetchAndStart(
+                daemon.client(), NAME, dev.incusspawn.incus.MachineType.CONTAINER, null, true, stillReading),
+                "the start waited for the host's terminfo");
+        assertEquals("PUT /1.0/instances/" + NAME + "/state", daemon.requests().get(daemon.requests().size() - 2));
+
+        stillReading.complete("isx-test|terminfo source,");
+        assertTrue(RuntimeSetup.buildSetupScript(prefetched, null, dev.incusspawn.config.NetworkMode.FULL, List.of())
+                .contains("isx-test|terminfo source,"), "the setup script after the start installs it");
+        assertTrue(prefetched.toShellPrep().terminfoHandled());
+    }
+
     @Test
     void branchStartPushesNothingIntoTheStoppedInstance() {
         // Incus stops its forkfile file server on start, and one still finishing a push makes

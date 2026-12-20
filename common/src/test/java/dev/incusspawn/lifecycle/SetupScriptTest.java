@@ -33,7 +33,8 @@ class SetupScriptTest {
     private static final String KEY = "ssh-ed25519 AAAAC3Nza managed@isx";
 
     private static RuntimeSetup.RuntimeConfig prefetched(String terminfo) {
-        return new RuntimeSetup.RuntimeConfig(null, true, null, null, null, terminfo, "10.0.0.2", "", null, null);
+        return new RuntimeSetup.RuntimeConfig(null, true, null, null, null,
+                terminfo == null ? null : java.util.concurrent.CompletableFuture.completedFuture(terminfo), "10.0.0.2", "", null, null);
     }
 
     private static int syntaxCheck(String script) throws Exception {

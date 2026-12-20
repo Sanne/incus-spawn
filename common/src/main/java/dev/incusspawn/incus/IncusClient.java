@@ -889,7 +889,7 @@ public class IncusClient {
     public record ShellPrep(String workdir, String shellCommand,
                             boolean autoAttachTmux, boolean autoAttachZmx,
                             String subnetDiagnostic, boolean terminfoHandled,
-                            String templateName, ShellSession session) {
+                            String templateName, ShellSession session, String instanceId) {
 
         public ShellPrep {
             if (session == null) session = ShellSession.DEFAULT;
@@ -898,7 +898,7 @@ public class IncusClient {
         public ShellPrep(String workdir, String shellCommand, boolean autoAttachTmux, boolean autoAttachZmx,
                          String subnetDiagnostic, boolean terminfoHandled, String templateName) {
             this(workdir, shellCommand, autoAttachTmux, autoAttachZmx, subnetDiagnostic, terminfoHandled,
-                    templateName, ShellSession.DEFAULT);
+                    templateName, ShellSession.DEFAULT, null);
         }
 
         /**
@@ -907,13 +907,13 @@ public class IncusClient {
          */
         public ShellPrep withActionCommand(String command) {
             return new ShellPrep(workdir, command, false, autoAttachZmx,
-                    subnetDiagnostic, terminfoHandled, templateName, session);
+                    subnetDiagnostic, terminfoHandled, templateName, session, instanceId);
         }
 
         /** The login shell in {@code session} instead of the instance's default one (#2059). */
         public ShellPrep withSession(ShellSession session) {
             return new ShellPrep(workdir, shellCommand, autoAttachTmux, autoAttachZmx,
-                    subnetDiagnostic, terminfoHandled, templateName, session);
+                    subnetDiagnostic, terminfoHandled, templateName, session, instanceId);
         }
 
         /**
@@ -924,7 +924,7 @@ public class IncusClient {
          */
         public ShellPrep withCommandOnly(String command) {
             return new ShellPrep(workdir, command, false, false,
-                    subnetDiagnostic, terminfoHandled, templateName, ShellSession.NONE);
+                    subnetDiagnostic, terminfoHandled, templateName, ShellSession.NONE, instanceId);
         }
 
         public static ShellPrep from(IncusClient incus, String container) {
@@ -955,20 +955,34 @@ public class IncusClient {
         public static ShellPrep fromConfig(Map<String, String> config, String subnetDiagnostic) {
             return fromPrefetched(config.get(Metadata.WORKDIR), config.get(Metadata.SHELL_COMMAND),
                     config.get(Metadata.BUILD_SOURCE), subnetDiagnostic, false,
-                    Metadata.templateOf(config));
+                    Metadata.templateOf(config), config.get(INSTANCE_ID));
         }
 
         public static ShellPrep fromPrefetched(String workdir, String shellCommand,
                                                String buildSourceJson, String subnetDiagnostic,
                                                boolean terminfoHandled, String templateName) {
+            return fromPrefetched(workdir, shellCommand, buildSourceJson, subnetDiagnostic, terminfoHandled,
+                    templateName, null);
+        }
+
+        /**
+         * @param instanceId the instance's {@code volatile.uuid}, which Incus gives each instance anew,
+         *                   so this process remembers which instance holds a terminfo entry, or null
+         */
+        public static ShellPrep fromPrefetched(String workdir, String shellCommand,
+                                               String buildSourceJson, String subnetDiagnostic,
+                                               boolean terminfoHandled, String templateName, String instanceId) {
             var bs = BuildSource.fromJson(buildSourceJson);
             return new ShellPrep(
                     workdir != null && !workdir.isBlank() ? workdir : null,
                     shellCommand != null && !shellCommand.isBlank() ? shellCommand : null,
                     shouldAutoAttach(bs, "tmux"),
                     shouldAutoAttach(bs, "zmx"),
-                    subnetDiagnostic, terminfoHandled, templateName);
+                    subnetDiagnostic, terminfoHandled, templateName, ShellSession.DEFAULT, instanceId);
         }
+
+        /** The config key of the id Incus gives each instance, a copy included. */
+        public static final String INSTANCE_ID = "volatile.uuid";
 
         /**
          * Whether {@code buildSourceJson} enables auto-attach for zmx or tmux, so a plain
@@ -1009,11 +1023,6 @@ public class IncusClient {
 
     public static boolean isStockTerm(String term) {
         return InteractiveShell.isStockTerm(term);
-    }
-
-    /** {@link InteractiveShell#hostTerminfo}: the host's terminfo source for {@code term}, or null. */
-    public static String hostTerminfo(String term) {
-        return InteractiveShell.hostTerminfo(term);
     }
 
     /** Returns the entry of the bar's menu the person left the session through, or null. */

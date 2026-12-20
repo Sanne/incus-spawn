@@ -159,6 +159,16 @@ for i in range(branch_runs):
     samples.append(timed(isxbench.run_to_prompt, isx + ["branch", name, "--from", source, "--shell"], 120))
     run(isx + ["destroy", name, "--skip-confirmation"])
 record("branchToPrompt", samples)
+# Under a terminal type the guest image lacks, isx reads its terminfo on the host and installs it
+# in the guest, which the stock TERM above skips. Measured only where the host has the entry.
+if subprocess.run(["infocmp", isxbench.NON_STOCK_TERM], capture_output=True).returncode == 0:
+    samples = []
+    for i in range(branch_runs):
+        name = f"{instance}-term-{i}"
+        samples.append(timed(isxbench.run_to_prompt, isx + ["branch", name, "--from", source, "--shell"], 120,
+                             None, isxbench.NON_STOCK_TERM))
+        run(isx + ["destroy", name, "--skip-confirmation"])
+    record("branchToPromptNonStockTerm", samples)
 
 # The instance is running: what `isx run` (the TUI's Enter) costs every later time.
 run_cmd = isx + ["run", instance]
@@ -167,6 +177,9 @@ record("runToClaude", [to_claude(run_cmd) for _ in range(runs)])
 shell_cmd = isx + ["shell", instance]
 timed(isxbench.run_to_prompt, shell_cmd, 120)
 record("shellToPrompt", [timed(isxbench.run_to_prompt, shell_cmd, 120) for _ in range(runs)])
+if "branchToPromptNonStockTerm" in results:
+    record("shellToPromptNonStockTerm", [timed(isxbench.run_to_prompt, shell_cmd, 120, None, isxbench.NON_STOCK_TERM)
+                                         for _ in range(runs)])
 
 # Inside the instance, timed on its own clock, so no exec or terminal is included.
 script = base64.b64encode(GUEST.encode()).decode()

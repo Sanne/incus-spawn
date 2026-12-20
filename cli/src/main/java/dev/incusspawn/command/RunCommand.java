@@ -120,7 +120,8 @@ public class RunCommand extends BaseCommand {
             var shellCmd = cmd.get();
             var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),
-                    prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName());
+                    prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName(),
+                    dev.incusspawn.incus.ShellSession.DEFAULT, prep.instanceId());
             var menu = ShellMenu.of(allActions, prep.workdir(), context);
             var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", updatedPrep, menu);
             ShellFarewell.say(name, through);

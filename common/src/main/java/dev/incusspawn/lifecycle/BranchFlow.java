@@ -642,6 +642,9 @@ public final class BranchFlow {
         var placeholders = preflight.served() != null
                 ? CompletableFuture.completedFuture(ProofToken.declaredFrom(preflight.settings(), preflight.served()))
                 : ProofToken.declaredInBackground();
+        // Likewise the host's terminfo for a terminal the guest image may lack: the setup script
+        // after the start takes it, so the start never waits for infocmp (#3381)
+        dev.incusspawn.incus.Terminfo.fromHost(System.getenv("TERM"));
 
         // The source as preflight read it, for the copy plan
         var sourceInstance = preflight.sourceInstance();
