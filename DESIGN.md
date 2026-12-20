@@ -205,6 +205,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A delete says why the path is isx's
 - [Identifiers derived from names](design/derived-names.md)
   - One encoding that cannot collide
+  - File names on a case-insensitive disk
   - Where isx derives an identifier, and which can collide
 - [Storage and copy-on-write](design/storage.md)
   - Storage and COW

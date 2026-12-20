@@ -18,7 +18,8 @@ import java.security.NoSuchAlgorithmException;
  *       equals a hashed one.
  * </ul>
  * The readable form keeps an input's case, so a kind serves only a target that tells case apart,
- * as Incus's names do; a case-insensitive file system, such as macOS's by default, is not one.
+ * as Incus's names do; a case-insensitive file system, such as macOS's by default, is not one,
+ * and a name stored there goes through {@link #caseApart} instead.
  * See design/derived-names.md "One encoding that cannot collide".
  */
 public final class DerivedName {
@@ -88,6 +89,42 @@ public final class DerivedName {
     public static final Kind HOTPLUG_DEVICE = new Kind("hot-plugged device name", 30, ".-");
 
     private DerivedName() {}
+
+    /** Marks an upper-case letter, itself, or a character outside printable ASCII, in {@link #caseApart}. */
+    private static final char CASE_MARK = '^';
+
+    /**
+     * {@code name}, a file name or a relative path, in a form that a case-insensitive file system,
+     * such as macOS's by default, still keeps apart from every other name's (#3225). Every
+     * upper-case ASCII letter becomes {@code ^} and the letter in lower case, {@code ^} becomes
+     * {@code ^^}, and every character outside printable ASCII becomes {@code ^{hex}} of its code
+     * point. The result holds no upper-case letter and no character outside printable ASCII, so
+     * neither case folding nor Unicode normalization can merge two results, and the escapes start
+     * no other escape, so two names never get one result. A name in lower-case ASCII without
+     * {@code ^} keeps its form, so files stored under such names before this encoding are still
+     * found.
+     */
+    public static String caseApart(String name) {
+        StringBuilder out = null;
+        for (int i = 0; i < name.length(); ) {
+            int cp = name.codePointAt(i);
+            String escape = null;
+            if (cp >= 'A' && cp <= 'Z') {
+                escape = new String(new char[] {CASE_MARK, (char) (cp - 'A' + 'a')});
+            } else if (cp == CASE_MARK) {
+                escape = "^^";
+            } else if (cp < 0x20 || cp > 0x7e) {
+                escape = "^{" + Integer.toHexString(cp) + "}";
+            }
+            if (escape != null && out == null) out = new StringBuilder(name.length() + 8).append(name, 0, i);
+            if (out != null) {
+                if (escape != null) out.append(escape);
+                else out.appendCodePoint(cp);
+            }
+            i += Character.charCount(cp);
+        }
+        return out == null ? name : out.toString();
+    }
 
     /** The first 128 bits of the SHA-256 of {@code input}'s UTF-8 bytes, in lower-case base32. */
     public static String hash(String input) {

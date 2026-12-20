@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
@@ -24,12 +25,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -1555,16 +1559,14 @@ class ArtifactCacheHandler {
             return;
         }
 
-        var cacheDir = npmCacheDir();
-
         if (clientReq.method() == HttpMethod.GET) {
             var matcher = NPM_TARBALL_PATTERN.matcher(path);
             if (matcher.matches()) {
                 var tarballPath = matcher.group(1);
                 var pkgRef = parseNpmTarballPath(tarballPath);
                 if (pkgRef != null) {
-                    var cacheFile = cacheDir.resolve(tarballPath).normalize();
-                    if (!cacheFile.startsWith(cacheDir)) {
+                    var cacheFile = npmTarballCacheFile(tarballPath);
+                    if (cacheFile == null) {
                         upstream.relayRequest(clientReq, domain, started);
                         return;
                     }
@@ -1660,6 +1662,18 @@ class ArtifactCacheHandler {
     }
 
     /**
+     * Where an npm tarball, at {@code tarballPath} under the registry's root, is cached, or null
+     * for a path that would land outside the npm cache. Its name keeps case apart, so two packages
+     * whose names differ only in case, such as {@code JSONStream} and {@code jsonstream}, never
+     * share a file on a Mac (#3225).
+     */
+    static Path npmTarballCacheFile(String tarballPath) {
+        var cacheDir = npmCacheDir();
+        var cacheFile = cacheDir.resolve(DerivedName.caseApart(tarballPath)).normalize();
+        return cacheFile.startsWith(cacheDir) ? cacheFile : null;
+    }
+
+    /**
      * Where a package's packument ETag is kept, for the packument's write and its tarballs' read alike,
      * so the two cannot name it differently (#2978). Null for a name no package can have.
      */
@@ -1667,7 +1681,7 @@ class ArtifactCacheHandler {
         var name = npmPackumentName(packageName);
         if (name == null) return null;
         var cacheDir = npmCacheDir();
-        var etagFile = cacheDir.resolve(name).resolve(".etag").normalize();
+        var etagFile = cacheDir.resolve(DerivedName.caseApart(name)).resolve(".etag").normalize();
         return etagFile.startsWith(cacheDir) ? etagFile : null;
     }
 
@@ -2364,7 +2378,7 @@ class ArtifactCacheHandler {
     private static ArtifactTarget gradleTarget(String path) {
         var matcher = GRADLE_DIST_PATTERN.matcher(path);
         return matcher.matches()
-                ? new ArtifactTarget(gradleCacheDir().resolve(matcher.group(1)), Sidecar.SHA256)
+                ? new ArtifactTarget(gradleCacheDir().resolve(DerivedName.caseApart(matcher.group(1))), Sidecar.SHA256)
                 : null;
     }
 
@@ -3380,6 +3394,60 @@ class ArtifactCacheHandler {
         return headers.stream().filter(header -> !header.getKey().equalsIgnoreCase("Content-Type")).toList();
     }
 
+    /** Marks a cache root every name of which went through {@link DerivedName#caseApart}. */
+    static final String CASE_APART_MARKER = ".case-apart";
+
+    /**
+     * Deletes, once per cache root, every entry named before cached names went through
+     * {@link DerivedName#caseApart} and holding a character it changes (#3225). On a Mac's disk such
+     * an entry, {@code JSONStream/}, would otherwise answer for the lower-case name a request now
+     * maps to, {@code jsonstream/}, which is another package. Runs before the proxy listens, so no
+     * request is served from one; a root it could not sweep is swept again at the next start.
+     */
+    static void deleteCaseFoldedLegacyEntries() {
+        for (var root : List.of(npmCacheDir(), mavenCacheDir(), gradleCacheDir())) {
+            try {
+                deleteCaseFoldedLegacyEntries(root);
+            } catch (IOException e) {
+                ProxyLog.warn("Could not delete cached files named before names kept case apart in " + root
+                        + ": " + e.getMessage() + ". Their copies may be served for a name that differs only in case.");
+            }
+        }
+    }
+
+    static void deleteCaseFoldedLegacyEntries(Path root) throws IOException {
+        var marker = root.resolve(CASE_APART_MARKER);
+        if (Files.exists(marker)) return;
+        if (Files.isDirectory(root)) {
+            var legacy = new ArrayList<Path>();
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (dir.equals(root) || keepsCaseApart(dir)) return FileVisitResult.CONTINUE;
+                    legacy.add(dir);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (!keepsCaseApart(file)) legacy.add(file);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            for (var entry : legacy) {
+                ProxyLog.info("Deleting a cached copy named before names kept case apart: " + entry);
+                HostFile.delete(entry).under(root).tree();
+            }
+        }
+        Files.createDirectories(root);
+        HostFile.at(marker).durable().notFollowingLinks().readable().createOnce(out -> {});
+    }
+
+    private static boolean keepsCaseApart(Path entry) {
+        var name = entry.getFileName().toString();
+        return DerivedName.caseApart(name).equals(name);
+    }
+
     private void deleteUnverifiedLegacyCaches() {
         vertx.executeBlocking(() -> {
             for (var dir : Environment.unverifiedLegacyCacheDirs()) {
@@ -3434,10 +3502,14 @@ class ArtifactCacheHandler {
         return cacheFileUnder(mavenCacheDir(), domain, urlPath);
     }
 
-    /** Where a URL path of {@code domain} is cached under {@code root}, or null if it would land outside the domain's directory. */
+    /**
+     * Where a URL path of {@code domain} is cached under {@code root}, or null if it would land
+     * outside the domain's directory. The path keeps case apart, so two group or artifact IDs that
+     * differ only in case never share a file on a Mac (#3225).
+     */
     private static Path cacheFileUnder(Path root, String domain, String urlPath) {
         var domainRoot = root.resolve(domain);
-        var file = domainRoot.resolve(urlPath.substring(1)).normalize();
+        var file = domainRoot.resolve(DerivedName.caseApart(urlPath.substring(1))).normalize();
         return file.startsWith(domainRoot) && !file.equals(domainRoot) ? file : null;
     }
 
