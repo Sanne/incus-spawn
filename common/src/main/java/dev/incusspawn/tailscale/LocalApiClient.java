@@ -8,6 +8,9 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ProtocolFamily;
+import java.net.SocketAddress;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.net.URLEncoder;
@@ -20,6 +23,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -28,12 +32,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
- * The host's Tailscale through tailscaled's LocalAPI on its Unix socket, as Linux's
- * {@code tailscale} CLI reaches it.
+ * The host's Tailscale through tailscaled's LocalAPI, as its {@code tailscale} CLI reaches it: on
+ * Linux at its Unix socket, for the standalone macOS {@code Tailscale.app} on a loopback port with
+ * a token ({@link StandaloneApp}).
  *
  * <p>Each request is one connection, sent as HTTP/1.0 so tailscaled answers unchunked and closes.
- * Status and whois are open to every local user; a certificate is open only to root and to the
- * user {@code tailscale set --operator} named.
+ * On Linux, status and whois are open to every local user; a certificate is open only to root and
+ * to the user {@code tailscale set --operator} named.
  */
 final class LocalApiClient implements TailscaleClient {
 
@@ -51,14 +56,51 @@ final class LocalApiClient implements TailscaleClient {
     // Far above any answer isx asks for (status without peers, one certificate chain).
     private static final int MAX_RESPONSE = 4 * 1024 * 1024;
 
-    private final Supplier<Optional<Path>> socket;
+    // What Linux's tailscaled wants before it hands a certificate to a user other than root.
+    private static final String LINUX_CERT_PERMISSION = "run: sudo tailscale set --operator=$USER";
+
+    /**
+     * Where a LocalAPI answers, named for a message, and the token it wants as the password of
+     * HTTP Basic authentication, or null for none.
+     */
+    record Endpoint(ProtocolFamily family, SocketAddress address, String where, String token) {
+        static Endpoint unix(Path socket) {
+            return new Endpoint(StandardProtocolFamily.UNIX, UnixDomainSocketAddress.of(socket), socket.toString(), null);
+        }
+
+        static Endpoint loopback(int port, String token) {
+            var address = new InetSocketAddress(InetAddress.ofLiteral("127.0.0.1"), port);
+            return new Endpoint(StandardProtocolFamily.INET, address, "127.0.0.1:" + port, token);
+        }
+
+        @Override
+        public String toString() {
+            return "Endpoint[" + where + (token == null ? "" : ", a token") + "]";
+        }
+    }
+
+    /** Finds the endpoint again for each request, since tailscaled's may move when it restarts. */
+    @FunctionalInterface
+    interface Locator {
+        Endpoint locate() throws TailscaleUnavailable;
+    }
+
+    private final Locator locator;
+    private final String certPermission;
     private final Duration quick;
     private final Duration issue;
 
-    LocalApiClient(Supplier<Optional<Path>> socket, Duration quick, Duration issue) {
-        this.socket = socket;
+    LocalApiClient(Locator locator, String certPermission, Duration quick, Duration issue) {
+        this.locator = locator;
+        this.certPermission = certPermission;
         this.quick = quick;
         this.issue = issue;
+    }
+
+    /** A client of the first socket {@code socket} names, or not installed when it names none. */
+    LocalApiClient(Supplier<Optional<Path>> socket, Duration quick, Duration issue) {
+        this(() -> Endpoint.unix(socket.get().orElseThrow(() -> new TailscaleUnavailable(Reason.NOT_INSTALLED, null))),
+                LINUX_CERT_PERMISSION, quick, issue);
     }
 
     static LocalApiClient linux() {
@@ -99,7 +141,9 @@ final class LocalApiClient implements TailscaleClient {
     public TailscaleCertificate certificate(String domain) throws TailscaleUnavailable {
         var response = get("/localapi/v0/cert/" + checkedDomain(domain) + "?type=pair", issue);
         if (response.code == 403) {
-            throw new TailscaleUnavailable(Reason.NO_CERT_PERMISSION, "run: sudo tailscale set --operator=$USER");
+            // Without a known step, Tailscale's own words say why: a refused token reads differently.
+            throw new TailscaleUnavailable(Reason.NO_CERT_PERMISSION,
+                    certPermission != null ? certPermission : "cert answered 403 " + firstLine(response.body));
         }
         if (response.code != 200) throw failed("cert", response);
         try {
@@ -184,11 +228,11 @@ final class LocalApiClient implements TailscaleClient {
     record Response(int code, byte[] body) {}
 
     private Response get(String path, Duration timeout) throws TailscaleUnavailable {
-        var path0 = socket.get().orElseThrow(() -> new TailscaleUnavailable(Reason.NOT_INSTALLED, null));
+        var endpoint = locator.locate();
         var timedOut = new AtomicBoolean();
         SocketChannel channel;
         try {
-            channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+            channel = SocketChannel.open(endpoint.family());
         } catch (IOException e) {
             throw new TailscaleUnavailable(Reason.UNREACHABLE, e.getMessage(), e);
         }
@@ -202,12 +246,15 @@ final class LocalApiClient implements TailscaleClient {
         }, timeout.toMillis(), TimeUnit.MILLISECONDS);
         try (channel) {
             try {
-                channel.connect(UnixDomainSocketAddress.of(path0));
+                channel.connect(endpoint.address());
             } catch (IOException e) {
                 if (timedOut.get()) throw new TailscaleUnavailable(Reason.UNREACHABLE, "no answer within " + timeout.toSeconds() + " s", e);
-                throw new TailscaleUnavailable(Reason.UNREACHABLE, path0 + ": " + e.getMessage(), e);
+                throw new TailscaleUnavailable(Reason.UNREACHABLE, endpoint.where() + ": " + e.getMessage(), e);
             }
-            var request = "GET " + path + " HTTP/1.0\r\nHost: " + HOST + "\r\nConnection: close\r\n\r\n";
+            // Tailscale's own client sends the token as the password with no user name.
+            var auth = endpoint.token() == null ? "" : "Authorization: Basic "
+                    + Base64.getEncoder().encodeToString((":" + endpoint.token()).getBytes(StandardCharsets.UTF_8)) + "\r\n";
+            var request = "GET " + path + " HTTP/1.0\r\nHost: " + HOST + "\r\n" + auth + "Connection: close\r\n\r\n";
             var out = ByteBuffer.wrap(request.getBytes(StandardCharsets.US_ASCII));
             while (out.hasRemaining()) channel.write(out);
             var raw = new ByteArrayOutputStream();

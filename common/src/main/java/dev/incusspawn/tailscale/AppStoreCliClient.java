@@ -61,10 +61,6 @@ final class AppStoreCliClient implements TailscaleClient {
         return Files.isRegularFile(app.resolve("Contents/_MASReceipt/receipt"));
     }
 
-    static AppStoreCliClient macOs() {
-        return new AppStoreCliClient(cliOf(APP), QUICK, ISSUE);
-    }
-
     @Override
     public TailscaleStatus status() throws TailscaleUnavailable {
         return LocalApiClient.parseStatus(json(run("status", quick, "status", "--json", "--peers=false"), "status"));
