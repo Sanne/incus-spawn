@@ -805,6 +805,19 @@ class InstanceRegistryTest {
                         new InstanceRegistry.RexTarget("dev", "10.0.0.5", true),
                         new InstanceRegistry.RexTarget("old", "10.0.0.6", false)),
                 registry.rexTargets().stream().sorted(java.util.Comparator.comparing(InstanceRegistry.RexTarget::instanceName)).toList());
+        // isx doctor (#3423) asks the same of its own listing, stopped instances included
+        assertEquals(java.util.List.of(
+                        new InstanceRegistry.RexTarget("dev", "10.0.0.5", true),
+                        new InstanceRegistry.RexTarget("old", "10.0.0.6", false),
+                        new InstanceRegistry.RexTarget("stopped", "10.0.0.7", true)),
+                InstanceRegistry.rexInstances(daemon.client().listJsonConfig()));
+        // A template that kept its build address is no instance the bridge serves: its lineage refuses it
+        var templates = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("tpl-rex", "container", "Stopped", java.util.Map.of(ADDRESS_KEY, "10.0.0.11", source, withSocat,
+                        dev.incusspawn.incus.Metadata.TYPE, dev.incusspawn.incus.Metadata.TYPE_BASE))
+                .instance("tpl-proj", "container", "Stopped", java.util.Map.of(ADDRESS_KEY, "10.0.0.12", source, withSocat,
+                        dev.incusspawn.incus.Metadata.TYPE, dev.incusspawn.incus.Metadata.TYPE_PROJECT));
+        assertEquals(java.util.List.of(), InstanceRegistry.rexInstances(templates.client().listJsonConfig()));
     }
 
     @Test

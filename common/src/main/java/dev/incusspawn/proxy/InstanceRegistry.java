@@ -887,7 +887,7 @@ public final class InstanceRegistry {
             var lineage = lineageOf(owner.config(), configByName);
             lineageByName.put(owner.accounts().instanceName(), lineage);
             if (owner.running() && !lineage.untrusted()) {
-                var target = rexTargetOf(owner);
+                var target = rexTargetOf(owner.accounts().instanceName(), owner.address(), owner.config());
                 if (target != null) rexTargets.add(target);
             }
             descriptionByName.put(owner.accounts().instanceName(), Description.of(owner.createdAt(), owner.config()));
@@ -908,15 +908,32 @@ public final class InstanceRegistry {
     }
 
     /**
-     * {@code owner} as a {@link RexTarget}, or null when the bridge does not serve it: by the rule
+     * The instance as a {@link RexTarget}, or null when the bridge does not serve it: by the rule
      * isx shows each instance's URL by too ({@link dev.incusspawn.lifecycle.RexIntegration.Bridging}).
      */
-    private static RexTarget rexTargetOf(Claimant owner) {
-        return switch (dev.incusspawn.lifecycle.RexIntegration.Bridging.of(owner.config())) {
-            case BRIDGED -> new RexTarget(owner.accounts().instanceName(), owner.address(), true);
-            case NO_RELAY -> new RexTarget(owner.accounts().instanceName(), owner.address(), false);
+    private static RexTarget rexTargetOf(String name, String address, JqValue config) {
+        return switch (dev.incusspawn.lifecycle.RexIntegration.Bridging.of(config)) {
+            case BRIDGED -> new RexTarget(name, address, true);
+            case NO_RELAY -> new RexTarget(name, address, false);
             case NOT_REX, UNTRUSTED, KEPT_LOCAL -> null;
         };
+    }
+
+    /**
+     * Every instance in {@code root}, a {@code recursion=1} listing, that the Rex bridge would serve
+     * while it runs, running or not: what {@code isx doctor} asks, from the listing it already has.
+     */
+    public static List<RexTarget> rexInstances(JqValue root) {
+        var found = new ArrayList<RexTarget>();
+        var configByName = configsByName(root);
+        configByName.forEach((name, config) -> {
+            var address = config.pathText(Metadata.STATIC_IP, "").strip();
+            if (address.isEmpty() || lineageOf(config, configByName).untrusted()) return;
+            var target = rexTargetOf(name, normalize(address), config);
+            if (target != null) found.add(target);
+        });
+        found.sort(java.util.Comparator.comparing(RexTarget::instanceName));
+        return found;
     }
 
     /**

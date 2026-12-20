@@ -63,4 +63,13 @@ class RexConfigTest {
         assertEquals(RexConfig.Tailscale.OFF, config.rex(w -> fail(w)).tailscale());
         assertTrue(Jjq.toYaml(config).contains("rex:"), "the section is written back as it was");
     }
+
+    @Test
+    void aSubnetNeedsAPortForEachPositionBeforeItsBroadcast() {
+        var slash22 = dev.incusspawn.incus.CidrUtils.parseCidr("10.1.0.0/22");
+        assertEquals(255, RexConfig.PortRange.neededFor(dev.incusspawn.incus.CidrUtils.parseCidr("10.1.2.0/24")));
+        assertEquals(1023, RexConfig.PortRange.neededFor(slash22));
+        // isx's own range covers a /22
+        assertTrue(RexConfig.DEFAULT_PORT_RANGE.size() >= RexConfig.PortRange.neededFor(slash22));
+    }
 }

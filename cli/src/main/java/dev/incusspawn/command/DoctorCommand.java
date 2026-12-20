@@ -436,6 +436,7 @@ public class DoctorCommand extends BaseCommand {
             findings.add(missingBridge);
         }
         findings.add(checkInstanceAccounts());
+        findings.addAll(checkRexTailscale());
         var sshEntries = sshEntryFinding(dev.incusspawn.ssh.SshKeyManager.hostsWithMissingIsx(),
                 dev.incusspawn.ssh.SshKeyManager.isxPath());
         if (sshEntries != null) findings.add(sshEntries);
@@ -2608,6 +2609,33 @@ public class DoctorCommand extends BaseCommand {
         return Finding.warn("SSH key unreadable",
                 "('ssh' fails for every instance, since isx cannot read its key " + unreadable + ")",
                 new Remediation(dev.incusspawn.ssh.SshKeyManager.unreadableKeyAdvice(), false, null));
+    }
+
+    /** Whether the host's Tailscale is ready to serve each {@code rex} instance's Rex (#3423). */
+    List<Finding> checkRexTailscale() {
+        var rex = spawnConfig().rex();
+        if (rex.tailscale() == dev.incusspawn.config.RexConfig.Tailscale.OFF) return List.of();
+        List<InstanceRegistry.RexTarget> instances;
+        try {
+            instances = InstanceRegistry.rexInstances(instanceListing());
+        } catch (RuntimeException e) {
+            instances = null;
+        }
+        Optional<dev.incusspawn.incus.CidrUtils.Cidr> subnet;
+        try {
+            // Read only where the check can speak, so a host that uses neither pays nothing
+            subnet = instances == null || instances.isEmpty() && rex.tailscale() != dev.incusspawn.config.RexConfig.Tailscale.ON
+                    ? Optional.empty() : BridgeAddress.read(incus()).map(BridgeAddress::subnet);
+        } catch (RuntimeException e) {
+            subnet = Optional.empty();
+        }
+        return RexTailscaleCheck.findings(rex, Platform.isMacOS(), tailscale(), instances, subnet,
+                () -> dev.incusspawn.tailscale.TailscaleInstall.onHost(Platform.isMacOS()));
+    }
+
+    /** The host's Tailscale; a test answers it from a fake. */
+    dev.incusspawn.tailscale.TailscaleClient tailscale() {
+        return dev.incusspawn.tailscale.TailscaleClient.forHost();
     }
 
     private Finding checkInstanceSubnets() {
