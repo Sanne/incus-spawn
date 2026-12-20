@@ -72,6 +72,22 @@ class LeftoverVmTest {
     }
 
     @Test
+    void aMountPointThatIsNotUtf8HidesNothing(@TempDir Path proc) throws Exception {
+        Files.createDirectories(proc.resolve("self"));
+        var latin1 = "23 1 0:22 / /run/media/u/\u00e9t\u00e9 rw - vfat /dev/sdb1 rw\n"
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        var incus = ("901 22 0:44 / " + CONFIG_MOUNT + " ro - btrfs /dev/nvme0n1p3 rw\n").getBytes();
+        Files.write(proc.resolve("self/mountinfo"), latin1);
+        Files.write(proc.resolve("self/mountinfo"), incus, java.nio.file.StandardOpenOption.APPEND);
+        process(proc, 1557979, "/usr/bin/qemu-system-x86_64", "-readconfig", "/run/incus/tpl-agent-rebuilding/qemu.conf");
+
+        var host = LeftoverVm.Host.read(proc);
+
+        assertEquals(Map.of("tpl-agent-rebuilding", List.of(CONFIG_MOUNT)), host.mounts());
+        assertEquals(Map.of("tpl-agent-rebuilding", List.of(1557979L)), host.qemus());
+    }
+
+    @Test
     void leavesInstancesOfOtherIncusProjectsAlone() {
         var host = new LeftoverVm.Host(Map.of("personal_win11", List.of("/var/lib/incus/devices/personal_win11/config.mount")),
                 Map.of("personal_win11", List.of(55L)));
