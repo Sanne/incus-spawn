@@ -630,7 +630,7 @@ class CredentialSetup {
         config.save();
         endChatGptSessions(replaced);
         savedChecked("openai", true);
-        BuildOutput.ok(format("Saved ChatGPT account %s on %s", line(target.name()), line(Platform.thisComputer())));
+        BuildOutput.ok(format("Saved ChatGPT account '%s' on %s", line(target.name()), line(Platform.thisComputer())));
         // A second account is used by no instance until one selects it
         if (addedAlongside) {
             BuildOutput.stepNote(format("To use it in an instance: isx account set <instance> openai=%s", line(target.name())));
