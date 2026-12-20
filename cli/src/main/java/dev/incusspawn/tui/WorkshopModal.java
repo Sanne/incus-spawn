@@ -183,6 +183,8 @@ final class WorkshopModal {
     /** Runs {@code write}, then reads the session again; {@code done} says how it went, on the UI thread. */
     private void write(String what, Write write) {
         var id = session.id();
+        // Going back to the list, closing or opening the dialog again moves this on
+        long shown = reading;
         busy = what;
         said.clear();
         host.work(() -> {
@@ -196,9 +198,11 @@ final class WorkshopModal {
             }
             var result = outcome;
             host.onUi(() -> {
+                // The dialog moved on: its messages and its spinner are another session's now
+                if (shown != reading) return;
                 busy = null;
                 said.addAll(result);
-                if (id.equals(sessionId)) read(id, "Reading the session again");
+                read(id, "Reading the session again");
             });
         });
     }

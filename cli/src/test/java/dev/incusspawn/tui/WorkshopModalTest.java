@@ -330,6 +330,28 @@ class WorkshopModalTest {
     }
 
     @Test
+    void aWriteThatEndsAfterTheDialogMovedOnLeavesTheOtherSessionAlone() throws Exception {
+        store.createSession("s2", ReadTier.BUILTIN, "workshop-s2", "tpl-agent", null);
+        stageCreate("s1", "tpl-one", "name: tpl-one\nparent: tpl-minimal\n", "");
+        stageCreate("s2", "tpl-two", "name: tpl-two\nparent: tpl-minimal\n", "");
+        open();
+        press(KeyEvent.ofKey(KeyCode.ENTER));
+        holdWork = true;
+
+        // Save s1, go back to the list and open s2 while the save runs
+        press(KeyEvent.ofChar('s'), KeyEvent.ofKey(KeyCode.ESCAPE), KeyEvent.ofKey(KeyCode.DOWN), KeyEvent.ofKey(KeyCode.ENTER));
+        assertEquals(2, held.size());
+        held.removeFirst().run();
+
+        assertTrue(Files.exists(userImages.resolve("tpl-one.yaml")));
+        assertTrue(modal.isBusy(), "s2's read is still under way");
+        assertFalse(screen(80, 24).contains("Wrote tpl-one"), screen(80, 24));
+        held.removeFirst().run();
+        assertEquals("s2", modal.session().id());
+        assertTrue(held.isEmpty(), "s1 is not read again over s2");
+    }
+
+    @Test
     void nothingWaitingIsSaidSo() {
         open();
 
