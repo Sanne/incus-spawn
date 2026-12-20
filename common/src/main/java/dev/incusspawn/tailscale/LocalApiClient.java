@@ -152,11 +152,11 @@ final class LocalApiClient implements TailscaleClient {
     }
 
     /** A MagicDNS name, never anything that could reach another path or a query. */
-    private static String checkedDomain(String domain) throws TailscaleUnavailable {
+    static String checkedDomain(String domain) throws TailscaleUnavailable {
         var ok = domain != null && !domain.isEmpty() && domain.length() <= 253
                 && domain.chars().allMatch(c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
                         || (c >= '0' && c <= '9') || c == '.' || c == '-')
-                && !domain.startsWith(".") && !domain.contains("..");
+                && !domain.startsWith(".") && !domain.startsWith("-") && !domain.contains("..");
         if (!ok) throw new TailscaleUnavailable(Reason.FAILED, "not a Tailscale name: " + domain);
         return domain.toLowerCase(Locale.ROOT);
     }
@@ -174,7 +174,7 @@ final class LocalApiClient implements TailscaleClient {
                 what + " answered " + response.code + " " + firstLine(response.body));
     }
 
-    private static String firstLine(byte[] body) {
+    static String firstLine(byte[] body) {
         var text = new String(body, 0, Math.min(body.length, 200), StandardCharsets.UTF_8).strip();
         int nl = text.indexOf('\n');
         var line = nl < 0 ? text : text.substring(0, nl);

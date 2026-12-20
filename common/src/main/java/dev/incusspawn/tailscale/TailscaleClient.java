@@ -59,9 +59,14 @@ public interface TailscaleClient {
         }
     }
 
-    /** The client for this host: the LocalAPI socket on Linux, none yet elsewhere. */
+    /**
+     * The client for this host: the LocalAPI socket on Linux, the App Store Tailscale.app's
+     * bundled CLI on macOS, none yet for macOS's other installs.
+     */
     static TailscaleClient forHost() {
-        if (dev.incusspawn.Platform.isMacOS()) return Unsupported.INSTANCE;
+        if (dev.incusspawn.Platform.isMacOS()) {
+            return AppStoreCliClient.isAppStoreBuild(AppStoreCliClient.APP) ? AppStoreCliClient.macOs() : Unsupported.INSTANCE;
+        }
         return LocalApiClient.linux();
     }
 
