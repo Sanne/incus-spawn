@@ -1041,6 +1041,74 @@ class TuiCharacterisationTest {
         assertFalse(daemon.client().exists("work-1"), "the destroy ran");
     }
 
+    /** A key's answer that lands in a later session does nothing: its screen is gone (#3363, review of #3447). */
+    @Test
+    void anAnswerFromAnEarlierSessionDoesNothing() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2));
+        tui.enterSession(null);
+        readsLand(tui, reads);
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+        assertTrue(runner.isRunning());
+    }
+
+    /** A shell's repairs and advisories run only when its key still goes ahead, never for a key dropped meanwhile (review of #3447). */
+    @Test
+    void aDroppedShellKeyMakesNoRepairs() {
+        stoppedFirewall = "firewalld is not running:";
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2), KeyEvent.ofChar('w'));
+        readsLand(tui, reads);
+        assertEquals(List.of(), tui.warningMessages(), "the second step never ran");
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+
+        press(tui, ESC, KeyEvent.ofKey(KeyCode.F2));
+        // The existence check, then the network mode and the proxy: no advisory yet
+        for (int step = 0; step < 2; step++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
+        }
+        assertEquals(List.of(), tui.warningMessages());
+        assertEquals(1, reads.size());
+        readsLand(tui, reads);
+        assertEquals(1, tui.warningMessages().size(), "then the advisories, once the key goes ahead");
+        assertEquals(Tui.PendingAction.SHELL, tui.pendingAction());
+    }
+
+    /** An instance is busy while the repairs before its shell run, which may start it, so F7 does not race them. */
+    @Test
+    void anInstanceIsBusyWhileItsShellsRepairsRun() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2));
+        // The existence check, then the network mode and the proxy; the repairs' read is out
+        for (int step = 0; step < 2; step++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
+        }
+        press(tui, KeyEvent.ofKey(KeyCode.F7));
+        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        readsLand(tui, reads);
+        assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the shell still opens once its repairs end");
+    }
+
+    /** An instance whose confirmed destroy is still checking is busy, so no key starts something on it (review of #3447). */
+    @Test
+    void anInstanceIsBusyWhileItsConfirmedDestroyChecks() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
+        tui.dialogReader = reads::add;
+        press(tui, KeyEvent.ofChar('y'), KeyEvent.ofKey(KeyCode.F2));
+        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(1, reads.size(), "the destroy's check alone");
+    }
+
     /** F5 reads the proxy off the UI thread, and opens the build menu when it answers (#3363). */
     @Test
     void theBuildMenuOpensWhenTheProxyCheckLands() {
