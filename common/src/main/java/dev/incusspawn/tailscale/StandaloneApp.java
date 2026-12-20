@@ -5,11 +5,13 @@ import dev.incusspawn.tailscale.TailscaleUnavailable.Reason;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -30,6 +32,8 @@ final class StandaloneApp {
 
     // A port, or a token of a few dozen characters: anything longer is not the app's.
     private static final int MAX_FILE = 1024;
+    // How long Tailscale's own CLI waits for the app's port before it asks the socket.
+    private static final Duration PORT_CHECK = Duration.ofSeconds(1);
 
     private StandaloneApp() {}
 
@@ -43,24 +47,46 @@ final class StandaloneApp {
     }
 
     /**
-     * The client of {@code app}, which is looked for again before each request sends a token. While
-     * the app's extension has not started, a tailscaled at the first of {@code sockets} answers
-     * instead, as Tailscale's own CLI falls back to its socket.
+     * The client of {@code app}, which is looked for again before each request sends a token. When
+     * a tailscaled answers at the first of {@code sockets}, it is asked instead whenever the app's
+     * files cannot be read or its port takes no connection, as Tailscale's own CLI falls back to
+     * its socket (its {@code safesocket.portAndTokenFromSameUserProof}).
      */
     static LocalApiClient client(Path app, Path dir, List<Path> sockets) {
         return new LocalApiClient(() -> {
             if (!isInstalled(app)) throw new TailscaleUnavailable(Reason.NOT_INSTALLED, null);
+            Endpoint appEndpoint;
             try {
-                return locate(dir);
-            } catch (TailscaleUnavailable notStarted) {
-                if (notStarted.reason() != Reason.NOT_INSTALLED) throw notStarted;
-                try {
-                    return LocalApiClient.firstSocket(sockets);
-                } catch (TailscaleUnavailable noSocket) {
-                    throw notStarted;
-                }
+                appEndpoint = locate(dir);
+            } catch (TailscaleUnavailable notReadable) {
+                return socketOr(sockets, notReadable);
             }
+            // Only with a socket to fall back to is the port tried first, so a Mac with the app alone pays nothing.
+            if (sockets.stream().anyMatch(Files::exists) && !takesConnections(appEndpoint)) {
+                return socketOr(sockets, new TailscaleUnavailable(Reason.UNREACHABLE,
+                        appEndpoint.where() + " takes no connection: the Tailscale app is not running"));
+            }
+            return appEndpoint;
         }, LocalApiClient.QUICK, LocalApiClient.ISSUE);
+    }
+
+    /** The first of {@code sockets} present, or {@code appFailure} when none is. */
+    private static Endpoint socketOr(List<Path> sockets, TailscaleUnavailable appFailure) throws TailscaleUnavailable {
+        try {
+            return LocalApiClient.firstSocket(sockets);
+        } catch (TailscaleUnavailable noSocket) {
+            throw appFailure;
+        }
+    }
+
+    /** Whether something accepts a connection on the app's port within a second, as Tailscale's checkMacsysPort asks. */
+    private static boolean takesConnections(Endpoint endpoint) {
+        try (var probe = new Socket()) {
+            probe.connect(endpoint.address(), (int) PORT_CHECK.toMillis());
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** The loopback port and token {@code dir} names now. */
