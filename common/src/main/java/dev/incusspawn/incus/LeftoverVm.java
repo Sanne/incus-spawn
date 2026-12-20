@@ -188,7 +188,10 @@ public record LeftoverVm(String instance, List<Long> pids, List<String> mounts) 
      * QEMU libvirt or a person started has no such argument and is never counted.
      */
     static String qemuInstance(List<String> argv) {
-        if (argv.isEmpty() || !Path.of(argv.getFirst()).getFileName().toString().startsWith("qemu-system")) return null;
+        if (argv.isEmpty()) return null;
+        // A process may set its argv[0] to anything, "/" or "" included, which has no file name
+        var program = Path.of(argv.getFirst()).getFileName();
+        if (program == null || !program.toString().startsWith("qemu-system")) return null;
         int at = argv.indexOf("-readconfig");
         if (at < 0 || at + 1 >= argv.size()) return null;
         var config = argv.get(at + 1);
