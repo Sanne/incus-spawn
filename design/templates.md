@@ -1294,7 +1294,7 @@ The YAML tool system is distro-agnostic in principle (tools can use any shell co
 A coding agent authoring or refactoring templates in `isx workshop` must not write to `~/.config/incus-spawn/` or `searchPaths` directly, because a trusted template can mount host paths, export local Git history, enable GUI passthrough or grant coordinator control (#3334, #3335).
 Proposals therefore go to a host-side staging store under `~/.local/state/incus-spawn/staging/<session-id>/manifest.json` (`StagingStore`), written through `HostFile` with owner-only permissions and bounded by per-file byte and per-session entry caps.
 The manifest carries session metadata, the session's read-permission tier (`builtin`, `metadata` or `full`), its per-file read allowlist, pending read requests and staged `create`, `edit` and `delete` entries keyed by `(kind, name)`.
-`kind` is modeled from the start so custom YAML tools can share the same store in a later stage.
+`kind` is `template` or `tool`: custom YAML tools share the same store ("Custom tools in the workshop" below).
 
 Every target path is decided on the host by `DestinationPolicy`, never accepted from an agent.
 Template names are checked through `InstanceNames`, and path syntax is refused.
@@ -1430,3 +1430,35 @@ Below `metadata` a create may not name a destination, so a stage never confirms 
 
 What this gives up: whether a guessed name exists shows in a refusal, and a check the agent ran can pass where the review's check, over a hidden file, fails.
 The text of a hidden definition never leaves the host.
+
+## Custom tools in the workshop
+
+A workshop agent may also propose a custom YAML tool, a `tools/*.yaml` file, staged as `kind: tool` in the same session (#3341).
+The MCP tools are `validate_tool`, `stage_tool` and `stage_delete_tool`, beside the template ones, and `unstage` takes a `kind`.
+
+New tools default to `~/.config/incus-spawn/tools/`, or to `workshop.tools-dir` in `config.yaml`, which must be that directory or a configured writable `searchPaths` `tools/` directory.
+A create may name another trusted tools directory, as a template create may.
+A tool's name passes `ToolDefValidator.invalidName`, and a create is refused while any tool of that name is defined, a built-in included, since its file would replace that tool unseen.
+An edit and a delete resolve to the file the loader reads for the name.
+Editing a built-in, YAML or Java, writes the person's override in their tools directory, and deleting one is refused.
+An agent rewrites or deletes a tool file of the person's only when the session may read it whole, as for a template.
+
+`OverlayValidator` reads the tools as they would read after the change (`ToolDefLoader.overlaid`), so the staged templates are checked over the staged tools and a template can name a tool staged beside it.
+Each staged tool gets the findings `isx tools validate` gives its file (`ToolsCommand.Validate.checkText`), a warning for each download without a `sha256`, a missing account for each namespace its proxy reads that has none, and its reach (`ToolReach`).
+A tool's reach is what it does beyond its instance: what its proxy block sends where, its MCP servers, its downloads, its package repositories and the commands it runs at build.
+A tool delete warns about each template that installs the tool when no other definition of its name is left.
+The workshop server's check reads the tools the session may see, and the host's real tools only to tell whether a staged tool still fits its file, as it does for templates.
+
+A tool's `proxy:` block tells the host's proxy to add one of the person's credentials to requests for its domains.
+A proposal that adds or changes one could send the person's GitHub token to a domain the agent chose, and a person approving a batch of files would not notice it among them.
+So `StagingApplier` writes a tool whose block changes only when its caller passes that change's key: the entry's id and a digest of every field of the block as it would be written (`OverlayValidator.ProxyChange`, `ToolReach.Proxy.fingerprint`).
+Otherwise it returns `ProxyUnconfirmed` and writes nothing.
+Both reviews ask about each such tool apart from the rest, after apply or save, naming its domains and the accounts the credentials come from; Enter declines, and a decline writes no file of the batch.
+A block the agent stages again after the yes has another key, so the yes does not carry over to it.
+A change that removes a block, or keeps it as it was, asks nothing; a delete that brings a lower layer's different block forward asks like an edit.
+After the write the review offers `isx account add` for each namespace the tool needs that has no account.
+It does not restart the proxy, which reads the tool directories again by itself (`ConfigWatcher`).
+
+What this gives up: applying a batch with a tool that sets proxy rules takes one more answer for each such tool, and a block the agent changes after the yes takes another.
+In return, no staged change makes the proxy send a credential where the person did not say it may.
+

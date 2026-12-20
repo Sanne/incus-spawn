@@ -916,6 +916,13 @@ Without `--repo`, in a Git checkout, isx offers its remote, which the instance c
 The copy holds commits only: uncommitted changes, untracked files and ignored files stay on the host.
 isx never mounts the checkout, and offers a shallow clone only as its remote.
 
+The agent can also propose a tool, a file of install steps that templates name under `tools:`.
+A tool can tell the proxy to add your credentials to requests for its domains.
+isx writes such a tool only after you confirm those domains and accounts on their own, even when you apply everything.
+
+New files go to your own templates and tools directories.
+To have them go to a search path instead, name its directory as `templates-dir` or `tools-dir` under `workshop:` in `config.yaml`.
+
 When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
 
 Once you have applied every proposal, isx destroys the instance.
