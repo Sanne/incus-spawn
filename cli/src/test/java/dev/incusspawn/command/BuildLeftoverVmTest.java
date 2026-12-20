@@ -148,7 +148,7 @@ class BuildLeftoverVmTest {
         // Whatever holds it, when it is no VM isx can see
         BuildCommand.leftoverHost = () -> LeftoverVm.Host.NONE;
         var without = BuildCommand.leftoverVmCause("tpl-agent-vm-rebuilding", "tpl-agent-vm", "Stopped", failure);
-        assertTrue(without.contains("'sudo fuser -vm /var/lib/incus/devices/tpl-agent-vm-rebuilding'"), without);
+        assertTrue(without.contains("'sudo find /proc/[0-9]*/cwd /proc/[0-9]*/fd -lname \"/var/lib/incus/devices/tpl-agent-vm-rebuilding*\"'"), without);
 
         assertNull(BuildCommand.leftoverVmCause("tpl-agent-vm-rebuilding", "tpl-agent-vm", "Stopped", "Build failed: dnf"));
     }

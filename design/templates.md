@@ -910,7 +910,8 @@ Additional differences:
   It asks Incus nothing when the host shows no such process.
   Only root can signal the process, so the refusal names it and `sudo kill <pid>`; isx runs neither.
   A mount alone does not refuse: Incus clears a stale mount at the next start, and refused that build only while a process held it open.
-  A launch that fails on a busy device directory all the same gets a `Cause:` line naming the process, or `sudo fuser -vm <mount>` when the host shows none.
+  A launch that fails on a busy device directory all the same gets a `Cause:` line naming the process, or, when the host shows none, a `find` over `/proc` for every process with its working directory or an open file under the mount.
+  It never suggests `fuser -m`, which names every process on the filesystem the mount's source lies on, often the host's root filesystem.
   `isx doctor` reports both kinds of leftover for every instance Incus does not run, but not a running build's (`DoctorCommand.leftoverVms`).
   A Mac runs no VM instances ([macos-and-vms.md](macos-and-vms.md) "No VM instances or KVM passthrough on macOS, yet"), so it has no such leftover, and its host shows none.
   What it gives up: a person's `incus stop --force` in the first seconds of a start writes the same reason, so isx starts that VM again, and says so.
