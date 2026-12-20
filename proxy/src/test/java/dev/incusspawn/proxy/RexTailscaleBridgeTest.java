@@ -407,21 +407,20 @@ class RexTailscaleBridgeTest {
     }
 
     @Test
-    void aHostWithoutTailscaleIsNotAskedAgainUntilAReload() throws Exception {
+    void aTailscaleInstalledOrStartedAfterALookIsFoundOnTheNextRetry() throws Exception {
         tailscale.installed = false;
-        var range = freeBase();
-        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.AUTO, range);
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.AUTO, freeBase());
         targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
         var now = System.currentTimeMillis();
         bridge.reconcile(now);
-        bridge.reconcile(now + RexTailscaleBridge.RETRY_MILLIS * 10);
-        assertEquals(1, tailscale.statuses.get());
+        bridge.reconcile(now + RexTailscaleBridge.RETRY_MILLIS - 1);
+        assertEquals(1, tailscale.statuses.get(), "not asked again before the retry is due");
         assertEquals(java.util.Set.of(), bridge.listening());
 
+        // A tailscaled the proxy looked for before it made its socket, at boot or in a restart.
         tailscale.installed = true;
-        bridge.configure(new RexConfig(RexConfig.Tailscale.AUTO, range));
-        bridge.reconcile(now + RexTailscaleBridge.RETRY_MILLIS * 11);
-        assertEquals(1, bridge.listening().size(), "a reload looked again and found it");
+        bridge.reconcile(now + RexTailscaleBridge.RETRY_MILLIS);
+        assertEquals(1, bridge.listening().size(), "found without a reload");
     }
 
     @Test

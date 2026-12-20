@@ -158,11 +158,6 @@ final class RexTailscaleBridge {
     private boolean lookAgain = true;
     /** A reload asked: ask for the certificate again, which also reads the status again. */
     private boolean certificateAgain = true;
-    /**
-     * Whether a failed look is tried again without a reload: not where Tailscale is not installed
-     * or not readable on this platform, so such a host pays nothing between reloads.
-     */
-    private boolean retryLook;
     /** When asking for the certificate last failed, so a failure is asked again only every {@link #RETRY_MILLIS}. */
     private long certificateFailedMillis = Long.MIN_VALUE / 2;
     /** When the certificate was last fetched, so a renewal that is due is asked for only every {@link #RENEWAL_RETRY_MILLIS}. */
@@ -413,7 +408,7 @@ final class RexTailscaleBridge {
             rex = config;
             // While it runs, every check reads it again: the caller check needs the host's current
             // status, since a host tagged or signed out since the certificate must admit nobody
-            look = lookAgain || tailscaleUp || (retryLook && nowMillis - lastLookMillis >= RETRY_MILLIS);
+            look = lookAgain || tailscaleUp || nowMillis - lastLookMillis >= RETRY_MILLIS;
             // Taken with the config it goes with, so a reload during this check asks for another look
             lookAgain = false;
         }
@@ -522,7 +517,6 @@ final class RexTailscaleBridge {
     /** Whether the host's Tailscale runs, read without asking for anything else. */
     private void lookAtTailscale(RexConfig rex, long nowMillis) {
         boolean up;
-        var retry = true;
         TailscaleStatus status = null;
         try {
             status = tailscale.status();
@@ -530,7 +524,6 @@ final class RexTailscaleBridge {
             if (!up) sayUnavailable(rex, TailscaleUnavailable.Reason.STOPPED, TailscaleUnavailable.Reason.STOPPED.why());
         } catch (TailscaleUnavailable e) {
             up = false;
-            retry = e.reason() != TailscaleUnavailable.Reason.NOT_INSTALLED;
             var noAnswer = e.reason() == TailscaleUnavailable.Reason.UNREACHABLE
                     || e.reason() == TailscaleUnavailable.Reason.FAILED;
             if (noAnswer && keptThroughFailedLook(nowMillis)) return;
@@ -542,7 +535,6 @@ final class RexTailscaleBridge {
         }
         synchronized (this) {
             tailscaleUp = up;
-            retryLook = retry;
             lookFailed = false;
             lastLookMillis = nowMillis;
             if (!up) {
