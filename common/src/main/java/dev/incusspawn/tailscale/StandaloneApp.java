@@ -56,9 +56,11 @@ final class StandaloneApp {
         return new LocalApiClient(() -> {
             if (!Files.isDirectory(app)) return LocalApiClient.firstSocket(sockets);
             if (!isInstalled(app)) {
-                // The App Store build arrived after this client was made; only a new one reads it through its CLI.
+                // The App Store build arrived after this client was made, which the proxy does once at its start;
+                // only a new one reads it through its CLI.
                 return socketOr(sockets, new TailscaleUnavailable(Reason.UNREACHABLE,
-                        "the App Store Tailscale.app was installed after isx started: restart isx to read it"));
+                        "the App Store Tailscale.app was installed after the isx proxy started:"
+                                + " run isx proxy restart to read it"));
             }
             Endpoint appEndpoint;
             try {
