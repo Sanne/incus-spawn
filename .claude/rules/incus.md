@@ -65,6 +65,7 @@ It takes one verb a connection, as the guest's agent does, so `VmControl` sends 
 `vsockForwarderConnectionCount()` is the Incus relay's `held`, read there, never an `lsof` count.
 A launcher whose `vm.pid` an older isx deleted is found again through the control socket's `state`, which names its pid (`adoptRunningLauncher`); never start a VM while one answers there.
 Before any launch, `startLocked` also adopts an `isx-vm` process whose arguments name this user's `disk.img` (`adoptHypervisorOnDisks`): `vm.pid` alone must never decide that the disks are free.
+A vfkit VM an isx before the launcher started on those disks is never adopted, but `runningOrAdopted()` and `startLocked` refuse beside it and `runningVm()` and `state()` keep its files (`VmManager.DiskHolders`, `refuseBeside`); keep that refusal, and a new command that stops the VM or changes its disks asks `runningOrAdopted()` first, since two VMs on one pool corrupt it.
 Every command that stops the VM or changes its disks asks `VmManager.runningOrAdopted()` the same way (stop, restart, `isx vm resize` and `reset`, `isx reset`, `isx clean` of the VM's files), and `isx vm restart` starts a VM that is not running.
 `isRunning()` also adopts one when `vm.pid` names no VM, before `cleanupStaleFiles` would remove its sockets.
 HTTP over a Unix socket to a peer that is not Incus is no longer needed by anything; should one come back, it goes through `UnixSocketTransport`, whose watchdog and strict response parser are the tested ones.

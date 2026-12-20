@@ -445,7 +445,10 @@ public final class VmManager {
         // A pid file naming no VM: a hypervisor still on this user's disks is the VM, and its
         // sockets must not be removed as stale before it is found (#2031). Rare, so the listing
         // costs nothing on the path of a running or a stopped VM.
-        if (adoptHypervisorOnDisks().isPresent()) return adopted();
+        var holders = DiskHolders.find();
+        if (adopt(holders.launcher()).isPresent()) return adopted();
+        // Not the VM, but its pid file and sockets are what the release that started it stops it by.
+        if (holders.vfkit().isPresent()) return null;
         cleanupStaleFiles();
         return null;
     }
@@ -538,7 +541,11 @@ public final class VmManager {
      * does not name the VM, so never on the path of a running VM.
      */
     public static boolean runningOrAdopted() {
-        return isRunning() || adoptHypervisorOnDisks().isPresent();
+        if (isRunning()) return true;
+        var holders = DiskHolders.find();
+        if (adopt(holders.launcher()).isPresent()) return true;
+        refuseBeside(holders.vfkit());
+        return false;
     }
 
     /**
@@ -551,15 +558,11 @@ public final class VmManager {
      * vm.pid is right.
      */
     static Optional<Long> adoptHypervisorOnDisks() {
-        var disk = Environment.vmDiskImage().toString();
-        Optional<Long> found;
-        try (var processes = ProcessHandle.allProcesses()) {
-            found = processes
-                    .filter(h -> h.info().command().map(c -> c.contains(LAUNCHER)).orElse(false))
-                    .filter(h -> h.info().arguments().map(args -> java.util.Arrays.asList(args).contains(disk)).orElse(false))
-                    .map(ProcessHandle::pid)
-                    .findFirst();
-        }
+        return adopt(DiskHolders.find().launcher());
+    }
+
+    /** Records {@code found} as the VM's pid, and reports it only when that record was written. */
+    private static Optional<Long> adopt(Optional<Long> found) {
         if (found.isEmpty()) return found;
         try {
             writePid(Environment.vmPidFile(), found.get());
@@ -567,6 +570,49 @@ public final class VmManager {
             return Optional.empty();
         }
         return found;
+    }
+
+    /**
+     * The processes of this user whose arguments name this state directory's root disk, from one
+     * listing: an {@code isx-vm} by its {@code --disk <path>}, and a vfkit by its
+     * {@code virtio-blk,path=<path>[,...]}. Such a vfkit runs a VM isx 0.5.3 or earlier started,
+     * still up because the Mac has not rebooted nor run {@code isx vm restart} since (#2378). isx
+     * neither adopts nor stops it; it only refuses to act on the disks beside it.
+     */
+    record DiskHolders(Optional<Long> launcher, Optional<Long> vfkit) {
+        static DiskHolders find() {
+            var disk = Environment.vmDiskImage().toString();
+            var vfkitArg = "virtio-blk,path=" + disk;
+            Long launcher = null;
+            Long vfkit = null;
+            try (var processes = ProcessHandle.allProcesses()) {
+                for (var h : (Iterable<ProcessHandle>) processes::iterator) {
+                    var cmd = h.info().command().orElse("");
+                    boolean isLauncher = cmd.contains(LAUNCHER);
+                    if (!isLauncher && !cmd.contains("vfkit")) continue;
+                    var args = h.info().arguments().orElse(new String[0]);
+                    if (isLauncher && launcher == null && java.util.Arrays.asList(args).contains(disk)) {
+                        launcher = h.pid();
+                    } else if (!isLauncher && vfkit == null && java.util.Arrays.stream(args)
+                            .anyMatch(a -> a.equals(vfkitArg) || a.startsWith(vfkitArg + ","))) {
+                        vfkit = h.pid();
+                    }
+                    if (launcher != null && vfkit != null) break;
+                }
+            }
+            return new DiskHolders(Optional.ofNullable(launcher), Optional.ofNullable(vfkit));
+        }
+    }
+
+    /**
+     * Throws when a vfkit VM runs on these disks ({@link DiskHolders}): no start, stop or disk
+     * change may act beside it, and each asks {@link #runningOrAdopted()} first.
+     */
+    private static void refuseBeside(Optional<Long> vfkit) {
+        if (vfkit.isEmpty()) return;
+        throw new VmException("A VM an older isx started (vfkit, pid=" + vfkit.get() + ") still runs on these disks,"
+                + " so isx does not start, stop or change the VM beside it."
+                + "\nReboot this Mac, or stop that VM with the previous isx release ('isx vm stop'), then run this again.");
     }
 
     static long readPid() {
@@ -608,7 +654,8 @@ public final class VmManager {
         // The last guard before a launch: a hypervisor still running on this user's disks, which
         // vm.pid does not name (removed, or naming another process), is the VM. Starting a second
         // one on the same images would corrupt them.
-        var holder = adoptHypervisorOnDisks();
+        var holders = DiskHolders.find();
+        var holder = adopt(holders.launcher());
         if (holder.isPresent()) {
             var hypervisor = runningLauncher(holder.get());
             BuildOutput.warn(format("The VM is already running (pid=%s%s), though isx had lost track of it; it was not started a second time.",
@@ -616,6 +663,7 @@ public final class VmManager {
                     "Run 'isx vm restart' if Incus does not answer.");
             return StartResult.ALREADY_RUNNING;
         }
+        refuseBeside(holders.vfkit());
         try {
             checkArtifacts();
             ensureDisk();
@@ -900,7 +948,8 @@ public final class VmManager {
     public static State state() {
         var vm = runningVm();
         if (vm == null) {
-            cleanupStaleFiles();
+            // A pid file runningVm() left is a vfkit VM's, which the release that started it stops by.
+            if (!Files.exists(Environment.vmPidFile())) cleanupStaleFiles();
             return State.NOT_RUNNING;
         }
         long pid = vm.pid();

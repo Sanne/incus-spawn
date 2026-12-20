@@ -522,6 +522,12 @@ It can do no more than a signal from the same user could, and it interprets no o
 **A launcher isx lost track of is still the VM, and no second one starts on its disks.**
 `isRunning()` reads `vm.pid` alone, so a pid file lost while the launcher runs (an older isx still open, a crash, a cleaned state directory) would let a start put a second `isx-vm` on the same disks.
 So the last step before a launch looks for an `isx-vm` of this user whose arguments name this state directory's `disk.img`, adopts it as the VM, and launches nothing (`adoptHypervisorOnDisks`).
+A VM that isx 0.5.3 or earlier started under vfkit is still running on a Mac that has not rebooted or run `isx vm restart` since (#2378).
+isx no longer adopts, stops or moves it.
+But while a vfkit process names this `disk.img` in its `virtio-blk,path=` argument (`VmManager.DiskHolders`), every start, stop, restart and disk change refuses, and says to reboot or stop it with the previous release.
+They all ask `runningOrAdopted()` first, and that is where the refusal is.
+Its pid file and sockets are kept, since that release stops it by them; `uninstall.sh` still takes it for the VM and kills it.
+It costs no process listing of its own, since the one that looks for an `isx-vm` on these disks matches vfkit too, and it gives up only the automatic move to `isx-vm`, which a reboot does instead.
 `isRunning()` does the same when `vm.pid` names no VM, before it removes the VM's sockets as stale, so a restart can still ask that guest to shut down.
 It lists processes, so it runs only before a launch and when `vm.pid` names no VM, never on the branch, start or shell path of a running VM.
 The other way round holds too: an older isx still running after the upgrade, an open TUI or an `isx mcp` session, takes an `isx-vm` pid for a stale one and deletes `vm.pid` and the vsock sockets.
