@@ -615,6 +615,9 @@ class CredentialSetup {
         // out: create() just gave that a fresh session
         List<String> replaced = List.of();
         if (target.replaceOthers()) replaced = chatGptAccounts(config, target.name());
+        var existingAccounts = NamespaceAccounts.names(config, "openai");
+        var addedAlongside = !target.replaceOthers() && !existingAccounts.isEmpty()
+                && !existingAccounts.contains(target.name());
         new dev.incusspawn.proxy.ChatGptSessionStore().create(target.name(), tokens);
         if (target.replaceOthers()) {
             NamespaceAccounts.replaceAll(config, "openai", target.name(), java.util.Map.of("type", "chatgpt"));
@@ -627,8 +630,11 @@ class CredentialSetup {
         config.save();
         endChatGptSessions(replaced);
         savedChecked("openai", true);
-        BuildOutput.ok("Signed in to ChatGPT");
-        BuildOutput.stepNote(format("The sign-in is saved on %s.", line(Platform.thisComputer())));
+        BuildOutput.ok(format("Saved ChatGPT account %s on %s", line(target.name()), line(Platform.thisComputer())));
+        // A second account is used by no instance until one selects it
+        if (addedAlongside) {
+            BuildOutput.stepNote(format("To use it in an instance: isx account set <instance> openai=%s", line(target.name())));
+        }
     }
 
     /**
