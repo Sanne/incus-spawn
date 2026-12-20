@@ -37,6 +37,24 @@ class WorkshopConfigTest {
         assertTrue(warnings.isEmpty());
     }
 
+    /** #3341: tools-dir names where a new tool goes, beside templates-dir. */
+    @Test
+    void toolsDirParsesAndRoundTrips() throws Exception {
+        var config = Jjq.spawnConfig("""
+                workshop:
+                  templates-dir: ~/team/images
+                  tools-dir: ~/team/tools
+                """);
+        var warnings = new ArrayList<String>();
+        var parsed = config.workshop(warnings::add);
+        assertEquals("~/team/images", parsed.templatesDir());
+        assertEquals("~/team/tools", parsed.toolsDir());
+        var reloaded = Jjq.spawnConfig(Jjq.toYaml(config)).workshop(warnings::add);
+        assertEquals(parsed, reloaded);
+        assertTrue(warnings.isEmpty(), warnings::toString);
+        assertInvalid("workshop:\n  tools-dir: 42\n", "expected a directory path");
+    }
+
     @Test
     void unknownKeyOrWrongShapeWarnsAndFallsBackToDefault() throws Exception {
         assertInvalid("workshop: ~/foo\n", "expected templates-dir:");
