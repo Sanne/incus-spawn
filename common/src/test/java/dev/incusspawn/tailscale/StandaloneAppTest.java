@@ -140,7 +140,7 @@ class StandaloneAppTest {
         Files.delete(app(true).resolve("Contents/_MASReceipt/receipt"));
         assertInstanceOf(LocalApiClient.class, TailscaleClient.forMac(app(false), dir));
         library(41112, TOKEN);
-        assertInstanceOf(LocalApiClient.class, TailscaleClient.forMac(tmp.resolve("none.app"), dir),
-                "the extension's LocalAPI is named even when the app lives elsewhere");
+        assertInstanceOf(TailscaleClient.Unsupported.class, TailscaleClient.forMac(tmp.resolve("none.app"), dir),
+                "files a removed app left behind never send their token");
     }
 }
