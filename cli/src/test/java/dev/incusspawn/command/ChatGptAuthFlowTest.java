@@ -112,7 +112,7 @@ class ChatGptAuthFlowTest {
         assertTrue(said.contains("in a browser on " + dev.incusspawn.Platform.thisComputer()),
                 "the browser flow's redirect answers only a browser on this host: " + said);
         assertTrue(said.contains("isx waits here while you sign in."), said);
-        assertTrue(said.contains("Saved ChatGPT account default on " + dev.incusspawn.Platform.thisComputer()), said);
+        assertTrue(said.contains("Saved ChatGPT account 'default' on " + dev.incusspawn.Platform.thisComputer()), said);
         assertFalse(said.contains("isx account set"), "a first account needs no selecting: " + said);
     }
 
@@ -128,7 +128,7 @@ class ChatGptAuthFlowTest {
         var output = run(new FakeInit(), config, new ScriptedPrompts().line("a", "oss-pro", "2", "y"));
 
         var said = String.join("\n", output.lines());
-        assertTrue(said.contains("Saved ChatGPT account oss-pro on " + dev.incusspawn.Platform.thisComputer()), said);
+        assertTrue(said.contains("Saved ChatGPT account 'oss-pro' on " + dev.incusspawn.Platform.thisComputer()), said);
         assertTrue(said.contains("isx account set <instance> openai=oss-pro"), said);
     }
 
