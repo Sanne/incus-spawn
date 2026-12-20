@@ -61,6 +61,17 @@ class LeftoverVmTest {
     }
 
     @Test
+    void aProcessWhoseProgramHasNoFileNameIsSkipped(@TempDir Path proc) throws Exception {
+        process(proc, 1557979, "/usr/bin/qemu-system-x86_64", "-readconfig", "/run/incus/tpl-agent-rebuilding/qemu.conf");
+        // A process may set its argv[0] to "/" or ""; it must not hide every other one
+        process(proc, 9, "/", "-readconfig", "/run/incus/tpl-agent-rebuilding/qemu.conf");
+        process(proc, 10, "", "-readconfig", "/run/incus/tpl-agent-rebuilding/qemu.conf");
+
+        assertEquals(Map.of("tpl-agent-rebuilding", List.of(1557979L)), LeftoverVm.Host.read(proc).qemus());
+        assertNull(LeftoverVm.qemuInstance(List.of("/", "-readconfig", "/run/incus/x/qemu.conf")));
+    }
+
+    @Test
     void leavesInstancesOfOtherIncusProjectsAlone() {
         var host = new LeftoverVm.Host(Map.of("personal_win11", List.of("/var/lib/incus/devices/personal_win11/config.mount")),
                 Map.of("personal_win11", List.of(55L)));
