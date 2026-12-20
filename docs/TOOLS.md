@@ -30,6 +30,7 @@ The last column links to what each one sets up in an instance.
 | `graalvm` | GraalVM Community Edition JDK with `native-image`, for native builds | [Native builds](#native-builds-graalvm) |
 | `podman` | Podman container runtime configured for Testcontainers | [Containers](#containers-in-an-instance-podman) |
 | `docker` | Docker Engine from Docker's own repository, configured for Testcontainers | [Docker](#docker-in-an-instance-docker) |
+| `nested-isx` | isx and an Incus of its own inside a VM instance, for builds that leave your templates alone | [isx in an instance](#isx-in-an-instance-nested-isx) |
 | `agent-cli-tools` | `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`, which `antigravity` installs with it | [Command line tools](#command-line-tools-for-agents-agent-cli-tools) |
 | `perf` | Linux perf tools and tracing utilities for performance analysis | [Performance analysis](#performance-analysis-perf) |
 | `sshd` | OpenSSH server for remote access | [SSH access](#ssh-access-sshd) |
@@ -979,6 +980,26 @@ A nested container gets no credential unless you pass one to it: [Credential pro
 | Parameter | Values | What it sets |
 |-----------|--------|--------------|
 | `compose` | `false` (default), `true` | Whether to install the Docker Compose plugin, `docker compose` |
+
+### isx in an instance (nested-isx)
+
+The `nested-isx` tool installs isx from the same COPR repository a Fedora host uses, and runs `isx init` at build time.
+Every instance then starts with an isx and an Incus of its own, which are separate from your host's.
+It is what [`isx workshop --verify-builds`](CLI.md#isx-workshop) needs, so that the agent can build a template before proposing it.
+
+It works only in a template of `type: vm`, since an isx inside a container instance cannot run instances yet.
+A VM needs a Linux host with KVM, so macOS cannot use the tool.
+The instance's isx is the latest release, which may differ from the version on your host.
+
+When the workshop starts, `isx workshop --verify-builds` starts that isx's proxy.
+It also makes `inherit` its default account for each credential you have an account for.
+
+That isx holds no credential: its instances use the workshop's own accounts through your host's proxy.
+[Inheriting the outer instance's account](CONFIGURATION.md#inheriting-the-outer-instances-account) says what that shares.
+A tool whose domains come from `config.yaml`, such as `gh-enterprise`, gets no credential there: [Domains from config.yaml](#domains-from-configyaml) says why.
+
+A build inside the instance downloads its base image and builds its parents, so it takes the VM's memory and disk.
+The VM gets the memory [`isx branch --memory`](CLI.md#isx-branch) gives a VM by default, and its disk grows with each image the isx inside keeps.
 
 ### Performance analysis (perf)
 
