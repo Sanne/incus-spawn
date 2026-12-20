@@ -15,7 +15,6 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -69,7 +68,7 @@ final class FakeLocalApi implements AutoCloseable {
 
     /** A client of this server, with short deadlines. */
     TailscaleClient client() {
-        return new LocalApiClient(() -> Optional.of(socket), Duration.ofSeconds(5), Duration.ofSeconds(5));
+        return new LocalApiClient(List.of(socket), Duration.ofSeconds(5), Duration.ofSeconds(5));
     }
 
     /** How many requests asked for {@code pathPrefix}. */

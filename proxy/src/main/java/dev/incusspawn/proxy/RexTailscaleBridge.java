@@ -530,8 +530,7 @@ final class RexTailscaleBridge {
             if (!up) sayUnavailable(rex, TailscaleUnavailable.Reason.STOPPED, TailscaleUnavailable.Reason.STOPPED.why());
         } catch (TailscaleUnavailable e) {
             up = false;
-            retry = e.reason() != TailscaleUnavailable.Reason.NOT_INSTALLED
-                    && e.reason() != TailscaleUnavailable.Reason.UNSUPPORTED_PLATFORM;
+            retry = e.reason() != TailscaleUnavailable.Reason.NOT_INSTALLED;
             var noAnswer = e.reason() == TailscaleUnavailable.Reason.UNREACHABLE
                     || e.reason() == TailscaleUnavailable.Reason.FAILED;
             if (noAnswer && keptThroughFailedLook(nowMillis)) return;

@@ -22,6 +22,8 @@ class StandaloneAppTest {
     private static final String TOKEN = "fixture-proof";
     private static final String STATUS = "/localapi/v0/status?peers=false";
     private static final InetAddress PHONE = InetAddress.ofLiteral("100.64.0.2");
+    // No Homebrew tailscaled beside the app.
+    private static final List<Path> NO_SOCKET = List.of(Path.of("/nonexistent/tailscaled.socket"));
 
     /** {@code /Library/Tailscale} as the app's extension leaves it: ipnport a link to the port, the token beside it. */
     private Path library(int port, String token) throws Exception {
@@ -46,7 +48,7 @@ class StandaloneAppTest {
         try (var api = new FakeLocalApi(TOKEN).answer(STATUS, 200, status())
                 .answer("/localapi/v0/whois?addr=100.64.0.2", 200, whois("nPHONE", 12, OWNER, 0, null))) {
             var dir = library(api.port(), TOKEN);
-            var client = TailscaleClient.forMac(app(false), dir);
+            var client = TailscaleClient.forMac(app(false), dir, NO_SOCKET);
             var status = client.status();
             assertEquals(HOST, status.dnsName());
             assertTrue(client.admits(status, PHONE));
@@ -56,7 +58,7 @@ class StandaloneAppTest {
     @Test
     void aWrongTokenAdmitsNobody() throws Exception {
         try (var api = new FakeLocalApi(TOKEN).answer(STATUS, 200, status())) {
-            var client = StandaloneApp.client(app(false), library(api.port(), "not-the-token"));
+            var client = StandaloneApp.client(app(false), library(api.port(), "not-the-token"), NO_SOCKET);
             assertEquals(Reason.FAILED, assertThrows(TailscaleUnavailable.class, client::status).reason());
             assertFalse(client.admits(null, PHONE));
         }
@@ -67,7 +69,7 @@ class StandaloneAppTest {
         try (var api = new FakeLocalApi(TOKEN)
                 .answer("/localapi/v0/cert-status/" + HOST, 200, "{\"Valid\":true}\n")
                 .answer("/localapi/v0/cert/" + HOST + "?type=pair", 200, pemPair())) {
-            var client = StandaloneApp.client(app(false), library(api.port(), TOKEN));
+            var client = StandaloneApp.client(app(false), library(api.port(), TOKEN), NO_SOCKET);
             assertEquals(CertState.CACHED, client.certState(HOST));
             assertEquals("EC", client.certificate(HOST).key().getAlgorithm());
         }
@@ -77,7 +79,7 @@ class StandaloneAppTest {
     void aRefusedCertificateNamesNoLinuxStep() throws Exception {
         try (var api = new FakeLocalApi(TOKEN).answer("/localapi/v0/cert/" + HOST + "?type=pair", 403, "denied\n")) {
             var e = assertThrows(TailscaleUnavailable.class,
-                    () -> StandaloneApp.client(app(false), library(api.port(), TOKEN)).certificate(HOST));
+                    () -> StandaloneApp.client(app(false), library(api.port(), TOKEN), NO_SOCKET).certificate(HOST));
             assertEquals(Reason.NO_CERT_PERMISSION, e.reason());
             assertFalse(e.getMessage().contains("--operator"), e.getMessage());
             assertTrue(e.getMessage().contains("denied"), "Tailscale's own words say why: " + e.getMessage());
@@ -91,7 +93,7 @@ class StandaloneAppTest {
                 .answer("/localapi/v0/cert/" + HOST + "?type=pair", 403, "cert access denied\n")) {
             var dir = library(api.port(), TOKEN);
             unreadable(dir.resolve("sameuserproof-" + api.port()));
-            var client = StandaloneApp.client(app(false), dir);
+            var client = StandaloneApp.client(app(false), dir, NO_SOCKET);
             assertTrue(assertThrows(TailscaleUnavailable.class, client::status).getMessage().contains("permission denied"),
                     "an app that publishes no read-only token");
 
@@ -113,7 +115,7 @@ class StandaloneAppTest {
     void anAppRemovedSinceIsAskedNothing() throws Exception {
         try (var api = new FakeLocalApi(TOKEN).answer(STATUS, 200, status())) {
             var app = app(false);
-            var client = TailscaleClient.forMac(app, library(api.port(), TOKEN));
+            var client = TailscaleClient.forMac(app, library(api.port(), TOKEN), NO_SOCKET);
             client.status();
             Files.move(app, tmp.resolve("Trash.app"));
             assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, client::status).reason());
@@ -123,7 +125,7 @@ class StandaloneAppTest {
 
     @Test
     void theAppBeforeItsExtensionRanIsNotInstalled() throws Exception {
-        var client = TailscaleClient.forMac(app(false), tmp.resolve("Library/Tailscale"));
+        var client = TailscaleClient.forMac(app(false), tmp.resolve("Library/Tailscale"), NO_SOCKET);
         assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, client::status).reason());
     }
 
@@ -133,7 +135,7 @@ class StandaloneAppTest {
         try (var api = new FakeLocalApi(TOKEN)) {
             port = api.port();
         }
-        var client = StandaloneApp.client(app(false), library(port, TOKEN));
+        var client = StandaloneApp.client(app(false), library(port, TOKEN), NO_SOCKET);
         assertEquals(Reason.UNREACHABLE, assertThrows(TailscaleUnavailable.class, client::status).reason());
     }
 
@@ -171,13 +173,14 @@ class StandaloneAppTest {
     @Test
     void eachMacInstallGetsItsOwnClient() throws Exception {
         var dir = tmp.resolve("Library/Tailscale");
-        assertInstanceOf(TailscaleClient.Unsupported.class, TailscaleClient.forMac(tmp.resolve("none.app"), dir),
-                "no app and no LocalAPI: Homebrew's is not read yet");
-        assertInstanceOf(AppStoreCliClient.class, TailscaleClient.forMac(app(true), dir));
+        assertInstanceOf(LocalApiClient.class, TailscaleClient.forMac(tmp.resolve("none.app"), dir, NO_SOCKET),
+                "no app: Homebrew's tailscaled at its socket");
+        assertInstanceOf(AppStoreCliClient.class, TailscaleClient.forMac(app(true), dir, NO_SOCKET));
         Files.delete(app(true).resolve("Contents/_MASReceipt/receipt"));
-        assertInstanceOf(LocalApiClient.class, TailscaleClient.forMac(app(false), dir));
+        assertInstanceOf(LocalApiClient.class, TailscaleClient.forMac(app(false), dir, NO_SOCKET));
         library(41112, TOKEN);
-        assertInstanceOf(TailscaleClient.Unsupported.class, TailscaleClient.forMac(tmp.resolve("none.app"), dir),
+        var noApp = TailscaleClient.forMac(tmp.resolve("none.app"), dir, NO_SOCKET);
+        assertEquals(Reason.NOT_INSTALLED, assertThrows(TailscaleUnavailable.class, noApp::status).reason(),
                 "files a removed app left behind never send their token");
     }
 }

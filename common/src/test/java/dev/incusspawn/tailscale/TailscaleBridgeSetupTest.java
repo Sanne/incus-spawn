@@ -115,7 +115,7 @@ class TailscaleBridgeSetupTest {
 
     @Test
     void tailscaleNotInstalledIsNamed() {
-        var client = new LocalApiClient(Optional::empty, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        var client = new LocalApiClient(List.of(), Duration.ofSeconds(1), Duration.ofSeconds(1));
         var outcome = TailscaleBridgeSetup.prepare(Tailscale.ON, client);
         assertEquals(Reason.NOT_INSTALLED, assertInstanceOf(Unavailable.class, outcome).reason());
     }

@@ -1,6 +1,8 @@
 package dev.incusspawn.tailscale;
 
 import java.net.InetAddress;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -61,33 +63,24 @@ public interface TailscaleClient {
 
     /**
      * The client for this host: the LocalAPI socket on Linux; on macOS, the App Store
-     * Tailscale.app's bundled CLI or the standalone app's loopback LocalAPI, none yet for Homebrew's.
+     * Tailscale.app's bundled CLI, the standalone app's loopback LocalAPI, or else Homebrew's
+     * tailscaled at its socket.
      */
     static TailscaleClient forHost() {
-        if (dev.incusspawn.Platform.isMacOS()) return forMac(AppStoreCliClient.APP, StandaloneApp.DIR);
+        if (dev.incusspawn.Platform.isMacOS()) {
+            return forMac(AppStoreCliClient.APP, StandaloneApp.DIR, LocalApiClient.HOMEBREW_SOCKETS);
+        }
         return LocalApiClient.linux();
     }
 
-    /** The client for a Mac whose Tailscale.app would be {@code app}, the standalone one naming its LocalAPI in {@code dir}. */
-    static TailscaleClient forMac(java.nio.file.Path app, java.nio.file.Path dir) {
+    /**
+     * The client for a Mac whose Tailscale.app would be {@code app}, the standalone one naming its
+     * LocalAPI in {@code dir}, and Homebrew's tailscaled at the first of {@code sockets} when no app
+     * is installed or the standalone one has not started, as Tailscale's own CLI finds them.
+     */
+    static TailscaleClient forMac(Path app, Path dir, List<Path> sockets) {
         if (AppStoreCliClient.isAppStoreBuild(app)) return new AppStoreCliClient(AppStoreCliClient.cliOf(app), AppStoreCliClient.QUICK, AppStoreCliClient.ISSUE);
-        if (StandaloneApp.isInstalled(app)) return StandaloneApp.client(app, dir);
-        return Unsupported.INSTANCE;
-    }
-
-    /** A platform isx cannot read Tailscale on yet: every question is unavailable. */
-    final class Unsupported implements TailscaleClient {
-        static final Unsupported INSTANCE = new Unsupported();
-
-        private Unsupported() {}
-
-        private static TailscaleUnavailable unavailable() {
-            return new TailscaleUnavailable(TailscaleUnavailable.Reason.UNSUPPORTED_PLATFORM, null);
-        }
-
-        @Override public TailscaleStatus status() throws TailscaleUnavailable { throw unavailable(); }
-        @Override public Optional<TailscaleCaller> whois(InetAddress address) throws TailscaleUnavailable { throw unavailable(); }
-        @Override public CertState certState(String domain) throws TailscaleUnavailable { throw unavailable(); }
-        @Override public TailscaleCertificate certificate(String domain) throws TailscaleUnavailable { throw unavailable(); }
+        if (StandaloneApp.isInstalled(app)) return StandaloneApp.client(app, dir, sockets);
+        return LocalApiClient.atSockets(sockets);
     }
 }
