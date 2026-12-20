@@ -207,16 +207,41 @@ class McpServerEntryTest {
                 java.time.Duration.ofMinutes(30));
         var script = McpClients.CODEX.addScript(timed);
         assertTrue(script.startsWith(McpClients.CODEX.addScript(STDIO) + " && sh -c "), script);
-        assertTrue(script.contains("-v n=1800 "), script);
+        assertTrue(script.contains("tool_timeout_sec = 1800"), script);
 
         var config = home.resolve("config.toml");
         var before = "[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.jasolo]\ncommand = \"java\"\n";
         java.nio.file.Files.writeString(config, before);
-        var edit = new ProcessBuilder("sh", "-c", McpClients.codexToolTimeoutScript("jasolo", 1800));
-        edit.environment().put("CODEX_HOME", home.toString());
-        assertEquals(0, edit.start().waitFor());
-        assertEquals("[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.jasolo]\ntool_timeout_sec = 1800\ncommand = \"java\"\n",
+        var edited = "[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.jasolo]\ntool_timeout_sec = 1800\ncommand = \"java\"\n";
+        assertEquals(0, codexEdit(home, "jasolo"));
+        assertEquals(edited, java.nio.file.Files.readString(config));
+        assertEquals(0, codexEdit(home, "jasolo"), "a table that has the key is left as it is");
+        assertEquals(edited, java.nio.file.Files.readString(config));
+        // Another table's key, a subtable's included, is not this one's
+        var others = "[mcp_servers.other]\ntool_timeout_sec = 5\n[mcp_servers.jasolo]\ncommand = \"java\"\n"
+                + "[mcp_servers.jasolo.env]\ntool_timeout_sec = 9\n";
+        java.nio.file.Files.writeString(config, others);
+        assertEquals(0, codexEdit(home, "jasolo"));
+        assertEquals(others.replace("[mcp_servers.jasolo]\n", "[mcp_servers.jasolo]\ntool_timeout_sec = 1800\n"),
                 java.nio.file.Files.readString(config));
+        assertEquals(1, codexEdit(home, "absent"), "a file without the table fails");
+        assertEquals(others.replace("[mcp_servers.jasolo]\n", "[mcp_servers.jasolo]\ntool_timeout_sec = 1800\n"),
+                java.nio.file.Files.readString(config), "and changes nothing");
+    }
+
+    /**
+     * Run Codex's timeout edit of server {@code name} on {@code codexHome}'s config, behind an
+     * {@code awk} that fails as a missing command does: the Fedora base image has none (#3396).
+     */
+    private static int codexEdit(java.nio.file.Path codexHome, String name) throws Exception {
+        var bin = java.nio.file.Files.createDirectories(codexHome.resolve("bin"));
+        var awk = bin.resolve("awk");
+        java.nio.file.Files.writeString(awk, "#!/bin/sh\nexit 127\n");
+        java.nio.file.Files.setPosixFilePermissions(awk, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        var edit = new ProcessBuilder("sh", "-c", McpClients.codexToolTimeoutScript(name, 1800));
+        edit.environment().put("CODEX_HOME", codexHome.toString());
+        edit.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        return edit.start().waitFor();
     }
 
     /**

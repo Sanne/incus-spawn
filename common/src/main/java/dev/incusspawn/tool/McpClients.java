@@ -78,19 +78,38 @@ public final class McpClients {
      * dotfiles manager makes on a host, is followed, so the link is kept. The new text goes to a
      * copy beside the file, made by {@code cp -p} under {@code umask 077} so it has the file's
      * mode and is never readable by others, and is renamed over it, so a killed edit never leaves
-     * the file cut short. A file without the table fails, and changes nothing.
+     * the file cut short. A file without the table fails, and changes nothing. It runs only
+     * {@code grep}, {@code sed} and coreutils, which the Fedora base image has, and never awk,
+     * which it has not (#3396); the host's {@code sed} may be macOS's.
      *
      * @param name a server name ({@link McpServer#NAME}), which Codex writes as a bare TOML key
      */
     public static String codexToolTimeoutScript(String name, long seconds) {
         if (!McpServer.NAME.matcher(name).matches()) throw new IllegalArgumentException("Not a server name: " + name);
         var table = "[mcp_servers." + name + "]";
+        var header = codexTableAddress(name);
         return "umask 077; f=${CODEX_HOME:-$HOME/.codex}/config.toml; "
                 + "f=$(realpath \"$f\" 2>/dev/null || printf '%s' \"$f\"); t=$f.isx-$$; "
-                + "cp -p \"$f\" \"$t\" && awk -v n=" + seconds + " '"
-                + "FNR==NR { if (/^\\[/) m=($0==\"" + table + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
-                + "{ print } $0==\"" + table + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
-                + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\"; r=$?; rm -f \"$t\"; exit $r";
+                + "grep -qxF '" + table + "' \"$f\" || exit 1; "
+                + "sed -n '" + header + ",/^\\[/p' \"$f\" | grep -v '^\\[' | grep -q '" + CODEX_TIMEOUT_KEY + "' && exit 0; "
+                // The shell's own loop inserts the line, keeping the script on one line: sed's a\ needs a line of its own
+                + "cp -p \"$f\" \"$t\" && while IFS= read -r l || [ -n \"$l\" ]; do printf '%s\\n' \"$l\"; "
+                + "if [ \"$l\" = '" + table + "' ]; then printf '%s\\n' 'tool_timeout_sec = " + seconds + "'; fi; "
+                + "done < \"$f\" > \"$t\" "
+                + "&& mv -f \"$t\" \"$f\"; r=$?; rm -f \"$t\"; exit $r";
+    }
+
+    /** A {@code tool_timeout_sec} key's line in Codex's {@code config.toml}, as a basic regular expression. */
+    public static final String CODEX_TIMEOUT_KEY = "^[[:blank:]]*tool_timeout_sec[[:blank:]]*=";
+
+    /**
+     * The sed address of the header of server {@code name}'s table in Codex's {@code config.toml}:
+     * a name ({@link McpServer#NAME}) holds no character a basic regular expression reads, so
+     * only the brackets and the dot are escaped.
+     */
+    public static String codexTableAddress(String name) {
+        if (!McpServer.NAME.matcher(name).matches()) throw new IllegalArgumentException("Not a server name: " + name);
+        return "/^\\[mcp_servers\\." + name + "\\]$/";
     }
 
     /**
