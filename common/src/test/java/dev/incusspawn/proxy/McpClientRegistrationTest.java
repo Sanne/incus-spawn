@@ -121,18 +121,27 @@ class McpClientRegistrationTest {
             .anyMatch(d -> Files.isExecutable(Path.of(d, "timeout")));
 
     /**
-     * The PATH a guest script runs with here: the host's, plus, where the host has no
-     * {@code timeout}, one that runs its command unbounded -- tests that need the bound itself
-     * assume {@link #HAS_TIMEOUT}.
+     * The PATH a guest script runs with here: the host's, behind an {@code awk} that fails as a
+     * missing command does, since the Fedora base image has none (#3396), plus, where the host
+     * has no {@code timeout}, one that runs its command unbounded -- tests that need the bound
+     * itself assume {@link #HAS_TIMEOUT}.
      */
     static String guestPath(Path dir) throws Exception {
-        if (HAS_TIMEOUT) return System.getenv("PATH");
-        var shim = Files.createDirectories(dir).resolve("timeout");
+        missingAwk(Files.createDirectories(dir));
+        if (HAS_TIMEOUT) return dir + ":" + System.getenv("PATH");
+        var shim = dir.resolve("timeout");
         // Drops timeout's options and duration, then runs the command
         Files.writeString(shim, "#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -k) shift 2 ;; -*) shift ;;"
                 + " *) shift; break ;; esac; done\nexec \"$@\"\n");
         Files.setPosixFilePermissions(shim, PosixFilePermissions.fromString("rwxr-xr-x"));
         return dir + ":" + System.getenv("PATH");
+    }
+
+    /** An {@code awk} in {@code dir} that fails as a missing command does. */
+    static void missingAwk(Path dir) throws Exception {
+        var awk = dir.resolve("awk");
+        Files.writeString(awk, "#!/bin/sh\necho 'awk: not in the base image' >&2\nexit 127\n");
+        Files.setPosixFilePermissions(awk, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     /** Run the delivery as an isx start would, telling the guest {@code grant}; null sends none. */
@@ -839,6 +848,7 @@ class McpClientRegistrationTest {
      * A {@code codex} that keeps one {@code isx} table at the end of its {@code config.toml}, as
      * the real one does: {@code add} writes it afresh, without {@code tool_timeout_sec}, and
      * {@code remove} takes the whole table out. Both write the file in place, never beside it.
+     * The agent's PATH has an {@code awk} that fails, as the base image has none.
      */
     private Path installCodex() throws Exception {
         var bin = Files.createDirectories(home.resolve(".local/bin"));
@@ -855,6 +865,8 @@ class McpClientRegistrationTest {
                 """);
         Files.setPosixFilePermissions(codex, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(Files.createFile(bin.resolve("node")), PosixFilePermissions.fromString("rwxr-xr-x"));
+        // First on the agent's PATH, as guestPath's is on root's: the base image has no awk (#3396)
+        missingAwk(bin);
         return Files.createDirectories(home.resolve(".codex")).resolve("config.toml");
     }
 

@@ -126,17 +126,13 @@ public final class McpClientRegistration {
             return MARKER_DIR + "/" + markerStem + (agent.isEmpty() ? "" : "-" + agent);
         }
 
-        /** The header of the table {@code codex mcp add} writes for it, in Codex's {@code config.toml}. */
-        private String codexTable() {
-            return "[mcp_servers." + name + "]";
-        }
-
-        // A custom server may use the same endpoint. Check the table written by codex mcp add, and the timeout added to it.
+        // A custom server may use the same endpoint. Check the table written by codex mcp add, and the timeout added to it,
+        // with sed and grep alone: the base image has no awk (#3396)
         String codexConfigHasEntry() {
             return McpClientRegistration.configHasEntry(CodexSetup.CONFIG_PATH,
-                    "awk '/^\\[/{managed=($0==\"" + codexTable() + "\")} "
-                    + "managed && index($0,\"" + url() + "\\\"\") {found=1} "
-                    + "managed && /^[ \\t]*tool_timeout_sec[ \\t]*=/ {timed=1} END{exit !(found && timed)}'");
+                    "{ t=$(sed -n '" + McpClients.codexTableAddress(name) + ",/^\\[/p' | grep -v '^\\['); "
+                    + "printf '%s\\n' \"$t\" | grep -qF '" + url() + "\"' "
+                    + "&& printf '%s\\n' \"$t\" | grep -q '" + McpClients.CODEX_TIMEOUT_KEY + "'; }");
         }
 
         /** Codex's timeout edit for it ({@link McpClients#codexToolTimeoutScript}). */
