@@ -893,7 +893,26 @@ Additional differences:
   `HostSideStart.retryOnce` wraps the wait in each path that owns a start, and is given that path's own start to run again: a build's (`BuildCommand.awaitBuildReady`), `isx project` and `isx update-all`'s, a branch's, and `InstanceLifecycle.startForUse` and `restartForUse`.
   The last two start it again as `startForUse` does, inside `ProxyOnlyAcl.explaining` and taking a start whose answer was lost for what it did (`runsAnyway`).
   It warns that Incus stopped the VM while it was starting, starts it again and waits once more, and a second such stop is reported as before.
-  The retry is safe: the VM is stopped with its devices still attached, and the failed start already consumed `volatile.apply_template`.
+  The failed start already consumed `volatile.apply_template`, so a plain start can follow it.
+  It does not follow at once (#3438): the VM reads `Stopped` before Incus has torn the failed start down, and it unmounts the config drive and removes the tap a moment later.
+  A start that landed in that teardown once left a QEMU process Incus had lost (`Failed to get VM process ID` with `pid=0`).
+  So the start again waits until the VM reads `Stopped` and the host shows neither a QEMU process nor a device mount for it, read from `/proc` without privilege (`LeftoverVm.Host`), for at most `HostSideStart.SETTLE_LIMIT_MS`.
+  A status Incus does not give counts as not stopped.
+  When the wait runs out, isx warns naming the QEMU process and its `sudo kill`, or the mount, and starts the VM again all the same.
+  On a Mac the host shows neither, so there it waits for the status alone.
+  What it gives up: a retry waits as long as the teardown takes, up to `HostSideStart.SETTLE_LIMIT_MS` when a leftover stays mounted, with one status read per look.
+- **A VM process Incus lost refuses the build it would fail** (#3438): such a QEMU runs as `nobody` and holds its instance's config drive mount open, so every later start under that name fails with "device or resource busy".
+  A build starts every VM under `<template>-rebuilding`, so one lost process failed every build of that template, and left one more failed build each time.
+  So `BuildCommand.reportLeftoverVm`, run first by `reportStrandedStorage`, refuses a build, `isx project create` or a template update when a QEMU process names that build name and Incus does not run it.
+  It looks twice, `LeftoverVm.SECOND_LOOK_MS` apart and asking Incus each time, since Incus mounts the devices and starts QEMU before it reports the VM running.
+  A QEMU counts only when Incus started it, by its `-readconfig /run/incus/<name>/qemu.conf`, so a libvirt VM is never named.
+  An instance of another Incus project (`<project>_<name>` on disk) is never named, an instance whose status Incus does not give is not either, and neither is the VM of another isx's build of the same template, even between its starts.
+  It asks Incus nothing when the host shows no such process.
+  Only root can signal the process, so the refusal names it and `sudo kill <pid>`; isx runs neither.
+  A mount alone does not refuse: Incus clears a stale mount at the next start, and refused that build only while a process held it open.
+  A launch that fails on a busy device directory all the same gets a `Cause:` line naming the process, or `sudo fuser -vm <mount>` when the host shows none.
+  `isx doctor` reports both kinds of leftover for every instance Incus does not run, but not a running build's (`DoctorCommand.leftoverVms`).
+  A Mac runs no VM instances ([macos-and-vms.md](macos-and-vms.md) "No VM instances or KVM passthrough on macOS, yet"), so it has no such leftover, and its host shows none.
   What it gives up: a person's `incus stop --force` in the first seconds of a start writes the same reason, so isx starts that VM again, and says so.
   `VmAgentRecovery`'s restart is not wrapped: it is already a recovery, limited to one per boot by the boot it stamps, which a retry would replace.
 - **A failed VM build's report is a VM's** (#2675): the diagnostics say `VM status` and `QEMU monitor log` rather than a container's labels, and quote the monitor log, `qemu.qmp.log`.

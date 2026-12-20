@@ -22,6 +22,7 @@ import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.FirewalldCheck;
 import dev.incusspawn.incus.UfwCheck;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.incus.IncusDiagnostics;
 import dev.incusspawn.incus.InstanceSubvolumes;
 import dev.incusspawn.incus.Metadata;
@@ -414,6 +415,14 @@ public class DoctorCommand extends BaseCommand {
     /** Layers 2 (storage) through 7 — shared between Linux and macOS once Incus is reachable. */
     void runSharedChecks(List<Finding> findings) {
         findings.addAll(checkStoragePool());
+        findings.addAll(leftoverVms(name -> {
+                    try {
+                        return BuildCommand.statusOrThrow(incus(), name);
+                    } catch (RuntimeException cannotTell) {
+                        return "unknown";  // never taken for an instance Incus does not run
+                    }
+                }, LeftoverVm.Host::read,
+                TemplateLock::buildInProgress, LeftoverVm.SECOND_LOOK_MS));
         findings.add(checkInotifyBudget());
         var missingBridge = checkBridgeExists();
         // On macOS the proxy runs on the Mac and answers at 127.0.0.1, bridge or not
@@ -1517,6 +1526,48 @@ public class DoctorCommand extends BaseCommand {
                         }
                         incus.deviceRemove(name, DnfCacheDevice.NAME);
                     })));
+        }
+        return findings;
+    }
+
+    /**
+     * A QEMU process or a device mount Incus left on this host for an instance it does not run
+     * (#3438). A lost QEMU holds its instance's config drive, so every later start under that name
+     * fails, every build of a template when the name is its {@code <template>-rebuilding}. Only root
+     * can end it, so the finding gives the command. A running build's instance is not named, nor
+     * anything gone by the second look, and {@code statusOf} is asked at each look, so a start in
+     * progress is not taken for one. Asks Incus nothing when the host shows nothing. On a Mac the
+     * host shows neither, since they live in its VM.
+     */
+    static List<Finding> leftoverVms(java.util.function.Function<String, String> statusOf, Supplier<LeftoverVm.Host> host,
+                                     Predicate<String> buildInProgress, long secondLookMs) {
+        List<LeftoverVm> leftovers;
+        try {
+            leftovers = LeftoverVm.lasting(host,
+                    name -> !isRunningBuild(name, buildInProgress) && BuildCommand.notRunning(statusOf.apply(name)),
+                    secondLookMs);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        var findings = new ArrayList<Finding>();
+        for (var leftover : leftovers) {
+            var name = leftover.instance();
+            var blocked = name.endsWith(BuildCommand.REBUILDING_SUFFIX)
+                    ? "every build of " + name.substring(0, name.length() - BuildCommand.REBUILDING_SUFFIX.length())
+                    : "every start of " + name;
+            if (!leftover.pids().isEmpty()) {
+                var pids = String.join(" ", leftover.pids().stream().map(String::valueOf).toList());
+                findings.add(Finding.warn("VM process left running for " + name,
+                        "QEMU process " + pids + " still runs for " + name + ", which Incus does not run, and "
+                                + blocked + " fails while it holds that VM's config drive",
+                        new Remediation("Run '" + leftover.killCommand() + "', which needs root", false, null)));
+            } else {
+                var mount = leftover.mounts().getFirst();
+                findings.add(Finding.note("Devices of " + name + " still mounted",
+                        String.join(", ", leftover.mounts()) + "; Incus unmounts them at the next start of " + name
+                                + ", and " + blocked + " fails while a process holds one open,"
+                                + " which '" + LeftoverVm.holdersCommand(mount) + "' names"));
+            }
         }
         return findings;
     }
