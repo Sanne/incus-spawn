@@ -1119,6 +1119,59 @@ class TuiCharacterisationTest {
         assertFalse(runner.isRunning());
     }
 
+    /** Shift+F2 in the details while a shell's repairs run is refused before it reads, so that shell still opens (review of #3447). */
+    @Test
+    void joinTaskInTheDetailsDuringAShellsRepairsKeepsTheShell() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F3));
+        tui.dialogReader = reads::add;
+        press(tui, ENTER);
+        for (int step = 0; step < 2; step++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
+        }
+        press(tui, SHIFT_F2);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(1, reads.size(), "Shift+F2 starts no read of its own");
+        readsLand(tui, reads);
+        assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the Enter's shell opens");
+    }
+
+    /** A shell whose instance was destroyed while its checks read says it no longer exists, not that Incus failed (review of #3447). */
+    @Test
+    void aShellWhoseInstanceIsDestroyedWhileItsChecksReadSaysItIsGone() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2));
+        reads.removeFirst().run();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        daemon.client().delete("work-1", true);
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.BROWSE, tui.mode(), "no Incus error");
+        assertEquals("work-1 no longer exists", tui.statusMessage);
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+    }
+
+    /** A failed step is said to be Incus's when the listing cannot tell the instance is gone, never "no longer exists" (review of #3447). */
+    @Test
+    void aShellsFailedCheckIsIncussWhenTheListingCannotSay() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F2));
+        reads.removeFirst().run();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        daemon.client().delete("work-1", true);
+        daemon.failInstanceListing();
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.ERROR, tui.mode());
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+    }
+
     /** Destroying every instance leaves alone one whose shell's repairs are running, since they may start it (review of #3447). */
     @Test
     void destroyingEveryInstanceSkipsOneWhoseShellsRepairsRun() {
