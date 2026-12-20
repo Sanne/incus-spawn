@@ -191,6 +191,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A cache that confirms every serve (#2518)
   - Exposed host ports
   - The host's Tailscale
+  - The Rex bridge over Tailscale
   - A throttled answer reaches the client as upstream sent it (#2309)
   - Vertex AI: container in Vertex mode vs standard mode
 - [Credential accounts and proofs](design/accounts.md)

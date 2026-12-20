@@ -782,6 +782,32 @@ class InstanceRegistryTest {
     }
 
     @Test
+    void theRexBridgeServesOnlyRunningTrustedRexInstancesWithAnAddress() {
+        // #3393: what the listing alone says, so a start costs the bridge no request of its own
+        var withSocat = "{\"tools\":{\"rex\":{\"name\":\"rex\",\"packages\":[\"systemd-pam\",\"socat\"]}}}";
+        var withoutSocat = "{\"tools\":{\"rex\":{\"name\":\"rex\",\"packages\":[\"systemd-pam\"]}}}";
+        var projectRex = "{\"tools\":{\"rex\":{\"name\":\"rex\",\"packages\":[\"socat\"]}},"
+                + "\"definitions\":{\"tpl-repo\":{\"name\":\"tpl-repo\"}},\"projectRoots\":{\"tpl-repo\":\"/home/me/repo\"}}";
+        var source = dev.incusspawn.incus.Metadata.BUILD_SOURCE;
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("dev", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.5", source, withSocat))
+                .instance("old", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.6", source, withoutSocat))
+                .instance("stopped", "container", "Stopped", java.util.Map.of(ADDRESS_KEY, "10.0.0.7", source, withSocat))
+                .instance("project", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.8", source, projectRex))
+                .instance("failed", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.9", source, withSocat,
+                        dev.incusspawn.incus.Metadata.UNTRUSTED_LINEAGE, "failed build"))
+                .instance("airgapped", "container", "Running", java.util.Map.of(source, withSocat))
+                .instance("plain", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.10"));
+        var registry = new InstanceRegistry(daemon.client());
+        assertTrue(registry.refresh());
+
+        assertEquals(java.util.List.of(
+                        new InstanceRegistry.RexTarget("dev", "10.0.0.5", true),
+                        new InstanceRegistry.RexTarget("old", "10.0.0.6", false)),
+                registry.rexTargets().stream().sorted(java.util.Comparator.comparing(InstanceRegistry.RexTarget::instanceName)).toList());
+    }
+
+    @Test
     void anInstanceWithoutASecretIsNeverIdentified() {
         // Started before #934, or only ever by incus itself: still served its accounts by
         // address, but nothing it presents identifies it

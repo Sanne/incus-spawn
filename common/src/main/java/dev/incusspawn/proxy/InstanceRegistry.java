@@ -146,9 +146,27 @@ public final class InstanceRegistry {
                   Map<String, ProofState> proofStates, Map<String, Map<String, String>> addressByProof,
                   Map<String, String> addressBySecret, Map<String, InstanceAccounts> runningByName,
                   Map<String, ChatGptBinding> chatGptByAddress, Map<String, Description> descriptionByName,
-                  Map<String, String> addressByChatGptVerifier) {
+                  Map<String, String> addressByChatGptVerifier, List<RexTarget> rexTargets) {
         static final Parsed EMPTY = new Parsed(Map.of(), Map.of(), java.util.Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of());
+    }
+
+    /**
+     * A running instance whose Rex the proxy's Tailscale bridge may serve (#3393): its build
+     * installed the built-in {@code rex} tool, from trusted definitions with a trusted lineage, and
+     * it owns {@code address} on the bridge. Each relayed connection runs {@code socat} in it, which
+     * only a build of {@code rex.yaml} from after #3393 installs: {@code relays} is false for an
+     * older build, which gets no listener until it is rebuilt.
+     */
+    public record RexTarget(String instanceName, String address, boolean relays) {}
+
+    /** The tool whose instances the Rex bridge serves, and the guest program each connection runs. */
+    static final String REX_TOOL = "rex";
+    static final String REX_RELAY_PACKAGE = "socat";
+
+    /** The running instances the Rex bridge may serve, from the current snapshot: no Incus request. */
+    public List<RexTarget> rexTargets() {
+        return snapshot.parsed().rexTargets();
     }
 
     /**
@@ -641,7 +659,7 @@ public final class InstanceRegistry {
             var previous = snapshot.parsed();
             var withoutProofs = new Parsed(previous.byAddress(), previous.secretByAddress(), previous.mcpCallers(), previous.workshopSessions(),
                     previous.incarnationByName(), previous.lineageByName(), Map.of(), Map.of(), Map.of(), Map.of(),
-                    previous.runningByName(), Map.of(), previous.descriptionByName(), Map.of());
+                    previous.runningByName(), Map.of(), previous.descriptionByName(), Map.of(), previous.rexTargets());
             // The reason before the failed snapshot, so listingProblem never reads one without it
             listingError = "The listing at " + java.time.LocalTime.ofInstant(java.time.Instant.ofEpochMilli(clock.getAsLong()),
                     java.time.ZoneId.systemDefault()).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
@@ -843,6 +861,7 @@ public final class InstanceRegistry {
         var givenSecret = new LinkedHashMap<String, List<Claimant>>();
         var chatGptByAddress = new LinkedHashMap<String, ChatGptBinding>();
         var chatGptVerified = new LinkedHashMap<String, List<Claimant>>();
+        var rexTargets = new ArrayList<RexTarget>();
         claimants.forEach((address, all) -> {
             var owner = owner("Address " + address, all, "refusing credential injection until only one holds it");
             if (owner == null) return;
@@ -869,7 +888,12 @@ public final class InstanceRegistry {
             if (owner.running()) runningByName.put(owner.accounts().instanceName(), owner.accounts());
             incarnationByName.put(owner.accounts().instanceName(), owner.createdAt());
             // Only for owners: a build stamp is parsed for no address nobody serves
-            lineageByName.put(owner.accounts().instanceName(), lineageOf(owner.config(), configByName));
+            var lineage = lineageOf(owner.config(), configByName);
+            lineageByName.put(owner.accounts().instanceName(), lineage);
+            if (owner.running() && !lineage.untrusted()) {
+                var target = rexTargetOf(owner);
+                if (target != null) rexTargets.add(target);
+            }
             descriptionByName.put(owner.accounts().instanceName(), Description.of(owner.createdAt(), owner.config()));
             var chatGpt = ChatGptBinding.of(owner.accounts().instanceName(), owner.config());
             if (chatGpt != null) {
@@ -884,7 +908,26 @@ public final class InstanceRegistry {
         return new Parsed(byAddress, secretByAddress, java.util.Set.copyOf(mcpCallers), Map.copyOf(workshopSessions),
                 Map.copyOf(incarnationByName), Map.copyOf(lineageByName), Map.copyOf(proofsByAddress), Map.copyOf(proofStates),
                 Map.copyOf(addressByProof), runningAddressByHash("An instance secret", givenSecret), Map.copyOf(runningByName), Map.copyOf(chatGptByAddress), Map.copyOf(descriptionByName),
-                runningAddressByHash("A ChatGPT proof verifier", chatGptVerified));
+                runningAddressByHash("A ChatGPT proof verifier", chatGptVerified), List.copyOf(rexTargets));
+    }
+
+    /**
+     * {@code owner} as a {@link RexTarget}, or null when its build did not install the built-in
+     * {@code rex} tool. Its lineage is trusted already; {@link HostIntegration#trustedConfig} is
+     * the host integrations' own gate, asked too so the bridge never serves what they refuse.
+     */
+    private static RexTarget rexTargetOf(Claimant owner) {
+        var json = owner.config().pathText(Metadata.BUILD_SOURCE, "");
+        // The cheap test first: most builds never name the tool, and the bind is not free
+        if (!json.contains("\"" + REX_TOOL + "\"")) return null;
+        if (!dev.incusspawn.lifecycle.HostIntegration.trustedConfig(owner.config())) return null;
+        var source = dev.incusspawn.config.BuildSource.fromJson(json);
+        if (source == null) return null;
+        var rex = source.getTools().get(REX_TOOL);
+        if (rex == null) return null;
+        var packages = rex.getPackages();
+        return new RexTarget(owner.accounts().instanceName(), owner.address(),
+                packages != null && packages.contains(REX_RELAY_PACKAGE));
     }
 
     /**

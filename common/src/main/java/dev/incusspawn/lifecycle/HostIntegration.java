@@ -159,7 +159,14 @@ public interface HostIntegration {
      * only, with a trusted lineage. A project-local tool may share a built-in's name.
      */
     static boolean trusted(JqValue instance) {
-        var config = instance.path("config");
+        return trustedConfig(instance.path("config"));
+    }
+
+    /**
+     * {@link #trusted} of an instance's {@code config}: the gate the proxy's Rex bridge applies
+     * too, so a listener never serves what a host integration would refuse (#3393).
+     */
+    static boolean trustedConfig(JqValue config) {
         return Metadata.untrustedReason(key -> config.pathText(key, "")).isEmpty()
                 && !BuildSource.usedProjectLocal(config.pathText(Metadata.BUILD_SOURCE, ""));
     }

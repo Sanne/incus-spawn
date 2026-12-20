@@ -1953,6 +1953,75 @@ Before asking, isx reads `cert-status/<domain>`, which reports the cached certif
 A tailscaled that predates it answers 404, and isx then takes the name as published.
 What this gives up: on a tailnet someone else administers, the admin's choice to turn HTTPS on publishes a person's machine name without that person choosing it for this purpose, and they get one line and the opt-out.
 
+## The Rex bridge over Tailscale
+
+Each running `rex` instance of a trusted template is served at `https://<host>.<tailnet>.ts.net:<port>` to the host owner's other devices (#3393, `RexTailscaleBridge`).
+The guest holds no Tailscale state and opens no TCP port.
+This is the proxy's first listener that is reachable from outside the host, and the first private key it holds that is not isx's own.
+It is accepted because the caller is identified before any of its bytes are read.
+
+**Per connection: the caller, then TLS, then the guest.**
+A source outside Tailscale's ranges (100.64.0.0/10 and fd7a:115c:a1e0::/48) is closed at the accept, before Tailscale is asked anything (`RexTailscaleBridge.inTailscaleRanges`).
+At most `RexTailscaleBridge.MAX_PENDING` accepted connections wait for their check and handshake at once, and the next is closed, so a burst costs a bounded number of status reads.
+The caller check of "The host's Tailscale" needs only the source address, so it runs right after the accept.
+A refused caller's connection is closed, and none of its bytes reach the TLS stack.
+The host's status is read for each connection, so a host node tagged or signed out since the certificate was fetched admits nobody at once.
+An admitted one gets TLS with the host's Tailscale certificate, `http/1.1` its only ALPN protocol, and its bytes then pass through unread.
+Rex's server serves every caller that can open its socket as the socket's owner, so this check is the only gate.
+The bridge reads nothing of the stream, so a Rex client many API revisions away from the instance's server keeps working.
+
+**One exec per connection, on every platform.**
+The guest half is one exec through `GuestExec` of a constant command, `socat - UNIX-CONNECT:/run/user/1000/rex/server.sock`, as the guest's user.
+The instance is the one whose port the connection arrived on; nothing a caller or a guest sends becomes part of the argument list.
+The exec is the one way into a guest from the proxy that works for a container, a VM and on macOS.
+It is `unbounded`, since a Rex connection lasts as long as its client keeps it.
+`socat` is the relay because it exits once the Rex server ends the stream; `ncat` stays running while its input is open, so the client hangs on a dead connection.
+`rex.yaml` installs it, and an instance built before it did gets no listener until it is rebuilt, read from its build stamp (`InstanceRegistry.RexTarget.relays`).
+That stamp names today's `rex.yaml` for the whole chain, so a child built on an older parent that installed `rex` claims a `socat` it lacks; the exec's exit code 127 is then warned about once per instance, naming the rebuild.
+
+**A stream ends when either side ends.**
+No half-close is promised: the macOS tunnel has none, and Incus cancels a request on one (design/macos-and-vms.md "The launcher's relay").
+A write to a client that has gone closes its connection, which ends the guest's input and so its `socat`.
+
+**The bridge has a connection cap of its own** (`RexTailscaleBridge.MAX_CONNECTIONS`).
+On a Mac every exec holds up to four of the VM tunnel's connections, which every isx command shares.
+Past the cap a Rex client waits for a connection to end, so `isx shell` never does.
+
+**The port is computed from the instance's address.**
+It is the range's first port plus the position of the instance's static address in the bridge's subnet (`RexTailscaleBridge.port`).
+The range is `rex.tailscale-port-range`, else `RexConfig.DEFAULT_PORT_RANGE`.
+That address is unique per instance and chosen under a lock (`StaticIpAllocator`), so nothing is allocated, stamped or written for the port.
+A start makes no extra write, two starts cannot pick the same port, and a branch has a port of its own because it has an address of its own.
+The port stays the same across a stop and a start, so an open Rex client reconnects to the same URL.
+
+What this gives up:
+
+- An airgapped instance has no address, so it gets no listener.
+- A destroyed instance's port is reused by the next branch that takes its address; #3394 removes the host from Rex on destroy.
+- An instance destroyed and made again under its name between two listings is not seen until the next listing; each connection checks the listing again just before its exec, by name and bridge address, so a listing that already has the change refuses it.
+  While the last listing failed or hangs, no new connection is relayed, since the listing it would check may be stale; the listeners stay.
+- The port changes when the address does, as when `isx doctor` moves the bridge to another subnet.
+- A range smaller than the subnet leaves the instances beyond it without a listener.
+- A port another program holds on the Tailscale address fails that one listener, with a warning naming the instance and the port.
+
+**The proxy holds no port table.**
+The targets come from the registry's listing (`InstanceRegistry.rexTargets`): a running instance with an address whose build installed the `rex` tool, with a trusted lineage and passing `HostIntegration.trustedConfig`.
+The bridge reads Incus's lifecycle events while the host's Tailscale runs, and a start, stop, delete or rename asks for the listing again.
+While no event stream is open, each periodic check (`RexTailscaleBridge.TICK_MILLIS`) reads the listing itself, so a lost stream delays a change by at most one check.
+A bridge subnet that cannot be read closes every listener, since no port can be computed.
+The subnet is read again when a target's address falls outside the one read before, since on a Mac a moved bridge does not restart the proxy.
+A listener opens for each target on each of the host's Tailscale addresses, never a wildcard address, and closes when the instance stops or is destroyed.
+A connection never starts an instance.
+Tailscale is looked at again on each reload, so a host without it pays nothing and one where it comes up later is noticed.
+The certificate is asked for only once a target exists, so a host with no `rex` instance never publishes its name.
+
+**Nothing that serves a guest's request reaches the exec.**
+MITM routing, the WebSocket relay, `McpBridge` and host routes run on what a guest sends, so a path from them to the bridge's exec would let a guest run a command in another instance.
+`RexBridgeExecGateTest` keeps the exec in `RexTailscaleBridge` alone and lets `MitmProxy` reach only its lifecycle.
+
+**Deferred: an Incus proxy device for Linux containers**, a host socket leading to the guest's socket with no exec.
+If it is added, `isx` attaches it, never the proxy, and `BranchFlow` drops it in the copy request, or a branch would listen on its source's host socket.
+
 ## A throttled answer reaches the client as upstream sent it (#2309)
 When a registry or an API rate-limits a request and the proxy has nothing better to offer, the client gets upstream's own answer.
 That is the `429`, its `Retry-After` and rate-limit headers, and its body.
