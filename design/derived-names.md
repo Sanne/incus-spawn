@@ -42,12 +42,20 @@ Its result holds no upper-case letter and no character Unicode could fold or nor
 A name in lower-case ASCII without `^` keeps its form, so the many cached files under such names stay where they are.
 The proxy's npm, Maven and Gradle caches name every file this way, on Linux too, so one encoding is tested on every host.
 
-A copy cached before this encoding under a name it changes, such as `JSONStream/`, would still answer on a Mac for the lower-case name a request now maps to.
-So the proxy deletes every such entry once per cache root, before it listens, and then writes the root's `.case-apart` marker (`ArtifactCacheHandler.deleteCaseFoldedLegacyEntries`).
+A copy cached before this encoding could still be served under the wrong name on a Mac.
+There `JSONStream/` answers for `jsonstream/`, and a lower-case entry may hold what the other case stored, its stored digest and ETag included.
+A hit within the tiers, or an offline serve, trusts those.
+So once per cache root, before it listens, the proxy takes out what was stored the old way and writes the root's `.case-apart` marker (`ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries`).
+It asks the root's disk whether it folds case, with a probe file, rather than asking the platform.
+On a disk that folds case it takes out every entry, since nothing stored before tells the two cases apart.
+On a disk that tells case apart it takes out only the entries whose name the encoding changes, since no request reaches them any more.
+It follows a root that is a link to where it leads.
+It only moves the entries into the root's `.case-apart-trash`, and deletes that once the proxy listens, so startup pays for the walk and a rename per entry, not the delete.
 A root it could not sweep keeps no marker and is swept again at the next start.
 
-What it gives up: every copy cached under a name with an upper-case letter is deleted once, on Linux too, and the next request downloads it again.
-The first start after the change walks each cache once, which a large Maven cache makes slower.
+What it gives up: on a Mac the whole npm, Maven and Gradle cache is downloaded again once.
+On Linux every copy whose name has an upper-case letter is, such as each `*.Final` version of a Maven artifact.
+The first start after the change walks each Linux cache before it listens (docs/dev/PERFORMANCE-NOTES.md "The cache sweep for names kept case apart").
 An encoded name such as `^j^s^o^n^stream` is harder to read than the package's own.
 
 ## Where isx derives an identifier, and which can collide

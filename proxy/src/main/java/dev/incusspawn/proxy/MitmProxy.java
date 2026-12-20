@@ -1142,8 +1142,8 @@ public class MitmProxy {
             }
         }
 
-        // Before anything listens, so no request is served a copy named for another case
-        ArtifactCacheHandler.deleteCaseFoldedLegacyEntries();
+        // Before anything listens, so no request is served a copy stored for another case
+        var caseFoldedTrash = ArtifactCacheHandler.takeOutCaseFoldedLegacyEntries();
 
         // MITM TLS server with SNI
         var serverOptions = mitmServerOptions().setHost(bindAddress).setPort(requestedMitmPort);
@@ -1207,6 +1207,7 @@ public class MitmProxy {
                     + " (at " + dev.incusspawn.config.ExposedHostPorts.HOST_NAME + ")");
         }
         artifactCache.start();
+        artifactCache.deleteTrash(caseFoldedTrash);
         if (!confirmedCache.domains().isEmpty()) {
             ProxyLog.stdout("Confirmed cache: " + ConfirmedCacheStore.dir() + " (domains: " + confirmedCache.domains()
                     + "; every serve confirmed with upstream)");
