@@ -96,19 +96,40 @@ final class RexTailscaleBridge {
     /** How long after a failed look at Tailscale the next one waits, unless a reload asks sooner. */
     static final long RETRY_MILLIS = 60_000;
 
+    /**
+     * How long after a renewal that brought no newer certificate the next one waits: tailscaled
+     * may renew days later than {@link TailscaleCertificate#refreshDue} says.
+     */
+    static final long RENEWAL_RETRY_MILLIS = 3_600_000;
+
+    /**
+     * How long a connection past the cap waits for another to end. Bounded, since a client that
+     * gave up is not noticed while it waits, and would hold its socket until a slot came free.
+     */
+    static final long SLOT_WAIT_MILLIS = 15_000;
+
     /** How long a listing the events asked for may take before the listeners are checked anyway. */
     static final long LISTING_WAIT_MILLIS = 5_000;
 
     /** How long a lifecycle event waits for others of the same burst before the listing is read. */
     static final long EVENT_COALESCE_MILLIS = 250;
 
-    /** How long a lost event subscription waits before it is opened again. */
+    /** How long a lost event subscription waits before it is opened again; each failure in a row doubles it. */
     static final long EVENTS_RETRY_MILLIS = 5_000;
+
+    /**
+     * The longest wait between two tries to subscribe: each is a new stream over the macOS tunnel,
+     * where closed ones can linger until reaped, and the ticks read the listing meanwhile.
+     */
+    static final long EVENTS_RETRY_MAX_MILLIS = 300_000;
+
+    /** A subscription that lasted this long starts the waits over. */
+    static final long EVENTS_HEALTHY_MILLIS = 60_000;
 
     /** The lifecycle actions after which the running {@code rex} instances may differ. */
     static final Set<String> RELEVANT_ACTIONS = Set.of("instance-started", "instance-stopped",
             "instance-shutdown", "instance-restarted", "instance-deleted", "instance-renamed",
-            "instance-updated");
+            "instance-updated", "instance-paused", "instance-resumed", "instance-restored");
 
     private final TailscaleClient tailscale;
     private final GuestRelay guest;
@@ -123,6 +144,7 @@ final class RexTailscaleBridge {
     private final Predicate<InetAddress> sources;
 
     private final int maxConnections;
+    private final long slotWaitMillis;
     private final Semaphore connections;
     private final Semaphore pending = new Semaphore(MAX_PENDING);
     /** Wakes the worker: a reload, an event, a stop. */
@@ -143,6 +165,10 @@ final class RexTailscaleBridge {
     private boolean retryLook;
     /** When asking for the certificate last failed, so a failure is asked again only every {@link #RETRY_MILLIS}. */
     private long certificateFailedMillis = Long.MIN_VALUE / 2;
+    /** When the certificate was last fetched, so a renewal that is due is asked for only every {@link #RENEWAL_RETRY_MILLIS}. */
+    private long certificateFetchedMillis = Long.MIN_VALUE / 2;
+    /** Whether the last look got no answer while Tailscale was up: the next such look closes the listeners. */
+    private boolean lookFailed;
     /** An event asked: read the listing before the listeners are checked. */
     private boolean listingWanted = true;
     private long lastLookMillis;
@@ -189,6 +215,17 @@ final class RexTailscaleBridge {
                        Runnable refreshListing, Supplier<Optional<CidrUtils.Cidr>> subnet,
                        Supplier<IncusEventStream> events, Predicate<InetAddress> sources,
                        java.util.function.BooleanSupplier listingUnavailable, int maxConnections) {
+        this(tailscale, guest, targets, refreshListing, subnet, events, sources, listingUnavailable,
+                maxConnections, SLOT_WAIT_MILLIS);
+    }
+
+    /** Tests only: a cap of {@code maxConnections}, past which a connection waits {@code slotWaitMillis}. */
+    RexTailscaleBridge(TailscaleClient tailscale, GuestRelay guest,
+                       Supplier<List<InstanceRegistry.RexTarget>> targets,
+                       Runnable refreshListing, Supplier<Optional<CidrUtils.Cidr>> subnet,
+                       Supplier<IncusEventStream> events, Predicate<InetAddress> sources,
+                       java.util.function.BooleanSupplier listingUnavailable, int maxConnections, long slotWaitMillis) {
+        this.slotWaitMillis = slotWaitMillis;
         this.maxConnections = maxConnections;
         this.listingUnavailable = listingUnavailable;
         this.connections = new Semaphore(maxConnections, true);
@@ -353,9 +390,10 @@ final class RexTailscaleBridge {
     /**
      * A tick no event woke: while Tailscale runs and no event stream is open, the tick reads the
      * listing itself, so an instance started or stopped while the stream is down is still seen.
+     * After a failed listing too: new connections are refused until one succeeds, and no event may come.
      */
     synchronized void tickWithoutEvent() {
-        if (tailscaleUp && openEvents == null) listingWanted = true;
+        if (tailscaleUp && (openEvents == null || listingUnavailable.getAsBoolean())) listingWanted = true;
     }
 
     private void refreshListingQuietly() {
@@ -376,13 +414,13 @@ final class RexTailscaleBridge {
             // While it runs, every check reads it again: the caller check needs the host's current
             // status, since a host tagged or signed out since the certificate must admit nobody
             look = lookAgain || tailscaleUp || (retryLook && nowMillis - lastLookMillis >= RETRY_MILLIS);
+            // Taken with the config it goes with, so a reload during this check asks for another look
+            lookAgain = false;
         }
         if (rex.tailscale() == RexConfig.Tailscale.OFF) {
             synchronized (this) {
                 tailscaleUp = false;
                 served = null;
-                lookAgain = false;
-                certificateAgain = false;
                 stopWatching();
                 closeEverything();
             }
@@ -414,8 +452,11 @@ final class RexTailscaleBridge {
             renewal = served != null && !certificateAgain;
             // Asked again past two thirds of its life, where tailscaled renews it
             var due = !renewal || served.certificate().refreshDue(now);
-            ask = due && (certificateAgain || nowMillis - certificateFailedMillis >= RETRY_MILLIS);
             current = renewal && now.isBefore(served.certificate().notAfter()) ? served : null;
+            ask = due && (certificateAgain || nowMillis - certificateFailedMillis >= RETRY_MILLIS
+                    && (current == null || nowMillis - certificateFetchedMillis >= RENEWAL_RETRY_MILLIS));
+            // Taken here, so a reload while the certificate is fetched asks again
+            if (ask) certificateAgain = false;
         }
         if (ask) current = prepare(rex, nowMillis);
         if (current == null) {
@@ -491,22 +532,46 @@ final class RexTailscaleBridge {
             up = false;
             retry = e.reason() != TailscaleUnavailable.Reason.NOT_INSTALLED
                     && e.reason() != TailscaleUnavailable.Reason.UNSUPPORTED_PLATFORM;
+            var noAnswer = e.reason() == TailscaleUnavailable.Reason.UNREACHABLE
+                    || e.reason() == TailscaleUnavailable.Reason.FAILED;
+            if (noAnswer && keptThroughFailedLook(nowMillis)) return;
             sayUnavailable(rex, e.reason(), e.getMessage());
         } catch (RuntimeException e) {
             up = false;
+            if (keptThroughFailedLook(nowMillis)) return;
             sayUnavailable(rex, TailscaleUnavailable.Reason.FAILED, e.getMessage());
         }
         synchronized (this) {
             tailscaleUp = up;
             retryLook = retry;
-            lookAgain = false;
+            lookFailed = false;
             lastLookMillis = nowMillis;
             if (!up) {
                 served = null;
-            } else if (served != null) {
+            } else if (served != null && !status.dnsName().isEmpty()
+                    && !served.status().dnsName().equals(status.dnsName())) {
+                // The host was renamed: its certificate is for a name no client asks for any more.
+                // A status with no name is not a rename, or one such answer would end every session
+                served = null;
+                certificateAgain = true;
+            } else if (served != null && !status.dnsName().isEmpty()) {
                 served = new Served(status, served.certificate(), served.tls());
             }
+            // A status with no name keeps the one served, so the next named status, which is the
+            // same name, is not taken for a rename
         }
+    }
+
+    /**
+     * Whether what is served stays through one look that got no answer, such as a status that timed
+     * out under load: closing would end every open connection. No caller is admitted on it, since
+     * {@link #admits} asks for the status itself. A second in a row closes everything.
+     */
+    private synchronized boolean keptThroughFailedLook(long nowMillis) {
+        if (!tailscaleUp || lookFailed) return false;
+        lookFailed = true;
+        lastLookMillis = nowMillis;
+        return true;
     }
 
     /** Ask for the certificate: {@link TailscaleBridgeSetup#prepare} reads the status again. */
@@ -517,7 +582,10 @@ final class RexTailscaleBridge {
             case TailscaleBridgeSetup.Ready r -> {
                 try {
                     ready = new Served(r.status(), r.certificate(), tlsContext(r.certificate()));
-                    r.published().ifPresent(name -> ProxyLog.info("Rex bridge: created the Tailscale certificate for "
+                    var before = currentServed();
+                    // The certificate already served published nothing now, where Tailscale cannot say so
+                    var same = before != null && before.certificate().leaf().equals(r.certificate().leaf());
+                    if (!same) r.published().ifPresent(name -> ProxyLog.info("Rex bridge: created the Tailscale certificate for "
                             + name + ", which publishes that name to certificate transparency logs"));
                     synchronized (this) {
                         said.removeIf(s -> s.startsWith("unavailable:"));
@@ -530,8 +598,9 @@ final class RexTailscaleBridge {
             case TailscaleBridgeSetup.Off off -> { }
         }
         synchronized (this) {
-            certificateAgain = false;
-            if (ready == null) {
+            if (ready != null) {
+                certificateFetchedMillis = nowMillis;
+            } else {
                 certificateFailedMillis = nowMillis;
                 // A renewal or a reload's ask that failed keeps serving the certificate it was to
                 // replace, while it lasts, rather than closing every listener and connection
@@ -768,10 +837,15 @@ final class RexTailscaleBridge {
                 pending.release();
                 waiting = false;
                 if (closed) return;
-                if (!connections.tryAcquire()) {
+                // Timed, even with no wait: the untimed tryAcquire takes a freed permit ahead of the
+                // connections already waiting on the fair semaphore, which then wait out their time
+                if (!connections.tryAcquire(0, TimeUnit.MILLISECONDS)) {
                     ProxyLog.info("Rex bridge: " + maxConnections + " connections are relayed already; "
                             + key.instance() + "'s waits for one to end");
-                    connections.acquire();
+                    if (!connections.tryAcquire(slotWaitMillis, TimeUnit.MILLISECONDS)) {
+                        ProxyLog.trace("Rex bridge: closed a connection to " + key + " that waited too long for another to end");
+                        return;
+                    }
                 }
                 try {
                     // The listing again, just before the exec: an instance destroyed and another
@@ -922,13 +996,18 @@ final class RexTailscaleBridge {
 
     private void readEvents() {
         var self = Thread.currentThread();
+        var retry = EVENTS_RETRY_MILLIS;
         while (true) {
+            var openedNanos = 0L;
+            var opened = false;
             synchronized (this) {
                 if (stopped || eventReader != self) return;
             }
             IncusEventStream stream = null;
             try {
                 stream = events.get();
+                openedNanos = System.nanoTime();
+                opened = true;
                 synchronized (this) {
                     if (stopped || eventReader != self) return;
                     openEvents = stream;
@@ -938,7 +1017,7 @@ final class RexTailscaleBridge {
                 wake.release();
                 String event;
                 while ((event = stream.next()) != null) {
-                    if (relevant(event)) {
+                    if (relevant(event) && (!onlyWhileServing(event) || !targets.get().isEmpty())) {
                         synchronized (this) {
                             listingWanted = true;
                         }
@@ -956,11 +1035,37 @@ final class RexTailscaleBridge {
                     stream.close();
                 }
             }
+            if (opened && System.nanoTime() - openedNanos >= TimeUnit.MILLISECONDS.toNanos(EVENTS_HEALTHY_MILLIS)) {
+                retry = EVENTS_RETRY_MILLIS;
+            }
             try {
-                Thread.sleep(EVENTS_RETRY_MILLIS);
+                Thread.sleep(retry);
             } catch (InterruptedException e) {
                 return;
             }
+            retry = nextEventsRetry(retry);
+        }
+    }
+
+    /** The wait after one of {@code millis} that another failure followed. */
+    static long nextEventsRetry(long millis) {
+        return Math.min(millis * 2, EVENTS_RETRY_MAX_MILLIS);
+    }
+
+    /**
+     * The actions that only change an instance already running: every isx start writes stamps,
+     * which Incus reports as an update, so on a host with no {@code rex} instance they would read
+     * the listing for nothing. A new target always comes with a start, a resume or a rename.
+     */
+    static final Set<String> WHILE_SERVING_ACTIONS = Set.of("instance-updated", "instance-restored");
+
+    /** Whether {@code event} asks for the listing only while some target exists. */
+    static boolean onlyWhileServing(String event) {
+        try {
+            var action = JqValues.parseStrict(event).path("metadata").pathText("action", "");
+            return WHILE_SERVING_ACTIONS.contains(action);
+        } catch (RuntimeException unreadable) {
+            return false;
         }
     }
 

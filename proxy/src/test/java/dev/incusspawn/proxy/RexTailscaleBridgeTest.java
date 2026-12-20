@@ -247,6 +247,42 @@ class RexTailscaleBridgeTest {
     }
 
     @Test
+    void aTickReadsTheListingAgainAfterOneFailedThoughTheEventStreamIsOpen() throws Exception {
+        var reading = new CountDownLatch(1);
+        var end = new CountDownLatch(1);
+        java.util.function.Supplier<dev.incusspawn.incus.IncusEventStream> events = () -> new dev.incusspawn.incus.IncusEventStream() {
+            @Override
+            public String next() throws java.io.IOException {
+                reading.countDown();
+                try {
+                    end.await();
+                } catch (InterruptedException stopped) {
+                    throw new java.io.IOException(stopped);
+                }
+                return null;
+            }
+
+            @Override
+            public void close() {
+                end.countDown();
+            }
+        };
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.ON, freeBase(), events);
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        assertTrue(reading.await(5, TimeUnit.SECONDS));
+        bridge.reconcileNow();
+        var before = listings.get();
+        bridge.tickWithoutEvent();
+        bridge.reconcileNow();
+        assertEquals(before, listings.get(), "the open stream says when to read the listing");
+        listingDown = true;
+        bridge.tickWithoutEvent();
+        bridge.reconcileNow();
+        assertEquals(before + 1, listings.get(), "new connections are refused until a listing succeeds, so one is asked for");
+    }
+
+    @Test
     void aGuestWithoutTheRelayProgramIsWarnedAboutOnce() throws Exception {
         var relays = new AtomicInteger();
         RexTailscaleBridge.GuestRelay guest = (instance, in, out) -> {
@@ -403,6 +439,108 @@ class RexTailscaleBridgeTest {
     }
 
     @Test
+    void aRenewalThatBringsTheSameCertificateIsNotAskedForOnEveryCheck() throws Exception {
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.ON, freeBase());
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        var due = System.currentTimeMillis() + Duration.ofDays(61).toMillis();
+        bridge.reconcile(due);
+        bridge.reconcile(due + RexTailscaleBridge.TICK_MILLIS);
+        bridge.reconcile(due + RexTailscaleBridge.RETRY_MILLIS * 2);
+        assertEquals(1, tailscale.certificates.get(), "tailscaled has not renewed it yet");
+        bridge.reconcile(due + RexTailscaleBridge.RENEWAL_RETRY_MILLIS);
+        assertEquals(2, tailscale.certificates.get());
+    }
+
+    @Test
+    void aRenamedHostGetsACertificateForItsNewName() throws Exception {
+        listenFor("dev", new EchoGuest(), RexConfig.Tailscale.ON);
+        assertEquals(1, tailscale.certificates.get());
+        tailscale.name = "renamed.tail1234.ts.net";
+        bridges.getLast().reconcileNow();
+        assertEquals(2, tailscale.certificates.get());
+        assertEquals(1, bridges.getLast().listening().size());
+    }
+
+    @Test
+    void aStatusWithNoNameIsNotARename() throws Exception {
+        listenFor("dev", new EchoGuest(), RexConfig.Tailscale.ON);
+        tailscale.name = "";
+        bridges.getLast().reconcileNow();
+        assertEquals(1, tailscale.certificates.get(), "the certificate is kept");
+        assertEquals(1, bridges.getLast().listening().size());
+    }
+
+    @Test
+    void theNameComingBackAfterAStatusWithNoneIsNotARename() throws Exception {
+        listenFor("dev", new EchoGuest(), RexConfig.Tailscale.ON);
+        tailscale.name = "";
+        bridges.getLast().reconcileNow();
+        tailscale.name = HOST;
+        bridges.getLast().reconcileNow();
+        assertEquals(1, tailscale.certificates.get(), "the certificate is kept");
+        assertEquals(1, bridges.getLast().listening().size());
+    }
+
+    @Test
+    void aStampWriteAsksForTheListingOnlyWhileARexInstanceRuns() {
+        var updated = "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"instance-updated\"}}";
+        var restored = "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"instance-restored\"}}";
+        var started = "{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"instance-started\"}}";
+        assertTrue(RexTailscaleBridge.onlyWhileServing(updated));
+        assertTrue(RexTailscaleBridge.onlyWhileServing(restored));
+        assertFalse(RexTailscaleBridge.onlyWhileServing(started), "a start can bring the first target");
+    }
+
+    @Test
+    void oneUnansweredLookKeepsTheListenersAndASecondClosesThem() throws Exception {
+        listenFor("dev", new EchoGuest(), RexConfig.Tailscale.ON);
+        var bridge = bridges.getLast();
+        tailscale.reachable = false;
+        bridge.reconcileNow();
+        assertEquals(1, bridge.listening().size(), "one status that timed out ends no connection");
+        bridge.reconcileNow();
+        assertEquals(java.util.Set.of(), bridge.listening());
+    }
+
+    @Test
+    void aReloadDuringALookIsLookedAtAgain() throws Exception {
+        var range = freeBase();
+        var bridge = bridge(new EchoGuest(), RexConfig.Tailscale.AUTO, range);
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        tailscale.installed = false;
+        tailscale.onStatus = () -> {
+            tailscale.onStatus = () -> {};
+            bridge.configure(new RexConfig(RexConfig.Tailscale.ON, range));
+        };
+        bridge.reconcileNow();
+        tailscale.installed = true;
+        bridge.reconcileNow();
+        assertEquals(1, bridge.listening().size(), "the reload's look was not lost to the one under way");
+    }
+
+    @Test
+    void aConnectionPastTheCapIsClosedOnceItWaitedTooLong() throws Exception {
+        var relayed = new CountDownLatch(1);
+        GuestRelayStub guest = (instance, in, out) -> {
+            relayed.countDown();
+            in.transferTo(OutputStream.nullOutputStream());
+        };
+        var base = freeBase();
+        var bridge = new RexTailscaleBridge(tailscale, guest, () -> targets, listings::incrementAndGet, () -> subnet, null,
+                caller -> true, () -> listingDown, 1, 100);
+        bridges.add(bridge);
+        bridge.configure(new RexConfig(RexConfig.Tailscale.ON, base));
+        targets.add(new InstanceRegistry.RexTarget("dev", "10.1.2.5", true));
+        bridge.reconcileNow();
+        closing.add(connect(base.first() + 5));
+        assertTrue(relayed.await(5, TimeUnit.SECONDS));
+        try (var waiting = connect(base.first() + 5)) {
+            // connect() set a read timeout, which would throw where the bridge's close ends the stream
+            assertEquals(-1, waiting.getInputStream().read());
+        }
+    }
+
+    @Test
     void pastTheCapAConnectionWaitsForOneToEnd() throws Exception {
         var inGuest = new AtomicInteger();
         var first = new CountDownLatch(1);
@@ -439,6 +577,22 @@ class RexTailscaleBridgeTest {
         assertTrue(RexTailscaleBridge.relevant("{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"instance-deleted\"}}"));
         assertFalse(RexTailscaleBridge.relevant("{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"image-created\"}}"));
         assertFalse(RexTailscaleBridge.relevant("not json"));
+    }
+
+    @Test
+    void aPausedInstanceIsFollowedAndSoIsItsResume() {
+        // The listing has a paused instance as not running, so its resume must ask for the listing again
+        for (var action : List.of("instance-paused", "instance-resumed", "instance-restored")) {
+            assertTrue(RexTailscaleBridge.relevant("{\"type\":\"lifecycle\",\"metadata\":{\"action\":\"" + action + "\"}}"), action);
+        }
+    }
+
+    @Test
+    void triesToSubscribeGrowRarerUpToALimit() {
+        var retry = RexTailscaleBridge.EVENTS_RETRY_MILLIS;
+        assertEquals(retry * 2, RexTailscaleBridge.nextEventsRetry(retry));
+        for (int i = 0; i < 20; i++) retry = RexTailscaleBridge.nextEventsRetry(retry);
+        assertEquals(RexTailscaleBridge.EVENTS_RETRY_MAX_MILLIS, retry);
     }
 
     @Test
@@ -563,13 +717,19 @@ class RexTailscaleBridgeTest {
         volatile boolean admit = true;
         volatile boolean installed = true;
         volatile boolean tagged;
+        volatile boolean reachable = true;
+        volatile String name = HOST;
+        /** Runs as a status is asked for, before its answer. */
+        volatile Runnable onStatus = () -> {};
 
         @Override
         public TailscaleStatus status() throws TailscaleUnavailable {
             statuses.incrementAndGet();
+            onStatus.run();
+            if (!reachable) throw new TailscaleUnavailable(TailscaleUnavailable.Reason.UNREACHABLE, "no answer within 5 s");
             if (!installed) throw new TailscaleUnavailable(TailscaleUnavailable.Reason.NOT_INSTALLED, null);
-            return new TailscaleStatus(true, List.of(InetAddress.getLoopbackAddress()), HOST, "nSELF", 11,
-                    tagged ? 0 : OWNER, tagged ? "" : "owner@example.com", tagged, List.of(HOST));
+            return new TailscaleStatus(true, List.of(InetAddress.getLoopbackAddress()), name, "nSELF", 11,
+                    tagged ? 0 : OWNER, tagged ? "" : "owner@example.com", tagged, List.of(name));
         }
 
         @Override
