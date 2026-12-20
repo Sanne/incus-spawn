@@ -82,6 +82,11 @@ final class WorkshopModal {
     /** Whether the list had several sessions when this one was opened from it, so Esc goes back to it. */
     private boolean fromList;
     private int listCursor;
+    /** The list's first line on screen, moved only as far as keeps the cursor's row shown. */
+    private int listOffset;
+    /** The lines the cursor's row takes in the list, set by {@link #listLines}. */
+    private int cursorFirst;
+    private int cursorLast;
     private int scrollOffset;
     /** What the work under way is, shown with a spinner; null when nothing runs. */
     private String busy;
@@ -114,6 +119,7 @@ final class WorkshopModal {
         sessionId = null;
         fromList = false;
         listCursor = 0;
+        listOffset = 0;
         scrollOffset = 0;
         busy = null;
         confirmingDiscard = false;
@@ -398,7 +404,14 @@ final class WorkshopModal {
                 .constraints(Constraint.fill(), Constraint.length(foot.isEmpty() ? 0 : foot.size() + 1),
                         Constraint.length(1), Constraint.length(1))
                 .split(inner);
-        scrollOffset = modal.renderScrollableContent(frame, rows.get(0), content, session == null ? 0 : scrollOffset);
+        if (session == null) {
+            int visible = rows.get(0).height();
+            if (cursorFirst < listOffset) listOffset = cursorFirst;
+            else if (cursorLast >= listOffset + visible) listOffset = cursorLast - visible + 1;
+            listOffset = modal.renderScrollableContent(frame, rows.get(0), content, Math.max(0, listOffset));
+        } else {
+            scrollOffset = modal.renderScrollableContent(frame, rows.get(0), content, scrollOffset);
+        }
         if (!foot.isEmpty()) {
             var footArea = new Rect(rows.get(1).x(), rows.get(1).y() + 1, rows.get(1).width(), foot.size());
             frame.renderWidget(Paragraph.from(dev.tamboui.text.Text.from(foot)), footArea);
@@ -443,6 +456,10 @@ final class WorkshopModal {
             var row = OutputFormat.oneLine(waiting.sessionId()) + ": " + String.join(", ", parts) + instance;
             boolean current = i == listCursor;
             var wrapped = ModalRenderer.wrapText(row, width - 2);
+            if (current) {
+                cursorFirst = lines.size();
+                cursorLast = lines.size() + wrapped.size() - 1;
+            }
             for (int j = 0; j < wrapped.size(); j++) {
                 lines.add(Line.from(
                         Span.styled(current && j == 0 ? Glyphs.CURSOR + " " : "  ", colour(modal.accent())),
