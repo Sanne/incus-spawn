@@ -479,7 +479,7 @@ What this gives up: a key that opens another dialog, or a second action key, eve
 A destroy the person already confirmed is the exception, and follows its check whatever the screen does meanwhile.
 A shell whose checks land after a stop, restart or destroy of its instance began does not open, and the status line says why.
 A shell's repairs, which can start the instance, run only once its network mode and proxy checks landed and the key still goes ahead, one at a time for each instance, so a dropped or repeated key does not repair twice at once.
-The instance counts as busy while they run, so a stop or destroy does not race them.
+They claim the instance as a stop or destroy does, so none races them: a destroy of every or of the marked instances skips it, and the same key pressed again is refused rather than dropping the first.
 A confirmed destroy's instance or template counts as busy while its check reads.
 A new TUI session drops every answer still out from the one before, since the screen it was asked on is gone.
 F3 on a template shows its repositories at once and looks for their host checkouts off the UI thread, saying so until each answer lands.
