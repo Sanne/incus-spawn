@@ -475,9 +475,13 @@ The check itself runs on the UI thread on what was read, since its setups come f
 An action key's last checks read the same way, and the key acts when they land (#3363).
 A shell's network mode, proxy check and repairs, Shift+F2's read of the tasks, F5's and the branch dialog's proxy checks, and `c`'s pool scan, under its progress line, all wait off the UI thread.
 A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
-What this gives up: a key that opens another dialog, or a second action key, pressed before the first one's read lands drops the first, which does nothing.
+What this gives up: a key that opens another dialog, or a second action key, even one the listing answers at once, pressed before the first one's read lands drops the first, which does nothing.
 A destroy the person already confirmed is the exception, and follows its check whatever the screen does meanwhile.
 A shell whose checks land after a stop, restart or destroy of its instance began does not open, and the status line says why.
+A shell's repairs, which can start the instance, run only once its network mode and proxy checks landed and the key still goes ahead, one at a time for each instance, so a dropped or repeated key does not repair twice at once.
+The instance counts as busy while they run, so a stop or destroy does not race them.
+A confirmed destroy's instance or template counts as busy while its check reads.
+A new TUI session drops every answer still out from the one before, since the screen it was asked on is gone.
 F3 on a template shows its repositories at once and looks for their host checkouts off the UI thread, saying so until each answer lands.
 Re-entry after a shell reloads before its first frame, since nothing of the TUI is on screen to keep live.
 What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.

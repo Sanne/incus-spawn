@@ -1162,6 +1162,8 @@ public class Tui {
      */
     void enterSession(String reloadError) {
         var previousAction = pendingAction;
+        // A key's answer still out from an earlier session does nothing here: its screen is gone (#3363)
+        dialogOpenings++;
         // A search left open by a task joined from it would hide rows on return, the instance's own included
         if (searchActive) deactivateSearch();
         mode = Mode.BROWSE;
@@ -2091,7 +2093,8 @@ public class Tui {
 
     /** The branch dialog's Enter, with config.yaml read: every check on the dialog as it is now, then the branch. */
     private void confirmBranch(SpawnConfig config, TuiRunner tui) {
-        var name = branch.name();
+        var checked = checkedBranch();
+        var name = checked.name();
         if (name.isEmpty()) return;
         var validation = validateInstanceName(name);
         if (validation != null) {
@@ -2108,20 +2111,20 @@ public class Tui {
         }
         // Read for the proxy check, then shared with the branch, as isx branch reads it once
         if (branch.branchNetworkMode() == NetworkMode.AIRGAP) {
-            confirmBranch(config, name, null, tui);
+            confirmBranch(config, checked, null, tui);
             return;
         }
         var bridge = BridgeRead.of(incus);
         // The proxy is read off the UI thread too (#3363), and the dialog stays open meanwhile
         actWhenRead(() -> proxyStatus(bridge, config), status -> {
-            // A name typed while the proxy was read is checked again, so the dialog's is the one branched
-            if (!name.equals(branch.name())) confirmBranch(config, tui);
-            else if (!proxyBlocks(status)) confirmBranch(config, name, bridge, tui);
+            // A field changed while the proxy was read is checked again, so the dialog's is what is branched
+            if (!checked.equals(checkedBranch())) confirmBranch(config, tui);
+            else if (!proxyBlocks(status)) confirmBranch(config, checked, bridge, tui);
         }, "Failed to check the proxy: ");
     }
 
     /** The branch dialog's Enter, past the proxy: {@code bridge} is null for an airgapped branch, which needs no proxy. */
-    private void confirmBranch(SpawnConfig config, String name, BridgeRead bridge, TuiRunner tui) {
+    private void confirmBranch(SpawnConfig config, BranchChecked checked, BridgeRead bridge, TuiRunner tui) {
         if (bridge != null) {
             // With the accounts chosen above, and the source's as the dialog read them when it
             // opened: no Incus round trip. BranchFlow.preflight re-checks live state.
@@ -2140,15 +2143,23 @@ public class Tui {
             return;
         }
         whenPresent(branchSourceName, () -> {
-            if (!name.equals(branch.name())) {
+            if (!checked.equals(checkedBranch())) {
                 confirmBranch(config, tui);
                 return;
             }
             branchBridge = bridge;
             pendingAction = PendingAction.BRANCH;
-            pendingActionTarget = new ActionContext(name, null);
+            pendingActionTarget = new ActionContext(checked.name(), null);
             tui.quit();
         });
+    }
+
+    /** What the branch dialog's Enter checks; one that changed while a check read is checked again (#3363). */
+    private record BranchChecked(String name, String purpose, List<String> accountOverrides, boolean kvm, NetworkMode network) {}
+
+    private BranchChecked checkedBranch() {
+        return new BranchChecked(branch.name(), branch.purpose(), List.copyOf(branch.accountOverrides()), branch.kvm(),
+                branch.branchNetworkMode());
     }
 
     /**
@@ -3754,11 +3765,13 @@ public class Tui {
 
     /** Whether an operation on {@code template} is under way, here or in another isx, so it must not be built now. */
     private boolean isBusy(TemplateInfo template) {
-        return hasPendingOp(template) || backgroundTasks.hasRunningTask(template.name());
+        return hasPendingOp(template) || backgroundTasks.hasRunningTask(template.name())
+                || destroysChecking.contains(template.name());
     }
 
     private boolean isBusy(InstanceInfo instance) {
-        return hasPendingOp(instance) || backgroundTasks.hasRunningTask(instance.name());
+        return hasPendingOp(instance) || backgroundTasks.hasRunningTask(instance.name())
+                || destroysChecking.contains(instance.name()) || shellsPreparing.contains(instance.name());
     }
 
     /**
@@ -5055,6 +5068,8 @@ public class Tui {
      */
     private void whenPresent(String name, Runnable act) {
         if (listIsCurrent()) {
+            // A key answered at once still drops an earlier key's answer, as one that reads does
+            dialogOpenings++;
             actIfPresent(name, liveInstanceNames.contains(name), act);
             return;
         }
@@ -5077,6 +5092,8 @@ public class Tui {
             actIfPresent(name, liveInstanceNames.contains(name), act);
             return;
         }
+        // Busy while it reads, so no key starts something on an instance about to be destroyed
+        destroysChecking.add(name);
         readForDialog(() -> {
             boolean exists;
             try {
@@ -5085,11 +5102,17 @@ public class Tui {
                 exists = true;
             }
             boolean found = exists;
-            onUiThread.add(() -> actIfPresent(name, found, act));
+            onUiThread.add(() -> {
+                destroysChecking.remove(name);
+                actIfPresent(name, found, act);
+            });
             landed();
         });
         runUiTasks();
     }
+
+    /** The instances whose confirmed destroy is waiting on its existence check: busy meanwhile. */
+    private final java.util.Set<String> destroysChecking = new java.util.HashSet<>();
 
     private void actIfPresent(String name, boolean exists, Runnable act) {
         if (exists) act.run();
@@ -5107,6 +5130,7 @@ public class Tui {
             return;
         }
         if (listIsCurrent()) {
+            dialogOpenings++;
             actIfAllPresent(names, liveInstanceNames, act);
             return;
         }
@@ -5480,43 +5504,81 @@ public class Tui {
     }
 
     /**
-     * What a shell needs before the TUI lends it the terminal, read off the UI thread (#3363): the
-     * instance's network mode, the proxy unless it is airgapped, and with a proxy that runs, the
-     * firewall and subnet advisories and the repairs {@code isx shell} makes. Then on the UI thread,
-     * {@code act} runs, or an error or the proxy's state is shown instead.
+     * What a shell needs before the TUI lends it the terminal, off the UI thread (#3363), in two
+     * steps. First the instance's network mode and, unless it is airgapped, the proxy. Then, only
+     * when the key still goes ahead, the firewall and subnet advisories and the repairs {@code isx
+     * shell} makes, so a key dropped meanwhile repairs nothing. On the UI thread after each, {@code
+     * act} runs, or an error, the proxy's state or why the instance is busy is shown instead.
      */
     private void whenShellReady(ActionContext target, Runnable act) {
         actWhenRead(() -> shellReadiness(target), ready -> {
-            // Again now: a stop, restart or destroy may have started while the checks read
-            var instance = (allEntries != null ? allEntries : entries).stream()
-                    .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
-            if (instance != null && isBusy(instance)) {
-                statusMessage = busy(instance);
-            } else if (ready.incusFailure() != null) {
-                errorMessage = "Cannot reach Incus: " + ready.incusFailure();
-                mode = Mode.ERROR;
-            } else if (ready.proxy() == null || !proxyBlocks(ready.proxy())) {
+            if (!shellMayGo(target, ready.incusFailure())) return;
+            if (ready.proxy() == null) {
                 act.run();
+            } else if (!proxyBlocks(ready.proxy())) {
+                // Busy while its repairs may start it, so no stop or destroy races them
+                shellsPreparing.add(target.instanceName());
+                actWhenRead(() -> {
+                    try {
+                        return prepareShell(target);
+                    } finally {
+                        // Before the answer, which a later key may drop
+                        onUiThread.add(() -> shellsPreparing.remove(target.instanceName()));
+                    }
+                }, failure -> {
+                    if (shellMayGo(target, failure)) act.run();
+                }, "Failed to prepare the instance: ");
             }
         }, "Failed to check the instance: ");
     }
 
-    /** What {@link #whenShellReady} read: the proxy's status, null for an airgapped instance, or why Incus failed. */
+    /** Whether the shell still goes ahead after a step of its checks, saying why not: Incus failed, or a change to the instance began meanwhile. */
+    private boolean shellMayGo(ActionContext target, String incusFailure) {
+        var instance = (allEntries != null ? allEntries : entries).stream()
+                .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
+        if (instance != null && isBusy(instance)) {
+            statusMessage = busy(instance);
+            return false;
+        }
+        if (incusFailure != null) {
+            errorMessage = "Cannot reach Incus: " + incusFailure;
+            mode = Mode.ERROR;
+            return false;
+        }
+        return true;
+    }
+
+    /** What {@link #whenShellReady}'s first step read: the proxy's status, null for an airgapped instance, or why Incus failed. */
     private record ShellReadiness(ProxyHealthCheck.ProxyStatus proxy, String incusFailure) {}
 
     private ShellReadiness shellReadiness(ActionContext target) {
         try {
             var networkModeStr = incus.configGet(target.name(), Metadata.NETWORK_MODE);
             if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return new ShellReadiness(null, null);
-            var proxy = proxyStatus(BridgeRead.of(incus), null);
-            if (proxy != ProxyHealthCheck.ProxyStatus.RUNNING) return new ShellReadiness(proxy, null);
-            // As isx shell warns, but into the log: the TUI still owns the terminal here
-            warnIfFirewallStopped((title, diagnostic) -> warningLog.add(title + "\n" + diagnostic));
-            shellLaunch.repairBeforeUse(target.name(), target.machineType());
-            showSubnetWarning();
-            return new ShellReadiness(proxy, null);
+            return new ShellReadiness(proxyStatus(BridgeRead.of(incus), null), null);
         } catch (IncusException e) {
             return new ShellReadiness(null, e.getMessage());
+        }
+    }
+
+    /** The instances whose repairs before a shell are running: busy meanwhile. */
+    private final java.util.Set<String> shellsPreparing = new java.util.HashSet<>();
+
+    /** One lock per instance for the repairs before a shell: two keys must never run them at once, since they can start it. */
+    private final java.util.concurrent.ConcurrentMap<String, Object> shellRepairs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** {@link #whenShellReady}'s second step, off the UI thread: the advisories and the repairs; why Incus failed, or null. */
+    private String prepareShell(ActionContext target) {
+        try {
+            // As isx shell warns, but into the log: the TUI still owns the terminal here
+            warnIfFirewallStopped((title, diagnostic) -> warningLog.add(title + "\n" + diagnostic));
+            synchronized (shellRepairs.computeIfAbsent(target.instanceName(), name -> new Object())) {
+                shellLaunch.repairBeforeUse(target.name(), target.machineType());
+            }
+            showSubnetWarning();
+            return null;
+        } catch (IncusException e) {
+            return e.getMessage();
         }
     }
 
