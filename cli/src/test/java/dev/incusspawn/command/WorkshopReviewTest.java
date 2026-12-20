@@ -237,6 +237,35 @@ class WorkshopReviewTest {
         assertEquals(List.of(), builds);
     }
 
+    /**
+     * #3341: deleting a tool whose rules hid another tool's asks too, and names that tool's rules,
+     * with where its domain from config.yaml is read.
+     */
+    @Test
+    void aDeleteThatPutsAnotherToolsRulesIntoEffectIsAskedApart() throws Exception {
+        var toolsDir = dev.incusspawn.tool.ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-api.yaml"), API_TOOL);
+        Files.writeString(toolsDir.resolve("other-api.yaml"), API_TOOL.replace("name: my-api", "name: other-api")
+                .replace("token: { config-path: token, secret: true }",
+                        "token: { config-path: token, secret: true }\n    host: { config-path: host }")
+                .replace("domains: [api.example.com]", "domains: [\"${host}\"]"));
+        store.stageDelete("s1", DefinitionKind.TOOL, "my-api", policy().resolveToolDelete("my-api",
+                dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings()),
+                "Unused");
+
+        var run = run("proxy-brought-forward", "s", "", "");
+
+        assertTrue(run.text().contains("Let the host's proxy add these credentials for other-api?"), run.text());
+
+        var said = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(said.contains("This change removes its rules, which covered requests for api.example.com."), run.text());
+        assertTrue(said.contains("The rules of the tool other-api may then take effect"), run.text());
+        assertTrue(said.contains("${host} (the 'host' of your 'myapi' account in config.yaml)"), run.text());
+        assertTrue(run.text().contains("Nothing was written"), run.text());
+        assertTrue(Files.exists(toolsDir.resolve("my-api.yaml")));
+    }
+
     /** #3341: a yes writes the tool, and the account its proxy needs is offered. */
     @Test
     void aConfirmedProxyToolIsWrittenAndItsAccountOffered() throws Exception {

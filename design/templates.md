@@ -1454,11 +1454,18 @@ A proposal that adds or changes one could send the person's GitHub token to a do
 So `StagingApplier` writes a tool whose block changes only when its caller passes that change's key: the entry's id and a digest of every field of the block as it would be written (`OverlayValidator.ProxyChange`, `ToolReach.Proxy.fingerprint`).
 Otherwise it returns `ProxyUnconfirmed` and writes nothing.
 Both reviews ask about each such tool apart from the rest, after apply or save, naming its domains and the accounts the credentials come from; Enter declines, and a decline writes no file of the batch.
+A domain read from `config.yaml` is shown with the key it is read from, and an edit's question also names the domains the block covered before.
+The TUI takes no yes while its question is taller than the terminal, so a person never confirms rules that were not drawn.
 A block the agent stages again after the yes has another key, so the yes does not carry over to it.
-A change that removes a block, or keeps it as it was, asks nothing; a delete that brings a lower layer's different block forward asks like an edit.
+A change that keeps a block as it was asks nothing; a delete that brings a lower layer's different block forward asks like an edit.
+Removing a block asks nothing either, unless another tool's block shares a `config-namespace` or a domain with it.
+The proxy serves a namespace from its first tool and a domain from its first entry, so it may have skipped that other block, which the removal then puts into effect.
+Domains are compared as written and as the proxy resolves them from `config.yaml` across its accounts, since a domain read from there is dropped when another tool writes it.
+The check asks whenever a block may have been skipped, without telling which the proxy served, and the key digests every block it names.
 After the write the review offers `isx account add` for each namespace the tool needs that has no account.
 It does not restart the proxy, which reads the tool directories again by itself (`ConfigWatcher`).
 
 What this gives up: applying a batch with a tool that sets proxy rules takes one more answer for each such tool, and a block the agent changes after the yes takes another.
+Removing a tool whose rules overlap another's asks too, even when the proxy served both already.
 In return, no staged change makes the proxy send a credential where the person did not say it may.
 

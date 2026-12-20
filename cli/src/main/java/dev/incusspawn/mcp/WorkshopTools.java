@@ -638,7 +638,7 @@ final class WorkshopTools {
                 .string("name", null, true)
                 .choice("kind", null, true, "template", "tool")
                 .choice("operation", null, true, "create", "edit", "delete")
-                .object("proxy", "A tool's credential rules that applying it adds or changes, which the user must accept apart "
+                .object("proxy", "A tool's credential rules that applying it adds or changes, or other tools' rules it may put into effect, which the user must accept apart "
                         + "from everything else", false, Schema.object()
                         .stringList("domains", "Where the host's proxy would add a credential", true)
                         .stringList("namespaces", "Whose accounts it would add", true))
@@ -1276,10 +1276,12 @@ final class WorkshopTools {
                 .put("operation", v.entry().operation().wireName());
         var proxy = v.proxyChange();
         if (proxy != null) {
+            var shown = new java.util.LinkedHashSet<String>(proxy.after().domains());
+            proxy.broughtForward().values().forEach(p -> shown.addAll(p.domains()));
             var domains = JqArray.arrayBuilder();
-            proxy.after().domains().forEach(d -> domains.add(scrub(d, host)));
+            shown.forEach(d -> domains.add(scrub(d, host)));
             var namespaces = JqArray.arrayBuilder();
-            proxy.after().namespaces().forEach(namespaces::add);
+            proxy.namespaces().forEach(namespaces::add);
             out.put("proxy", JqObject.builder(2).put("domains", domains.build()).put("namespaces", namespaces.build()).build());
         }
         return out

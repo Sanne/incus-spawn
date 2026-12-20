@@ -254,6 +254,56 @@ class WorkshopModalTest {
         assertTrue(Files.exists(toolsDir.resolve("two-api.yaml")));
     }
 
+    /** #3341: the question shows what the rules covered before, and another tool's rules a delete puts into effect. */
+    @Test
+    void aDeleteNamesTheRulesItRemovesAndThoseItPutsIntoEffect() throws Exception {
+        var toolsDir = dev.incusspawn.tool.ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        var tool = """
+                name: %s
+                proxy:
+                  config-namespace: myapi
+                  configuration:
+                    token: { config-path: token, secret: true }
+                  auth:
+                    - domains: [%s]
+                      type: bearer
+                      token: "${token}"
+                """;
+        Files.writeString(toolsDir.resolve("my-api.yaml"), tool.formatted("my-api", "api.example.com"));
+        Files.writeString(toolsDir.resolve("other-api.yaml"), tool.formatted("other-api", "other.example.com"));
+        store.stageDelete("s1", DefinitionKind.TOOL, "my-api", policy().resolveToolDelete("my-api",
+                dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings()), "");
+        open();
+
+        press(KeyEvent.ofChar('s'));
+        var asked = screen(120, 40);
+        assertTrue(asked.contains("Let the host's proxy add your credentials for other-api?"), asked);
+        assertTrue(asked.contains("Its rules, which this removes, covered requests for: api.example.com"), asked);
+        assertTrue(asked.contains("The rules of the tool other-api may then take effect: requests for other.example.com"), asked);
+        press(KeyEvent.ofChar('n'));
+        assertTrue(Files.exists(toolsDir.resolve("my-api.yaml")));
+    }
+
+    /** #3341: on a terminal too short to draw the whole proxy question, y confirms nothing. */
+    @Test
+    void aProxyQuestionCutOffByTheTerminalTakesNoYes() throws Exception {
+        stageApiTool();
+        var tool = dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("my-api.yaml");
+        open();
+
+        press(KeyEvent.ofChar('s'));
+        var cut = screen(100, 9);
+        assertTrue(cut.contains("taller"), cut);
+        press(KeyEvent.ofChar('y'));
+        assertFalse(Files.exists(tool), "a yes to a question that was not drawn whole writes nothing");
+
+        var whole = screen(100, 40);
+        assertTrue(whole.contains("Requests for: api.example.com"), whole);
+        press(KeyEvent.ofChar('y'));
+        assertTrue(Files.exists(tool));
+    }
+
     /** #3341: save never writes a tool's proxy rules without their own yes, and n writes nothing. */
     @Test
     void aToolsProxyRulesAreConfirmedApartBeforeASave() throws Exception {

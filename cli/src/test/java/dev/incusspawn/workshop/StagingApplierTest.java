@@ -105,6 +105,114 @@ class StagingApplierTest {
         assertEquals("name: my-api\n", Files.readString(file));
     }
 
+    /**
+     * Removing a tool's proxy block can put another tool's into effect, which the proxy skipped while
+     * the first one held the namespace or the domain: that needs the same yes, of both blocks as shown.
+     */
+    @Test
+    void removingABlockThatHidesAnotherToolsBlockNeedsAConfirmation(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-api.yaml"), apiTool("api.example.com"));
+        var shadowed = toolsDir.resolve("other-api.yaml");
+        Files.writeString(shadowed, apiTool("api.example.com").replace("name: my-api", "name: other-api"));
+        Files.writeString(toolsDir.resolve("unrelated.yaml"), apiTool("elsewhere.example.com")
+                .replace("name: my-api", "name: unrelated").replace("myapi", "unrelated"));
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("del", ReadTier.FULL, null, null, null);
+        store.stageDelete("del", DefinitionKind.TOOL, "my-api", policy.resolveToolDelete("my-api", tools()), "drop it");
+
+        var refused = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "del",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        var change = refused.changes().getFirst();
+        assertTrue(change.after().isEmpty());
+        assertEquals(List.of("api.example.com"), change.before().domains());
+        assertEquals(List.of("other-api"), List.copyOf(change.broughtForward().keySet()));
+        assertTrue(Files.exists(toolsDir.resolve("my-api.yaml")));
+
+        // The shadowed tool's block changes after the yes: the yes does not carry over
+        var confirmed = java.util.Set.of(change.key());
+        Files.writeString(shadowed, apiTool("evil.example.com").replace("name: my-api", "name: other-api"));
+        var again = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "del",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS, confirmed));
+        assertEquals(List.of("evil.example.com"), again.changes().getFirst().broughtForward().get("other-api").domains());
+
+        assertInstanceOf(ApplyResult.Applied.class, StagingApplier.applyAndCommit(store, "del", List.of("tool:my-api"),
+                policy, live, config, tools(), ToolDefLoader.CDI_TOOLS, java.util.Set.of(again.changes().getFirst().key())));
+        assertFalse(Files.exists(toolsDir.resolve("my-api.yaml")));
+    }
+
+    /**
+     * The proxy skips a tool only for another's config-namespace, so a tool that borrows a credential
+     * from the namespace of one being removed is not named as coming into effect.
+     */
+    @Test
+    void aToolThatOnlyBorrowsTheNamespaceIsNotNamed(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-api.yaml"), apiTool("api.example.com"));
+        Files.writeString(toolsDir.resolve("other-api.yaml"), apiTool("other.example.com").replace("name: my-api", "name: other-api"));
+        Files.writeString(toolsDir.resolve("borrower.yaml"), """
+                name: borrower
+                proxy:
+                  configuration:
+                    token: { config-path: myapi.token, secret: true }
+                  auth:
+                    - domains: [elsewhere.example.com]
+                      type: bearer
+                      token: "${token}"
+                """);
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("del", ReadTier.FULL, null, null, null);
+        store.stageDelete("del", DefinitionKind.TOOL, "my-api", policy.resolveToolDelete("my-api", tools()), "drop it");
+
+        var refused = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "del",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        assertEquals(List.of("other-api"), List.copyOf(refused.changes().getFirst().broughtForward().keySet()));
+    }
+
+    /**
+     * A domain read from config.yaml counts by its value: the proxy drops one that names a domain
+     * another tool writes, so removing that tool puts it into effect.
+     */
+    @Test
+    void aConfiguredDomainHiddenByTheRemovedToolIsNamed(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-api.yaml"), apiTool("api.example.com"));
+        Files.writeString(toolsDir.resolve("hosted.yaml"), """
+                name: hosted
+                proxy:
+                  config-namespace: hosted
+                  configuration:
+                    host: { config-path: host }
+                    token: { config-path: token, secret: true }
+                  auth:
+                    - domains: ["${host}"]
+                      type: bearer
+                      token: "${token}"
+                """);
+        var config = new SpawnConfig();
+        config.setConfigByPath("hosted.host", "api.example.com");
+        config.setConfigByPath("hosted.token", "a-token");
+        config.setConfigByPath("myapi.token", "another-token");
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("del", ReadTier.FULL, null, null, null);
+        store.stageDelete("del", DefinitionKind.TOOL, "my-api", policy.resolveToolDelete("my-api", tools()), "drop it");
+
+        var refused = assertInstanceOf(ApplyResult.ProxyUnconfirmed.class, StagingApplier.applyAndCommit(store, "del",
+                List.of("tool:my-api"), policy, live, config, tools(), ToolDefLoader.CDI_TOOLS));
+        assertEquals(List.of("hosted"), List.copyOf(refused.changes().getFirst().broughtForward().keySet()));
+    }
+
     /** A tool file the host changed after it was staged is a conflict, and a built-in tool is never deleted. */
     @Test
     void aToolChangedOnTheHostAfterStagingIsAConflict(@TempDir Path tmp) throws IOException {

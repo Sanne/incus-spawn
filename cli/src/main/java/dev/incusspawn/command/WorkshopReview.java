@@ -838,9 +838,11 @@ class WorkshopReview {
         var keys = new LinkedHashSet<String>();
         for (var change : changes) {
             showProxyChange(change);
-            if (!BaseCommand.askYesNo(prompts, "Let the host's proxy add these credentials for " + change.entry().name() + "?", false)) {
-                warnWrapped(format("Nothing was written: the proxy rules of %s were not confirmed.", line(change.entry().name())),
-                        literal("Pick the other files with p, or ask the agent to leave out its 'proxy:' section."));
+            var tools = String.join(", ", change.tools());
+            if (!BaseCommand.askYesNo(prompts, "Let the host's proxy add these credentials for " + tools + "?", false)) {
+                warnWrapped(format("Nothing was written: the proxy rules of %s were not confirmed.", line(tools)),
+                        change.after().isEmpty() ? literal("Pick the other files with p.")
+                                : literal("Pick the other files with p, or ask the agent to leave out its 'proxy:' section."));
                 return null;
             }
             keys.add(change.key());
@@ -848,22 +850,36 @@ class WorkshopReview {
         return keys;
     }
 
-    /** What one proxy change tells the host's proxy: its domains, the accounts, and what it borrows. */
+    /**
+     * What one proxy change tells the host's proxy: its domains, the accounts, what it borrows, what
+     * it covered before, and the other tools' rules it may put into effect.
+     */
     private static void showProxyChange(OverlayValidator.ProxyChange change) {
         var after = change.after();
         try (var group = BuildOutput.group(styled(BuildOutput.YELLOW, literal("Proxy credentials")), line(change.entry().name()))) {
-            stepWrapped(format("The host's proxy will add credentials to requests for: %s",
-                    line(after.domains().isEmpty() ? "no domain" : String.join(", ", after.domains()))));
-            stepWrapped(format("They come from your accounts of: %s",
-                    line(after.namespaces().isEmpty() ? "no account" : String.join(", ", after.namespaces()))));
-            if (!after.borrowed().isEmpty()) {
-                findingLines(format("It reads credentials another tool owns: %s", line(String.join(", ", after.borrowed()))));
+            if (!after.isEmpty()) {
+                stepWrapped(format("The host's proxy will add credentials to requests for: %s", line(listed(after.shownDomains(), "no domain"))));
+                stepWrapped(format("They come from your accounts of: %s", line(listed(after.namespaces(), "no account"))));
+                if (!after.borrowed().isEmpty()) {
+                    findingLines(format("It reads credentials another tool owns: %s", line(String.join(", ", after.borrowed()))));
+                }
             }
             if (!change.before().isEmpty()) {
-                stepWrapped(format("Before this change, requests for %s got them.",
-                        line(change.before().domains().isEmpty() ? "no domain" : String.join(", ", change.before().domains()))));
+                stepWrapped(format(after.isEmpty() ? "This change removes its rules, which covered requests for %s."
+                        : "Before this change, requests for %s got them.", line(listed(change.before().shownDomains(), "no domain"))));
             }
+            change.broughtForward().forEach((tool, proxy) -> {
+                stepWrapped(format("The rules of the tool %s may then take effect: requests for %s get credentials from your accounts of %s.",
+                        line(tool), line(listed(proxy.shownDomains(), "no domain")), line(listed(proxy.namespaces(), "no account"))));
+                if (!proxy.borrowed().isEmpty()) {
+                    findingLines(format("%s reads credentials another tool owns: %s", line(tool), line(String.join(", ", proxy.borrowed()))));
+                }
+            });
         }
+    }
+
+    private static String listed(List<String> items, String empty) {
+        return items.isEmpty() ? empty : String.join(", ", items);
     }
 
     /**
