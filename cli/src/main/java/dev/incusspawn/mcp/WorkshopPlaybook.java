@@ -16,4 +16,12 @@ public final class WorkshopPlaybook {
     public static String text() {
         return McpPrompt.CRAFT_TEMPLATE.text();
     }
+
+    /** The name of the playbook for a workshop with a nested isx ({@code --verify-builds}, #3342). */
+    public static final String VERIFY_BUILDS_NAME = McpPrompt.VERIFY_BUILDS.name();
+
+    /** Its text. */
+    public static String verifyBuilds() {
+        return McpPrompt.VERIFY_BUILDS.text();
+    }
 }

@@ -55,6 +55,7 @@ public class ToolDefLoader {
             "podman.yaml",
             "maven-3.yaml",
             "mvnd.yaml",
+            "nested-isx.yaml",
             "orca.yaml",
             "rex.yaml",
             "sshd.yaml",

@@ -23,7 +23,8 @@ final class WorkshopMain {
             templates and tools as the user allowed. You propose changes with stage_template, stage_tool, \
             stage_delete_template and stage_delete_tool, and the user reviews and applies them on the host; nothing you stage \
             changes the host before that. Verify packages and commands in this instance before you stage \
-            them. The craft-template prompt holds the method.""";
+            them. The craft-template prompt holds the method, and the verify-builds prompt how to build a \
+            candidate with the isx inside this instance, when the workshop has one.""";
 
     private WorkshopMain() {}
 

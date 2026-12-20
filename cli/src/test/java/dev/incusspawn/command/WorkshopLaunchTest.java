@@ -66,6 +66,22 @@ class WorkshopLaunchTest {
     Agent agent = session -> { };
     /** Whether a bundle goes through the real Git, or the test's own stand-in. */
     boolean realBundle;
+    /** The built templates whose instances are virtual machines. */
+    Set<String> vms = Set.of();
+    /** Whether the launcher runs as on macOS. */
+    boolean macOS;
+    /** What the host's Incus says of virtual machines. */
+    java.util.Optional<Boolean> runsVms = java.util.Optional.of(true);
+    /** What the nested isx's guest script prints, and why it failed or null. */
+    String[] nestedAnswer = {WorkshopNested.READY + "\n", null};
+    /** The config the launcher reads. */
+    SpawnConfig config = new SpawnConfig();
+    /** What the nested isx's guest exec throws instead of answering, or null. */
+    RuntimeException nestedThrows;
+    /** Each guest script whose output the launcher read. */
+    final List<String> readScripts = new ArrayList<>();
+    /** Whether the host's Incus was asked about virtual machines. */
+    boolean askedAboutVms;
 
     interface Review { WorkshopReview.Outcome run(String session) throws IOException; }
     interface Agent { void run(String session) throws IOException; }
@@ -78,10 +94,24 @@ class WorkshopLaunchTest {
 
     WorkshopLaunch launch(Prompts prompts) {
         return new WorkshopLaunch(store, prompts) {
-            @Override SpawnConfig config() { return new SpawnConfig(); }
+            @Override SpawnConfig config() { return config; }
             @Override Path workingDirectory() { return tmp; }
             @Override WorkshopRepo.Checkout detectCheckout(Path dir) { return checkout; }
-            @Override Map<String, Set<String>> builtTemplates() { return built; }
+            @Override Map<String, WorkshopLaunch.Built> builtTemplates() {
+                var listed = new LinkedHashMap<String, WorkshopLaunch.Built>();
+                built.forEach((name, tools) -> listed.put(name, new WorkshopLaunch.Built(tools, vms.contains(name))));
+                return listed;
+            }
+            @Override boolean macOS() { return macOS; }
+            @Override java.util.Optional<Boolean> runsVirtualMachines() {
+                askedAboutVms = true;
+                return runsVms;
+            }
+            @Override String[] runAsAgentReading(String instance, String script, Duration limit) {
+                readScripts.add(script);
+                if (nestedThrows != null) throw nestedThrows;
+                return nestedAnswer;
+            }
             @Override boolean branch(String source, String instance, String session, String target) {
                 branched.add(source + " -> " + instance);
                 return true;
@@ -527,8 +557,220 @@ class WorkshopLaunchTest {
             @Override dev.incusspawn.incus.IncusClient incus() { return daemon.client(); }
         };
 
-        var tools = launch.builtTemplates().get("tpl-agent");
+        var tools = launch.builtTemplates().get("tpl-agent").tools();
 
         assertEquals(WorkshopAgent.CLAUDE, WorkshopAgent.of(tools, null), String.valueOf(tools));
+    }
+
+    // ── --verify-builds ──────────────────────────────────────────────────────
+
+    static WorkshopLaunch.Options verifying(String from) {
+        return new WorkshopLaunch.Options(null, null, from, null, true);
+    }
+
+    /** A built VM template with the nested isx and Claude Code, beside the plain tpl-agent. */
+    void builtNestedTemplate() {
+        built.put("tpl-workshop-vm", Set.of("claude", "gh", WorkshopNested.TOOL));
+        vms = Set.of("tpl-workshop-vm");
+    }
+
+    @Test
+    void verifyBuildsIsRefusedOnMacOSBeforeAnythingIsAskedOrMade() throws Exception {
+        macOS = true;
+        builtNestedTemplate();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-api.yaml"), "name: tpl-api\nparent: tpl-minimal\n");
+
+        var run = run("30-verify-builds-macos", verifying(null));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("which isx on macOS cannot run"), run.text());
+        assertFalse(run.text().contains("What may the agent read?"), "refused before the first question");
+        assertTrue(branched.isEmpty());
+        assertTrue(store.listSessions().isEmpty(), "no session is made");
+        assertFalse(askedAboutVms);
+    }
+
+    @Test
+    void verifyBuildsOnAHostThatCannotRunVirtualMachinesSaysWhy() throws Exception {
+        runsVms = java.util.Optional.of(false);
+
+        var run = run("31-verify-builds-no-kvm", verifying(null));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("which this host cannot run"), run.text());
+        assertTrue(run.text().contains("/dev/kvm"), run.text());
+        assertTrue(branched.isEmpty());
+        assertTrue(store.listSessions().isEmpty());
+    }
+
+    @Test
+    void verifyBuildsWithoutAFittingTemplateOffersTheDefinitionToBuild() throws Exception {
+        // tpl-agent has an agent but is a container, and a VM without the nested isx does not fit either
+        built.put("tpl-plain-vm", Set.of("claude"));
+        vms = Set.of("tpl-plain-vm");
+
+        var run = run("32-verify-builds-no-template", verifying(null));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("type: vm"), run.text());
+        assertTrue(run.text().contains("  - nested-isx"), run.text());
+        assertTrue(run.text().contains("isx build tpl-workshop-vm"), run.text());
+        assertTrue(branched.isEmpty());
+        // The offered definition is one isx accepts
+        var def = dev.incusspawn.config.ImageDef.parseYaml(WorkshopNested.definition());
+        assertEquals("vm", def.getType());
+        assertEquals("tpl-agent", def.getParent());
+    }
+
+    @Test
+    void verifyBuildsRefusesAContainerOrATemplateWithoutTheNestedIsxNamedWithFrom() throws Exception {
+        builtNestedTemplate();
+        built.put("tpl-plain-vm", Set.of("claude"));
+        vms = Set.of("tpl-workshop-vm", "tpl-plain-vm");
+
+        var container = run("33-verify-builds-from-container", verifying("tpl-agent"));
+        assertEquals(1, container.exit());
+        assertTrue(container.text().contains("template 'tpl-agent' is not a VM"), container.text());
+        assertTrue(container.text().contains("Template 'tpl-workshop-vm' fits: pass --from tpl-workshop-vm."), container.text());
+        assertFalse(container.text().contains("Save this as"), "a fitting template is not built again: " + container.text());
+
+        var plain = run("34-verify-builds-from-plain-vm", verifying("tpl-plain-vm"));
+        assertEquals(1, plain.exit());
+        assertTrue(plain.text().contains("does not install nested-isx"), plain.text());
+        assertTrue(branched.isEmpty());
+    }
+
+    @Test
+    void aFromRefusalNamesTheFittingTemplateTheWorkshopWouldTakeWithoutFrom() throws Exception {
+        // Both fit; Pi is the preferred agent, so the second is the one a plain --verify-builds takes
+        built.put("tpl-codex-vm", Set.of("codex", WorkshopNested.TOOL));
+        built.put("tpl-pi-vm", Set.of("pi", WorkshopNested.TOOL));
+        vms = Set.of("tpl-codex-vm", "tpl-pi-vm");
+        Files.createDirectories(dev.incusspawn.Environment.configDir());
+        Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "preferred-agent: pi\n");
+        config = SpawnConfig.load();
+
+        var run = run("41-verify-builds-from-names-preferred", verifying("tpl-agent"));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("Template 'tpl-pi-vm' fits: pass --from tpl-pi-vm."), run.text());
+    }
+
+    @Test
+    void aFromRefusalWithoutAFittingTemplateOffersTheDefinitionToBuild() throws Exception {
+        var run = run("40-verify-builds-from-container-none-fits", verifying("tpl-agent"));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("Save this as tpl-workshop-vm.yaml in"), run.text());
+    }
+
+    @Test
+    void verifyBuildsBranchesTheNestedTemplateAndPointsItsIsxAtTheWorkshopsAccounts() throws Exception {
+        builtNestedTemplate();
+        Files.createDirectories(dev.incusspawn.Environment.configDir());
+        Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_x\"\n");
+        config = SpawnConfig.load();
+
+        var run = run("35-verify-builds", verifying(null), "");
+
+        assertEquals(0, run.exit());
+        assertTrue(branched.getFirst().startsWith("tpl-workshop-vm -> "), "not tpl-agent, which is a container: " + branched);
+        assertEquals(1, readScripts.size());
+        var script = readScripts.getFirst();
+        assertTrue(script.contains("isx list --format=plain"), script);
+        assertTrue(script.contains("isx account default 'github=inherit'"), "the namespace the host has an account for: " + script);
+        assertFalse(script.contains("ghp_x"), "the credential never reaches the instance");
+        assertFalse(script.contains("'claude=inherit'"), "a namespace without an account has nothing to inherit: " + script);
+        assertTrue(brief().contains("Builds: this instance runs an isx and an Incus of its own"), brief());
+        assertTrue(brief().contains("isx build <name>"), "the verify-builds playbook is in the brief: " + brief());
+    }
+
+    @Test
+    void theNestedIsxInheritsEachNamespaceTheHostHasAnAccountFor() {
+        var script = WorkshopNested.guestScript(List.of("claude", "github"));
+
+        assertTrue(script.contains("isx account default 'claude=inherit'"), script);
+        assertTrue(script.contains("isx account default 'github=inherit'"), script);
+        // isx not answering, or its proxy not starting, stops the script before any default is written
+        assertTrue(script.indexOf("isx list") < script.indexOf("isx proxy install"), script);
+        assertTrue(script.indexOf("isx proxy install") < script.indexOf(WorkshopNested.READY), script);
+        assertTrue(script.indexOf(WorkshopNested.READY) < script.indexOf("isx account default"), script);
+    }
+
+    @Test
+    void theNestedIsxsAnswerIsReadForWhatItSaysAlone() {
+        var outcome = WorkshopNested.Outcome.of("noise\n" + WorkshopNested.READY + "\n"
+                + WorkshopNested.NOT_INHERITED + "github\n" + WorkshopNested.NOT_INHERITED + "$(touch /tmp/x)\n");
+
+        assertTrue(outcome.ready());
+        assertEquals(List.of("github"), outcome.notInherited(), "a line that names no namespace is dropped");
+        assertFalse(WorkshopNested.Outcome.of("isx is not installed").ready());
+    }
+
+    @Test
+    void aNestedIsxThatDoesNotAnswerIsWarnedOfAndTheWorkshopGoesOnWithoutIt() throws Exception {
+        builtNestedTemplate();
+        nestedAnswer = new String[] {"", "isx is not installed in this instance"};
+
+        var run = run("36-verify-builds-not-ready", verifying(null), "");
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("The agent cannot build there"), run.text());
+        assertFalse(brief().contains("Builds: this instance runs an isx"), "the brief does not promise a build it cannot run");
+        assertEquals(1, attached.size());
+    }
+
+    @Test
+    void anExecThatFailsForTheNestedIsxLeavesAPlainWorkshop() throws Exception {
+        builtNestedTemplate();
+        nestedThrows = new dev.incusspawn.incus.IncusException("the agent is not answering");
+
+        var run = run("38-verify-builds-exec-fails", verifying(null), "");
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("The isx inside the instance does not answer."), run.text());
+        assertFalse(brief().contains("Builds: this instance runs an isx"), brief());
+        assertEquals(1, attached.size(), "the agent still starts");
+    }
+
+    @Test
+    void aSetupCutOffAfterIsxAnsweredWarnsOfEveryNamespaceItWasToSet() throws Exception {
+        builtNestedTemplate();
+        Files.createDirectories(dev.incusspawn.Environment.configDir());
+        Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_x\"\n");
+        config = SpawnConfig.load();
+        nestedAnswer = new String[] {WorkshopNested.READY + "\n", "it did not finish in time"};
+
+        var run = run("39-verify-builds-cut-off", verifying(null), "");
+
+        assertTrue(run.text().contains("did not take 'inherit' for: github."), run.text());
+        assertTrue(brief().contains("Builds: this instance runs an isx"), "isx answered, so the agent can build: " + brief());
+    }
+
+    @Test
+    void withoutVerifyBuildsTheNestedTemplateIsNotPreferredAndNothingIsRunForIt() throws Exception {
+        builtNestedTemplate();
+
+        run("37-no-verify-builds", options(), "");
+
+        assertTrue(branched.getFirst().startsWith("tpl-agent -> "), branched.toString());
+        assertTrue(readScripts.isEmpty());
+        assertFalse(brief().contains("Builds:"), brief());
+    }
+
+    @Test
+    void builtTemplatesReadWhetherATemplateIsAVirtualMachineFromTheListing() {
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("tpl-vm", "virtual-machine", "Stopped", Map.of(
+                        dev.incusspawn.incus.Metadata.TYPE, dev.incusspawn.incus.Metadata.TYPE_BASE))
+                .container("tpl-ct", Map.of(dev.incusspawn.incus.Metadata.TYPE, dev.incusspawn.incus.Metadata.TYPE_BASE));
+        var launch = new WorkshopLaunch(store, ScriptedPrompts.lines()) {
+            @Override dev.incusspawn.incus.IncusClient incus() { return daemon.client(); }
+        };
+
+        var listed = launch.builtTemplates();
+
+        assertTrue(listed.get("tpl-vm").vm());
+        assertFalse(listed.get("tpl-ct").vm());
     }
 }
