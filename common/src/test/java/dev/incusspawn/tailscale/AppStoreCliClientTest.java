@@ -121,6 +121,18 @@ class AppStoreCliClientTest {
     }
 
     @Test
+    void aWarningBeforeTheErrorDoesNotHideIt() throws Exception {
+        var app = app();
+        // As the real CLI 1.106.7 prints it, asked through a daemon of another version.
+        answer(app, "whois", null, """
+                Warning: client version "1.106.7-td2641f8fb" != tailscaled server version "1.106.6-1-tbd219a182"
+                400 Bad Request: invalid 'addr' parameter
+                """, 1);
+        var e = assertThrows(TailscaleUnavailable.class, () -> client(app).whois(PHONE));
+        assertTrue(e.getMessage().endsWith("whois exited 1 400 Bad Request: invalid 'addr' parameter"), e.getMessage());
+    }
+
+    @Test
     void tooMuchOnStderrIsNamedAsErrorsNotAsTheAnswer() throws Exception {
         var app = app();
         answer(app, "status", status(), "x".repeat(20 * 1024), 0);

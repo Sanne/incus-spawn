@@ -141,11 +141,13 @@ final class AppStoreCliClient implements TailscaleClient {
 
     /**
      * A failed run: unreachable when the CLI says it found no Tailscale to ask (the app is not
-     * running), otherwise failed with the CLI's first line.
+     * running), otherwise failed with the CLI's first line that is not a warning. It warns before
+     * the error, about a version unlike the daemon's after an update for one.
      */
     private static TailscaleUnavailable failed(String what, Outcome.Exited exited) {
         var errors = exited.out().stderr();
-        var line = LocalApiClient.firstLine(errors.getBytes(StandardCharsets.UTF_8));
+        var said = errors.lines().filter(l -> !l.isBlank() && !l.startsWith("Warning: ")).findFirst().orElse(errors);
+        var line = LocalApiClient.firstLine(said.getBytes(StandardCharsets.UTF_8));
         var lower = errors.toLowerCase(Locale.ROOT);
         if (lower.contains("failed to connect") || lower.contains("is tailscale running")) {
             return new TailscaleUnavailable(Reason.UNREACHABLE, line);
