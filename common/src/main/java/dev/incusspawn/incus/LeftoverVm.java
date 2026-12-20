@@ -76,7 +76,11 @@ public record LeftoverVm(String instance, List<Long> pids, List<String> mounts) 
         static Host read(Path proc) {
             try {
                 var mountinfo = proc.resolve("self/mountinfo");
-                var lines = Files.isRegularFile(mountinfo) ? Files.readAllLines(mountinfo) : List.<String>of();
+                // Decoded leniently: a mount point elsewhere may hold bytes that are not UTF-8, and a
+                // strict read would throw and hide every QEMU and device mount with it
+                var lines = Files.isRegularFile(mountinfo)
+                        ? new String(Files.readAllBytes(mountinfo), StandardCharsets.UTF_8).lines().toList()
+                        : List.<String>of();
                 return new Host(deviceMounts(lines), qemuProcesses(proc));
             } catch (IOException | RuntimeException e) {
                 return NONE;
