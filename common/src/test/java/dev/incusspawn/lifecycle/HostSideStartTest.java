@@ -56,6 +56,58 @@ class HostSideStartTest {
     }
 
     @Test
+    void theStartAgainWaitsUntilTheFailedStartsDevicesAreGone() {
+        vm();
+        daemon.killedOnStart("vm1", 1);
+        // Incus still tears the first start down: its config drive stays mounted for two more reads
+        var startsSeen = new java.util.ArrayList<Integer>();
+        var mounted = new java.util.concurrent.atomic.AtomicInteger(2);
+        var saved = HostSideStart.host;
+        var savedPause = HostSideStart.settlePauseMs;
+        HostSideStart.host = () -> {
+            startsSeen.add(daemon.stateActions().size());
+            return mounted.getAndDecrement() > 0
+                    ? new dev.incusspawn.incus.LeftoverVm.Host(
+                            Map.of("vm1", List.of("/var/lib/incus/devices/vm1/config.mount")), Map.of())
+                    : dev.incusspawn.incus.LeftoverVm.Host.NONE;
+        };
+        HostSideStart.settlePauseMs = 1;
+        try {
+            assertDoesNotThrow(this::startAndWait);
+        } finally {
+            HostSideStart.host = saved;
+            HostSideStart.settlePauseMs = savedPause;
+        }
+
+        // Three reads, all before the second start: two while mounted, one that found it gone
+        assertEquals(List.of(1, 1, 1), startsSeen);
+        assertEquals(List.of("vm1 start", "vm1 start"), daemon.stateActions());
+    }
+
+    @Test
+    void aQemuThatOutlastsTheWaitIsNamedAndTheVmStartedAgainAnyway() {
+        vm();
+        daemon.killedOnStart("vm1", 1);
+        var saved = HostSideStart.host;
+        var savedPause = HostSideStart.settlePauseMs;
+        var savedLimit = HostSideStart.settleLimitMs;
+        HostSideStart.host = () -> new dev.incusspawn.incus.LeftoverVm.Host(Map.of(), Map.of("vm1", List.of(1557979L)));
+        HostSideStart.settlePauseMs = 1;
+        HostSideStart.settleLimitMs = 20;
+        try {
+            assertDoesNotThrow(this::startAndWait);
+        } finally {
+            HostSideStart.host = saved;
+            HostSideStart.settlePauseMs = savedPause;
+            HostSideStart.settleLimitMs = savedLimit;
+        }
+
+        assertEquals(List.of("vm1 start", "vm1 start"), daemon.stateActions());
+        assertTrue(out.events().stream().anyMatch(e -> e.kind() == RecordingOutput.Kind.WARN
+                && e.msg().contains("QEMU process 1557979 of VM vm1 is still running")), out.events().toString());
+    }
+
+    @Test
     void aSecondHostSideFailureIsReportedNotRetried() {
         vm();
         daemon.killedOnStart("vm1", 2);
