@@ -171,7 +171,7 @@ class WorkshopReview {
      * template of their chains, parents included, whose definition is the working directory's
      * {@code .incus-spawn/} copy, and a tool of those chains, or one it requires, that the project defines.
      */
-    private List<String> shadowedHere(List<String> names) {
+    List<String> shadowedHere(List<String> names) {
         var trusted = liveDefs(config());
         var here = buildDefs();
         var tools = projectTools();
@@ -317,7 +317,7 @@ class WorkshopReview {
     }
 
     /** The sessions holding proposals or read requests; one that cannot be read is warned of. */
-    private List<WorkshopManifest> waitingSessions() throws IOException {
+    List<WorkshopManifest> waitingSessions() throws IOException {
         var waiting = new ArrayList<WorkshopManifest>();
         for (var id : store.listSessions()) {
             try {
@@ -364,11 +364,34 @@ class WorkshopReview {
 
     // ── one session ──────────────────────────────────────────────────────────
 
-    /** What one pass of the review read and showed: every apply is held to exactly this. */
-    private record Round(
+    /**
+     * What one pass of the review read and showed: every apply is held to exactly this. A file the
+     * policy refuses has no destination, and {@code outside} says why.
+     */
+    record Round(
             List<StagedEntry> ordered,
             OverlayValidationResult validation,
-            Map<String, DestinationPolicy.TrustedDestination> destinations) {}
+            Map<String, DestinationPolicy.TrustedDestination> destinations,
+            Map<String, String> outside) {}
+
+    /** Validates the session's batch against the host's definitions as they are now, in the order it would be written. */
+    Round round(WorkshopManifest manifest) {
+        var config = config();
+        var live = liveDefs(config);
+        var policy = policy(config);
+        var validation = OverlayValidator.validate(manifest.stagedEntries(), live, config, tools(config), cdiTools());
+        var ordered = StagingApplier.topologicalOrder(manifest.stagedEntries(), validation.overlaidDefs(), live);
+        var destinations = new LinkedHashMap<String, DestinationPolicy.TrustedDestination>();
+        var outside = new LinkedHashMap<String, String>();
+        for (var entry : ordered) {
+            try {
+                destinations.put(entry.id(), policy.verifyTargetConfined(entry.kind(), entry.targetPath()));
+            } catch (RuntimeException e) {
+                outside.put(entry.id(), messageOf(e));
+            }
+        }
+        return new Round(ordered, validation, destinations, outside);
+    }
 
     private Outcome reviewSession(String id) throws IOException {
         var first = true;
@@ -438,21 +461,8 @@ class WorkshopReview {
                 }
                 BuildOutput.ok(format("The agent may read %s", line(request.name())));
             } else if (choice.startsWith("Allow every")) {
-                store.setReadTier(id, ReadTier.FULL);
+                allowEvery(store, id, request);
                 tier = ReadTier.FULL;
-                // The one shown is allowed as asked. The tier covers every other template's file, so the
-                // other waiting requests are only cleared: a path the person was not shown never enters
-                // the allowlist.
-                for (var waiting : store.loadRequired(id).pendingReadRequests()) {
-                    var shown = readKey(waiting).equals(readKey(request));
-                    try {
-                        if (shown) store.approveRead(id, request.kind(), request.name(), request.path());
-                        else store.denyRead(id, waiting.kind(), waiting.name());
-                    } catch (IllegalArgumentException refused) {
-                        // A limit of the allowlist: the tier already lets the agent read it
-                        store.denyRead(id, waiting.kind(), waiting.name());
-                    }
-                }
                 BuildOutput.ok("The agent may read every template and tool file in this session");
                 return true;
             } else {
@@ -463,28 +473,37 @@ class WorkshopReview {
         return prompts != null;
     }
 
-    private static String readKey(PendingReadRequest request) {
+    /**
+     * Lets the session read every template and tool file, {@code request} allowed as asked. The tier
+     * covers every other template's file, so the other waiting requests are only cleared: a path the
+     * person was not shown never enters the allowlist.
+     */
+    static void allowEvery(StagingStore store, String id, PendingReadRequest request) throws IOException {
+        store.setReadTier(id, ReadTier.FULL);
+        for (var waiting : store.loadRequired(id).pendingReadRequests()) {
+            var shown = readKey(waiting).equals(readKey(request));
+            try {
+                if (shown) store.approveRead(id, request.kind(), request.name(), request.path());
+                else store.denyRead(id, waiting.kind(), waiting.name());
+            } catch (IllegalArgumentException refused) {
+                // A limit of the allowlist: the tier already lets the agent read it
+                store.denyRead(id, waiting.kind(), waiting.name());
+            }
+        }
+    }
+
+    static String readKey(PendingReadRequest request) {
         return request.kind().wireName() + ":" + request.name();
     }
 
     /** Validates the session's batch against the host's definitions as they are now, and shows each file. */
     private Round show(WorkshopManifest manifest) {
-        var config = config();
-        var live = liveDefs(config);
-        var policy = policy(config);
-        var validation = OverlayValidator.validate(manifest.stagedEntries(), live, config, tools(config), cdiTools());
-        var ordered = StagingApplier.topologicalOrder(manifest.stagedEntries(), validation.overlaidDefs(), live);
-        var destinations = new LinkedHashMap<String, DestinationPolicy.TrustedDestination>();
+        var round = round(manifest);
+        var validation = round.validation();
         var widening = new ArrayList<String>();
-        for (var entry : ordered) {
-            DestinationPolicy.TrustedDestination destination = null;
-            String outside = null;
-            try {
-                destination = policy.verifyTargetConfined(entry.kind(), entry.targetPath());
-                destinations.put(entry.id(), destination);
-            } catch (RuntimeException e) {
-                outside = messageOf(e);
-            }
+        for (var entry : round.ordered()) {
+            var destination = round.destinations().get(entry.id());
+            var outside = round.outside().get(entry.id());
             var checked = validation.forEntry(entry.id()).orElse(null);
             try (var group = BuildOutput.group(concat(operationLabel(entry.operation()), literal(" "), line(entry.name())),
                     destination == null ? literal("outside the directories a workshop may write")
@@ -517,7 +536,7 @@ class WorkshopReview {
             warnWrapped(literal("The proposals have errors, so they cannot be applied as they are."),
                     literal("Edit a file with e, pick the files without errors with p, or ask the agent to fix them."));
         }
-        return new Round(ordered, validation, destinations);
+        return round;
     }
 
     private static TerminalText operationLabel(Operation operation) {
@@ -528,42 +547,53 @@ class WorkshopReview {
         };
     }
 
-    /** A new file whole, an edit as a diff against the file it replaces, a delete as what takes its place. */
-    private static void showContent(StagedEntry entry, OverlayValidationResult validation) {
-        switch (entry.operation()) {
+    /**
+     * What a proposal changes, as a person reads it: a lead line, then the new file whole, an edit
+     * as a diff against the file it replaces, or a delete with what takes its place. {@code
+     * leadIsFinding} when the lead is something to look at, such as a base file gone from the host;
+     * {@code note}, when not null, follows the lead.
+     */
+    record Content(String lead, boolean leadIsFinding, String note, List<LineDiff.Line> lines) {}
+
+    static Content content(StagedEntry entry, OverlayValidationResult validation) {
+        return switch (entry.operation()) {
             case CREATE -> {
-                BuildOutput.step("The new file:");
                 var lines = entry.candidateYaml().lines().toList();
                 // The schema line isx itself puts first is left out: a comment for editors, which every new file gets
                 var from = !lines.isEmpty() && lines.getFirst().equals(SchemaModeline.TEMPLATE.line()) ? 1 : 0;
-                for (var text : lines.subList(from, lines.size())) showContentLine(' ', text);
+                yield new Content("The new file:", false, null, whole(lines.subList(from, lines.size())));
             }
             case EDIT -> {
                 var base = baseOf(entry);
                 if (base == null) {
-                    findingLines(literal("The file it changes is gone from the host, so here is the whole proposal:"));
-                    for (var text : entry.candidateYaml().lines().toList()) showContentLine(' ', text);
-                    return;
+                    yield new Content("The file it changes is gone from the host, so here is the whole proposal:", true, null,
+                            whole(entry.candidateYaml().lines().toList()));
                 }
                 var diff = LineDiff.of(base, entry.candidateYaml());
-                if (diff.isEmpty()) {
-                    BuildOutput.step("It leaves the file as it is.");
-                    return;
-                }
-                BuildOutput.step(entry.overridesBuiltIn() && entry.baseSha256() == null
+                if (diff.isEmpty()) yield new Content("It leaves the file as it is.", false, null, List.of());
+                yield new Content(entry.overridesBuiltIn() && entry.baseSha256() == null
                         ? "Changes to the built-in template, saved as your own copy:"
-                        : "Changes to the file:");
-                for (var change : diff) showContentLine(change.mark(), change.text());
+                        : "Changes to the file:", false, null, diff);
             }
             case DELETE -> {
-                BuildOutput.step("It deletes this file.");
                 var exposed = validation.overlaidDefs().get(entry.name());
-                if (exposed != null) {
-                    stepWrapped(format("Then the definition from %s is used for %s.",
-                            line(exposed.getSource()), line(entry.name())));
-                }
+                yield new Content("It deletes this file.", false, exposed == null ? null
+                        : "Then the definition from " + exposed.getSource() + " is used for " + entry.name() + ".", List.of());
             }
-        }
+        };
+    }
+
+    private static List<LineDiff.Line> whole(List<String> lines) {
+        return lines.stream().map(text -> new LineDiff.Line(' ', text)).toList();
+    }
+
+    /** A new file whole, an edit as a diff against the file it replaces, a delete as what takes its place. */
+    private static void showContent(StagedEntry entry, OverlayValidationResult validation) {
+        var content = content(entry, validation);
+        if (content.leadIsFinding()) findingLines(line(content.lead()));
+        else BuildOutput.step(line(content.lead()));
+        if (content.note() != null) stepWrapped(line(content.note()));
+        for (var change : content.lines()) showContentLine(change.mark(), change.text());
     }
 
     /** The text an edit is compared against: the file on the host, or the built-in a new override copies. */
@@ -702,10 +732,7 @@ class WorkshopReview {
     private Outcome apply(String id, List<StagedEntry> chosen, Round round, boolean thenBuild) throws IOException {
         ApplyResult result;
         try {
-            result = StagingApplier.applyReviewed(store, id, chosen, () -> {
-                var config = config();
-                return new StagingApplier.HostView(policy(config), liveDefs(config), config, tools(config), cdiTools());
-            });
+            result = applyShown(id, chosen);
         } catch (StagingApplier.PartialApplyException e) {
             BuildOutput.error(TerminalText.lines(messageOf(e)));
             return null;
@@ -732,12 +759,7 @@ class WorkshopReview {
             case ApplyResult.Applied applied -> {
                 reportApplied(applied, round);
                 if (!thenBuild) return Outcome.SAVED;
-                var names = new ArrayList<String>();
-                for (var change : applied.changes()) {
-                    if (change.operation() != Operation.DELETE && change.entry().kind() == DefinitionKind.TEMPLATE) {
-                        names.add(change.entry().name());
-                    }
-                }
+                var names = builtAfter(applied);
                 if (names.isEmpty()) return Outcome.APPLIED;
                 var shadowed = shadowedHere(names);
                 if (!shadowed.isEmpty()) {
@@ -754,6 +776,25 @@ class WorkshopReview {
                 return Outcome.BUILD_FAILED;
             }
         }
+    }
+
+    /** Writes {@code chosen}, exactly as shown, under the lock every apply holds, with the host's definitions read again under it. */
+    ApplyResult applyShown(String id, List<StagedEntry> chosen) throws IOException {
+        return StagingApplier.applyReviewed(store, id, chosen, () -> {
+            var config = config();
+            return new StagingApplier.HostView(policy(config), liveDefs(config), config, tools(config), cdiTools());
+        });
+    }
+
+    /** The templates an apply wrote, which a build after it builds. */
+    static List<String> builtAfter(ApplyResult.Applied applied) {
+        var names = new ArrayList<String>();
+        for (var change : applied.changes()) {
+            if (change.operation() != Operation.DELETE && change.entry().kind() == DefinitionKind.TEMPLATE) {
+                names.add(change.entry().name());
+            }
+        }
+        return names;
     }
 
     private static void reportApplied(ApplyResult.Applied applied, Round round) {
