@@ -39,6 +39,9 @@ import java.util.Set;
  * <p>Before touching disk, every apply (full batch or partial subset):
  * <ol>
  *   <li>Re-validates the chosen subset as an overlay via {@link OverlayValidator}.</li>
+ *   <li>Refuses a staged tool that changes what the host's proxy is told
+ *       ({@link OverlayValidator.ProxyChange}) unless a person confirmed that very change on its own:
+ *       an approval of the rest never covers it (#3341).</li>
  *   <li>Re-verifies path confinement against {@link DestinationPolicy}.</li>
  *   <li>Verifies every edit and delete against its recorded base SHA-256 (and absence for creates
  *       and new built-in overrides), refusing cleanly on concurrent host modification.</li>
@@ -136,7 +139,8 @@ public final class StagingApplier {
     };
 
     /** Outcome of an apply attempt. */
-    public sealed interface ApplyResult permits ApplyResult.Applied, ApplyResult.ValidationFailed, ApplyResult.Conflict {
+    public sealed interface ApplyResult permits ApplyResult.Applied, ApplyResult.ValidationFailed, ApplyResult.Conflict,
+            ApplyResult.ProxyUnconfirmed {
 
         /**
          * All selected entries were applied in topological order. {@code warning}, when not null,
@@ -156,6 +160,16 @@ public final class StagingApplier {
         /** The selected batch or subset failed overlay validation; nothing was written to disk. */
         record ValidationFailed(OverlayValidationResult validation) implements ApplyResult {}
 
+        /**
+         * A staged tool changes what the host's proxy is told and no confirmation names that change
+         * as it reads now ({@link OverlayValidator.ProxyChange#key()}); nothing was written to disk.
+         */
+        record ProxyUnconfirmed(List<OverlayValidator.ProxyChange> changes) implements ApplyResult {
+            public ProxyUnconfirmed {
+                changes = List.copyOf(changes);
+            }
+        }
+
         /** One or more target files changed concurrently on the host; nothing was written to disk. */
         record Conflict(List<FileConflict> conflicts) implements ApplyResult {
             public Conflict {
@@ -165,24 +179,30 @@ public final class StagingApplier {
     }
 
     /**
-     * Order staged entries for display and apply: creates and edits in topological order (parents
-     * before children), followed by deletes in reverse topological order (children before parents).
-     * Preserves original staged order for independent entries and terminates safely even if the
-     * input contains a cycle.
+     * Order staged entries for display and apply: tool creates and edits first, since a template
+     * may install them, then template creates and edits in topological order (parents before
+     * children), template deletes in reverse topological order (children before parents), and tool
+     * deletes last. Preserves original staged order for independent entries and terminates safely
+     * even if the input contains a cycle.
      */
     public static List<StagedEntry> topologicalOrder(List<StagedEntry> entries,
                                                      Map<String, ImageDef> overlay,
                                                      Map<String, ImageDef> liveDefs) {
+        var toolWrites = new ArrayList<StagedEntry>();
+        var toolDeletes = new ArrayList<StagedEntry>();
         var writes = new ArrayList<StagedEntry>();
         var deletes = new ArrayList<StagedEntry>();
         for (var entry : entries) {
-            if (entry.operation() == Operation.DELETE) deletes.add(entry);
-            else writes.add(entry);
+            var tool = entry.kind() == DefinitionKind.TOOL;
+            if (entry.operation() == Operation.DELETE) (tool ? toolDeletes : deletes).add(entry);
+            else (tool ? toolWrites : writes).add(entry);
         }
 
         var ordered = new ArrayList<StagedEntry>(entries.size());
+        ordered.addAll(toolWrites);
         ordered.addAll(sortParentBeforeChild(writes, overlay));
         ordered.addAll(sortChildBeforeParent(deletes, liveDefs));
+        ordered.addAll(toolDeletes);
         return List.copyOf(ordered);
     }
 
@@ -196,7 +216,7 @@ public final class StagingApplier {
             Iterable<ToolSetup> cdiTools
     ) throws IOException {
         var allIds = manifest.stagedEntries().stream().map(StagedEntry::id).toList();
-        return applySubset(manifest, allIds, policy, liveDefs, config, toolDefLoader, cdiTools);
+        return applySubset(manifest, allIds, policy, liveDefs, config, toolDefLoader, cdiTools, Set.of());
     }
 
     /**
@@ -213,8 +233,7 @@ public final class StagingApplier {
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools
     ) throws IOException {
-        return applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, HOST_DISK,
-                changes -> null);
+        return applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, Set.of());
     }
 
     static ApplyResult applySubset(
@@ -225,9 +244,29 @@ public final class StagingApplier {
             SpawnConfig config,
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools,
-            Disk disk,
-            Commit commit
+            Set<String> confirmedProxy
     ) throws IOException {
+        return applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, HOST_DISK,
+                changes -> null, confirmedProxy);
+    }
+
+    /**
+     * @param confirmedProxy the {@link OverlayValidator.ProxyChange#key()} of each proxy change a
+     *                       person confirmed on its own; any other one refuses the whole apply
+     */
+    static ApplyResult applySubset(
+            WorkshopManifest manifest,
+            Collection<String> selectedIds,
+            DestinationPolicy policy,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools,
+            Disk disk,
+            Commit commit,
+            Set<String> confirmedProxy
+    ) throws IOException {
+        Objects.requireNonNull(confirmedProxy, "confirmedProxy");
         Objects.requireNonNull(manifest, "manifest");
         Objects.requireNonNull(selectedIds, "selectedIds");
         Objects.requireNonNull(policy, "policy");
@@ -257,19 +296,25 @@ public final class StagingApplier {
             return new ApplyResult.ValidationFailed(validation);
         }
 
+        // 1b. A change to what the host's proxy is told needs its own confirmation, of the block as it reads now.
+        var unconfirmed = validation.proxyChanges().stream()
+                .filter(change -> !confirmedProxy.contains(change.key()))
+                .toList();
+        if (!unconfirmed.isEmpty()) {
+            return new ApplyResult.ProxyUnconfirmed(unconfirmed);
+        }
+
         // 2. Re-verify path confinement and destination policy for every selected entry.
         var trustedByEntry = new HashMap<String, DestinationPolicy.TrustedDestination>();
         for (var entry : selected) {
             DestinationPolicy.validateName(entry.kind(), entry.name());
-            if (entry.kind() != DefinitionKind.TEMPLATE) {
-                throw new DestinationPolicy.DestinationPolicyException(
-                        "Staging kind '" + entry.kind().wireName() + "' is not supported yet");
-            }
             if (entry.operation() == Operation.DELETE) {
-                var existing = liveDefs.get(entry.name());
-                if (existing != null && existing.isBuiltIn()) {
+                var builtIn = entry.kind() == DefinitionKind.TOOL
+                        ? "built-in".equals(toolDefLoader.getSource(entry.name()))
+                        : liveDefs.get(entry.name()) != null && liveDefs.get(entry.name()).isBuiltIn();
+                if (builtIn) {
                     throw new DestinationPolicy.DestinationPolicyException(
-                            "Cannot delete built-in template '" + entry.name() + "'");
+                            "Cannot delete built-in " + entry.kind().wireName() + " '" + entry.name() + "'");
                 }
             }
             trustedByEntry.put(entry.id(), policy.verifyTargetConfined(entry.kind(), entry.targetPath()));
@@ -353,7 +398,7 @@ public final class StagingApplier {
                         }
                     }
                     case DELETE -> {
-                        var reason = "approved workshop deletion of template '" + entry.name() + "'";
+                        var reason = "approved workshop deletion of " + entry.kind().wireName() + " '" + entry.name() + "'";
                         disk.delete(target, reason, seenForDelete.get(entry.id()));
                         undos.add(() -> createOrRefuse(disk, target, before, keepPrivate));
                     }
@@ -514,6 +559,22 @@ public final class StagingApplier {
                 HOST_DISK, store::removeAppliedEntriesLocked);
     }
 
+    /** {@link #applyAndCommit(StagingStore, String, Collection, DestinationPolicy, Map, SpawnConfig, ToolDefLoader, Iterable)} with proxy changes confirmed: tests only. */
+    static ApplyResult applyAndCommit(
+            StagingStore store,
+            String sessionId,
+            Collection<String> selectedIds,
+            DestinationPolicy policy,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools,
+            Set<String> confirmedProxy
+    ) throws IOException {
+        return applyAndCommit(store, sessionId, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools,
+                HOST_DISK, store::removeAppliedEntriesLocked, null, confirmedProxy);
+    }
+
     /** What an apply is checked against: the host's configuration and trusted definitions as they are now. */
     public record HostView(
             DestinationPolicy policy,
@@ -543,13 +604,17 @@ public final class StagingApplier {
      * through {@code host} under it, so the freshness checks see what every earlier apply wrote.
      * An entry the session no longer holds as it was shown, because the agent staged it again or
      * withdrew it meanwhile, is a {@link ApplyResult.Conflict} and nothing is written, so a person
-     * never approves one version and applies another.
+     * never approves one version and applies another. A staged tool that changes what the host's
+     * proxy is told is applied only when {@code confirmedProxy} holds its change's key, which a
+     * caller adds only once the person confirmed that change on its own; else the result is a
+     * {@link ApplyResult.ProxyUnconfirmed} and nothing is written.
      */
     public static ApplyResult applyReviewed(
             StagingStore store,
             String sessionId,
             List<StagedEntry> reviewed,
-            HostReader host
+            HostReader host,
+            Set<String> confirmedProxy
     ) throws IOException {
         Objects.requireNonNull(reviewed, "reviewed");
         Objects.requireNonNull(host, "host");
@@ -557,7 +622,8 @@ public final class StagingApplier {
         try (var applying = store.applyLock()) {
             var view = host.read();
             return applyAndCommit(store, sessionId, ids, view.policy(), view.liveDefs(), view.config(),
-                    view.toolDefLoader(), view.cdiTools(), HOST_DISK, store::removeAppliedEntriesLocked, reviewed);
+                    view.toolDefLoader(), view.cdiTools(), HOST_DISK, store::removeAppliedEntriesLocked, reviewed,
+                    confirmedProxy);
         }
     }
 
@@ -575,7 +641,7 @@ public final class StagingApplier {
             Removal removal
     ) throws IOException {
         return applyAndCommit(store, sessionId, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools,
-                disk, removal, null);
+                disk, removal, null, Set.of());
     }
 
     /**
@@ -597,7 +663,8 @@ public final class StagingApplier {
             Iterable<ToolSetup> cdiTools,
             Disk disk,
             Removal removal,
-            List<StagedEntry> reviewed
+            List<StagedEntry> reviewed,
+            Set<String> confirmedProxy
     ) throws IOException {
         try (var ignored = store.lock(sessionId)) {
             var manifest = store.loadRequired(sessionId);
@@ -608,7 +675,7 @@ public final class StagingApplier {
             ApplyResult result;
             try {
                 result = applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, disk,
-                        applied -> recordApplied(store, sessionId, applied, removal));
+                        applied -> recordApplied(store, sessionId, applied, removal), confirmedProxy);
             } catch (PartialApplyException e) {
                 if (!e.leftOnDisk().isEmpty()) {
                     try {

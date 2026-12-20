@@ -211,12 +211,16 @@
     },
     "workshop": {
       "type": ["object", "null"],
-      "description": "Host-side settings for isx workshop template authoring.",
+      "description": "Host-side settings for isx workshop template and tool authoring.",
       "additionalProperties": false,
       "properties": {
         "templates-dir": {
           "type": "string",
           "description": "Default destination directory for new templates staged in isx workshop. Must be ~/.config/incus-spawn/images or a configured writable searchPaths images directory."
+        },
+        "tools-dir": {
+          "type": "string",
+          "description": "Default destination directory for new tools staged in isx workshop. Must be ~/.config/incus-spawn/tools or a configured writable searchPaths tools directory."
         }
       }
     },

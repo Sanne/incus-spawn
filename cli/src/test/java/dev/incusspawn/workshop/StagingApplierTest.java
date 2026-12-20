@@ -310,7 +310,7 @@ class StagingApplierTest {
                 fixture.tools, ToolDefLoader.CDI_TOOLS, StagingApplier.HOST_DISK,
                 applied -> {
                     throw new IOException("No space left on device");
-                }));
+                }, java.util.Set.of()));
         assertNull(failure.failed());
         assertTrue(failure.leftOnDisk().isEmpty());
         assertFalse(Files.exists(fixture.parentFile));

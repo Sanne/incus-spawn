@@ -235,7 +235,7 @@ class WorkshopReviewTest {
         assertTrue(text.contains("Host reach, more than before:"), text);
         assertTrue(text.contains("+ new: accounts.github: signs in with the host's 'work' github\n      + account"), text);
         assertTrue(text.contains("│ gui: branches get the host's GPU"), text);
-        assertTrue(text.contains("One proposal makes its template reach more of the host than\n      before: tpl-api"), text);
+        assertTrue(text.contains("One proposal reaches more of the host than before: tpl-api"), text);
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
         assertFalse(Files.readString(userImages.resolve("tpl-api.yaml")).contains("accounts"));
     }

@@ -25,8 +25,8 @@
   │     │ gui: branches get the host's GPU, Wayland display and audio by default                 │
   │   ⚠ The host has no 'github' account, but this instance is pinned to account 'work'.         │
   │                                                                                              │
-  │   ⚠ One proposal makes its template reach more of the host than before: tpl-api. Read each   │
-  │     'Host reach' above before you save them.                                                 │
+  │   ⚠ One proposal reaches more of the host than before: tpl-api. Read each 'Host reach'       │
+  │     above before you save them.                                                              │
   │                                                                                              │
   │  s Save   b Save and build   x Discard   Esc Close                                           │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────╯

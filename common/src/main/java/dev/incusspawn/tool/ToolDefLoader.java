@@ -162,6 +162,8 @@ public class ToolDefLoader {
     private boolean reportWarnings = true;
     /** Files this loader never reads, absolute and normalized ({@link #withoutFiles}). */
     private Set<Path> skipped = Set.of();
+    /** Definitions read last, over every directory ({@link #overlaid}). */
+    private java.util.Map<String, Staged> staged = java.util.Map.of();
     /**
      * What the last load held before it read the project's {@code .incus-spawn/tools/}: the
      * trusted definition of each name, for {@link #trustedToolSetups}. Null when it read none.
@@ -231,6 +233,26 @@ public class ToolDefLoader {
     public static ToolDefLoader withoutFiles(List<String> searchPaths, Set<Path> without) {
         var loader = withoutProjectTools(searchPaths);
         loader.skipped = without.stream().map(p -> p.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return loader;
+    }
+
+    /** A tool definition a workshop session staged (#3341), read as if from {@code source}. */
+    public record Staged(ToolDef def, Path source) {}
+
+    /**
+     * This loader's tools as they would read once a workshop session's change is applied (#3341):
+     * the files in {@code without} gone, as {@link #withoutFiles} reads them, and {@code staged}
+     * read last, as one more layer over every other. Never reads a project's
+     * {@code .incus-spawn/tools/}, and keeps what it would warn about to {@link #warnings()}.
+     */
+    public ToolDefLoader overlaid(Set<Path> without, java.util.Map<String, Staged> staged) {
+        var loader = new ToolDefLoader(searchPaths);
+        loader.projectToolsDir = null;
+        var skip = new HashSet<>(skipped);
+        without.forEach(p -> skip.add(p.toAbsolutePath().normalize()));
+        loader.skipped = Set.copyOf(skip);
+        loader.staged = java.util.Map.copyOf(staged);
+        loader.reportWarnings = false;
         return loader;
     }
 
@@ -448,6 +470,12 @@ public class ToolDefLoader {
                 SCANS.incrementAndGet();
                 var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
                 userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
+                if (!staged.isEmpty()) {
+                    defs.beginDirectory();
+                    new java.util.TreeMap<>(staged).forEach((name, s) ->
+                            defs.put(name, new YamlToolSetup(s.def()), s.source().toAbsolutePath().normalize()));
+                    defs.endDirectory();
+                }
                 if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
                     beforeProject = Map.copyOf(loaded.defs());
                     loadFromDirectory(projectToolsDir);

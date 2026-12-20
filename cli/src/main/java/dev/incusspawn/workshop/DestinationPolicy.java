@@ -5,6 +5,7 @@ import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.OutputFormat;
@@ -31,7 +32,8 @@ import java.util.Objects;
  * deleted definitions may land and refuses any path outside configured trusted directories.
  *
  * <p>Trusted destinations for templates are {@code ~/.config/incus-spawn/images/} and the
- * {@code images/} subdirectory of each configured {@code searchPaths} entry. Project-local
+ * {@code images/} subdirectory of each configured {@code searchPaths} entry; for tools (#3341),
+ * {@code ~/.config/incus-spawn/tools/} and each entry's {@code tools/}. Project-local
  * {@code .incus-spawn/} directories and arbitrary agent-supplied paths are never trusted
  * destinations.
  */
@@ -81,31 +83,66 @@ public final class DestinationPolicy {
     }
 
     private final Path userImagesDir;
+    private final Path userToolsDir;
     private final List<Path> searchPathRoots;
     private final String configuredDefaultTemplatesDir;
+    private final String configuredDefaultToolsDir;
 
-    private DestinationPolicy(Path userImagesDir, List<Path> searchPathRoots, String configuredDefaultTemplatesDir) {
+    private DestinationPolicy(Path userImagesDir, Path userToolsDir, List<Path> searchPathRoots,
+                              String configuredDefaultTemplatesDir, String configuredDefaultToolsDir) {
         this.userImagesDir = Objects.requireNonNull(userImagesDir, "userImagesDir").toAbsolutePath().normalize();
+        this.userToolsDir = Objects.requireNonNull(userToolsDir, "userToolsDir").toAbsolutePath().normalize();
         this.searchPathRoots = searchPathRoots.stream()
                 .map(p -> p.toAbsolutePath().normalize())
                 .toList();
-        this.configuredDefaultTemplatesDir = configuredDefaultTemplatesDir == null || configuredDefaultTemplatesDir.isBlank()
-                ? null : configuredDefaultTemplatesDir.strip();
+        this.configuredDefaultTemplatesDir = blankToNull(configuredDefaultTemplatesDir);
+        this.configuredDefaultToolsDir = blankToNull(configuredDefaultToolsDir);
     }
 
-    /** Policy derived from the host's {@code config.yaml} and {@code ~/.config/incus-spawn/images/}. */
+    private static String blankToNull(String dir) {
+        return dir == null || dir.isBlank() ? null : dir.strip();
+    }
+
+    /** Policy derived from the host's {@code config.yaml} and isx's {@code images/} and {@code tools/} directories. */
     public static DestinationPolicy of(SpawnConfig config) {
         Objects.requireNonNull(config, "config");
         var roots = config.getSearchPaths().stream()
                 .map(p -> Path.of(HostResourceSetup.expandHostTilde(p)))
                 .toList();
-        return new DestinationPolicy(ImageDef.userImagesDir(), roots, config.workshop().templatesDir());
+        return new DestinationPolicy(ImageDef.userImagesDir(), ToolDefLoader.userToolsDir(), roots,
+                config.workshop().templatesDir(), config.workshop().toolsDir());
     }
 
-    /** Policy with explicit directories, for tests. */
+    /** Policy with explicit directories, for tests: the user's tools beside its images. */
     public static DestinationPolicy forPaths(Path userImagesDir, List<Path> searchPathRoots,
                                              String configuredDefaultTemplatesDir) {
-        return new DestinationPolicy(userImagesDir, searchPathRoots, configuredDefaultTemplatesDir);
+        var tools = userImagesDir.toAbsolutePath().normalize().resolveSibling("tools");
+        return new DestinationPolicy(userImagesDir, tools, searchPathRoots, configuredDefaultTemplatesDir, null);
+    }
+
+    /** Policy with explicit directories for both kinds, for tests. */
+    public static DestinationPolicy forPaths(Path userImagesDir, Path userToolsDir, List<Path> searchPathRoots,
+                                             String configuredDefaultTemplatesDir, String configuredDefaultToolsDir) {
+        return new DestinationPolicy(userImagesDir, userToolsDir, searchPathRoots,
+                configuredDefaultTemplatesDir, configuredDefaultToolsDir);
+    }
+
+    /** The user's directory of {@code kind}'s files. */
+    private Path userDir(DefinitionKind kind) {
+        return kind == DefinitionKind.TOOL ? userToolsDir : userImagesDir;
+    }
+
+    /** The subdirectory of a search path that holds {@code kind}'s files. */
+    private static String subdirectory(DefinitionKind kind) {
+        return kind == DefinitionKind.TOOL ? "tools" : "images";
+    }
+
+    private String configuredDefault(DefinitionKind kind) {
+        return kind == DefinitionKind.TOOL ? configuredDefaultToolsDir : configuredDefaultTemplatesDir;
+    }
+
+    private static String configKey(DefinitionKind kind) {
+        return kind == DefinitionKind.TOOL ? "workshop.tools-dir" : "workshop.templates-dir";
     }
 
     /**
@@ -147,28 +184,29 @@ public final class DestinationPolicy {
      * first, then each configured {@code searchPaths} directory that has the kind's subdirectory.
      */
     public List<TrustedDestination> trustedDestinations(DefinitionKind kind) {
-        requireSupportedKind(kind);
+        Objects.requireNonNull(kind, "kind");
         var result = new ArrayList<TrustedDestination>();
         var seenReal = new LinkedHashSet<Path>();
 
-        var userReal = canonicalize(userImagesDir);
+        var userDir = userDir(kind);
+        var userReal = canonicalize(userDir);
         var configReal = canonicalize(Environment.configDir());
-        var userWritable = isDirectoryWritableOrCreatable(userImagesDir);
+        var userWritable = isDirectoryWritableOrCreatable(userDir);
         seenReal.add(userReal);
-        result.add(new TrustedDestination(userImagesDir, userReal, Layer.USER,
-                "user (" + userImagesDir + ")", userWritable));
+        result.add(new TrustedDestination(userDir, userReal, Layer.USER,
+                "user (" + userDir + ")", userWritable));
 
         for (var root : searchPathRoots) {
-            var imagesDir = root.resolve("images").toAbsolutePath().normalize();
-            if (!Files.isDirectory(imagesDir)) continue;
-            var real = canonicalize(imagesDir);
-            // A linked images/ is trusted only where its root is, and never into isx's own
-            // configuration, where a create of 'config' would otherwise write config.yaml.
+            var kindDir = root.resolve(subdirectory(kind)).toAbsolutePath().normalize();
+            if (!Files.isDirectory(kindDir)) continue;
+            var real = canonicalize(kindDir);
+            // A linked images/ or tools/ is trusted only where its root is, and never into isx's
+            // own configuration, where a create of 'config' would otherwise write config.yaml.
             if (!real.startsWith(canonicalize(root)) || (real.startsWith(configReal) && !real.equals(userReal))) continue;
             if (!seenReal.add(real)) continue;
-            var writable = Files.isWritable(imagesDir);
-            result.add(new TrustedDestination(imagesDir, real, Layer.SEARCH_PATH,
-                    "search path (" + imagesDir + ")", writable));
+            var writable = Files.isWritable(kindDir);
+            result.add(new TrustedDestination(kindDir, real, Layer.SEARCH_PATH,
+                    "search path (" + kindDir + ")", writable));
         }
         return List.copyOf(result);
     }
@@ -180,17 +218,18 @@ public final class DestinationPolicy {
      * configured writable {@code searchPaths} {@code images/} directory.
      */
     public TrustedDestination defaultDestination(DefinitionKind kind) {
-        requireSupportedKind(kind);
-        if (configuredDefaultTemplatesDir == null) {
+        Objects.requireNonNull(kind, "kind");
+        var configured = configuredDefault(kind);
+        if (configured == null) {
             var user = trustedDestinations(kind).getFirst();
             if (!user.writable()) {
                 throw new DestinationPolicyException(
-                        "Default template destination " + user.directory() + " is not writable");
+                        "Default " + kind.wireName() + " destination " + user.directory() + " is not writable");
             }
             return user;
         }
-        return matchTrustedWritable(kind, configuredDefaultTemplatesDir,
-                "Configured workshop.templates-dir '" + OutputFormat.oneLine(configuredDefaultTemplatesDir) + "'");
+        return matchTrustedWritable(kind, configured,
+                "Configured " + configKey(kind) + " '" + OutputFormat.oneLine(configured) + "'");
     }
 
     /**
@@ -198,7 +237,7 @@ public final class DestinationPolicy {
      * When {@code requestedDestination} is null or blank, uses {@link #defaultDestination}.
      */
     public TrustedDestination resolveDestination(DefinitionKind kind, String requestedDestination) {
-        requireSupportedKind(kind);
+        Objects.requireNonNull(kind, "kind");
         if (requestedDestination == null || requestedDestination.isBlank()) {
             return defaultDestination(kind);
         }
@@ -209,7 +248,7 @@ public final class DestinationPolicy {
     /** Resolve target path for staging a new template. */
     public ResolvedTarget resolveCreate(DefinitionKind kind, String name, String requestedDestination,
                                         Map<String, ImageDef> liveDefs) throws IOException {
-        requireSupportedKind(kind);
+        requireTemplate(kind);
         validateName(kind, name);
         if (liveDefs.containsKey(name)) {
             throw new DestinationPolicyException("Template '" + name
@@ -234,7 +273,7 @@ public final class DestinationPolicy {
      */
     public ResolvedTarget resolveEdit(DefinitionKind kind, String name,
                                       Map<String, ImageDef> liveDefs) throws IOException {
-        requireSupportedKind(kind);
+        requireTemplate(kind);
         validateName(kind, name);
         var existing = liveDefs.get(name);
         if (existing == null) {
@@ -257,7 +296,7 @@ public final class DestinationPolicy {
             }
             return new ResolvedTarget(target, user.directory(), Layer.USER, true, null);
         }
-        return resolveExistingFile(kind, name, existing, "edit");
+        return resolveExistingFile(kind, name, existing.getSource(), existing.getProjectRoot() != null, "edit");
     }
 
     /**
@@ -266,7 +305,7 @@ public final class DestinationPolicy {
      */
     public ResolvedTarget resolveDelete(DefinitionKind kind, String name,
                                         Map<String, ImageDef> liveDefs) throws IOException {
-        requireSupportedKind(kind);
+        requireTemplate(kind);
         validateName(kind, name);
         var existing = liveDefs.get(name);
         if (existing == null) {
@@ -275,7 +314,69 @@ public final class DestinationPolicy {
         if (existing.isBuiltIn()) {
             throw new DestinationPolicyException("Cannot delete built-in template '" + name + "'");
         }
-        return resolveExistingFile(kind, name, existing, "delete");
+        return resolveExistingFile(kind, name, existing.getSource(), existing.getProjectRoot() != null, "delete");
+    }
+
+    /**
+     * Resolve the target path for staging a new tool (#3341): a {@code <name>.yaml} in the default
+     * or requested tools directory, refused while any tool of that name is defined, a built-in
+     * included, since a create would then shadow it unseen.
+     */
+    public ResolvedTarget resolveToolCreate(String name, String requestedDestination, ToolDefLoader tools)
+            throws IOException {
+        validateName(DefinitionKind.TOOL, name);
+        if (tools.allToolSetups().containsKey(name)) {
+            throw new DestinationPolicyException("Tool '" + name
+                    + "' already exists; stage an edit instead of creating a duplicate");
+        }
+        var dest = resolveDestination(DefinitionKind.TOOL, requestedDestination);
+        var target = dest.directory().resolve(name + ".yaml").normalize();
+        requireDirectChild(target, dest);
+        if (!HostFile.isAbsent(target)) {
+            throw new DestinationPolicyException("Target file already exists: " + target);
+        }
+        return new ResolvedTarget(target, dest.directory(), dest.layer(), false, null);
+    }
+
+    /**
+     * Resolve target path and base SHA-256 for editing an existing tool: its real source file, or
+     * for a built-in (YAML or one isx defines in code) a user override in the user's tools directory.
+     */
+    public ResolvedTarget resolveToolEdit(String name, ToolDefLoader tools) throws IOException {
+        validateName(DefinitionKind.TOOL, name);
+        if (!tools.allToolSetups().containsKey(name)) {
+            throw new DestinationPolicyException("Tool '" + name + "' does not exist; stage a create instead of an edit");
+        }
+        var source = tools.getSource(name);
+        if ("built-in".equals(source)) {
+            var user = trustedDestinations(DefinitionKind.TOOL).getFirst();
+            if (!user.writable()) {
+                throw new DestinationPolicyException(
+                        "Cannot override built-in tool '" + name + "': " + user.directory() + " is not writable");
+            }
+            var builtinFile = ToolDefLoader.builtinToolFilename(name);
+            var target = user.directory().resolve(builtinFile != null ? builtinFile : name + ".yaml").normalize();
+            requireDirectChild(target, user);
+            if (!HostFile.isAbsent(target)) {
+                throw new DestinationPolicyException(
+                        "Cannot create built-in override for '" + name + "': file already exists at " + target);
+            }
+            return new ResolvedTarget(target, user.directory(), Layer.USER, true, null);
+        }
+        return resolveExistingFile(DefinitionKind.TOOL, name, source, false, "edit");
+    }
+
+    /** Resolve target path and base SHA-256 for deleting a tool file. A built-in tool is never deleted. */
+    public ResolvedTarget resolveToolDelete(String name, ToolDefLoader tools) throws IOException {
+        validateName(DefinitionKind.TOOL, name);
+        if (!tools.allToolSetups().containsKey(name)) {
+            throw new DestinationPolicyException("Tool '" + name + "' does not exist");
+        }
+        var source = tools.getSource(name);
+        if ("built-in".equals(source)) {
+            throw new DestinationPolicyException("Cannot delete built-in tool '" + name + "'");
+        }
+        return resolveExistingFile(DefinitionKind.TOOL, name, source, false, "delete");
     }
 
     /**
@@ -283,7 +384,7 @@ public final class DestinationPolicy {
      * confined to one of the currently configured writable trusted destination directories.
      */
     public TrustedDestination verifyTargetConfined(DefinitionKind kind, Path targetPath) {
-        requireSupportedKind(kind);
+        Objects.requireNonNull(kind, "kind");
         if (targetPath == null) {
             throw new DestinationPolicyException("Target path must not be null");
         }
@@ -340,28 +441,29 @@ public final class DestinationPolicy {
         }
     }
 
-    private ResolvedTarget resolveExistingFile(DefinitionKind kind, String name, ImageDef existing,
+    private ResolvedTarget resolveExistingFile(DefinitionKind kind, String name, String source, boolean projectLocal,
                                                String action) throws IOException {
-        var source = existing.getSource();
+        var noun = kind == DefinitionKind.TOOL ? "Tool" : "Template";
+        var word = kind.wireName();
         if (source == null || source.isBlank()) {
-            throw new DestinationPolicyException("Template '" + name + "' has no source file on disk");
+            throw new DestinationPolicyException(noun + " '" + name + "' has no source file on disk");
         }
-        if (existing.getProjectRoot() != null) {
-            throw new DestinationPolicyException("Cannot " + action + " project-local template '" + name
+        if (projectLocal) {
+            throw new DestinationPolicyException("Cannot " + action + " project-local " + word + " '" + name
                     + "': workshop operates only on trusted host definitions");
         }
         var sourcePath = Path.of(source).toAbsolutePath().normalize();
         var dest = verifyTargetConfined(kind, sourcePath);
         if (Files.isSymbolicLink(sourcePath)) {
-            throw new DestinationPolicyException("Cannot " + action + " template '" + name
+            throw new DestinationPolicyException("Cannot " + action + " " + word + " '" + name
                     + "': its source " + sourcePath + " is a symbolic link, which the workshop never writes through");
         }
         if (Files.isDirectory(sourcePath, LinkOption.NOFOLLOW_LINKS)) {
-            throw new DestinationPolicyException("Template source is a directory: " + sourcePath);
+            throw new DestinationPolicyException(noun + " source is a directory: " + sourcePath);
         }
         var bytes = HostFile.readIfPresent(sourcePath)
                 .orElseThrow(() -> new DestinationPolicyException(
-                        "Template '" + name + "' source file is missing: " + sourcePath));
+                        noun + " '" + name + "' source file is missing: " + sourcePath));
         return new ResolvedTarget(sourcePath, dest.directory(), dest.layer(), false, sha256Hex(bytes));
     }
 
@@ -382,7 +484,7 @@ public final class DestinationPolicy {
             return dest;
         }
         throw new DestinationPolicyException(description
-                + " is not " + userImagesDir + " or a configured writable searchPaths images/ directory");
+                + " is not " + userDir(kind) + " or a configured writable searchPaths " + subdirectory(kind) + "/ directory");
     }
 
     private static void requireDirectChild(Path target, TrustedDestination dest) {
@@ -396,11 +498,10 @@ public final class DestinationPolicy {
         }
     }
 
-    private static void requireSupportedKind(DefinitionKind kind) {
+    private static void requireTemplate(DefinitionKind kind) {
         Objects.requireNonNull(kind, "kind");
         if (kind != DefinitionKind.TEMPLATE) {
-            throw new DestinationPolicyException("Staging kind '" + kind.wireName()
-                    + "' is not supported yet (templates only in stage 1)");
+            throw new DestinationPolicyException("This resolves a template; a tool resolves through resolveTool*");
         }
     }
 

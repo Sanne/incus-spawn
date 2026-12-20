@@ -94,6 +94,13 @@ final class WorkshopModal {
     private long reading;
     /** Whether the discard is waiting for its yes. */
     private boolean confirmingDiscard;
+    /**
+     * Set while a save waits for its own yes to the proxy rules a tool changes (#3341): whether that
+     * save builds. The session shown stays as it is meanwhile, so the yes is to what was shown.
+     */
+    private Boolean confirmingProxy;
+    /** Which of the session's proxy changes the person is asked about now: each takes its own yes. */
+    private int proxyAsked;
     /** The session whose last read failed, so the poll does not read it again until it changes. */
     private String readFailedFor;
     private final List<Said> said = new ArrayList<>();
@@ -123,6 +130,7 @@ final class WorkshopModal {
         scrollOffset = 0;
         busy = null;
         confirmingDiscard = false;
+        confirmingProxy = null;
         said.clear();
         later.clear();
         if (waiting.sessions().size() == 1) show(waiting.sessions().getFirst().sessionId(), false);
@@ -132,7 +140,7 @@ final class WorkshopModal {
     void update(Summary waiting) {
         summary = waiting;
         listCursor = Math.min(listCursor, Math.max(0, waiting.sessions().size() - 1));
-        if (session == null || busy != null || confirmingDiscard) return;
+        if (session == null || busy != null || confirmingDiscard || confirmingProxy != null) return;
         var now = waiting.find(session.id());
         // A session that could not be read is read again only once the poll sees it change
         if (now == null && session.id().equals(readFailedFor)) return;
@@ -246,6 +254,22 @@ final class WorkshopModal {
             }
             return true;
         }
+        if (confirmingProxy != null) {
+            boolean build = confirmingProxy;
+            if (key.isChar('y') || key.isChar('Y')) {
+                // A yes covers the one change shown; the save waits for a yes to every one
+                if (++proxyAsked < session.proxyChanges().size()) return true;
+                confirmingProxy = null;
+                save(build, true);
+            } else if (key.isKey(KeyCode.ESCAPE) || key.isChar('n') || key.isChar('N') || key.isKey(KeyCode.ENTER)) {
+                confirmingProxy = null;
+                said.clear();
+                say(Kind.WARN, "Nothing was written: the proxy rules were not confirmed."
+                        + " Pick the other files with 'isx workshop review " + session.id() + "', or ask the agent"
+                        + " to leave out the 'proxy:' section.");
+            }
+            return true;
+        }
         if (key.isKey(KeyCode.ESCAPE) || key.isCtrlC() || key.isChar(KEY.charAt(0))) {
             if (session != null && fromList && !key.isChar(KEY.charAt(0)) && !key.isCtrlC()) {
                 session = null;
@@ -265,8 +289,8 @@ final class WorkshopModal {
         if (busy != null) return true;
         var request = currentRead();
         if (request != null) return handleReadKey(key, request);
-        if (key.isChar('s')) save(false);
-        else if (key.isChar('b')) save(true);
+        if (key.isChar('s')) save(false, false);
+        else if (key.isChar('b')) save(true, false);
         else if (key.isChar('x') && !session.proposals().isEmpty()) confirmingDiscard = true;
         return true;
     }
@@ -320,7 +344,11 @@ final class WorkshopModal {
         return true;
     }
 
-    private void save(boolean thenBuild) {
+    /**
+     * Saves what the session shows; one whose tools change the host's proxy rules first asks for
+     * their own yes, and {@code proxyConfirmed} says the person gave it to the rules shown.
+     */
+    private void save(boolean thenBuild, boolean proxyConfirmed) {
         if (session.proposals().isEmpty()) return;
         if (session.hasErrors()) {
             said.clear();
@@ -328,11 +356,17 @@ final class WorkshopModal {
                     + " Ask the agent to fix them, or edit or pick them with 'isx workshop review " + session.id() + "'.");
             return;
         }
+        if (!proxyConfirmed && !session.proxyChanges().isEmpty()) {
+            said.clear();
+            confirmingProxy = thenBuild;
+            proxyAsked = 0;
+            return;
+        }
         var shown = session;
         // Going back to the list, closing or opening the dialog again moves this on
         long asked = reading;
         write(thenBuild ? "Saving the files to build them" : "Saving the files", () -> {
-            var result = desk.save(shown, thenBuild);
+            var result = desk.save(shown, thenBuild, proxyConfirmed);
             var out = new ArrayList<Said>();
             switch (result) {
                 case WorkshopDesk.Refused refused -> {
@@ -515,8 +549,8 @@ final class WorkshopModal {
         for (var warning : session.warnings()) findingLines(lines, Glyphs.WARNING, theme.statusWarning(), warning);
         if (!session.widening().isEmpty()) {
             findingLines(lines, Glyphs.WARNING, theme.statusWarning(),
-                    (session.widening().size() == 1 ? "One proposal makes its template" : "These proposals make their templates")
-                            + " reach more of the host than before: " + OutputFormat.oneLine(String.join(", ", session.widening()))
+                    (session.widening().size() == 1 ? "One proposal reaches" : "These proposals reach")
+                            + " more of the host than before: " + OutputFormat.oneLine(String.join(", ", session.widening()))
                             + ". Read each 'Host reach' above before you save them.");
         }
         if (session.hasErrors()) {
@@ -617,6 +651,24 @@ final class WorkshopModal {
                     colour(modal.warn())));
             return lines;
         }
+        if (confirmingProxy != null) {
+            var changes = session.proxyChanges();
+            if (proxyAsked < changes.size()) {
+                var change = changes.get(proxyAsked);
+                var after = change.after();
+                foot(lines, width, Glyphs.WARNING + " ", colour(modal.warn()), "Let the host's proxy add your credentials for "
+                        + OutputFormat.oneLine(change.entry().name()) + "?");
+                foot(lines, width, "  ", text(), "Requests for: " + OutputFormat.oneLine(after.domains().isEmpty()
+                        ? "no domain" : String.join(", ", after.domains())));
+                foot(lines, width, "  ", text(), "From your accounts of: " + OutputFormat.oneLine(after.namespaces().isEmpty()
+                        ? "no account" : String.join(", ", after.namespaces())));
+                if (!after.borrowed().isEmpty()) {
+                    foot(lines, width, "  ", colour(theme.statusWarning()), "It reads credentials another tool owns: "
+                            + OutputFormat.oneLine(String.join(", ", after.borrowed())));
+                }
+            }
+            return lines;
+        }
         for (var s : said) {
             var glyph = switch (s.kind()) {
                 case OK -> Glyphs.DONE + " ";
@@ -639,8 +691,21 @@ final class WorkshopModal {
         return lines;
     }
 
+    /** {@code text} broken to the foot's width, its first piece behind {@code lead}. */
+    private void foot(List<Line> lines, int width, String lead, Style style, String text) {
+        var pieces = ModalRenderer.wrapText(text, Math.max(10, width - 2));
+        for (int i = 0; i < pieces.size(); i++) {
+            lines.add(Line.from(Span.styled(i == 0 ? lead : "  ", style), Span.styled(pieces.get(i), style)));
+        }
+    }
+
     private List<Span> hints() {
         var hints = new ArrayList<Span>();
+        if (confirmingProxy != null) {
+            modal.addKey(hints, "y", "Add them");
+            modal.addKey(hints, "n", "Write nothing");
+            return hints;
+        }
         if (confirmingDiscard) {
             modal.addKey(hints, "y", "Discard");
             modal.addKey(hints, "n", session.proposals().size() == 1 ? "Keep it" : "Keep them");
