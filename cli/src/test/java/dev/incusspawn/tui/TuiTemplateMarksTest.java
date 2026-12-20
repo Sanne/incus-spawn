@@ -85,8 +85,8 @@ class TuiTemplateMarksTest {
                 .container("tpl-a", template("tpl-a", "tpl-minimal"));
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
 
             @Override
@@ -99,6 +99,8 @@ class TuiTemplateMarksTest {
                 return VERSION;
             }
         };
+        // An action key's last checks read off the UI thread; here in place, so a key acts at once
+        tui.dialogReader = Runnable::run;
         startSession(tui, defs());
         return tui;
     }

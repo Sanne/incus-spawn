@@ -139,8 +139,8 @@ class TuiCharacterisationTest {
         // The proxy check reads the host's proxy, and may start a DNS repair: not this test's to run.
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
 
             // The host's firewall neither: the test says whether it is stopped.
@@ -955,6 +955,135 @@ class TuiCharacterisationTest {
         assertEquals(Tui.PendingAction.SHELL, tui.pendingAction());
     }
 
+    /** Runs each read a key handed to the reader, and the tick that applies it, until none is left. */
+    private void readsLand(Tui tui, List<Runnable> reads) {
+        for (int tick = 1; !reads.isEmpty(); tick++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(tick), runner);
+        }
+    }
+
+    /**
+     * An action key's existence check, while no event feed says the listing is current, reads Incus
+     * off the UI thread: the table stays live, and the dialog opens when the answer lands (#3363).
+     */
+    @Test
+    void anActionKeysExistenceCheckReadsIncusOffTheUiThread() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB);
+        daemon.clearRequests();
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(List.of(), daemon.requests(), "the key asks Incus nothing on the UI thread");
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        readsLand(tui, reads);
+        assertEquals(List.of("GET /1.0/instances/work-1"), daemon.requests());
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+
+        // An answer that lands after the screen moved on does nothing
+        press(tui, ESC, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('w'));
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.WARNINGS, tui.mode());
+    }
+
+    /** A read that lands wakes the UI thread, so the key acts at once rather than at the next tick (#3363). */
+    @Test
+    void aReadThatLandsWakesTheUiThread() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        tui.awake = runner;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
+        reads.removeFirst().run();
+        var wake = runner.pollEvent();
+        assertEquals(Tui.Wake.LANDED, wake);
+        tui.handleEvent(wake, runner);
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+    }
+
+    /**
+     * Enter, F2 and n read the network mode, the proxy and the repairs a shell needs off the UI
+     * thread, and leave the shell pending only when those land (#3363).
+     */
+    @Test
+    void aShellsChecksReadIncusOffTheUiThread() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB);
+        daemon.clearRequests();
+        press(tui, KeyEvent.ofKey(KeyCode.F2));
+        assertEquals(List.of(), daemon.requests(), "the key asks Incus nothing on the UI thread");
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+        assertTrue(runner.isRunning(), "the table stays live while the checks read");
+        readsLand(tui, reads);
+        assertTrue(daemon.requests().contains("GET /1.0/instances/work-1"), daemon.requests().toString());
+        assertEquals(Tui.PendingAction.SHELL, tui.pendingAction());
+        assertFalse(runner.isRunning());
+    }
+
+    /** A confirmed destroy follows its existence check, whatever key is pressed while it reads (#3363). */
+    @Test
+    void aConfirmedDestroyIsNotDroppedByAKeyPressedWhileItsCheckReads() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+        tui.dialogReader = reads::add;
+        press(tui, KeyEvent.ofChar('y'), KeyEvent.ofChar('w'));
+        assertEquals(Tui.Mode.WARNINGS, tui.mode());
+        readsLand(tui, reads);
+        editEnds(tui);
+        assertFalse(daemon.client().exists("work-1"), "the destroy ran");
+    }
+
+    /** F5 reads the proxy off the UI thread, and opens the build menu when it answers (#3363). */
+    @Test
+    void theBuildMenuOpensWhenTheProxyCheckLands() {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, KeyEvent.ofKey(KeyCode.F5));
+        assertEquals(1, reads.size(), "the proxy is read by the reader");
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.BUILD_MENU, tui.mode());
+    }
+
+    /** Shift+F2 reads the instance's tasks off the UI thread, a guest command, before it joins one (#3363). */
+    @Test
+    void shiftF2ReadsTheTasksOffTheUiThread() {
+        var tui = mcpTui("task t1-abcd finished 1700000000\nsid t1-abcd sess-1\ncwd t1-abcd /a\n");
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, TAB, SHIFT_F2);
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+        assertTrue(runner.isRunning());
+        readsLand(tui, reads);
+        assertEquals(Tui.PendingAction.SHELL_WITH_COMMAND, tui.pendingAction());
+        assertFalse(runner.isRunning());
+    }
+
+    /** c scans the pool off the UI thread under its progress line, which goes when the scan lands (#3363). */
+    @Test
+    void theCleanScanReadsThePoolOffTheUiThread() {
+        var daemon = new FakeIncusDaemon().pool("default", "btrfs").image("0123456789abcdef");
+        var tui = tui(true, daemon);
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        daemon.clearRequests();
+        press(tui, KeyEvent.ofChar('c'));
+        assertEquals(List.of(), daemon.requests(), "the key asks Incus nothing on the UI thread");
+        assertTrue(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains("Scanning the storage pool"));
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.CLEAN_CONFIRM, tui.mode());
+        assertFalse(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains("Scanning the storage pool"));
+    }
+
     @Test
     void shiftF2OrAlt2JoinsTheTaskOfTheRowTheSearchFoundAndThePickerKeepsTheFilter() {
         var tui = searchedMcpTui("task t1-abcd finished 1700000000\nsid t1-abcd sess-1\ncwd t1-abcd /a\n");
@@ -1186,9 +1315,11 @@ class TuiCharacterisationTest {
         assertEquals(Tui.Mode.BRANCH, tui.mode());
         typeText(tui, "y");
         assertEquals(1, reads.size());
-        reads.getFirst().run();
-        // The tick applies what the read found
-        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        // The tick applies what each read found: config.yaml, then the proxy and the source's existence (#3363)
+        for (int tick = 1; !reads.isEmpty(); tick++) {
+            reads.removeFirst().run();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(tick), runner);
+        }
         assertEquals(Tui.PendingAction.BRANCH, tui.pendingAction());
         assertEquals(tui.branch.name(), tui.pendingActionTarget().name(), "the name the dialog shows, not the one Enter saw");
         assertTrue(tui.pendingActionTarget().name().endsWith("-xy"), tui.pendingActionTarget().name());

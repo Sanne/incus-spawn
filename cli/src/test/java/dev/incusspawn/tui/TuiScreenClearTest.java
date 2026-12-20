@@ -56,8 +56,8 @@ class TuiScreenClearTest {
         // The host's proxy and firewall are not this test's to check.
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
 
             @Override

@@ -66,10 +66,12 @@ class TuiDeleteTargetTest {
         var tasks = new BackgroundTaskManager(queued::add);
         var tui = new Tui() {
             @Override
-            boolean showProxyError(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
-                return false;
+            dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) {
+                return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
             }
         };
+        // An action key's last checks read off the UI thread; here in place, so a key acts at once
+        tui.dialogReader = Runnable::run;
         tui.useDefinitions(new LinkedHashMap<>(), new ToolDefLoader(List.of()), List.of());
         tui.startSession(daemon.client(), tasks, new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
