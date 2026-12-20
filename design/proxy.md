@@ -1987,6 +1987,7 @@ A write to a client that has gone closes its connection, which ends the guest's 
 On a Mac each relayed connection holds five of the VM tunnel's 192, which every isx command shares: the exec's four streams, its stdin open throughout, and its `/wait`.
 So 24 of them hold 120, and an `isx exec` beside 25 took 0.03 s, as it does alone.
 Past the cap a Rex client waits for a connection to end, so `isx shell` never does.
+The wait is bounded (`RexTailscaleBridge.SLOT_WAIT_MILLIS`) and then the connection is closed, since a client that gave up and tries again would otherwise leave a socket behind each time.
 An attached Rex app (1.0.1, measured on a Mac) keeps two connections and one more for each terminal of the session it shows, so one app on a session of 22 terminals takes the whole cap.
 Any other client then waits, and the `rex` command gives up after its 10 s.
 The cap has no per-instance share: since one app's session uses most of the cap by itself, a share would hang that session's later terminals rather than protect the other instances.
@@ -2010,13 +2011,16 @@ What this gives up:
 
 **The proxy holds no port table.**
 The targets come from the registry's listing (`InstanceRegistry.rexTargets`): a running instance with an address whose build installed the `rex` tool, with a trusted lineage and passing `HostIntegration.trustedConfig`.
-The bridge reads Incus's lifecycle events while the host's Tailscale runs, and a start, stop, delete or rename asks for the listing again.
-While no event stream is open, each periodic check (`RexTailscaleBridge.TICK_MILLIS`) reads the listing itself, so a lost stream delays a change by at most one check.
+The bridge reads Incus's lifecycle events while the host's Tailscale runs, and a start, stop, pause, resume, delete or rename asks for the listing again.
+An update or a restore asks for it only while some target exists, since every isx start writes stamps, which Incus reports as an update, and only a start, a resume or a rename brings the first target.
+A lost event stream is opened again ever more rarely, up to `RexTailscaleBridge.EVENTS_RETRY_MAX_MILLIS`, since each try is a new stream over the macOS tunnel.
+While no event stream is open, or the last listing failed, each periodic check (`RexTailscaleBridge.TICK_MILLIS`) reads the listing itself, so a lost stream delays a change by at most one check.
 A bridge subnet that cannot be read closes every listener, since no port can be computed.
 The subnet is read again when a target's address falls outside the one read before, since on a Mac a moved bridge does not restart the proxy.
 A listener opens for each target on each of the host's Tailscale addresses, never a wildcard address, and closes when the instance stops or is destroyed.
 A connection never starts an instance.
 Tailscale is looked at again on each reload, so a host without it pays nothing and one where it comes up later is noticed.
+One look that gets no answer keeps the listeners and their open connections, and a second in a row closes them; meanwhile no new caller is admitted unless Tailscale answers for it.
 The certificate is asked for only once a target exists, so a host with no `rex` instance never publishes its name.
 
 **Nothing that serves a guest's request reaches the exec.**
