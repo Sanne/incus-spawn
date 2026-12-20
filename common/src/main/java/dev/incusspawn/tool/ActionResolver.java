@@ -239,20 +239,7 @@ public class ActionResolver {
     }
 
     private Set<String> extractBuildTimeTools(dev.incusspawn.config.BuildSource bs) {
-        var tools = new LinkedHashSet<String>();
-        for (var def : bs.getDefinitions().values()) {
-            for (var toolRef : def.getTools()) {
-                tools.add(toolRef.getName());
-            }
-        }
-        for (var entry : bs.getTools().entrySet()) {
-            var toolDef = entry.getValue();
-            if (toolDef.getRequires() != null) {
-                for (var dep : toolDef.getRequires()) {
-                    tools.add(dep.getName());
-                }
-            }
-        }
+        var tools = bs.listedTools();
         removeFeatureGated(tools);
         return tools;
     }
