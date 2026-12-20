@@ -1733,7 +1733,8 @@ class CredentialSetup {
         if (!commandExists("gcloud")) {
             return AuthResult.unchecked(
                     "gcloud is not installed on " + Platform.thisComputer() + ". Install it from "
-                    + TerminalLink.link("https://cloud.google.com/sdk/docs/install") + ", then run 'gcloud auth login'.");
+                    // The URL bare: this message is shown through Lines.step, whose TerminalText.line drops a link's escapes
+                    + "https://cloud.google.com/sdk/docs/install, then run 'gcloud auth login'.");
         }
 
         String accessToken;

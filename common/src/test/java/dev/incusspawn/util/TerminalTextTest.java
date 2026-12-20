@@ -48,6 +48,22 @@ class TerminalTextTest {
         assertEquals("line " + (many.length - 1), shown[shown.length - 1].text());
     }
 
+    /** A colour computed at run time, the logo's gradient, is made from numbers alone, and none off a terminal. */
+    @Test
+    void aComputedColourIsMadeFromNumbersAlone() {
+        BuildOutput.forceAnsi = true;
+        try {
+            assertEquals("\u001b[1;38;2;55;166;187mx\u001b[0m", TerminalText.boldRgb(55, 166, 187, line("x")).text());
+            assertEquals("\u001b[1;38;5;99mx\u001b[0m", TerminalText.boldIndexed(99, line("x")).text());
+            assertThrows(IllegalArgumentException.class, () -> TerminalText.boldRgb(256, 0, 0, line("x")));
+            assertThrows(IllegalArgumentException.class, () -> TerminalText.boldIndexed(-1, line("x")));
+            BuildOutput.forceAnsi = false;
+            assertEquals("x", TerminalText.boldRgb(55, 166, 187, line("x")).text());
+        } finally {
+            BuildOutput.forceAnsi = null;
+        }
+    }
+
     @Test
     void formatFillsOnlyItsPlaceholdersWithSafeText() {
         assertEquals("Added web x to hc (100%).",

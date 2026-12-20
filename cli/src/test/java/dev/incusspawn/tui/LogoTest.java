@@ -2,6 +2,7 @@ package dev.incusspawn.tui;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.ForcedAnsi;
+import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -106,8 +107,8 @@ class LogoTest {
     @Test
     void theWelcomeKeepsTheLogoWithColourOff() {
         var lines = List.of("Welcome to isx.", "second", "third");
-        var beside = Logo.rowsBeside(lines, env(Map.of()));
-        for (int i = 0; i < 3; i++) assertEquals(Logo.ROWS[i] + "    " + lines.get(i), beside.get(i));
+        var beside = Logo.rowsBesideText(lines.stream().map(TerminalText::line).toList(), env(Map.of()));
+        for (int i = 0; i < 3; i++) assertEquals(Logo.ROWS[i] + "    " + lines.get(i), beside.get(i).text());
         assertSame(lines, Logo.beside(lines, env(Map.of())));
     }
 }

@@ -100,6 +100,29 @@ public final class TerminalText {
         return new TerminalText(BuildOutput.styled(style, text.text));
     }
 
+    /**
+     * {@code text} bold in the 24-bit colour {@code r}, {@code g}, {@code b} on an ANSI terminal,
+     * as {@link #styled} colours it: the escape is made from the three numbers alone, so a colour
+     * computed at run time, such as a cell of the logo's gradient, cannot carry another control.
+     */
+    public static TerminalText boldRgb(int r, int g, int b, TerminalText text) {
+        return colour("1;38;2;" + channel(r) + ";" + channel(g) + ";" + channel(b), text);
+    }
+
+    /** {@code text} bold in colour {@code index} of the 256-colour palette, as {@link #boldRgb} colours it. */
+    public static TerminalText boldIndexed(int index, TerminalText text) {
+        return colour("1;38;5;" + channel(index), text);
+    }
+
+    private static int channel(int value) {
+        if (value < 0 || value > 255) throw new IllegalArgumentException("a colour channel from 0 to 255: " + value);
+        return value;
+    }
+
+    private static TerminalText colour(String parameters, TerminalText text) {
+        return new TerminalText(BuildOutput.styled("\033[" + parameters + "m", text.text)); // raw ANSI: a colour made from numbers
+    }
+
     /** The parts, one after the other. */
     public static TerminalText concat(TerminalText... parts) {
         var joined = new StringBuilder();
