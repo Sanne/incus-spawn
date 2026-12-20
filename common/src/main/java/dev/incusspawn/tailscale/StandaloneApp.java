@@ -17,8 +17,10 @@ import java.nio.file.Path;
  * finds it (design/proxy.md "The host's Tailscale").
  *
  * <p>{@code ipnport} is a symbolic link whose target is the port, and {@code sameuserproof-<port>}
- * holds the token the LocalAPI wants. Both are read again for each request, since the port moves
- * when the extension restarts; the token is kept in memory only for that request.
+ * holds the token the LocalAPI wants, readable by root and this Mac's administrators alone. For the
+ * other users the app publishes {@code sameuserproof-ro-<port>}, whose token gets every answer isx
+ * asks for except the certificate. All are read again for each request, since the port moves when
+ * the extension restarts; the token is kept in memory only for that request.
  */
 final class StandaloneApp {
 
@@ -39,9 +41,13 @@ final class StandaloneApp {
         return Files.isDirectory(app) && !AppStoreCliClient.isAppStoreBuild(app);
     }
 
-    static LocalApiClient client(Path dir) {
+    /** The client of {@code app}, which is looked for again before each request sends a token. */
+    static LocalApiClient client(Path app, Path dir) {
         // No step is known that lets a user read a certificate the app refused, as Linux's --operator does.
-        return new LocalApiClient(() -> locate(dir), null, LocalApiClient.QUICK, LocalApiClient.ISSUE);
+        return new LocalApiClient(() -> {
+            if (!isInstalled(app)) throw new TailscaleUnavailable(Reason.NOT_INSTALLED, null);
+            return locate(dir);
+        }, null, LocalApiClient.QUICK, LocalApiClient.ISSUE);
     }
 
     /** The loopback port and token {@code dir} names now. */
@@ -61,6 +67,8 @@ final class StandaloneApp {
         String token;
         try {
             token = read(proof).strip();
+        } catch (AccessDeniedException e) {
+            token = readOnlyToken(dir, port, unreadable(proof, e));
         } catch (NoSuchFileException e) {
             throw new TailscaleUnavailable(Reason.UNREACHABLE, proof + " is missing", e);
         } catch (IOException e) {
@@ -68,6 +76,16 @@ final class StandaloneApp {
         }
         if (token.isEmpty()) throw new TailscaleUnavailable(Reason.FAILED, proof + " is empty");
         return Endpoint.loopback(port, token);
+    }
+
+    /** The token for users who are no administrators, or {@code denied} where the app predates it. */
+    private static String readOnlyToken(Path dir, int port, TailscaleUnavailable denied) throws TailscaleUnavailable {
+        try {
+            return read(dir.resolve("sameuserproof-ro-" + port)).strip();
+        } catch (IOException e) {
+            denied.addSuppressed(e);
+            throw denied;
+        }
     }
 
     /** A port number of 1 to 65535 in digits alone, or -1. */

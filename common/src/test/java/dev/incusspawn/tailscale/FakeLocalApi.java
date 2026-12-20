@@ -21,7 +21,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * tailscaled's LocalAPI as a Unix socket, or a loopback port wanting a token, serving canned answers
- * by path, refusing a request without tailscaled's Host header or the token as tailscaled does.
+ * by path, refusing a request without tailscaled's Host header or the token as tailscaled does
+ * (its {@code localapi.Handler}: the header first, 401 without a token and 403 for a wrong one).
  */
 final class FakeLocalApi implements AutoCloseable {
 
@@ -99,19 +100,20 @@ final class FakeLocalApi implements AutoCloseable {
         requested.add(path);
         var hostOk = false;
         var tokenOk = token == null;
+        var tokenSent = false;
         var basic = token == null ? null
                 : Base64.getEncoder().encodeToString((":" + token).getBytes(StandardCharsets.UTF_8));
         for (var line : lines) {
             if (line.strip().equalsIgnoreCase("Host: local-tailscaled.sock")) hostOk = true;
             int colon = line.indexOf(':');
             if (basic != null && colon > 0 && line.substring(0, colon).strip().equalsIgnoreCase("Authorization")
-                    && line.substring(colon + 1).strip().regionMatches(true, 0, "Basic ", 0, 6)
-                    && line.substring(colon + 1).strip().substring(6).equals(basic)) {
-                tokenOk = true;
+                    && line.substring(colon + 1).strip().regionMatches(true, 0, "Basic ", 0, 6)) {
+                tokenSent = true;
+                tokenOk = line.substring(colon + 1).strip().substring(6).equals(basic);
             }
         }
-        var answer = !tokenOk ? new Answer(403, "invalid localapi token\n", false)
-                : !hostOk ? new Answer(403, "invalid localapi request\n", false)
+        var answer = !hostOk ? new Answer(403, "invalid localapi request\n", false)
+                : !tokenOk ? tokenSent ? new Answer(403, "bad password\n", false) : new Answer(401, "auth required\n", false)
                 : answers.getOrDefault(path, new Answer(404, "404 page not found\n", false));
         var body = answer.body.getBytes(StandardCharsets.UTF_8);
         var out = new ByteArrayOutputStream();

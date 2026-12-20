@@ -143,7 +143,8 @@ final class LocalApiClient implements TailscaleClient {
         if (response.code == 403) {
             // Without a known step, Tailscale's own words say why: a refused token reads differently.
             throw new TailscaleUnavailable(Reason.NO_CERT_PERMISSION,
-                    certPermission != null ? certPermission : "cert answered 403 " + firstLine(response.body));
+                    certPermission != null ? certPermission : "cert answered 403 " + firstLine(response.body)
+                            + " (Tailscale's app gives it only to this Mac's administrators)");
         }
         if (response.code != 200) throw failed("cert", response);
         try {
