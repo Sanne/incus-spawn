@@ -14,14 +14,22 @@ class NoPrompt(Exception):
 # input cannot be mistaken for the output.
 PROMPT_INPUT = b"echo ISXBENCH_$((6*7))_READY; exit\r"
 PROMPT_MARKER = b"ISXBENCH_42_READY"
+# A terminal type every guest image ships, and one it does not (ncurses-term has it, ncurses-base not)
+STOCK_TERM = "xterm-256color"
+NON_STOCK_TERM = "xterm-kitty"
 # Terminal escapes (CSI, OSC, two-byte), stripped to match screen text and to make a failure's
 # output readable.
 ANSI = re.compile(rb"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])")
 
 
-def run_to_prompt(cmd, timeout_s, env=None):
-    """Milliseconds until the shell in the instance runs a typed line, which then exits it."""
-    return run_on_pty(cmd, timeout_s, lambda out: PROMPT_MARKER in out, typed=PROMPT_INPUT, env=env)[0]
+def run_to_prompt(cmd, timeout_s, env=None, term=STOCK_TERM):
+    """Milliseconds until the shell in the instance runs a typed line, which then exits it.
+
+    `term` is the TERM isx runs under: NON_STOCK_TERM measures the terminfo isx copies into a
+    guest whose image lacks the entry, which a stock one skips.
+    """
+    return run_on_pty(cmd, timeout_s, lambda out: PROMPT_MARKER in out, typed=PROMPT_INPUT, env=env,
+                      term=term)[0]
 
 
 def run_to_screen(cmd, timeout_s, pattern, quit_keys=(b"\x03", b"\x03")):
@@ -41,10 +49,10 @@ def run_typed(cmd, timeout_s, typed, marker):
     return run_on_pty(cmd, timeout_s, lambda out: marker in out, typed=typed)[1]
 
 
-def run_on_pty(cmd, timeout_s, done, typed=b"", quit_keys=(), env=None):
+def run_on_pty(cmd, timeout_s, done, typed=b"", quit_keys=(), env=None, term=STOCK_TERM):
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-    child_env = dict(os.environ if env is None else env, TERM="xterm-256color")
+    child_env = dict(os.environ if env is None else env, TERM=term)
     # Inside tmux, isx renames the window and the instance may attach tmux itself; neither
     # belongs in a measurement, and the user's own tmux must not be touched.
     child_env.pop("TMUX", None)

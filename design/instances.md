@@ -197,6 +197,13 @@ isx pushed terminfo, and for SSH-capable templates the authorized keys, 1 ms bef
 Both now travel inside the post-start setup script as heredocs (`buildSetupScript`), which costs no extra request, and `RuntimeSetup.prefetchAndStart()` -- shared by `isx branch` and the TUI -- does not push any file between reading the config and starting.
 The terminal types in `InteractiveShell.STOCK_TERMS`, all in Fedora's `ncurses-base`, skip `infocmp`/`tic` entirely because they are already in the guest image.
 What this gives up: a template whose `image_url` is not Fedora-based and lacks one of them in its base terminfo gets no copy pushed, so curses programs there report an unknown terminal until the template installs it.
+For any other terminal type, the host's `infocmp -x` runs once per isx process, in the background (`Terminfo`, #3381).
+A branch starts it before the copy, and only the setup script, built after the start, waits for it, so the start never waits for the fork.
+On `isx shell` the guest's own `infocmp` check is skipped when this process already saw that instance hold the entry, keyed by Incus's `volatile.uuid`, which a copy and a re-created instance get anew.
+So in the TUI only the first shell into an instance pays for the check.
+Only an answer is kept: the entry, or `infocmp` saying the host has none.
+A read that timed out or failed is read again by the next branch or shell, and a guest is remembered as needing nothing only after a real answer.
+What this gives up: a host terminfo entry installed while the TUI runs, and a guest's entry removed meanwhile, are seen only by the next isx process.
 Two related savings on the same path: `GuiPassthrough.removeGui()` returns after one read when the instance has no GUI state (it used to rewrite devices and config and push two empty files on every branch) and folds device and config unsets into one update when GUI state is present, and the setup script polls for the network address every 50 ms rather than every 0.5 s, which was ~400 ms of idle time per branch.
 On the `isx shell`, `isx run` and `isx start` path, `InstancePrep.prepareWithInstance()` reads the instance once and passes that snapshot through repairs, `readyForUse`, GUI health, `ShellPrep` and `ActionResolver`, only re-reading if a repair or start mutated it.
 

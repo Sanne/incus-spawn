@@ -514,8 +514,10 @@ nothing and drives the `isx` on `PATH`, or `--isx`. It branches a throwaway inst
 |---|---|
 | `branchToClaude` | `isx branch <new> --from <template>`, to Claude's first screen. `--branch-runs` samples (default 3) |
 | `branchToPrompt` | the same branch with `--shell`, to a usable prompt, for the split |
+| `branchToPromptNonStockTerm` | `branchToPrompt` under `TERM=xterm-kitty`, which guest images do not ship, so isx reads its terminfo on the host and installs it in the guest. Only where the host has that entry |
 | `runToClaude` | `isx run <instance>` on the running instance, to Claude's first screen |
 | `shellToPrompt` | `isx shell <instance>`, to a usable prompt: the isx part of `runToClaude` |
+| `shellToPromptNonStockTerm` | `shellToPrompt` under `TERM=xterm-kitty`, beside `branchToPromptNonStockTerm` |
 | `preLaunchOwn` | the Claude action's `find`/`grep` over the instance's own session history, timed inside the instance |
 | `preLaunchSynthetic` | the same over `--sessions` synthetic sessions (default 300), each with two subagent transcripts, in a scratch `HOME` |
 | `claudeVersion` | `claude --version` inside the instance |
