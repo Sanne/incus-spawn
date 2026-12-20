@@ -115,7 +115,10 @@ final class AppStoreCliClient implements TailscaleClient {
         var command = new ArrayList<String>(args.length + 1);
         command.add(cli.toString());
         command.addAll(List.of(args));
-        var outcome = Subprocess.command(command).timeout(limit).noInput().capture(MAX_OUTPUT, MAX_ERRORS).run();
+        // The app's one executable is its window too, and guesses which from a shell's variables (TERM, SHLVL),
+        // which the proxy under launchd does not have: say it is the CLI.
+        var outcome = Subprocess.command(command).timeout(limit).noInput().capture(MAX_OUTPUT, MAX_ERRORS)
+                .env("TAILSCALE_BE_CLI", "1").run();
         return switch (outcome) {
             case Outcome.Exited exited when exited.out().truncated() -> throw new TailscaleUnavailable(Reason.FAILED,
                     exited.out().stdoutBytes() > MAX_OUTPUT

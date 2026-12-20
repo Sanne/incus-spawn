@@ -34,6 +34,7 @@ class AppStoreCliClientTest {
                 #!/bin/sh
                 here=$(dirname "$0")
                 printf '%s\\n' "$*" >> "$here/args"
+                printf '%s' "$TAILSCALE_BE_CLI" > "$here/be-cli"
                 [ -f "$here/$1.out" ] && cat "$here/$1.out"
                 [ -f "$here/$1.err" ] && cat "$here/$1.err" >&2
                 [ -f "$here/$1.sleep" ] && sleep "$(cat "$here/$1.sleep")"
@@ -70,6 +71,15 @@ class AppStoreCliClientTest {
         assertTrue(status.httpsEnabled());
         assertEquals(2, status.addresses().size(), "both address families");
         assertEquals(List.of("status --json --peers=false"), calls(app));
+    }
+
+    @Test
+    void theAppsExecutableIsToldToBeTheCli() throws Exception {
+        var app = app();
+        answer(app, "status", status(), null, 0);
+        client(app).status();
+        assertEquals("1", Files.readString(AppStoreCliClient.cliOf(app).getParent().resolve("be-cli")),
+                "without it, a start outside a shell opens the app instead");
     }
 
     @Test

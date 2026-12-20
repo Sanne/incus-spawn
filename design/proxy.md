@@ -1916,6 +1916,7 @@ On Linux it speaks the LocalAPI on tailscaled's socket (`LocalApiClient`), one H
 macOS has three installs, each with its own way in, and each gets its own variant; where isx has none yet, the client there is unavailable.
 The App Store `Tailscale.app` is read through its bundled CLI (`AppStoreCliClient`): `status --json`, `whois --json` and `cert`, its JSON the LocalAPI's own.
 The CLI reaches the app's network extension without a macOS permission prompt, which a direct connection would raise.
+The app's executable is the CLI and the window in one, and picks by a shell's environment variables, which the proxy under launchd lacks, so isx sets `TAILSCALE_BE_CLI=1`.
 isx tells it from the standalone build by its App Store receipt, since both install at the same path.
 `cert` writes the certificate and its key to stdout, so the key never reaches a file.
 isx does not read `cert-status` through that CLI, so on a Mac it takes the name as published, as with an older tailscaled.
