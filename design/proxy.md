@@ -1924,7 +1924,8 @@ What this gives up: every question is a process start, so each caller check cost
 The standalone `Tailscale.app` is read over the LocalAPI itself (`StandaloneApp`), which its system extension serves on a loopback port, as Tailscale's own CLI finds it.
 `/Library/Tailscale/ipnport` names the port, and `sameuserproof-<port>` beside it holds the token isx sends as HTTP Basic authentication.
 Both are read again for each request, since the port moves when the extension restarts, and the token stays in memory for that request alone.
-isx takes the app for the standalone build when that `ipnport` exists, or when the app is installed without the App Store receipt.
+isx takes the app for the standalone build when it is installed without the App Store receipt.
+Files a removed app left in `/Library/Tailscale` are not enough, so isx never sends their old token to whatever holds that port now.
 What this gives up: isx trusts whatever answers on that port, as Tailscale's CLI does.
 A local process that took the port while Tailscale was down would receive the token and could answer in Tailscale's place, admitting whom it named.
 The status keeps both address families, since the MagicDNS name resolves to both and a client may try IPv6 first.

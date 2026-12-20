@@ -8,7 +8,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
@@ -32,12 +31,12 @@ final class StandaloneApp {
     private StandaloneApp() {}
 
     /**
-     * Whether this Mac has the standalone app: its LocalAPI is named in {@code dir}, or {@code app}
-     * is installed without the App Store's receipt (its extension has not run yet).
+     * Whether this Mac has the standalone app: {@code app} is installed without the App Store's
+     * receipt. Files a removed app left in {@code /Library/Tailscale} are not enough, or isx would
+     * send their old token to whatever holds that port now.
      */
-    static boolean isInstalled(Path app, Path dir) {
-        return Files.exists(dir.resolve("ipnport"), LinkOption.NOFOLLOW_LINKS)
-                || (Files.isDirectory(app) && !AppStoreCliClient.isAppStoreBuild(app));
+    static boolean isInstalled(Path app) {
+        return Files.isDirectory(app) && !AppStoreCliClient.isAppStoreBuild(app);
     }
 
     static LocalApiClient client(Path dir) {
