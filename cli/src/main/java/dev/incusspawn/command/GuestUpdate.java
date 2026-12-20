@@ -22,10 +22,34 @@ final class GuestUpdate {
      * repository, when any fetch failed. Nothing may prompt (there is nobody to answer), and
      * fetches are quiet so stderr holds only what went wrong.
      */
-    static final String GIT_FETCH_SCRIPT = "export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes';"
-            + " failed=0; for d in ~/*/; do if [ -d \"$d/.git\" ]; then"
-            + " echo \"  Fetching $d\"; git -C \"$d\" fetch --all --quiet"
-            + " || { echo \"git fetch failed in $d\" >&2; failed=1; }; fi; done; exit $failed";
+    static final String GIT_FETCH_SCRIPT = gitScript("");
+
+    /**
+     * {@link #GIT_FETCH_SCRIPT}, then fast-forwards each clone that can move safely to the branch
+     * it tracks (#3285): one on a branch with an upstream, not shallow, with no change to a tracked
+     * file, and whose commit the upstream contains. A clone on a tag or a detached commit and one
+     * cloned with a {@code depth} stay where they are, as their template pinned them. One with
+     * local changes, one whose branch diverged and one Git refuses to move (an untracked file in
+     * the way) stay too, each named on a {@link #KEPT} line, so neither fails the update. Run only
+     * when the update re-runs the primes, so sources and what the primes built move together.
+     */
+    static final String GIT_FAST_FORWARD_SCRIPT = gitScript(
+            " if [ \"$(git -C \"$d\" rev-parse --is-shallow-repository)\" = false ]"
+            + " && git -C \"$d\" rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1; then"
+            + " if [ -n \"$(git -C \"$d\" status --porcelain --untracked-files=no)\" ]; then echo \"isx-kept changes $d\";"
+            + " elif ! git -C \"$d\" merge-base --is-ancestor HEAD '@{upstream}'; then echo \"isx-kept diverged $d\";"
+            + " elif ! git -C \"$d\" merge --ff-only --quiet '@{upstream}' >/dev/null 2>&1; then echo \"isx-kept refused $d\"; fi; fi;");
+
+    /** The prefix of a line of {@link #GIT_FAST_FORWARD_SCRIPT} that names a clone it left in place, after its reason. */
+    static final String KEPT = "isx-kept ";
+
+    /** The loop over agentuser's clones: fetches each, and runs {@code afterFetch} in one that fetched. */
+    private static String gitScript(String afterFetch) {
+        return "export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes';"
+                + " failed=0; for d in ~/*/; do if [ -d \"$d/.git\" ]; then"
+                + " echo \"  Fetching $d\"; if git -C \"$d\" fetch --all --quiet; then" + afterFetch
+                + " :; else echo \"git fetch failed in $d\" >&2; failed=1; fi; fi; done; exit $failed";
+    }
 
     /**
      * Empties /tmp and /var/tmp, hidden files included, of a template about to be saved: /tmp is
@@ -111,9 +135,26 @@ final class GuestUpdate {
         }
     }
 
-    static boolean gitRepos(IncusClient incus, String name) {
+    /**
+     * Fetches the copy's clones, and with {@code fastForward} moves them on as well
+     * ({@link #GIT_FAST_FORWARD_SCRIPT}).
+     */
+    static boolean gitRepos(IncusClient incus, String name, boolean fastForward) {
         BuildOutput.stepStart("Updating git repositories");
-        return finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).loginShell("agentuser", GIT_FETCH_SCRIPT).captureEnds().orThrow(), "git fetch");
+        var script = fastForward ? GIT_FAST_FORWARD_SCRIPT : GIT_FETCH_SCRIPT;
+        var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).loginShell("agentuser", script).captureEnds().orThrow();
+        if (!finish(result, fastForward ? "git fetch and fast-forward" : "git fetch")) return false;
+        for (var kept : result.stdout().lines().filter(l -> l.startsWith(KEPT)).toList()) {
+            var reasonAndDir = kept.substring(KEPT.length()).split(" ", 2);
+            if (reasonAndDir.length < 2) continue;
+            var why = switch (reasonAndDir[0]) {
+                case "changes" -> TerminalText.literal("it has local changes");
+                case "diverged" -> TerminalText.literal("its branch diverged from the one it tracks");
+                default -> TerminalText.literal("Git refused to fast-forward it, an untracked file may be in the way");
+            };
+            BuildOutput.note(format("Kept %s at its commit: %s", TerminalText.guest(reasonAndDir[1]), why));
+        }
+        return true;
     }
 
     /** Lines of a failed step's stdout, and of its stderr, shown. */

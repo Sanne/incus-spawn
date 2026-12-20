@@ -89,6 +89,15 @@ So `isx update-all --prime` runs every prime of the template's chain in the orde
 Without `--prime`, the notes that name each skipped prime count the inherited ones the same way.
 This gives up speed: every descendant repeats its ancestors' primes, so a chain of three templates over one clone builds it three times.
 
+**An update moves a template's checkouts only with its primes** (#3285, Sanne's decision).
+Every update fetches each clone in the home, but only `isx update-all --prime` fast-forwards one to the branch it tracks, before the primes run (`GuestUpdate.GIT_FAST_FORWARD_SCRIPT`).
+A checkout moved without its prime would be ahead of what that prime built and installed, such as `~/.m2` artifacts and indexes.
+Moving both together keeps them in step: a prime that fails discards the whole update, the moved checkouts with it.
+A clone moves only when it is on a branch with an upstream, not shallow, with no change to a tracked file, and contained in that upstream; a tag, a detached commit, a `depth` of its own, local changes or a diverged branch stay where they are.
+A clone with local changes, a diverged branch or a fast-forward Git refuses stays too, named in a note, and does not fail the update: its primes run on the sources it kept, so the two still agree.
+`isx project update` runs no prime, so it only fetches.
+This gives up freshness: a template updated without `--prime` stays at the commit it was built or last primed at, so each branch of it starts behind and its first build rebuilds what changed.
+
 No coding agent is included in built-in templates by default — users add the ones they need to custom image definitions.
 Available Java tools: `gemini-cli` (Gemini CLI), `claude` (Claude Code), `codex` (Codex CLI), `pi` (Pi coding agent: Anthropic, OpenAI, Gemini API or Gemini on Vertex provider), `opencode` (opencode: Anthropic, OpenAI or Gemini API provider), `antigravity` (Antigravity CLI, `agy`: the Gemini API key), `bob` (Bob Shell), `copilot` (GitHub Copilot CLI).
 

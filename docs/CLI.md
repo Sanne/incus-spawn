@@ -659,6 +659,8 @@ For a tag of another Fedora release, such as `fedora-44-...` on an isx that ship
 ## `isx update-all`
 
 Update system packages, npm globals and git-fetched repos in all templates.
+Without `--prime`, each repo's checkout stays at the commit the template was built or last primed at.
+
 It does not re-clone repos or reinstall tools: use `isx build` for that.
 Each template is updated in a copy that replaces it only once every step succeeded.
 If a step fails, the command exits non-zero and that template stays as it was.
@@ -669,7 +671,7 @@ isx update-all [options]
 
 | Option | What it does |
 |--------|--------------|
-| `--prime` | Also re-run prime commands, such as `mvn install -DskipTests`, for repos that define one, those a template inherits from its parents included |
+| `--prime` | Also fast-forward each repo to the branch it tracks, then re-run prime commands, such as `mvn install -DskipTests`, for repos that define one, those a template inherits from its parents included. A repo on a tag or a detached commit, cloned with its own `depth`, with local changes or with a diverged branch stays where it is |
 
 ## `isx templates`
 
