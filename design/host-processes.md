@@ -71,6 +71,7 @@ What a process writes once isx has begun stopping it is not kept, in `Output` or
 A `relayed` run is the exception: its relay to the terminal passes on what the stop makes the process print, since that is a TUI or `script` putting the screen back.
 The cut is made when the output is read, not when it was written, so what the process wrote just before the stop and isx had not read yet is missing too.
 After the process exits by itself, its output is still read for a short bound (`Subprocess.DRAIN`), so a daemon it left holding a pipe open does not hold the caller.
+Of SSH masters, only one started with `-v` holds a pipe, and it costs its first fetch the whole bound (docs/dev/PERFORMANCE-NOTES.md "A process that leaves its pipe open").
 Past that bound it closes its ends of the pipes, so a long-lived `isx mcp` does not keep two descriptors for each such call.
 
 **A gate keeps new code on it.**
