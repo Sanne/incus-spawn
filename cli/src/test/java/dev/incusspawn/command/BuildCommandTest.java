@@ -433,6 +433,63 @@ class BuildCommandTest {
         });
     }
 
+    /**
+     * A VM build on a host without virtiofsd fails at its first disk device (#3480): the error says
+     * what to install, the VM's state does not bury it, and the report keeps Incus's own words.
+     */
+    @Test
+    void aVmBuildWithoutVirtiofsdSaysWhatToInstall(@TempDir Path tmp) {
+        // A Mac's Incus is the appliance's: its host packages are not the fix
+        org.junit.jupiter.api.Assumptions.assumeTrue(Platform.isLinux());
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-vm-rebuilding")).thenReturn(instance("virtual-machine", Map.of(Metadata.BUILD_NAME, "tpl-vm-rebuilding")));
+            when(incus.shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class)))
+                    .thenReturn(new IncusClient.ExecResult(0, "", ""));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            doReturn(true).when(cmd).hostLacksVirtiofsd();
+
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", NO_VIRTIOFSD_LINE));
+
+            var errors = recorded.events(RecordingOutput.Kind.ERROR);
+            assertEquals(1, errors.size(), recorded.lines().toString());
+            assertTrue(errors.getFirst().msg().contains("virtiofsd is not installed"), errors.toString());
+            assertTrue(errors.getFirst().details().stream().anyMatch(d -> d.contains("virtiofsd")), errors.toString());
+            assertTrue(errors.getFirst().details().stream().anyMatch(d -> d.contains("sudo systemctl restart incus")), errors.toString());
+            verify(cmd, never()).printBuildDiagnostics(anyString(), anyBoolean());
+            var report = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-vm")));
+            assertTrue(report.contains("Virtiofsd cannot be used"), report);
+        });
+    }
+
+    private static final String NO_VIRTIOFSD_LINE = "Build failed for tpl-vm: Failed to add device dl-file-claude to tpl-vm-rebuilding:"
+            + " Failed to start device \"dl-file-claude\": Virtiofsd cannot be used for this share, and 9p doesn't support hotplugging";
+
+    /** The same words on a host that has virtiofsd are another refusal: Incus's error and the diagnostics stand. */
+    @Test
+    void incusWordsOnAHostWithVirtiofsdKeepTheDiagnostics(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-vm-rebuilding")).thenReturn(instance("virtual-machine", Map.of(Metadata.BUILD_NAME, "tpl-vm-rebuilding")));
+            when(incus.shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class)))
+                    .thenReturn(new IncusClient.ExecResult(0, "", ""));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            doReturn(false).when(cmd).hostLacksVirtiofsd();
+            doReturn("").when(cmd).printBuildDiagnostics(anyString(), anyBoolean());
+
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", NO_VIRTIOFSD_LINE));
+
+            var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst();
+            assertEquals(NO_VIRTIOFSD_LINE, error.msg());
+            // An Incus started before virtiofsd was installed has not looked for it
+            assertEquals(Platform.isLinux(), error.details().stream().anyMatch(d -> d.contains("sudo systemctl restart incus")),
+                    error.toString());
+            verify(cmd).printBuildDiagnostics(anyString(), anyBoolean());
+        });
+    }
+
     @Test
     void stepOutputOnExceptionReachesHostLog(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {

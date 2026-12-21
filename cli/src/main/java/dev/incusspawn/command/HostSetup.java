@@ -159,6 +159,78 @@ class HostSetup {
         return installCommand(has, packages.toArray(String[]::new));
     }
 
+    /**
+     * Where Incus looks for virtiofsd when its PATH has none, and where the Zabbly package keeps its
+     * own. Without it Incus shares a VM's disks over 9p, which cannot be hot-plugged, so a VM build
+     * fails at its first download or host directory (#853, #3480). Fedora's incus does not pull it in.
+     */
+    static final List<String> VIRTIOFSD_PATHS = List.of("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd",
+            "/usr/lib/virtiofsd", "/opt/incus/bin/virtiofsd");
+
+    /** The device a host that can run VMs has. */
+    static final String KVM_DEVICE = "/dev/kvm";
+
+    /** Whether this host can run VMs and lacks the virtiofsd Incus needs for them. */
+    static boolean lacksVirtiofsd(Predicate<String> hasCommand, Predicate<String> exists) {
+        return exists.test(KVM_DEVICE) && !hasCommand.test("virtiofsd") && VIRTIOFSD_PATHS.stream().noneMatch(exists);
+    }
+
+    /**
+     * Debian and Ubuntu releases older than the standalone package ship virtiofsd in this one, as
+     * {@code scripts/local-incus.sh} knows: apt installs it when it has no virtiofsd.
+     */
+    static final String VIRTIOFSD_APT_FALLBACK = "qemu-system-common";
+
+    /** What the plan says on a host that lacks virtiofsd and has no package manager isx knows. */
+    static final String VIRTIOFSD_BY_HAND = "VM builds need the virtiofsd package: install it yourself, then run 'sudo systemctl restart incus'.";
+
+    /** What a failed virtiofsd install says, in the run and in the root script. */
+    static final String VIRTIOFSD_NOT_INSTALLED = "virtiofsd is not installed, so VM builds fail.";
+
+    /** Incus looks for virtiofsd only as it starts: a daemon already running keeps using 9p. */
+    static final String[] RESTART_INCUS = {"sudo", "systemctl", "try-restart", "incus"};
+
+    /** What {@link #installVirtiofsd} would change: the install, then the restart. */
+    static InitPlan.Change virtiofsdChange(Predicate<String> has) {
+        var cmd = installCommand(has, "virtiofsd");
+        var change = installChange("Install virtiofsd, which VMs need, and restart Incus", cmd);
+        if (cmd == null) return change;
+        var lines = new ArrayList<>(change.script());
+        if (cmd.contains("apt")) {
+            var fallback = installCommand(has, VIRTIOFSD_APT_FALLBACK);
+            lines.set(lines.size() - 1, lines.getLast() + " || " + String.join(" ", fallback.subList(1, fallback.size())));
+        }
+        // As the run, a failed install only warns: the script runs under set -e, and containers work without it
+        lines.set(lines.size() - 1, lines.getLast() + " || echo \"" + VIRTIOFSD_NOT_INSTALLED + "\" >&2");
+        lines.add(String.join(" ", List.of(RESTART_INCUS).subList(1, RESTART_INCUS.length)));
+        return change.scripted(lines);
+    }
+
+    private boolean lacksVirtiofsd() {
+        return lacksVirtiofsd(init::hostHasCommand, path -> Files.exists(init.hostFile(path)));
+    }
+
+    /**
+     * Installs virtiofsd where {@link #lacksVirtiofsd} says so, then restarts Incus. Not asked: like
+     * the dependencies, it is part of what Incus needs, and a failure only warns, since containers
+     * work without it.
+     */
+    void installVirtiofsd() {
+        if (!lacksVirtiofsd()) return;
+        Predicate<String> has = init::hostHasCommand;
+        var cmd = installCommand(has, "virtiofsd");
+        boolean installed = cmd != null && (install(literal("Installing virtiofsd"), cmd)
+                || cmd.contains("apt") && install(format("Installing %s", line(VIRTIOFSD_APT_FALLBACK)),
+                        installCommand(has, VIRTIOFSD_APT_FALLBACK)));
+        // Read again: on apt the fallback package may hold no virtiofsd on this release
+        if (!installed || lacksVirtiofsd()) {
+            BuildOutput.warn(literal(VIRTIOFSD_NOT_INSTALLED),
+                    fit("Install the virtiofsd package, then run 'sudo systemctl restart incus'."));
+            return;
+        }
+        BuildOutput.liveStep("Restarting Incus", () -> init.runShown(RESTART_INCUS) == 0);
+    }
+
     /** The run's refresh of apt's package lists, as the script's {@link #APT_REFRESH} does it. */
     static final String[] APT_UPDATE = {"sudo", "apt-get", "update"};
 
@@ -278,6 +350,11 @@ class HostSetup {
         } else if (init.query("systemctl", "is-active", "--quiet", "incus").exitCode() != 0) {
             changes.add(InitPlan.Change.sudo("Enable and start the incus service", "sudo systemctl enable --now incus"));
         }
+        if (lacksVirtiofsd()) {
+            // Without a package manager no script can install it: the run only warns, so the plan only notes
+            if (installCommand(init::hostHasCommand, "virtiofsd") != null) changes.add(virtiofsdChange(init::hostHasCommand));
+            else note = note == null ? VIRTIOFSD_BY_HAND : note + " " + VIRTIOFSD_BY_HAND;
+        }
         // The group database, as the step reads it: a membership added since login counts, as sg uses it
         if (!List.of(WHITESPACE.split(init.query("id", "-nG", user).output())).contains("incus-admin")) {
             changes.add(InitPlan.Change.sudo("Add " + user + " to the incus-admin group",
@@ -351,6 +428,8 @@ class HostSetup {
                 }
             }
         }
+
+        installVirtiofsd();
 
         // Always ensure current user is in incus-admin group, as the group database has it: a
         // membership added since this login counts, and the continuation under sg takes it up

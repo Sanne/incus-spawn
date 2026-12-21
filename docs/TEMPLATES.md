@@ -494,4 +494,5 @@ To give a template you trust wider access, move it to `~/.config/incus-spawn/ima
 ### VMs
 
 VMs mount host resources via virtiofs.
+On Linux, Incus needs the `virtiofsd` package for that: `isx init` installs it, and `isx doctor` warns when it is missing.
 Single-file resources fall back to `copy` mode, since VMs only mount directories.

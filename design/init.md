@@ -361,3 +361,16 @@ A reset followed by `isx init` finds the kept checkout at that path and adds it 
 
 `uninstall.sh --purge` keeps the Git checkouts in the config directory and does not write an archive: a script cannot read the search paths, and `--purge` is asked for by name.
 Its plan names each checkout it keeps before it asks (#2685).
+
+## Incus gets virtiofsd on a host that can run VMs (#3480)
+
+Incus gives a VM its disk devices through virtiofsd, and without it falls back to 9p, which cannot be hot-plugged.
+A VM build adds its downloads and host directories to a running VM, so every VM build failed on a host without it.
+Fedora's `incus` package does not pull it in.
+The Incus step installs `virtiofsd` on a Linux host with `/dev/kvm` where Incus finds none (`HostSetup.lacksVirtiofsd`), without a question, like the dependencies.
+On apt it falls back to `qemu-system-common`, which ships it on releases older than the standalone package, as `scripts/local-incus.sh` does.
+Incus looks for it only as it starts, so the step then restarts the Incus service, which leaves its instances running.
+Without a package manager isx knows, the run warns and the plan only notes the package, so `--no-sudo` hands no script a change it cannot make.
+`isx doctor` warns when it is missing on a host with KVM, and a VM build that fails on it says what to install instead of showing the VM's state.
+When Incus refuses virtiofsd on a host that has it, the build adds a restart of Incus to its error, for an Incus started before the install.
+What this gives up: a host that never runs a VM still gets one more package.

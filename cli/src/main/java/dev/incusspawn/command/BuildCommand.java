@@ -1649,15 +1649,53 @@ public class BuildCommand extends BaseCommand {
         diag.append(line).append('\n');
     }
 
+    /** How Incus says a VM's disk needs virtiofsd, which the host lacks (#3480): it then tries 9p, which cannot be hot-plugged. */
+    static final String NO_VIRTIOFSD = "Virtiofsd cannot be used";
+
+    /**
+     * Incus's refusal as it words it, a device it failed to start: the words alone can quote a
+     * failed command's output, in a container build too.
+     */
+    static final java.util.regex.Pattern NO_VIRTIOFSD_REFUSAL = java.util.regex.Pattern.compile(
+            "Failed to start device \"[^\"]*\": " + NO_VIRTIOFSD);
+
+    /**
+     * Whether this host lacks virtiofsd, read only when Incus said so: the same words can come from
+     * another reason Incus refused virtio-fs, or quote a guest. Asked on Linux alone: a Mac's
+     * Incus is the appliance's.
+     */
+    boolean hostLacksVirtiofsd() {
+        return HostSetup.lacksVirtiofsd(InitCommand::commandExists, path -> Files.exists(Path.of(path)));
+    }
+
+    /** Why a VM build failed when Incus found no virtiofsd, and what to install. */
+    static void reportNoVirtiofsd(String canonicalName) {
+        var install = HostSetup.installCommand(InitCommand::commandExists, "virtiofsd");
+        BuildOutput.error(format("Build failed for %s: Incus cannot share files with the VM, since virtiofsd is not installed on %s.",
+                        line(canonicalName), line(Platform.thisComputer())),
+                install == null ? literal("Install the virtiofsd package.")
+                        : format("Install it with: %s", line(String.join(" ", install))),
+                literal("Then run 'sudo systemctl restart incus', and build again."));
+    }
+
     /**
      * A multi-line message as one error: its first line, shown as text, and the rest as details,
      * since each line is made safe as it is reported (#1228); nothing for an empty one.
      */
-    private static void errorOfLines(String text) {
+    private static void errorOfLines(String text, TerminalText... after) {
         var lines = text == null ? List.<TerminalText>of() : text.lines().map(TerminalText::line).toList();
         if (lines.isEmpty()) return;
-        BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
+        var details = new ArrayList<>(lines.subList(1, lines.size()));
+        details.addAll(List.of(after));
+        BuildOutput.error(lines.getFirst(), details.toArray(TerminalText[]::new));
     }
+
+    /**
+     * Said under Incus's virtiofsd refusal on a host that has virtiofsd: an Incus started before it
+     * was installed has not looked for it (#3480).
+     */
+    static final TerminalText RESTART_FOR_VIRTIOFSD = literal(
+            "If virtiofsd was installed after Incus started, run 'sudo systemctl restart incus', and build again.");
 
     /**
      * Why a stopped VM stopped, when the first shutdown its QEMU monitor log records is Incus
@@ -1862,7 +1900,12 @@ public class BuildCommand extends BaseCommand {
     boolean reportBuildFailure(String buildName, String canonicalName, String errorLine, Exception cause) {
         // The message can quote what a template chose, and only isx's own line breaks are kept:
         // each line is made safe as it is reported (#1228). Why the build failed is an error.
-        errorOfLines(errorLine);
+        // A missing virtiofsd is said with its fix, and the VM's state would only bury it (#3480)
+        boolean virtiofsdRefused = errorLine != null && NO_VIRTIOFSD_REFUSAL.matcher(errorLine).find() && Platform.isLinux();
+        boolean noVirtiofsd = virtiofsdRefused && hostLacksVirtiofsd();
+        if (noVirtiofsd) reportNoVirtiofsd(canonicalName);
+        else if (virtiofsdRefused) errorOfLines(errorLine, RESTART_FOR_VIRTIOFSD);
+        else errorOfLines(errorLine);
 
         // The saved copies are scrubbed as printed and as shown (scrubbed()): a failed command's
         // output can hold the build's own proofs, which a login shell exports
@@ -1900,7 +1943,14 @@ public class BuildCommand extends BaseCommand {
         // Scrubbed as the step output is: the LXC log and dmesg tails quote the guest
         diagnosedTemplate = canonicalName;
         diagnosedFailure = errorLine;
-        var diagnostics = scrubbed(printBuildDiagnostics(buildName, created));
+        String diagnostics;
+        if (noVirtiofsd) {
+            diagnosedStatus = "";
+            diagnosedVmLog = "";
+            diagnostics = "";
+        } else {
+            diagnostics = scrubbed(printBuildDiagnostics(buildName, created));
+        }
         var report = stepOutput.isEmpty()
                 ? errorLine + "\n\n" + diagnostics
                 : errorLine + "\n\n" + stepOutput + diagnostics;

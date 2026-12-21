@@ -393,6 +393,8 @@ public class DoctorCommand extends BaseCommand {
         // Layer 1b: when isx runs inside an instance, the credentials it was given
         findings.addAll(checkInstanceCredentials());
         findings.addAll(checkInstanceGitIdentity());
+        var virtiofsd = virtiofsdFinding(InitCommand::commandExists, path -> Files.exists(Path.of(path)));
+        if (virtiofsd != null) findings.add(virtiofsd);
         var writeTuning = checkWriteTuning();
         if (writeTuning != null) findings.add(writeTuning);
 
@@ -445,6 +447,19 @@ public class DoctorCommand extends BaseCommand {
         if (deepChecks()) {
             findings.addAll(checkInstances());
         }
+    }
+
+    /**
+     * Whether Incus can give a VM its disks, on a host that can run VMs (#3480): without virtiofsd
+     * every VM build fails at its first download or host directory. Null on a host without KVM.
+     */
+    static Finding virtiofsdFinding(Predicate<String> hasCommand, Predicate<String> exists) {
+        if (!exists.test(HostSetup.KVM_DEVICE)) return null;
+        if (!HostSetup.lacksVirtiofsd(hasCommand, exists)) return Finding.ok("virtiofsd for VMs", "");
+        var install = HostSetup.installCommand(hasCommand, "virtiofsd");
+        var how = install == null ? "Install the virtiofsd package" : "Install it with '" + String.join(" ", install) + "'";
+        return Finding.warn("virtiofsd missing", "(this host can run VMs, but every VM build fails without it)",
+                new Remediation(how + ", then run 'sudo systemctl restart incus'", false, null));
     }
 
     /**
