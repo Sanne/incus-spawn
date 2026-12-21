@@ -1,8 +1,8 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Environment;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
@@ -19,6 +19,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+
+import static dev.incusspawn.util.TerminalText.each;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.styled;
 
 @CommandDefinition(
         name = "start",
@@ -92,7 +99,7 @@ public class ProxyStartCommand extends BaseCommand {
                             ? CommandResult.SUCCESS : CommandResult.FAILURE;
                 }
                 var why = ProxyService.notAnsweringAfterRestart();
-                BuildOutput.error(why.message(), why.details());
+                BuildOutput.error(lines(why.message()), each(why.details()));
                 return CommandResult.FAILURE;
             }
             BuildOutput.stepStart("Starting proxy via service manager");
@@ -106,7 +113,7 @@ public class ProxyStartCommand extends BaseCommand {
                     return CommandResult.SUCCESS;
                 }
                 BuildOutput.stepBreak();
-                BuildOutput.error("Proxy service started but is not responding.", ProxyService.notResponding());
+                BuildOutput.error(literal("Proxy service started but is not responding."), each(ProxyService.notResponding()));
                 return CommandResult.FAILURE;
             }
             BuildOutput.stepBreak();
@@ -123,7 +130,7 @@ public class ProxyStartCommand extends BaseCommand {
         int code = proxy.run();
         // A proxy stopped because this process is exiting was asked to stop: nothing to diagnose.
         if (code != 0 && !proxy.stoppedOnShutdown()) {
-            BuildOutput.warnBanner(ProxyService.describeExit(code), abnormalExitLines(code, Environment.proxyLogFile()));
+            BuildOutput.warnBanner(lines(ProxyService.describeExit(code)), abnormalExitLines(code, Environment.proxyLogFile()));
         }
         return CommandResult.valueOf(code);
     }
@@ -212,19 +219,19 @@ public class ProxyStartCommand extends BaseCommand {
      * bypasses the proxy's shutdown hook, so its log just stops mid-stream; that abrupt tail is
      * itself the clue, so we surface it inline.
      */
-    static String[] abnormalExitLines(int code, Path logFile) {
-        var lines = new ArrayList<String>();
-        lines.add("");
-        lines.add("Last lines of the proxy log (" + logFile + "):");
-        // The banner prints its lines as given, and a log line can quote what a request carried
-        logTail(logFile).forEach(line -> lines.add(LOG_INDENT + OutputFormat.oneLine(line)));
+    static TerminalText[] abnormalExitLines(int code, Path logFile) {
+        var shown = new ArrayList<TerminalText>();
+        shown.add(literal(""));
+        shown.add(format("Last lines of the proxy log (%s):", line(logFile)));
+        // A log line can quote what a request carried
+        logTail(logFile).forEach(logLine -> shown.add(format(LOG_INDENT + "%s", line(logLine))));
         if (code != ProxyService.EXIT_CONFIG) {
-            lines.add("");
-            lines.add("Foreground proxies don't auto-recover. To survive crashes, suspend/resume,");
-            lines.add("and terminal close, install it as a managed service that restarts automatically:");
-            lines.add(LOG_INDENT + BuildOutput.styled(BuildOutput.BOLD, "isx proxy install"));
+            shown.add(literal(""));
+            shown.add(literal("Foreground proxies don't auto-recover. To survive crashes, suspend/resume,"));
+            shown.add(literal("and terminal close, install it as a managed service that restarts automatically:"));
+            shown.add(format(LOG_INDENT + "%s", styled(BuildOutput.BOLD, literal("isx proxy install"))));
         }
-        return lines.toArray(String[]::new);
+        return shown.toArray(TerminalText[]::new);
     }
 
     /** How far the log's lines, and the command to run, sit under what introduces them. */

@@ -11,6 +11,7 @@ import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.proxy.ProxyHolder;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.Platform;
@@ -31,6 +32,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
+
+import static dev.incusspawn.util.TerminalText.each;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "proxy",
@@ -81,8 +88,8 @@ public class ProxyCommand extends BaseCommand {
                 status = ProxyHealthCheck.check(incus);
                 healthIp = ProxyHealthCheck.healthAddress(incus);
             } catch (Exception e) {
-                BuildOutput.error("Could not determine Incus bridge gateway IP: " + e.getMessage(),
-                        ProxyConfig.gatewayUnavailableHint(Platform.isMacOS()));
+                BuildOutput.error(format("Could not determine Incus bridge gateway IP: %s", lines(e.getMessage())),
+                        lines(ProxyConfig.gatewayUnavailableHint(Platform.isMacOS())));
                 if (outputFormat != OutputFormat.TABLE) {
                     // Exit 1 as in the table, but the record says the state is unknown, so a
                     // script tells "could not check" from "not running".
@@ -319,8 +326,8 @@ public class ProxyCommand extends BaseCommand {
             try {
                 activity = ProxyActivity.fetch(ProxyHealthCheck.healthAddress(RuntimeServices.incus()));
             } catch (ProxyActivity.Unavailable e) {
-                BuildOutput.error("Cannot read the proxy's activity: " + e.getMessage() + ".",
-                        "Check it with: isx proxy status");
+                BuildOutput.error(format("Cannot read the proxy's activity: %s.", lines(e.getMessage())),
+                        literal("Check it with: isx proxy status"));
                 return CommandResult.valueOf(1);
             }
             print(activity, outputFormat, byDomain, ZoneId.systemDefault(), Instant.now(), BuildOutput.results());
@@ -533,7 +540,7 @@ public class ProxyCommand extends BaseCommand {
             // A unit systemd is still starting counts as restarted, so only an answer tells (#2619).
             if (!ProxyService.awaitStarted(ProxyService.configuredStartWaitSeconds())) {
                 var why = ProxyService.notAnsweringAfterRestart();
-                BuildOutput.error(why.message(), why.details());
+                BuildOutput.error(lines(why.message()), each(why.details()));
                 return CommandResult.valueOf(1);
             }
             if (!ProxyService.answeringIsTheService()) return CommandResult.valueOf(1);
@@ -573,10 +580,10 @@ public class ProxyCommand extends BaseCommand {
                     BuildOutput.step("Proxy service is already installed and running.");
                     // Drift it declined to restart for would otherwise go unexplained here.
                     var futile = ProxyHealthCheck.assessDrift(info).futileReason();
-                    if (futile != null) BuildOutput.note(futile);
+                    if (futile != null) BuildOutput.note(lines(futile));
                 }
                 if (!ProxyService.awaitStarted(ProxyService.configuredStartWaitSeconds())) {
-                    BuildOutput.error("Proxy service is registered but not responding.", ProxyService.notResponding());
+                    BuildOutput.error(literal("Proxy service is registered but not responding."), each(ProxyService.notResponding()));
                     return CommandResult.FAILURE;
                 }
                 // Something answering is not enough: it may be another proxy on the ports (#1570).
@@ -618,8 +625,8 @@ public class ProxyCommand extends BaseCommand {
             if (!Files.exists(logFile())) {
                 var fallback = showFallbackLogs();
                 if (fallback != null) return fallback;
-                BuildOutput.error("the proxy's log " + logFile() + " is not there.",
-                        "The proxy has not started on this host yet, or its logs were removed.");
+                BuildOutput.error(format("the proxy's log %s is not there.", line(logFile())),
+                        literal("The proxy has not started on this host yet, or its logs were removed."));
                 return CommandResult.valueOf(1);
             }
 
@@ -647,21 +654,21 @@ public class ProxyCommand extends BaseCommand {
          * to show, else how following it ended.
          */
         private CommandResult showFallbackLogs() {
-            String header;
+            TerminalText header;
             List<String> command;
             if (Platform.isMacOS()) {
                 var serviceLog = Environment.proxyServiceLogFile();
                 if (!Files.exists(serviceLog)) return null;
-                header = "Showing launchd service log instead (" + serviceLog + "):";
+                header = format("Showing launchd service log instead (%s):", line(serviceLog));
                 command = List.of("tail", "-f", serviceLog.toString());
             } else if (ProxyService.isInstalled()) {
-                header = "Showing systemd journal instead:";
+                header = literal("Showing systemd journal instead:");
                 command = List.of("journalctl", "--user", "-u",
                         Environment.PROXY_SERVICE_NAME, "--no-pager", "-n", "50", "-f");
             } else {
                 return null;
             }
-            BuildOutput.note("No proxy log file at " + logFile());
+            BuildOutput.note(format("No proxy log file at %s", line(logFile())));
             BuildOutput.note(header);
             return LogFollower.follow(command, "Failed to read service logs");
         }
@@ -685,7 +692,7 @@ public class ProxyCommand extends BaseCommand {
                 var proxy = new DumpProxy(port, debugLog);
                 proxy.start();
             } catch (IOException e) {
-                BuildOutput.error("could not start the dump proxy: " + e.getMessage());
+                BuildOutput.error(format("could not start the dump proxy: %s", lines(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
             return CommandResult.SUCCESS;
