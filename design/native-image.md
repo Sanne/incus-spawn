@@ -141,6 +141,7 @@ The upstream clients close beside the MITM listener, and the health listener get
 A close takes milliseconds on an idle host and was measured at 1.5 seconds under a 10% CPU quota (#1887), so the old limits of one and two seconds were too short.
 A close that outlasts the budget is logged as a warning naming the listener or client, so a port still bound after the stop is explained.
 Together they stay under the ten seconds after which `ProxyMain`'s shutdown hook halts the process.
+A second stop, such as the shutdown hook's after the proxy stopped itself for a moved gateway, waits for the first and closes nothing again: Vert.x is closed by then, and closing the listeners again would never complete.
 `isx proxy install` refuses another user's holder before judging drift, which would be that user's, and reads the drift again after an upgrade restarted the service, so it never restarts the new proxy for the old one's drift.
 `isx proxy status` reports it with `pid`, `pid_owner` and `foreign_holder`, and exits 4 only when another user owns it, since 0 means instances can use the proxy.
 `isx doctor` fails on another user's holder and warns on an orphan of this user's.
