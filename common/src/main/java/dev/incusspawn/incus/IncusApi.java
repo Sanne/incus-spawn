@@ -162,12 +162,17 @@ class IncusApi {
 
     // Package-private for testing: probe an explicit candidate list.
     static IncusApi tryConnect(List<String> socketCandidates) {
+        return tryConnect(socketCandidates, PROBE_TIMEOUT_SECONDS);
+    }
+
+    /** {@link #tryConnect(List)} within {@code timeoutSeconds}, which a test of a silent socket lowers (#3425). */
+    static IncusApi tryConnect(List<String> socketCandidates, int timeoutSeconds) {
         for (var candidate : socketCandidates) {
             if (!Files.exists(Path.of(candidate))) continue;
             try {
                 var transport = new UnixSocketTransport(candidate);
                 // Pooled, so the first real request reuses the socket the probe opened
-                var raw = transport.requestPooled("GET", "/1.0", null, Map.of(), new byte[0], PROBE_TIMEOUT_SECONDS);
+                var raw = transport.requestPooled("GET", "/1.0", null, Map.of(), new byte[0], timeoutSeconds);
                 if (raw.isSuccess()) {
                     return new IncusApi(transport, raw);
                 }
@@ -283,10 +288,15 @@ class IncusApi {
 
     /** {@link #diagnoseVsock(Path)}, with the data disk as the VM's agent reports it. */
     static String diagnoseVsock(Path vsockSocket, java.util.function.Supplier<java.util.Optional<VmDisk>> disk) {
-        var probe = new UnixSocketTransport(vsockSocket.toString(), PROBE_TIMEOUT_SECONDS);
+        return diagnoseVsock(vsockSocket, disk, PROBE_TIMEOUT_SECONDS);
+    }
+
+    /** {@link #diagnoseVsock(Path, java.util.function.Supplier)} within {@code timeoutSeconds}, which a test lowers. */
+    static String diagnoseVsock(Path vsockSocket, java.util.function.Supplier<java.util.Optional<VmDisk>> disk,
+                                int timeoutSeconds) {
+        var probe = new UnixSocketTransport(vsockSocket.toString(), timeoutSeconds);
         try {
-            probe.request("GET", "/1.0", "application/json", Map.of(), new byte[0],
-                    PROBE_TIMEOUT_SECONDS);
+            probe.request("GET", "/1.0", "application/json", Map.of(), new byte[0], timeoutSeconds);
             return "vsock socket at " + vsockSocket + " is accessible — please retry.";
         } catch (ConnectException e) {
             return "vsock socket at " + vsockSocket
@@ -2134,6 +2144,12 @@ class IncusApi {
     static final long KILL_GRACE_SECONDS = 3;
 
     /**
+     * {@link #KILL_GRACE_SECONDS} for this client, which a test of a command the kill does not end
+     * lowers (#3425). Whole seconds, as the transport's timeouts and Incus's {@code /wait} take them.
+     */
+    volatile long killGraceSeconds = KILL_GRACE_SECONDS;
+
+    /**
      * The wait for an exec's exit code, until {@code limit} ({@link System#nanoTime}; 0 for none):
      * then the process is sent SIGKILL through {@code control}, and given up on, throwing, once
      * it has had {@link #KILL_GRACE_SECONDS} to be reported finished. The kill may not end the
@@ -2148,7 +2164,7 @@ class IncusApi {
         var instance = exec.instance;
         var opPath = exec.opPath;
         long deadline = System.nanoTime() + MAX_EXEC_WAIT_SECONDS * 1_000_000_000L;
-        long giveUp = limit + KILL_GRACE_SECONDS * 1_000_000_000L;
+        long giveUp = limit + killGraceSeconds * 1_000_000_000L;
         boolean killed = false;
         boolean finished = false;
         LAST_EXEC_FAILURE.remove();
@@ -2164,7 +2180,7 @@ class IncusApi {
                     long left = (killed ? giveUp : limit) - now;
                     if (killed && left <= 0) {
                         throw new ExecTimeLimitException("exec " + opPath + " did not finish within its time limit, "
-                                + "nor " + KILL_GRACE_SECONDS + "s after it was killed; given up on", false);
+                                + "nor " + killGraceSeconds + "s after it was killed; given up on", false);
                     }
                     // Incus takes whole seconds: rounded down, so the kill is late by less than one;
                     // never below one, or the long-poll would spin.
@@ -2302,7 +2318,7 @@ class IncusApi {
     private boolean instanceStoppedOrGone(String instance, boolean bounded) {
         try {
             var path = "/1.0/instances/" + instance;
-            var resp = bounded ? requestWithTimeout("GET", path, null, (int) KILL_GRACE_SECONDS) : get(path);
+            var resp = bounded ? requestWithTimeout("GET", path, null, (int) killGraceSeconds) : get(path);
             if (resp.statusCode() == 404) return true;
             if (!resp.isSuccess()) return false;
             var status = resp.body().getField("metadata").pathText("status", "");

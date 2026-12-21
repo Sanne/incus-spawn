@@ -53,8 +53,21 @@ class IncusApiLossyTunnelTest {
                 "every connection opened by the test must be closed and its permit released");
     }
 
+    /**
+     * The kill's grace and the probes' timeout in the tests that wait them out: Incus and the
+     * transport take whole seconds, so one, rather than production's three (#3425).
+     */
+    private static final int SHORT_BOUND_SECONDS = 1;
+
     private IncusApi api() {
         return new IncusApi(new UnixSocketTransport(server.socketPath()));
+    }
+
+    /** {@link #api()} with the kill's grace lowered to {@link #SHORT_BOUND_SECONDS}. */
+    private IncusApi shortGraceApi() {
+        var api = api();
+        api.killGraceSeconds = SHORT_BOUND_SECONDS;
+        return api;
     }
 
     private IncusApi api(IncusApi.DrainClock clock) {
@@ -299,15 +312,15 @@ class IncusApiLossyTunnelTest {
         server.instanceStatus = null;
         server.instanceStallMillis = 10_000; // past the grace, short of UnixSocketTransport.DEFAULT_TIMEOUT_SECONDS
         long start = System.nanoTime();
-        var said = RecordingOutput.during(() -> assertEquals(-1, api().execStreamWithin("c1", List.of("true"),
+        var said = RecordingOutput.during(() -> assertEquals(-1, shortGraceApi().execStreamWithin("c1", List.of("true"),
                 null, null, null, null, null, null, Duration.ofSeconds(30))));
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-        assertTrue(elapsedMs < 6000, "the instance read has the kill's grace, no more: " + elapsedMs + "ms");
+        assertTrue(elapsedMs < 4000, "the instance read has the kill's grace, no more: " + elapsedMs + "ms");
         assertEquals(1, said.warnings().size(), "an unread instance explains nothing: " + said.warnings());
     }
 
     private IncusException execPastItsLimit() {
-        return assertThrows(IncusException.class, () -> api().execStreamWithin("c1", List.of("su", "-", "agentuser"),
+        return assertThrows(IncusException.class, () -> shortGraceApi().execStreamWithin("c1", List.of("su", "-", "agentuser"),
                 null, null, null, null, null, null, Duration.ofMillis(300)));
     }
 
@@ -348,7 +361,7 @@ class IncusApiLossyTunnelTest {
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertEquals(List.of(IncusApi.signalMessage(9)), server.controlMessages, "killed once, not again and again");
         assertTrue(e.getMessage().contains("given up on"), e.getMessage());
-        assertTrue(elapsedMs < (1 + IncusApi.KILL_GRACE_SECONDS + 2) * 1000,
+        assertTrue(elapsedMs < (1 + SHORT_BOUND_SECONDS + 2) * 1000,
                 "bounded by the limit and the grace, never by the command: " + elapsedMs + "ms");
     }
 
@@ -849,10 +862,10 @@ class IncusApiLossyTunnelTest {
     void tryConnectFailsFastAgainstASocketThatNeverAnswers() {
         server.fault = LossyIncusServer.Fault.SILENT_ON_ACCEPT;
         long start = System.nanoTime();
-        assertNull(IncusApi.tryConnect(List.of(server.socketPath())));
+        assertNull(IncusApi.tryConnect(List.of(server.socketPath()), SHORT_BOUND_SECONDS));
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-        assertTrue(elapsedMs < 6000,
-                "the probe must use its short timeout (3s), not the 30s request watchdog: " + elapsedMs + "ms");
+        assertTrue(elapsedMs < 4000,
+                "the probe must use its short timeout, not the 30s request watchdog: " + elapsedMs + "ms");
     }
 
     // incusd stalls every new connection behind one that has sent nothing (its local listener
@@ -872,11 +885,11 @@ class IncusApiLossyTunnelTest {
     void vsockDiagnosisIsBoundedAgainstASocketThatNeverAnswers() {
         server.fault = LossyIncusServer.Fault.SILENT_ON_ACCEPT;
         long start = System.nanoTime();
-        var msg = IncusApi.diagnoseVsock(Path.of(server.socketPath()), java.util.Optional::empty);
+        var msg = IncusApi.diagnoseVsock(Path.of(server.socketPath()), java.util.Optional::empty, SHORT_BOUND_SECONDS);
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertTrue(msg.contains("did not answer"), msg);
         assertTrue(msg.contains("may still be booting"), msg);
-        assertTrue(elapsedMs < 6000, "the diagnosis must use the probe timeout: " + elapsedMs + "ms");
+        assertTrue(elapsedMs < 4000, "the diagnosis must use the probe timeout: " + elapsedMs + "ms");
     }
 
     // #2626: a probe batch's execs learn their ends from one operation-event subscription.
@@ -1034,7 +1047,7 @@ class IncusApiLossyTunnelTest {
         server.fault = LossyIncusServer.Fault.SILENT_ON_ACCEPT;
         long gib = 1024L * 1024 * 1024;
         var msg = IncusApi.diagnoseVsock(Path.of(server.socketPath()),
-                () -> java.util.Optional.of(new dev.incusspawn.vm.VmDisk(gib / 4, 60 * gib, 0)));
+                () -> java.util.Optional.of(new dev.incusspawn.vm.VmDisk(gib / 4, 60 * gib, 0)), SHORT_BOUND_SECONDS);
         assertTrue(msg.contains("did not answer"), msg);
         assertTrue(msg.contains("The VM's disk is full, so Incus cannot run: 0.3 GiB free of 60.0 GiB."), msg);
         assertTrue(msg.contains("isx vm resize <size>"), msg);
