@@ -111,6 +111,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - The full walk
   - Nothing is taken from experienced users
   - A reset keeps what a person wrote (#2666)
+  - Incus gets virtiofsd on a host that can run VMs (#3480)
 - [Templates, tools and builds](design/templates.md)
   - Template Image Hierarchy
   - A schema for editors
