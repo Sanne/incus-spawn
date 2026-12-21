@@ -650,6 +650,8 @@ class WorkshopToolsTest {
         assertEquals(List.of("api.example.com"), api.path("proxy").path("domains").asList().stream().map(JqValue::asText).toList());
         assertEquals(List.of("myapi"), api.path("proxy").path("namespaces").asList().stream().map(JqValue::asText).toList());
         assertTrue(api.path("missing_accounts").toString().contains("myapi"), api.toString());
+        // With the command that sets it up, which the agent relays rather than builds
+        assertEquals("isx account add myapi", api.path("account_setup").getElement(0).path("command").asText(), api.toString());
 
         // A name that does not match is refused, and so is a tool isx cannot load
         assertTrue(failed(call("stage_tool", "{\"name\":\"other\",\"operation\":\"create\",\"yaml\":" + json(cli) + "}"),

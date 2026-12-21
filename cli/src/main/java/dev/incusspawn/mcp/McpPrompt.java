@@ -91,7 +91,9 @@ record McpPrompt(String name, String description, String text) {
             7. Keep the host's reach small. Add 'host-resources', 'host-source', 'gui', 'coordinator' or \
             'accounts' only when the user asks for it: the user reviews every one of them. Write a tool's \
             'proxy:' block only when the user asks for it: it lets the host's proxy add the user's \
-            credentials to requests, and applying it takes the user's separate yes.
+            credentials to requests, and applying it takes the user's separate yes. When a check \
+            reports an account the host lacks for a credential, it gives the command that sets the account \
+            up: tell the user to run that command on the host, as it is written.
             8. Suggest, and let the user decide. Offer what would help and say what it costs: a sibling \
             repository cloned beside the project, such as quarkus-quickstarts beside quarkus, without \
             'prime:' so it sits ready on disk without slowing builds; a 'prime:' that warms a cache at the \

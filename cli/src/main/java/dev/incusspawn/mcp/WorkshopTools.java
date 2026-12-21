@@ -715,7 +715,11 @@ final class WorkshopTools {
                 .list("warnings", null, true, finding)
                 .list("reach", "What the template reaches of the host: shown to the user at review", true, reach)
                 .list("added_reach", "Reach this change adds, which the user is shown in warning colour", true, reach)
-                .stringList("missing_accounts", "Credentials its tools use that the host has no account for", true);
+                .stringList("missing_accounts", "Credentials its tools use that the host has no account for", true)
+                .list("account_setup", "For each missing account, the command the user runs on the host to set it up", true,
+                        Schema.object()
+                                .string("credential", "As missing_accounts names it", true)
+                                .string("command", null, true));
     }
 
     private McpTool validateTemplate() {
@@ -1344,7 +1348,11 @@ final class WorkshopTools {
         var added = JqArray.arrayBuilder();
         v.reachDelta().added().forEach(r -> added.add(reach(r, host)));
         var missing = JqArray.arrayBuilder();
-        for (CredentialCheck.Missing m : v.missingCredentials()) missing.add(m.credential());
+        var setup = JqArray.arrayBuilder();
+        for (CredentialCheck.Missing m : v.missingCredentials()) {
+            missing.add(m.credential());
+            setup.add(JqObject.builder(2).put("credential", m.credential()).put("command", scrub(m.command(), host)).build());
+        }
         var out = JqObject.builder(10)
                 .put("id", v.entry().id())
                 .put("name", v.entry().name())
@@ -1366,6 +1374,7 @@ final class WorkshopTools {
                 .put("reach", reach.build())
                 .put("added_reach", added.build())
                 .put("missing_accounts", missing.build())
+                .put("account_setup", setup.build())
                 .build();
     }
 
