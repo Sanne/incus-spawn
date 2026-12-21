@@ -716,4 +716,164 @@ class StagingApplierTest {
             real.deleteCreated(target);
         }
     }
+
+    /**
+     * #3479: a template applied without the staged tool it lists would be one isx build refuses,
+     * since an unknown tool is only a warning; the apply refuses it and writes nothing.
+     */
+    @Test
+    void aTemplateAppliedWithoutTheStagedToolItUsesIsRefused(@TempDir Path tmp) throws IOException {
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("rg", ReadTier.FULL, null, null, null);
+        store.stageCreate("rg", DefinitionKind.TOOL, "ripgrep", policy.resolveToolCreate("ripgrep", null, tools()),
+                "name: ripgrep\npackages: [ripgrep]\n", "");
+        var template = store.stageCreate("rg", DefinitionKind.TEMPLATE, "tpl-rg",
+                policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-rg", null, live),
+                "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+
+        var refused = assertInstanceOf(ApplyResult.ValidationFailed.class, StagingApplier.applyReviewed(store, "rg",
+                List.of(template), () -> new StagingApplier.HostView(policy, live, config, tools(), ToolDefLoader.CDI_TOOLS),
+                java.util.Set.of()));
+
+        assertEquals(List.of("tpl-rg uses the tool ripgrep, which the session now stages and this apply leaves out"
+                        + " (the agent may have staged it since the session was shown)"),
+                refused.validation().allErrors().stream().map(f -> f.message()).toList());
+        assertFalse(Files.exists(ImageDef.userImagesDir().resolve("tpl-rg.yaml")));
+        assertEquals(2, store.loadRequired("rg").stagedEntries().size());
+    }
+
+    /** #3479: a template's delete needs the staged edit that moves its child to another parent. */
+    @Test
+    void aDeleteNeedsTheEditThatMovesItsChildOff(@TempDir Path tmp) throws IOException {
+        var images = ImageDef.userImagesDir();
+        Files.createDirectories(images);
+        Files.writeString(images.resolve("tpl-old.yaml"), "name: tpl-old\nparent: tpl-minimal\n");
+        Files.writeString(images.resolve("tpl-kid.yaml"), "name: tpl-kid\nparent: tpl-old\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("mv", ReadTier.FULL, null, null, null);
+        var delete = store.stageDelete("mv", DefinitionKind.TEMPLATE, "tpl-old",
+                policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-old", live), "");
+        var edit = store.stageEdit("mv", DefinitionKind.TEMPLATE, "tpl-kid",
+                policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-kid", live), "name: tpl-kid\nparent: tpl-minimal\n", "");
+        var session = store.loadRequired("mv").stagedEntries();
+
+        var needed = StagingApplier.leftOut(session, List.of(delete), live, config, tools(), ToolDefLoader.CDI_TOOLS);
+
+        assertEquals(List.of(new StagingApplier.Needed(delete, edit)), needed);
+        assertTrue(StagingApplier.leftOut(session, List.of(delete, edit), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+        // The edit alone stands: it needs nothing the session holds
+        assertTrue(StagingApplier.leftOut(session, List.of(edit), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+    }
+
+    /** A delete that re-exposes another definition of its name stands alone: the child still builds on that one. */
+    @Test
+    void aDeleteThatReExposesTheBuiltInNeedsNoEdit(@TempDir Path tmp) throws IOException {
+        var images = ImageDef.userImagesDir();
+        Files.createDirectories(images);
+        // The person's own copy of the built-in, which the delete removes
+        var builtIn = "images/" + ImageDef.builtinFilenameFor("tpl-minimal");
+        try (var in = ImageDef.class.getClassLoader().getResourceAsStream(builtIn)) {
+            Files.write(images.resolve(ImageDef.builtinFilenameFor("tpl-minimal")), in.readAllBytes());
+        }
+        Files.writeString(images.resolve("tpl-kid.yaml"), "name: tpl-kid\nparent: tpl-minimal\n");
+        Files.writeString(images.resolve("tpl-other.yaml"), "name: tpl-other\nparent: tpl-minimal\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("re", ReadTier.FULL, null, null, null);
+        var delete = store.stageDelete("re", DefinitionKind.TEMPLATE, "tpl-minimal",
+                policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-minimal", live), "");
+        store.stageEdit("re", DefinitionKind.TEMPLATE, "tpl-kid",
+                policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-kid", live), "name: tpl-kid\nparent: tpl-other\n", "");
+        var session = store.loadRequired("re").stagedEntries();
+
+        assertTrue(StagingApplier.leftOut(session, List.of(delete), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+    }
+
+    /** A tool's delete needs the staged edit that takes it out of a template's tools. */
+    @Test
+    void aToolDeleteNeedsTheEditThatStopsUsingIt(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-rg.yaml"), "name: my-rg\ndescription: rg\n");
+        var images = ImageDef.userImagesDir();
+        Files.createDirectories(images);
+        Files.writeString(images.resolve("tpl-rg.yaml"), "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - my-rg\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("td", ReadTier.FULL, null, null, null);
+        var delete = store.stageDelete("td", DefinitionKind.TOOL, "my-rg", policy.resolveToolDelete("my-rg", tools()), "");
+        var edit = store.stageEdit("td", DefinitionKind.TEMPLATE, "tpl-rg",
+                policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-rg", live), "name: tpl-rg\nparent: tpl-minimal\n", "");
+        var session = store.loadRequired("td").stagedEntries();
+
+        var needed = StagingApplier.leftOut(session, List.of(delete), live, config, tools(), ToolDefLoader.CDI_TOOLS);
+
+        assertEquals(List.of(new StagingApplier.Needed(delete, edit)), needed);
+        assertEquals("deleting my-rg needs the edit of tpl-rg, which stops using it", needed.getFirst().reason());
+        assertTrue(StagingApplier.leftOut(session, List.of(delete, edit), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+        assertTrue(StagingApplier.leftOut(session, List.of(edit), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+    }
+
+    /** A tool's delete needs the staged delete of a template that lists it, as it needs an edit that drops it. */
+    @Test
+    void aToolDeleteNeedsTheDeleteOfATemplateThatUsesIt(@TempDir Path tmp) throws IOException {
+        var toolsDir = ToolDefLoader.userToolsDir();
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("my-rg.yaml"), "name: my-rg\ndescription: rg\n");
+        var images = ImageDef.userImagesDir();
+        Files.createDirectories(images);
+        Files.writeString(images.resolve("tpl-rg.yaml"), "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - my-rg\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("dd", ReadTier.FULL, null, null, null);
+        var tool = store.stageDelete("dd", DefinitionKind.TOOL, "my-rg", policy.resolveToolDelete("my-rg", tools()), "");
+        var template = store.stageDelete("dd", DefinitionKind.TEMPLATE, "tpl-rg",
+                policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-rg", live), "");
+        var session = store.loadRequired("dd").stagedEntries();
+
+        var needed = StagingApplier.leftOut(session, List.of(tool), live, config, tools(), ToolDefLoader.CDI_TOOLS);
+
+        assertEquals(List.of(new StagingApplier.Needed(tool, template)), needed);
+        assertEquals("deleting my-rg needs the delete of tpl-rg, which uses it", needed.getFirst().reason());
+        assertTrue(StagingApplier.leftOut(session, List.of(tool, template), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+        assertTrue(StagingApplier.leftOut(session, List.of(template), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+    }
+
+    /** A template's delete needs the staged delete of its child, as it needs an edit that moves the child off. */
+    @Test
+    void aTemplateDeleteNeedsTheDeleteOfItsChild(@TempDir Path tmp) throws IOException {
+        var images = ImageDef.userImagesDir();
+        Files.createDirectories(images);
+        Files.writeString(images.resolve("tpl-a.yaml"), "name: tpl-a\nparent: tpl-minimal\n");
+        Files.writeString(images.resolve("tpl-b.yaml"), "name: tpl-b\nparent: tpl-a\n");
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("cd", ReadTier.FULL, null, null, null);
+        var parent = store.stageDelete("cd", DefinitionKind.TEMPLATE, "tpl-a",
+                policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-a", live), "");
+        var child = store.stageDelete("cd", DefinitionKind.TEMPLATE, "tpl-b",
+                policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-b", live), "");
+        var session = store.loadRequired("cd").stagedEntries();
+
+        var needed = StagingApplier.leftOut(session, List.of(parent), live, config, tools(), ToolDefLoader.CDI_TOOLS);
+
+        assertEquals(List.of(new StagingApplier.Needed(parent, child)), needed);
+        assertEquals("deleting tpl-a needs the delete of tpl-b, which is built on it", needed.getFirst().reason());
+        assertTrue(StagingApplier.leftOut(session, List.of(parent, child), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+        assertTrue(StagingApplier.leftOut(session, List.of(child), live, config, tools(), ToolDefLoader.CDI_TOOLS).isEmpty());
+    }
 }

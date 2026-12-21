@@ -4,6 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.TemplateFinding;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.HostFile;
@@ -38,7 +39,8 @@ import java.util.Set;
  *
  * <p>Before touching disk, every apply (full batch or partial subset):
  * <ol>
- *   <li>Re-validates the chosen subset as an overlay via {@link OverlayValidator}.</li>
+ *   <li>Re-validates the chosen subset as an overlay via {@link OverlayValidator}, and refuses it
+ *       when one of its files needs a file of the session left out of it ({@link #leftOut}).</li>
  *   <li>Refuses a staged tool that changes what the host's proxy is told
  *       ({@link OverlayValidator.ProxyChange}) unless a person confirmed that very change on its own:
  *       an approval of the rest never covers it (#3341).</li>
@@ -206,6 +208,211 @@ public final class StagingApplier {
         return List.copyOf(ordered);
     }
 
+    /**
+     * A file a person picked, {@code picked}, that needs a file of the same session they left out,
+     * {@code needed}: a tool it lists or requires, or a parent it names, that the host does not
+     * define, or for a delete, the edit that moves a child off the template or stops using the tool,
+     * or the delete of a template built on it or of a file that uses the tool.
+     */
+    public record Needed(StagedEntry picked, StagedEntry needed) {
+        /** Why {@code picked} needs {@code needed}, as the person reads it. */
+        public String reason() {
+            var what = picked.name();
+            var other = needed.name();
+            if (picked.operation() == Operation.DELETE && needed.operation() == Operation.DELETE) {
+                return "deleting " + what + " needs the delete of " + other
+                        + (picked.kind() == DefinitionKind.TEMPLATE ? ", which is built on it" : ", which uses it");
+            }
+            if (picked.operation() == Operation.DELETE) {
+                return picked.kind() == DefinitionKind.TOOL
+                        ? "deleting " + what + " needs the edit of " + other + ", which stops using it"
+                        : "deleting " + what + " needs the edit of " + other + ", which moves it to another parent";
+            }
+            if (needed.kind() == DefinitionKind.TOOL) return what + " uses the tool " + other;
+            return what + " is built on " + other;
+        }
+
+        /** What a pick says: the file is staged, and the person left it out. */
+        public String message() {
+            return reason() + ", which is staged but not picked";
+        }
+
+        /**
+         * What a refused apply says: the file may have been staged after the session was shown,
+         * so the person may have picked nothing and still left it out.
+         */
+        public String refusal() {
+            return reason() + ", which the session now stages and this apply leaves out"
+                    + " (the agent may have staged it since the session was shown)";
+        }
+    }
+
+    /**
+     * Each file of {@code chosen} that needs a file of {@code session} outside {@code chosen}, so the
+     * subset written alone would leave a template {@code isx build} refuses (#3479): a tool a picked
+     * template lists or a picked tool requires, and a picked template's parent, when the session
+     * creates or edits it and the host does not define it, and the edit that moves a live child off
+     * a template whose delete is picked, or stops a live template or tool using a tool whose delete
+     * is picked, unless the name still resolves once the file is gone (a built-in or a lower
+     * layer's), since the child or user then still builds. Empty when {@code chosen}
+     * stands on its own.
+     */
+    public static List<Needed> leftOut(List<StagedEntry> session, Collection<StagedEntry> chosen,
+                                       Map<String, ImageDef> liveDefs, SpawnConfig config, ToolDefLoader tools,
+                                       Iterable<ToolSetup> cdiTools) {
+        var chosenIds = new HashSet<String>();
+        chosen.forEach(e -> chosenIds.add(e.id()));
+        var stagedTools = new LinkedHashMap<String, StagedEntry>();
+        var stagedTemplates = new LinkedHashMap<String, StagedEntry>();
+        var stagedDeletes = new ArrayList<StagedEntry>();
+        for (var entry : session) {
+            if (chosenIds.contains(entry.id())) continue;
+            if (entry.operation() == Operation.DELETE) {
+                stagedDeletes.add(entry);
+                continue;
+            }
+            (entry.kind() == DefinitionKind.TOOL ? stagedTools : stagedTemplates).put(entry.name(), entry);
+        }
+        var needed = new ArrayList<Needed>();
+        for (var entry : chosen) {
+            if (entry.kind() == DefinitionKind.TOOL) {
+                if (entry.operation() == Operation.DELETE) {
+                    if (!toolStillResolves(entry, tools, cdiTools)) {
+                        needed.addAll(editsThatStopUsing(entry, stagedTemplates.values(), stagedTools.values(), liveDefs, tools));
+                        needed.addAll(deletesOfUsers(entry, stagedDeletes, liveDefs, tools));
+                    }
+                    continue;
+                }
+                var def = parseTool(entry.candidateYaml());
+                if (def == null || def.getRequires() == null) continue;
+                for (var ref : def.getRequires()) {
+                    var tool = ref == null ? null : stagedTools.get(ref.getName());
+                    if (tool != null && !knownTool(tool.name(), tools, cdiTools)) needed.add(new Needed(entry, tool));
+                }
+            } else if (entry.operation() == Operation.DELETE) {
+                if (stillResolves(entry, config)) continue;
+                for (var child : stagedDeletes) {
+                    var live = child.kind() == DefinitionKind.TEMPLATE ? liveDefs.get(child.name()) : null;
+                    if (live != null && !live.isRoot() && entry.name().equals(live.getParent())) {
+                        needed.add(new Needed(entry, child));
+                    }
+                }
+                for (var edit : stagedTemplates.values()) {
+                    var live = liveDefs.get(edit.name());
+                    if (edit.operation() != Operation.EDIT || live == null || live.isRoot()
+                            || !entry.name().equals(live.getParent())) continue;
+                    var after = parseTemplate(edit.candidateYaml());
+                    if (after != null && (after.isRoot() || !entry.name().equals(after.getParent()))) {
+                        needed.add(new Needed(entry, edit));
+                    }
+                }
+            } else {
+                var def = parseTemplate(entry.candidateYaml());
+                if (def == null) continue;
+                if (!def.isRoot() && def.getParent() != null && !liveDefs.containsKey(def.getParent())) {
+                    var parent = stagedTemplates.get(def.getParent());
+                    if (parent != null) needed.add(new Needed(entry, parent));
+                }
+                if (def.getTools() == null) continue;
+                for (var ref : def.getTools()) {
+                    var tool = ref == null ? null : stagedTools.get(ref.getName());
+                    if (tool != null && !knownTool(tool.name(), tools, cdiTools)) needed.add(new Needed(entry, tool));
+                }
+            }
+        }
+        return List.copyOf(needed);
+    }
+
+    /** Whether a template's name is still defined once its deleted file is gone: a built-in or a lower layer's file. */
+    private static boolean stillResolves(StagedEntry delete, SpawnConfig config) {
+        var without = ImageDef.loadTrustedWithout(config.getSearchPaths(), Set.of(delete.targetPath()), ignored -> {});
+        return without.containsKey(delete.name());
+    }
+
+    /**
+     * For a picked tool delete, each staged edit left out that stops using the tool: a template
+     * that lists it now and not after the edit, or a tool that requires it now and not after.
+     */
+    private static List<Needed> editsThatStopUsing(StagedEntry delete, Collection<StagedEntry> templates,
+                                                   Collection<StagedEntry> stagedTools, Map<String, ImageDef> liveDefs,
+                                                   ToolDefLoader tools) {
+        var name = delete.name();
+        var needed = new ArrayList<Needed>();
+        for (var edit : templates) {
+            if (edit.operation() != Operation.EDIT || !listsTool(liveDefs.get(edit.name()), name)) continue;
+            var after = parseTemplate(edit.candidateYaml());
+            if (after != null && !listsTool(after, name)) needed.add(new Needed(delete, edit));
+        }
+        for (var edit : stagedTools) {
+            if (edit.operation() != Operation.EDIT) continue;
+            var live = tools.find(edit.name());
+            if (live == null || !live.requires().contains(name)) continue;
+            var after = parseTool(edit.candidateYaml());
+            if (after == null) continue;
+            var stillRequires = after.getRequires() != null && after.getRequires().stream()
+                    .anyMatch(ref -> ref != null && name.equals(ref.getName()));
+            if (!stillRequires) needed.add(new Needed(delete, edit));
+        }
+        return needed;
+    }
+
+    /**
+     * For a picked tool delete, each staged delete left out of a live template that lists the tool
+     * or a live tool that requires it: without it, that file would name a tool that is gone.
+     */
+    private static List<Needed> deletesOfUsers(StagedEntry delete, List<StagedEntry> deletes,
+                                               Map<String, ImageDef> liveDefs, ToolDefLoader tools) {
+        var name = delete.name();
+        var needed = new ArrayList<Needed>();
+        for (var other : deletes) {
+            var uses = other.kind() == DefinitionKind.TOOL
+                    ? tools.find(other.name()) != null && tools.find(other.name()).requires().contains(name)
+                    : listsTool(liveDefs.get(other.name()), name);
+            if (uses) needed.add(new Needed(delete, other));
+        }
+        return needed;
+    }
+
+    private static boolean listsTool(ImageDef def, String tool) {
+        return def != null && def.getTools() != null
+                && def.getTools().stream().anyMatch(ref -> ref != null && tool.equals(ref.getName()));
+    }
+
+    /** Whether the tool a delete removes is still defined once its file is gone: a built-in or a lower layer's file. */
+    private static boolean toolStillResolves(StagedEntry delete, ToolDefLoader tools, Iterable<ToolSetup> cdiTools) {
+        if (tools.overlaid(Set.of(delete.targetPath()), Map.of()).find(delete.name()) != null) return true;
+        for (var tool : cdiTools) if (tool.name().equals(delete.name())) return true;
+        return false;
+    }
+
+    /** Whether the host defines the tool {@code name}, in a file or in isx itself. */
+    private static boolean knownTool(String name, ToolDefLoader tools, Iterable<ToolSetup> cdiTools) {
+        if (tools.find(name) != null) return true;
+        for (var tool : cdiTools) if (tool.name().equals(name)) return true;
+        return false;
+    }
+
+    private static ImageDef parseTemplate(String yaml) {
+        if (yaml == null) return null;
+        try {
+            return ImageDef.parseYaml(yaml);
+        } catch (IOException | RuntimeException unparsed) {
+            // The check reports why it does not parse
+            return null;
+        }
+    }
+
+    private static dev.incusspawn.tool.ToolDef parseTool(String yaml) {
+        if (yaml == null) return null;
+        try {
+            return dev.incusspawn.tool.ToolDef.loadFromStream(
+                    new java.io.ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+        } catch (IOException | RuntimeException unparsed) {
+            // The check reports why it does not parse
+            return null;
+        }
+    }
+
     /** Apply every staged entry in {@code manifest}, with no lock and no record in the session: tests only. */
     static ApplyResult applyAll(
             WorkshopManifest manifest,
@@ -294,6 +501,15 @@ public final class StagingApplier {
         var validation = OverlayValidator.validate(selected, liveDefs, config, toolDefLoader, cdiTools);
         if (validation.hasErrors()) {
             return new ApplyResult.ValidationFailed(validation);
+        }
+        // 1a. A file of the subset that needs another file of the session left out of it would be
+        // written broken: an unknown tool is only a warning, so the check above lets it through (#3479).
+        var leftOut = leftOut(manifest.stagedEntries(), selected, liveDefs, config, toolDefLoader, cdiTools);
+        if (!leftOut.isEmpty()) {
+            var findings = new ArrayList<>(validation.globalFindings());
+            leftOut.forEach(needed -> findings.add(TemplateFinding.error(null, needed.refusal())));
+            return new ApplyResult.ValidationFailed(new OverlayValidationResult(validation.entries(), findings,
+                    validation.overlaidDefs(), validation.exposedTools()));
         }
 
         // 1b. A change to what the host's proxy is told needs its own confirmation, of the block as it reads now.
