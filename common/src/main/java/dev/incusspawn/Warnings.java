@@ -5,6 +5,7 @@ import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -34,7 +35,26 @@ public final class Warnings {
     /** Whether this thread's warnings are withheld ({@link #withheld}). */
     private static final ThreadLocal<Boolean> WITHHELD = ThreadLocal.withInitial(() -> false);
 
+    /** Where this thread's warnings are kept instead of reported ({@link #collected}), or null. */
+    private static final ThreadLocal<List<TerminalText>> COLLECTED = new ThreadLocal<>();
+
     private Warnings() {}
+
+    /**
+     * Runs {@code work} with this thread's warnings added to {@code into} rather than reported, and
+     * returns its result: for work on a thread of its own whose caller reports them later, in
+     * sequence with its own lines, as a branch's SSH entry does ({@code RuntimeSetup.SshHostEntry}).
+     * A notice of a wait still goes out at once ({@link #warnNow}).
+     */
+    public static <T> T collected(List<TerminalText> into, Supplier<T> work) {
+        var outer = COLLECTED.get();
+        COLLECTED.set(into);
+        try {
+            return work.get();
+        } finally {
+            COLLECTED.set(outer);
+        }
+    }
 
     /**
      * Runs {@code work} with this thread's warnings withheld, and returns its result: for a check
@@ -74,11 +94,31 @@ public final class Warnings {
     }
 
     /**
+     * {@link #warn(TerminalText)} at once, even while this thread's warnings are {@link #collected}:
+     * for a notice of a wait that is going on, such as a host lock's "waiting", which said later
+     * would describe a wait already over.
+     */
+    public static void warnNow(TerminalText message) {
+        var collecting = COLLECTED.get();
+        COLLECTED.remove();
+        try {
+            warn(BuildOutput.current(), message);
+        } finally {
+            if (collecting != null) COLLECTED.set(collecting);
+        }
+    }
+
+    /**
      * Report a warning to {@code output}, unless it already reported the same message: to each of
      * its {@link Output#destinations()} that has not.
      */
     public static void warn(Output output, TerminalText message) {
         if (message == null || message.isBlank() || WITHHELD.get()) return;
+        var collecting = COLLECTED.get();
+        if (collecting != null) {
+            collecting.add(message);
+            return;
+        }
         for (var destination : output.destinations()) {
             if (reported(destination).add(message.text())) {
                 destination.warnAside(message);

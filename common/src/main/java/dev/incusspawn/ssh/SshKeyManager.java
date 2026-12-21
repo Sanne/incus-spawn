@@ -976,7 +976,7 @@ public final class SshKeyManager {
 
     private static HostLock lockKeyPair() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-key.lock"),
-                "generating the SSH key pair", waiting -> Warnings.warn(lines(waiting)), degraded -> Warnings.warn(lines(degraded)),
+                "generating the SSH key pair", waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)),
                 // Outlasts a holder's ssh-keygen run (30 s) and the wait for its kill (5 s)
                 java.time.Duration.ofSeconds(60));
     }
@@ -988,7 +988,7 @@ public final class SshKeyManager {
      */
     private static HostLock lockManagedConfig() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-config.lock"),
-                "updating the SSH config", waiting -> Warnings.warn(lines(waiting)), degraded -> Warnings.warn(lines(degraded)));
+                "updating the SSH config", waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)));
     }
 
     /**

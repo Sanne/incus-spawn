@@ -1,6 +1,7 @@
 package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
+import dev.incusspawn.Warnings;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.BridgeSubnetCheck;
@@ -17,6 +18,7 @@ import dev.incusspawn.ssh.HostKeys;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,7 +26,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -181,11 +186,13 @@ public final class RuntimeSetup {
      *                   exec reconciles its Claude Code registration with (#1182)
      * @param workshop   whether it holds a workshop session, whose server the same exec registers (#3339)
      * @param placeholders the variables to give the secret's proof tokens in (#1106)
-     * @param out        where the wait is shown, and a setup that may be incomplete or an SSH entry
-     *                   that failed is reported, rather than bare stderr: the TUI keeps a branch's
-     *                   in its log (#1646)
+     * @param out        where the wait is shown, and a setup that may be incomplete is reported,
+     *                   rather than bare stderr: the TUI keeps a branch's in its log (#1646)
+     * @return the instance's SSH Host entry and host-key pin, being written while the caller goes on
+     *         with the start; the caller finishes it before the host integrations and before any
+     *         cleanup of a failed branch ({@link SshHostEntry#finish})
      */
-    public static void setupRuntime(IncusClient incus, String name,
+    public static SshHostEntry setupRuntime(IncusClient incus, String name,
                                    NetworkMode networkMode, RuntimeConfig prefetched, InstanceSecret.Delivery secret,
                                    boolean mcpCaller, boolean workshop, List<ProofToken.Placeholder> placeholders,
                                    Output out) {
@@ -211,7 +218,7 @@ public final class RuntimeSetup {
             out.stepDone();
         }
 
-        configureSshHostEntry(name, prefetched.hasSshKeys(), prefetched.staticIp(), HostKeys.parse(answer), out);
+        return configureSshHostEntry(name, prefetched.hasSshKeys(), prefetched.staticIp(), HostKeys.parse(answer));
     }
 
     /**
@@ -520,7 +527,9 @@ public final class RuntimeSetup {
 
     /**
      * Configure the SSH host entry with Hostname directive, and pin the host keys the setup
-     * reported (#1863).
+     * reported (#1863), on a virtual thread: neither the shell nor anything else on the branch's
+     * path reads them, and their two durable writes cost a branch 10 to 18 ms of syncs
+     * (docs/dev/PERFORMANCE-NOTES.md "Durable host files on a branch's first start").
      *
      * @param staticIp the address {@code configureBranch} stamped, or "" for none (airgapped): the
      *     block's {@code Hostname} and the pin both name it, as on a start
@@ -528,30 +537,100 @@ public final class RuntimeSetup {
      *     since its interfaces are its own and pinning an address takes it off every other
      *     instance's line.
      */
-    static void configureSshHostEntry(String name, boolean hasSsh, String staticIp,
-                                      List<HostKeys.HostKey> hostKeys, Output out) {
-        if (!SshKeyManager.exists()) return;
-        if (!hasSsh) return;
-        boolean keyUnreadable = warnIfKeyUnreadable(name, out);
+    static SshHostEntry configureSshHostEntry(String name, boolean hasSsh, String staticIp,
+                                              List<HostKeys.HostKey> hostKeys) {
+        if (!SshKeyManager.exists() || !hasSsh) return SshHostEntry.NONE;
+        // The writes' own warnings (a lock wait, a pin not written) are kept for finish, so they
+        // print beside the SSH line rather than under whichever step is live meanwhile
+        var task = new FutureTask<>(() -> {
+            var warnings = new ArrayList<TerminalText>();
+            return Warnings.collected(warnings, () -> {
+                boolean includeConfigured = SshKeyManager.ensureSshConfigInclude();
+                try {
+                    SshKeyManager.pinHostKeys(name, staticIp, hostKeys);
+                    return new SshHostEntry.Written(includeConfigured, SshKeyManager.addHostEntry(name, staticIp), null, warnings);
+                } catch (RuntimeException e) {
+                    return new SshHostEntry.Written(includeConfigured, false, e.getMessage(), warnings);
+                }
+            });
+        });
+        Thread.ofVirtual().name("isx-ssh-entry").start(task);
+        return new SshHostEntry(name, task);
+    }
 
-        boolean includeConfigured = SshKeyManager.ensureSshConfigInclude();
-        boolean hostConfigured = false;
-        try {
-            SshKeyManager.pinHostKeys(name, staticIp, hostKeys);
-            hostConfigured = SshKeyManager.addHostEntry(name, staticIp);
-        } catch (RuntimeException e) {
-            out.warn(InstanceLifecycle.sshEntryNotWritten(name, e.getMessage()), InstanceLifecycle.sshEntryNotWrittenAdvice(name));
+    /**
+     * A started branch's Host entry and host-key pin, being written beside the rest of its start;
+     * {@link #finish} waits for them and says how to connect.
+     */
+    public static final class SshHostEntry {
+        /** Nothing to wait for: an instance without SSH, or a host without isx's key pair. */
+        public static final SshHostEntry NONE = new SshHostEntry(null, null);
+
+        record Written(boolean includeConfigured, boolean hostConfigured, String failure, List<TerminalText> warnings) {}
+
+        private final String name;
+        private final FutureTask<Written> task;
+        private boolean finished;
+
+        private SshHostEntry(String name, FutureTask<Written> task) {
+            this.name = name;
+            this.task = task;
         }
 
-        if (keyUnreadable) {
-            // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
-            BuildOutput.step(format("Connect with: isx shell %s", line(name)));
-        } else if (hostConfigured && includeConfigured) {
-            BuildOutput.step(format("SSH access: ssh %s", line(name)));
-        } else if (hostConfigured) {
-            BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", line(name)));
-        } else {
-            BuildOutput.step(format("SSH is available — connect with: isx shell %s", line(name)));
+        /**
+         * Wait for the writes ({@link #await}) and report on {@code out} how to connect, or why ssh
+         * fails. Only the first call reports.
+         */
+        public void finish(Output out) {
+            if (task == null || finished) return;
+            finished = true;
+            var written = await();
+            written.warnings().forEach(warning -> Warnings.warn(out, warning));
+            boolean keyUnreadable = warnIfKeyUnreadable(name, out);
+            if (written.failure() != null) {
+                out.warn(InstanceLifecycle.sshEntryNotWritten(name, written.failure()), InstanceLifecycle.sshEntryNotWrittenAdvice(name));
+            }
+            if (keyUnreadable) {
+                // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
+                BuildOutput.step(format("Connect with: isx shell %s", line(name)));
+            } else if (written.hostConfigured() && written.includeConfigured()) {
+                BuildOutput.step(format("SSH access: ssh %s", line(name)));
+            } else if (written.hostConfigured()) {
+                BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", line(name)));
+            } else {
+                BuildOutput.step(format("SSH is available — connect with: isx shell %s", line(name)));
+            }
+        }
+
+        /**
+         * Wait for the writes, reporting nothing: for a branch that failed, whose cleanup comes
+         * next. An interrupt is waited through and passed on afterwards, since the writes are bounded
+         * by their lock's timeout and the cleanup must not remove the entry while it is being written.
+         *
+         * @return what was written; null when there was nothing to write
+         */
+        Written await() {
+            if (task == null) return null;
+            Written written;
+            boolean interrupted = false;
+            try {
+                while (true) {
+                    try {
+                        written = task.get();
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+            } catch (ExecutionException e) {
+                // What the include's write threw, as it did when the entry was written in sequence
+                if (e.getCause() instanceof Error error) throw error;
+                if (e.getCause() instanceof RuntimeException failure) throw failure;
+                throw new IllegalStateException(e.getCause());
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+            return written;
         }
     }
 

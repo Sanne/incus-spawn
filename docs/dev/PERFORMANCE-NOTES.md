@@ -3067,6 +3067,38 @@ java --class-path common/target/classes:$(cat common/target/bench.classpath) ben
 `FlockInstanceLockManager` also stopped syncing the operation it writes into an instance's lock file, which nothing reads and which goes with the lock.
 On the same disk a lock file's create, write and delete took 3.0-3.4 ms with the `fdatasync` and 0.02-0.11 ms without, 200 iterations each; the sync ran under the global lock that every isx process takes to start, stop or destroy an instance.
 
+## Durable host files on a branch's first start (issue #3271)
+
+A branch's start writes two host files after the guest answers: the `known_hosts` pin and the managed SSH config's Host block.
+Both are `durable()` (design/host-files.md, "The SSH key, its config and the CA are made again only on proof"), so each waits for two syncs.
+`bench/HostFileSync.java` times one replace of a 4 KiB file both ways, with the disk quiet, under a thread writing and syncing 64 MiB in a loop, and under a btrfs snapshot loop.
+Measured on 2026-12-21 in an isx container on a 32-thread x86_64 host, Linux 7.3, btrfs on NVMe, OpenJDK 25.0.5, JVM, 200 samples each:
+
+| load | `durable()` median | p90 | `remadeWhenLost()` median |
+|---|---|---|---|
+| quiet | 4.79 ms | 5.04 ms | 0.06 ms |
+| writes | 5.92 ms | 7.55 ms | 0.04 ms |
+| snapshots | 4.69 ms | 7.82 ms | 0.04 ms |
+
+In a real `isx branch` of a template with `sshd`, on a nested Incus in the same container, `strace` counted four syncs taking 10 to 18 ms in all.
+They ran in sequence between the guest's answer and the branch being ready.
+Nothing before the shell reads either file, so the branch now writes them on a virtual thread beside its boot stamp and the rest of its start, and waits for them before its host integrations.
+The files stay durable: a lost Host block or pin is only mended by the instance's next start.
+
+Twelve alternating branches each, builds of `main` and of the change, from "Waiting for the instance to start" done to "ready":
+
+| build | JVM median | JVM range | native median | native range |
+|---|---|---|---|---|
+| `main` | 58 ms | 40 to 153 ms | 35 ms | 26 to 44 ms |
+| writes beside the start | 36 ms | 33 to 44 ms | 24 ms | 18 to 27 ms |
+
+The saving is more than the syncs' own time, since they also slowed the boot stamp's settings write that came after them.
+Whole branches were 1397 against 1394 ms at the median on the JVM, twenty runs each, and 815 against 788 ms natively, within their noise.
+
+```shell
+java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostFileSync.java [dir] [samples]
+```
+
 ## AI Help models and effort on the ~2.1 MB bundle
 
 Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).

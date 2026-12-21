@@ -132,12 +132,68 @@ class BranchSetupWarningsTest {
         var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", "", null, null);
 
         RuntimeSetup.setupRuntime(incus, "dev-1", NetworkMode.FULL, prefetched, null, false, false, List.of(),
-                RecordingOutput.QUIET);
+                RecordingOutput.QUIET).finish(RecordingOutput.QUIET);
 
         assertEquals(List.of("dev-1,10.166.11.9 ssh-ed25519 " + key.blob() + " isx:dev-1"),
                 Files.readAllLines(Environment.sshKnownHostsFile()));
         assertTrue(Files.readString(Environment.sshConfigFile()).contains("Hostname 10.166.11.9"));
         verify(incus, never()).getContainerIpv4(anyString());
+    }
+
+    /**
+     * The SSH entry is written beside the rest of the branch's start, and what its writes warn of
+     * is said when the branch reports how to connect, beside that line: never from the writing
+     * thread, under whichever step is live meanwhile (#3271, review of #3453).
+     */
+    @Test
+    void aPinThatCouldNotBeWrittenIsWarnedWithTheSshLineNotFromTheWritingThread() throws IOException {
+        Files.createDirectories(Environment.sshDir());
+        Files.writeString(Environment.sshKeyFile(), "private\n");
+        Files.writeString(Environment.sshPubKeyFile(), "ssh-ed25519 AAAA isx\n");
+        // Where the pins go, something that cannot be read as a file
+        Files.createDirectories(Environment.sshKnownHostsFile());
+        var meanwhile = new RecordingOutput();
+        var out = new RecordingOutput();
+
+        try (var ignored = BuildOutput.bind(meanwhile)) {
+            var entry = RuntimeSetup.configureSshHostEntry("dev-1", true, "10.166.11.9",
+                    List.of(TestHostKeys.key("ssh-ed25519", 9)));
+            entry.await();
+            assertEquals(List.of(), meanwhile.warnings(), "nothing said while the start goes on");
+            entry.finish(out);
+        }
+
+        assertEquals(1, out.warnings().size(), out.warnings()::toString);
+        assertTrue(out.warnings().getFirst().startsWith("Could not record the SSH host key of dev-1"), out.warnings().getFirst());
+    }
+
+    /**
+     * While another isx holds the SSH config's lock, the branch says it waits as the wait goes on,
+     * not once it is over: only the warnings about the outcome wait for the SSH line (review of #3453).
+     */
+    @Test
+    void aWaitForTheSshConfigLockIsSaidWhileItLasts() throws Exception {
+        Files.createDirectories(Environment.sshDir());
+        Files.writeString(Environment.sshKeyFile(), "private\n");
+        Files.writeString(Environment.sshPubKeyFile(), "ssh-ed25519 AAAA isx\n");
+        var meanwhile = new RecordingOutput();
+        var out = new RecordingOutput();
+
+        try (var ignored = BuildOutput.bind(meanwhile)) {
+            RuntimeSetup.SshHostEntry entry;
+            try (var held = dev.incusspawn.util.HostLock.acquire(Environment.lockDir().resolve("ssh-config.lock"),
+                    "testing", line -> {})) {
+                entry = RuntimeSetup.configureSshHostEntry("dev-1", true, "10.166.11.9",
+                        List.of(TestHostKeys.key("ssh-ed25519", 9)));
+                dev.incusspawn.util.Eventually.await("the wait said while it lasts",
+                        () -> meanwhile.warnings().stream().anyMatch(w -> w.contains("waiting")));
+            }
+            entry.finish(out);
+        }
+
+        assertEquals(List.of(), out.warnings().stream().filter(w -> w.contains("waiting")).toList(),
+                "not said again once the wait is over");
+        assertTrue(Files.readString(Environment.sshConfigFile()).contains("Host dev-1"));
     }
 
     @Test
