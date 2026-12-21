@@ -29,6 +29,9 @@ final class WorkshopNested {
 
     private WorkshopNested() {}
 
+    /** The template {@code --verify-builds} offers to write and build. */
+    static final String TEMPLATE = "tpl-workshop-vm";
+
     /** The tool that installs isx and its Incus in the instance. */
     static final String TOOL = "nested-isx";
 

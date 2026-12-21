@@ -73,8 +73,8 @@ public class WorkshopCommand extends BaseCommand {
         @Argument(description = "The session to review; without it, the one waiting for review")
         String session;
 
-        @Option(name = "discard", hasValue = false, description = "End the session instead: remove everything it staged"
-                + " and asked for, and destroy its workshop instance; asks first")
+        @Option(name = "discard", hasValue = false, description = "End the session instead: remove its proposals"
+                + " and read requests, and destroy its workshop instance; asks first")
         boolean discard;
 
         @Option(name = "skip-confirmation", hasValue = false, description = "With --discard: do not ask first")

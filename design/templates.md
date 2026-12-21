@@ -1386,12 +1386,14 @@ What this gives up: a proposal the agent changes during a review costs the perso
 
 `isx workshop` is the one command that makes a session (`WorkshopLaunch`, #3339).
 It asks everything before the agent takes the terminal: what the agent may read, then which repository it works on.
-The read question is skipped when the person has no template or tool file of their own besides `tpl-agent`, since there is nothing to grant.
+The read question counts exactly the files the read gate guards, `tpl-agent` included, and is skipped only when there are none (#3474).
 A full read first names each file in which `SecretRedactor` finds a credential, so the person knows a marker replaces it.
 
 The session's manifest is written before the branch, since the workshop server refuses an instance whose session it cannot find.
 The instance is `workshop-` and the first eight characters of the session's id, branched with the `workshop-session` stamp in the copy request, full network and no coordinator grant.
 It starts from `--from`, else `tpl-agent`, else the first built template that holds the preferred agent, else the first with any agent the workshop runs (`WorkshopAgent`).
+A `--from` is checked for an agent in its definition before whether it is built, so a template that could never hold the workshop is not built first, and the refusal names the templates that qualify (#3490).
+`--verify-builds` without a fitting template offers to write `tpl-workshop-vm` and build it, then goes on (#3481).
 Those agents are the ones `McpClientRegistration` registers the workshop server in on every start: Claude Code, Codex, Pi, opencode and Antigravity CLI.
 
 The repository reaches the instance in one of two ways, and never through a mount of the host's checkout.
@@ -1403,15 +1405,21 @@ A shallow clone is not offered as a copy, since its bundle names parents it does
 Git runs on the host with `core.fsmonitor` off, so the checkout's configuration starts no program.
 What this gives up: an agent sees neither the person's uncommitted work nor their unpushed commits on a remote clone, and the option says so.
 
-The agent's first message is a brief: the goal, where the repository is, what it may read, and the `craft-template` playbook, which the server also serves as a prompt.
-The brief is also written to `~/WORKSHOP.md` in the instance, for an agent that takes no first message on its command line (Antigravity CLI), which the person points at it.
+The brief holds the goal, where the repository is, what it may read, and the `craft-template` playbook, which the server also serves as a prompt.
+It is written to `~/WORKSHOP.md` in the instance, and the agent's first message is one line pointing at it (`WorkshopLaunch.KICKOFF`, #3486).
+The person's first screen is that line, not forty lines of instructions shown as their own words.
+An agent that takes no first message on its command line (Antigravity CLI) gets the line from the person, and the whole brief is the message only when writing the file failed.
 The clone is trusted in Claude Code's, Codex's and Antigravity CLI's settings, as a build trusts a template's repositories, so the agent starts in it without asking.
 Claude Code's question defaults to leaving, so the person's first Enter would otherwise end the agent.
 A source template that needs an account the host lacks is asked about as `isx branch` asks at a terminal, before the branch is refused.
 The agent runs outside any zmx or tmux session, so its exit returns to the host's terminal, where the review opens when anything waits.
 A return runs the agent's own resume action, the one its shell menu runs, so it continues the conversation.
 Once proposals are applied or saved and nothing waits, the workshop ends: its instance is destroyed, then its session.
-After a failed build, a discard or answered read requests alone, the agent still has work to do, so the person is offered the return, a kept instance, or the end.
+After a failed build or a discard, the agent still has work to do, so the person is offered the return, a kept instance, or the end.
+Enter returns, and the end is a typed choice that names the instance, since it alone cannot be undone (#3485).
+Read requests answered with nothing else waiting return to the agent without a question.
+After each exit of the agent one read checks that the instance still holds the session; one destroyed meanwhile is said to be gone, its proposals reviewed without a return, and never called kept (#3476).
+`isx destroy` of a workshop instance asks, as for an owned one, and names the session it leaves.
 A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
 `isx clean pool` destroys a workshop instance whose session is gone.

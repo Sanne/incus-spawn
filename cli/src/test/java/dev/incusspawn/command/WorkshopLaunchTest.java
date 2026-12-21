@@ -82,6 +82,14 @@ class WorkshopLaunchTest {
     final List<String> readScripts = new ArrayList<>();
     /** Whether the host's Incus was asked about virtual machines. */
     boolean askedAboutVms;
+    /** How often the launcher asked whether its instance still holds the session. */
+    int instanceReads;
+    /** Whether the workshop's instance was destroyed behind the launcher's back. */
+    boolean instanceGone;
+    /** Whether each review offered the return to the workshop. */
+    final List<Boolean> reviewsOfferingReturn = new ArrayList<>();
+    /** The templates the launcher built, and the tools and VM-ness each build gives. */
+    final List<String> builtByLaunch = new ArrayList<>();
 
     interface Review { WorkshopReview.Outcome run(String session) throws IOException; }
     interface Agent { void run(String session) throws IOException; }
@@ -143,8 +151,21 @@ class WorkshopLaunchTest {
                 }
                 return true;
             }
-            @Override WorkshopReview.Outcome review(String session) throws IOException {
+            @Override WorkshopReview.Outcome review(String session, boolean offerReturn) throws IOException {
+                reviewsOfferingReturn.add(offerReturn);
                 return reviews.isEmpty() ? WorkshopReview.Outcome.LEFT : reviews.poll().run(session);
+            }
+            @Override boolean holdsSession(String instance, String session) {
+                instanceReads++;
+                return !instanceGone;
+            }
+            @Override boolean buildTemplate(String template) {
+                builtByLaunch.add(template);
+                built.put(template, Set.of("claude", "gh", WorkshopNested.TOOL));
+                var withVm = new java.util.HashSet<>(vms);
+                withVm.add(template);
+                vms = withVm;
+                return true;
             }
             @Override boolean destroy(String instance) {
                 destroyed.add(instance);
@@ -247,7 +268,7 @@ class WorkshopLaunchTest {
         realBundle = true;
 
         // No remote: the snapshot is the first choice, then none
-        var run = run("02-local-snapshot", options(), "1", "");
+        var run = run("02-local-snapshot", options(), "1", "3");
 
         assertEquals(0, run.exit());
         var script = scripts.stream().filter(s -> s.contains("cat > \"$b\"")).findFirst().orElseThrow();
@@ -269,7 +290,7 @@ class WorkshopLaunchTest {
     void repoNamesTheRemoteAndAsksNothingOfTheCheckout() throws Exception {
         checkout = new WorkshopRepo.Checkout(tmp, "https://github.com/acme/other.git", "main", true, false);
 
-        var run = run("03-repo-option", new WorkshopLaunch.Options("tpl-quarkus", "git@github.com:quarkusio/quarkus.git", null, null), "");
+        var run = run("03-repo-option", new WorkshopLaunch.Options("tpl-quarkus", "git@github.com:quarkusio/quarkus.git", null, null), "3");
 
         assertEquals(0, run.exit());
         assertFalse(run.text().contains("What should the workshop work on?"), run.text());
@@ -288,7 +309,7 @@ class WorkshopLaunchTest {
 
     @Test
     void outsideAnyCheckoutNothingIsAskedOfARepository() throws Exception {
-        var run = run("05-no-checkout", options(), "");
+        var run = run("05-no-checkout", options(), "3");
 
         assertEquals(0, run.exit());
         assertFalse(run.text().contains("Git checkout"), run.text());
@@ -301,12 +322,24 @@ class WorkshopLaunchTest {
 
     @Test
     void theReadQuestionIsSkippedWithoutDefinitionsOfTheUsersOwn() throws Exception {
-        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\nparent: tpl-minimal\n");
-
-        var run = run("06-no-own-definitions", options(), "");
+        var run = run("06-no-own-definitions", options(), "3");
 
         assertFalse(run.text().contains("What may the agent read?"), run.text());
         assertTrue(brief().contains("not at all, only isx's built-in ones"), brief());
+    }
+
+    /** The read gate guards init's tpl-agent like any file of the person's, so the question counts it (#3474). */
+    @Test
+    void theReadQuestionCountsTheFilesTheReadGateGuardsInitsTemplateIncluded() throws Exception {
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\nparent: tpl-minimal\n");
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-tamboui.yaml"), "name: tpl-tamboui\nparent: tpl-agent\n");
+        var tools = dev.incusspawn.tool.ToolDefLoader.userToolsDir();
+        Files.createDirectories(tools);
+        Files.writeString(tools.resolve("sentry-cli.yaml"), "name: sentry-cli\ndescription: Sentry\n");
+
+        var run = run("06b-own-definitions-counted", options(), "", "3");
+
+        assertTrue(run.text().contains("You have 3 files of templates and tools of your own."), run.text());
     }
 
     @Test
@@ -316,7 +349,7 @@ class WorkshopLaunchTest {
         Files.writeString(ImageDef.userImagesDir().resolve("tpl-plain.yaml"), "name: tpl-plain\nparent: tpl-minimal\n");
         agent = session -> assertEquals(ReadTier.FULL, store.loadRequired(session).readTier());
 
-        var run = run("07-full-read-with-secret", options(), "3", "");
+        var run = run("07-full-read-with-secret", options(), "3", "3");
 
         assertTrue(run.text().contains("What may the agent read?"), run.text());
         assertTrue(run.text().contains("looks like a credential"), run.text());
@@ -329,7 +362,7 @@ class WorkshopLaunchTest {
     void readOptionSkipsTheQuestionAndAnUnknownTierIsRefused() throws Exception {
         Files.writeString(ImageDef.userImagesDir().resolve("tpl-api.yaml"), "name: tpl-api\nparent: tpl-minimal\n");
         agent = session -> assertEquals(ReadTier.METADATA, store.loadRequired(session).readTier());
-        var run = run("08-read-option", new WorkshopLaunch.Options(null, null, null, "metadata"), "");
+        var run = run("08-read-option", new WorkshopLaunch.Options(null, null, null, "metadata"), "3");
         assertFalse(run.text().contains("What may the agent read?"), run.text());
 
         assertEquals(1, run("09-read-unknown", new WorkshopLaunch.Options(null, null, null, "everything")).exit());
@@ -348,13 +381,39 @@ class WorkshopLaunchTest {
         assertTrue(branched.isEmpty());
     }
 
+    /** A --from template without an agent is refused before whether it is built, naming those that qualify (#3490). */
+    @Test
+    void fromATemplateWithoutAnAgentIsRefusedBeforeItIsBuiltNamingOnesThatQualify() throws Exception {
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-plain.yaml"), "name: tpl-plain\nparent: tpl-minimal\n");
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-mine.yaml"), "name: tpl-mine\nparent: tpl-minimal\ntools:\n  - codex\n");
+
+        var run = run("42-from-no-agent", new WorkshopLaunch.Options(null, null, "tpl-plain", "builtin"));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("template 'tpl-plain' has no coding agent"), run.text());
+        assertFalse(run.text().contains("is not built"), "never sent to build a template that cannot work: " + run.text());
+        assertTrue(run.text().contains("tpl-agent (built)"), run.text());
+        assertTrue(run.text().contains("tpl-mine"), run.text());
+        assertTrue(branched.isEmpty());
+    }
+
+    @Test
+    void aLocalPathGivenToRepoIsToldToRunTheWorkshopInsideIt() throws Exception {
+        var run = run("43-repo-local-path", new WorkshopLaunch.Options(null, tmp.toString(), null, null));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("run isx workshop inside it"), run.text());
+        assertTrue(WorkshopLaunch.looksLikeLocalPath("../shop"));
+        assertFalse(WorkshopLaunch.looksLikeLocalPath("http://example.com/a.git"));
+    }
+
     @Test
     void theFirstBuiltTemplateWithThePreferredAgentStandsInForTplAgent() throws Exception {
         built = new LinkedHashMap<>();
         built.put("tpl-java", Set.of("codex"));
         built.put("tpl-pi", Set.of("pi"));
 
-        run("11-fallback-template", options(), "");
+        run("11-fallback-template", options(), "3");
 
         assertTrue(branched.getFirst().startsWith("tpl-java -> "), branched.toString());
         assertTrue(attached.getFirst().startsWith("cd ~ && codex '"), attached.getFirst());
@@ -392,12 +451,12 @@ class WorkshopLaunchTest {
         agent = session -> { if (runs[0]++ == 0) stage(session); };
         reviews.add(takesAll(WorkshopReview.Outcome.BUILD_FAILED));
 
-        var run = run("15-build-failed-return", options(), "1", "");
+        var run = run("15-build-failed-return", options(), "", "3");
 
         assertEquals(0, run.exit());
-        assertEquals(2, attached.size(), "the person went back to the agent: " + attached);
+        assertEquals(2, attached.size(), "Enter went back to the agent: " + attached);
         assertTrue(run.text().contains("Return to the workshop"), run.text());
-        assertEquals(1, destroyed.size(), "Enter at the second menu ends it");
+        assertEquals(1, destroyed.size(), "the typed 3 at the second menu ends it");
         assertTrue(store.listSessions().isEmpty());
     }
 
@@ -413,6 +472,113 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("Return to the workshop"), run.text());
         assertFalse(run.text().contains("proposals stay staged"), run.text());
         assertTrue(destroyed.isEmpty());
+    }
+
+    /**
+     * Enter at "Nothing is waiting for review" goes back to the agent, and ending the workshop,
+     * which destroys the agent's conversation, is a choice typed by its number (#3485).
+     */
+    @Test
+    void enterWithNothingWaitingReturnsToTheAgentAndEndingIsTyped() throws Exception {
+        var run = run("17-nothing-waiting-enter-returns", options(), "", "3");
+
+        assertEquals(2, attached.size(), "Enter went back to the agent: " + attached);
+        var instance = destroyed.getFirst();
+        assertTrue(run.text().contains("3. End the workshop and destroy " + instance), run.text());
+        assertTrue(run.text().contains("Choice [1]:"), run.text());
+        assertTrue(store.listSessions().isEmpty());
+    }
+
+    /** The instance is read once per exit of the agent, however often the menu asks again. */
+    @Test
+    void theInstanceIsReadOncePerExitOfTheAgent() throws Exception {
+        run("24-one-read-per-exit", options(), "x", "y", "3");
+
+        assertEquals(1, instanceReads);
+    }
+
+    /** Read requests answered, and nothing else waiting: the agent is what comes next, without a menu. */
+    @Test
+    void answeringTheAgentsReadRequestsReturnsToItWithoutAsking() throws Exception {
+        var runs = new int[1];
+        agent = session -> {
+            if (runs[0]++ > 0) return;
+            store.recordPendingRead(session, new dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest(
+                    DefinitionKind.TEMPLATE, "tpl-agent", "user", ImageDef.userImagesDir().resolve("tpl-agent.yaml").toString(),
+                    "its parent", java.time.Instant.now()));
+        };
+        reviews.add(session -> {
+            store.approveRead(session, DefinitionKind.TEMPLATE, "tpl-agent", ImageDef.userImagesDir().resolve("tpl-agent.yaml").toString());
+            return WorkshopReview.Outcome.LEFT;
+        });
+
+        var run = run("19-read-answered-returns", options(), "3");
+
+        assertEquals(2, attached.size(), "back to the agent after the grant: " + attached);
+        assertEquals(1, run.text().split("Nothing is waiting for review", -1).length - 1,
+                "the menu is shown only once the agent exits again: " + run.text());
+    }
+
+    /** An instance destroyed in another terminal is said to be gone, never offered back or called kept (#3476). */
+    @Test
+    void anInstanceDestroyedElsewhereIsSaidToBeGoneAndItsProposalsReviewedWithoutAReturn() throws Exception {
+        agent = session -> {
+            stage(session);
+            instanceGone = true;
+        };
+
+        var run = run("21-instance-gone", options());
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("no longer exists"), run.text());
+        assertFalse(run.text().contains("Return to the workshop"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertEquals(List.of(false), reviewsOfferingReturn, "the review offers no return to an instance that is gone");
+        assertTrue(run.text().contains("isx workshop review --discard"), run.text());
+        assertEquals(1, store.listSessions().size(), "the proposals stay for isx workshop review");
+        assertTrue(destroyed.isEmpty());
+    }
+
+    /** Read requests alone are not reviewed once the agent is gone: the session is named, to end it. */
+    @Test
+    void anInstanceGoneWithReadRequestsAloneOpensNoReview() throws Exception {
+        agent = session -> {
+            store.recordPendingRead(session, new dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest(
+                    DefinitionKind.TEMPLATE, "tpl-agent", "user", ImageDef.userImagesDir().resolve("tpl-agent.yaml").toString(),
+                    "its parent", java.time.Instant.now()));
+            instanceGone = true;
+        };
+
+        var run = run("25-instance-gone-reads-only", options());
+
+        assertTrue(reviewsOfferingReturn.isEmpty(), "no review for read requests no agent will read");
+        assertTrue(run.text().contains("Its read requests stay"), run.text());
+        assertFalse(run.text().contains("proposals stay"), run.text());
+        assertTrue(run.text().contains("isx workshop review --discard"), run.text());
+    }
+
+    @Test
+    void anInstanceGoneWithNothingWaitingEndsItsSession() throws Exception {
+        agent = session -> instanceGone = true;
+
+        var run = run("22-instance-gone-nothing-waiting", options());
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("no longer exists"), run.text());
+        assertTrue(store.listSessions().isEmpty(), run.text());
+        assertTrue(reviewsOfferingReturn.isEmpty());
+    }
+
+    /** The agent's first message points at the brief already in the instance, rather than holding it (#3486). */
+    @Test
+    void theAgentsFirstMessageIsOneLineAndTheHostSaysHowTheWorkshopGoes() throws Exception {
+        var run = run("23-first-message", options(), "3");
+
+        assertEquals("cd ~ && claude " + dev.incusspawn.incus.Container.shellQuote(WorkshopLaunch.KICKOFF), attached.getFirst());
+        assertTrue(brief().contains("Follow this playbook"), "the playbook stays in the brief file: " + brief());
+        assertTrue(run.text().contains("When you exit it, the review of what it proposed opens here."), run.text());
+        assertTrue(run.text().contains("'isx workshop review' in another terminal answers its read requests."), run.text());
+        assertTrue(run.text().indexOf("When you exit it") < run.text().indexOf("Nothing is waiting"), run.text());
     }
 
     @Test
@@ -459,16 +625,16 @@ class WorkshopLaunchTest {
     void anAgentThatTakesNoFirstMessageIsPointedAtTheBrief() throws Exception {
         built = new LinkedHashMap<>(Map.of("tpl-agy", Set.of("antigravity")));
 
-        var run = run("15-no-first-message", options(), "");
+        var run = run("15-no-first-message", options(), "3");
 
-        assertTrue(run.text().contains("Read /home/agentuser/WORKSHOP.md and follow it"), run.text());
+        assertTrue(run.text().contains(WorkshopLaunch.KICKOFF), run.text());
         assertTrue(scripts.stream().anyMatch(s -> s.contains("cat > " + WorkshopAgent.BRIEF_PATH)));
         assertEquals("cd ~ && agy", attached.getFirst());
     }
 
     @Test
     void theInstanceAndTheSessionAreNamedFromOneId() throws Exception {
-        run("16-names", options(), "");
+        run("16-names", options(), "3");
 
         var instance = destroyed.getFirst();
         assertTrue(instance.matches("workshop-[0-9a-f]{8}"), instance);
@@ -608,8 +774,9 @@ class WorkshopLaunchTest {
         // tpl-agent has an agent but is a container, and a VM without the nested isx does not fit either
         built.put("tpl-plain-vm", Set.of("claude"));
         vms = Set.of("tpl-plain-vm");
+        writeAgentTemplate();
 
-        var run = run("32-verify-builds-no-template", verifying(null));
+        var run = run("32-verify-builds-no-template", verifying(null), "n");
 
         assertEquals(1, run.exit());
         assertTrue(run.text().contains("type: vm"), run.text());
@@ -620,6 +787,64 @@ class WorkshopLaunchTest {
         var def = dev.incusspawn.config.ImageDef.parseYaml(WorkshopNested.definition());
         assertEquals("vm", def.getType());
         assertEquals("tpl-agent", def.getParent());
+    }
+
+    /** At a terminal, --verify-builds offers to write and build the template it needs, then goes on (#3481). */
+    @Test
+    void verifyBuildsOffersToWriteAndBuildItsTemplateAndThenContinues() throws Exception {
+        writeAgentTemplate();
+        var run = run("44-verify-builds-offer", verifying(null), "y", "", "3");
+
+        assertEquals(0, run.exit());
+        var file = ImageDef.userImagesDir().resolve("tpl-workshop-vm.yaml");
+        assertEquals(WorkshopNested.definition() + "\n", Files.readString(file));
+        assertEquals(List.of("tpl-workshop-vm"), builtByLaunch);
+        assertTrue(branched.getFirst().startsWith("tpl-workshop-vm -> "), branched.toString());
+    }
+
+    /** Without tpl-agent, which the written definition builds on, nothing is offered to write. */
+    @Test
+    void verifyBuildsWithoutTplAgentDoesNotOfferToWriteItsTemplate() throws Exception {
+        var run = run("46-verify-builds-no-parent", verifying(null));
+
+        assertEquals(1, run.exit());
+        assertFalse(Files.exists(ImageDef.userImagesDir().resolve("tpl-workshop-vm.yaml")));
+        assertTrue(builtByLaunch.isEmpty());
+        assertTrue(run.text().contains("isx build tpl-workshop-vm"), run.text());
+    }
+
+    /** A person's tpl-agent, as init writes it, which tpl-workshop-vm builds on. */
+    private static void writeAgentTemplate() throws IOException {
+        Files.createDirectories(ImageDef.userImagesDir());
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\nparent: tpl-minimal\ntools:\n  - claude\n");
+    }
+
+    @Test
+    void verifyBuildsWithItsTemplateWrittenOffersOnlyTheBuild() throws Exception {
+        writeAgentTemplate();
+        var yaml = "name: tpl-workshop-vm\nparent: tpl-agent\ntype: vm\ntools:\n  - nested-isx\n";
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-workshop-vm.yaml"), yaml);
+
+        var run = run("45-verify-builds-offer-build", verifying(null), "n");
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("Build tpl-workshop-vm now?"), run.text());
+        assertEquals(yaml, Files.readString(ImageDef.userImagesDir().resolve("tpl-workshop-vm.yaml")), "the person's file is left as it was");
+        assertTrue(builtByLaunch.isEmpty());
+    }
+
+    /** A tpl-workshop-vm of the person's that would not fit once built is refused as such, never built first. */
+    @Test
+    void verifyBuildsRefusesAWrittenTemplateThatWouldNotFitBeforeBuildingIt() throws Exception {
+        writeAgentTemplate();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-workshop-vm.yaml"), "name: tpl-workshop-vm\nparent: tpl-agent\ntype: vm\n");
+
+        var run = run("47-verify-builds-written-unfit", verifying(null));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("template 'tpl-workshop-vm' does not install nested-isx."), run.text());
+        assertFalse(run.text().contains("Build tpl-workshop-vm now?"), run.text());
+        assertTrue(builtByLaunch.isEmpty());
     }
 
     @Test
@@ -671,7 +896,7 @@ class WorkshopLaunchTest {
         Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_x\"\n");
         config = SpawnConfig.load();
 
-        var run = run("35-verify-builds", verifying(null), "");
+        var run = run("35-verify-builds", verifying(null), "3");
 
         assertEquals(0, run.exit());
         assertTrue(branched.getFirst().startsWith("tpl-workshop-vm -> "), "not tpl-agent, which is a container: " + branched);
@@ -712,7 +937,7 @@ class WorkshopLaunchTest {
         builtNestedTemplate();
         nestedAnswer = new String[] {"", "isx is not installed in this instance"};
 
-        var run = run("36-verify-builds-not-ready", verifying(null), "");
+        var run = run("36-verify-builds-not-ready", verifying(null), "3");
 
         assertEquals(0, run.exit());
         assertTrue(run.text().contains("The agent cannot build there"), run.text());
@@ -725,7 +950,7 @@ class WorkshopLaunchTest {
         builtNestedTemplate();
         nestedThrows = new dev.incusspawn.incus.IncusException("the agent is not answering");
 
-        var run = run("38-verify-builds-exec-fails", verifying(null), "");
+        var run = run("38-verify-builds-exec-fails", verifying(null), "3");
 
         assertEquals(0, run.exit());
         assertTrue(run.text().contains("The isx inside the instance does not answer."), run.text());
@@ -741,7 +966,7 @@ class WorkshopLaunchTest {
         config = SpawnConfig.load();
         nestedAnswer = new String[] {WorkshopNested.READY + "\n", "it did not finish in time"};
 
-        var run = run("39-verify-builds-cut-off", verifying(null), "");
+        var run = run("39-verify-builds-cut-off", verifying(null), "3");
 
         assertTrue(run.text().contains("did not take 'inherit' for: github."), run.text());
         assertTrue(brief().contains("Builds: this instance runs an isx"), "isx answered, so the agent can build: " + brief());
@@ -751,7 +976,7 @@ class WorkshopLaunchTest {
     void withoutVerifyBuildsTheNestedTemplateIsNotPreferredAndNothingIsRunForIt() throws Exception {
         builtNestedTemplate();
 
-        run("37-no-verify-builds", options(), "");
+        run("37-no-verify-builds", options(), "3");
 
         assertTrue(branched.getFirst().startsWith("tpl-agent -> "), branched.toString());
         assertTrue(readScripts.isEmpty());
