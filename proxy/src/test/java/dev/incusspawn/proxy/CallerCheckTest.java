@@ -5,9 +5,11 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
+import dev.incusspawn.util.Eventually;
 import io.vertx.core.internal.VertxInternal;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +30,8 @@ class CallerCheckTest {
         var release = new CompletableFuture<Void>();
         var entered = new CompletableFuture<Void>();
         var listings = new AtomicInteger();
+        // Each caller's deadline is a timer of this clock, which the test moves past (#3425)
+        var clock = new AdvancingClock();
         var registry = new InstanceRegistry(new IncusClient() {
             @Override public JqValue listJsonConfig() {
                 listings.incrementAndGet();
@@ -41,13 +45,16 @@ class CallerCheckTest {
             for (int i = 0; i < 8; i++) {
                 var answer = new CompletableFuture<Object>();
                 answers.add(answer);
-                vertx.runOnContext(v -> CallerCheck.identify(vertx, ProxyClock.SYSTEM, registry, r -> null,
+                vertx.runOnContext(v -> CallerCheck.identify(vertx, clock, registry, r -> null,
                         answer::complete, answer::completeExceptionally));
             }
             entered.get(3, TimeUnit.SECONDS);
             // DNS lookups and cache disk work share the pool: a blocking job still runs at once
             var other = vertx.executeBlocking(() -> "ran", false).toCompletionStage().toCompletableFuture();
             assertEquals("ran", other.get(2, TimeUnit.SECONDS));
+            var deadline = Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS);
+            Eventually.await("every caller waits for its deadline", () -> clock.dueTimes(deadline, deadline).size() == 8);
+            clock.advance(deadline.plusSeconds(1));
             for (var answer : answers) assertNull(answer.get(10, TimeUnit.SECONDS), "nobody passes");
             assertEquals(1, listings.get(), "the callers share one listing");
         } finally {
