@@ -894,8 +894,42 @@ public final class BranchFlow {
         }
 
         // The grant is the request's own: a copy never carries its source's (configureBranch)
+        var sshEntry = new RuntimeSetup.SshHostEntry[] {RuntimeSetup.SshHostEntry.NONE};
+        try {
+            startedAndReady(incus, preflight, prefetched, started, secret, placeholders, machineType, sshEntry);
+        } catch (RuntimeException | Error e) {
+            // Written before a failed branch's cleanup removes it, and not offered for a branch that failed
+            try {
+                sshEntry[0].await();
+            } catch (RuntimeException | Error waiting) {
+                e.addSuppressed(waiting);
+            }
+            throw e;
+        }
+        // Before the host integrations, which read it
+        sshEntry[0].finish(BuildOutput.bound());
+        // Once it is up and reachable over SSH: the host halves of its tools (#1720), from the read
+        // before the start, which holds the branch's build and stamps. Here as well as in
+        // readyForUse: a branch opens its shell without it, and an orchestrator's create
+        // (isx branch --format=json) would not reach it until a later start
+        HostIntegration.startedAll(incus, name, prefetched.instance(), BuildOutput.bound());
+        return prefetched;
+    }
+
+    /**
+     * The started branch's setup, its boot's record, and its CA, nameserver and identities, while
+     * its SSH entry is written beside them ({@link RuntimeSetup#configureSshHostEntry}), handed
+     * out in {@code sshEntry} as soon as it starts, so the caller finishes it however this ends.
+     */
+    private static void startedAndReady(IncusClient incus, Preflight preflight, RuntimeSetup.RuntimeConfig prefetched,
+                                        JqValue started, InstanceSecret.Delivery secret,
+                                        List<ProofToken.Placeholder> placeholders, MachineType machineType,
+                                        RuntimeSetup.SshHostEntry[] sshEntry) {
+        var req = preflight.request();
+        var name = req.name();
+        var networkMode = req.networkMode();
         var booted = InstanceLifecycle.withCurrentProofs(incus, name, secret, current -> {
-            RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
+            sshEntry[0] = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
             // Or the first shell would take this boot for one isx did not start.
@@ -920,12 +954,6 @@ public final class BranchFlow {
             InstanceLifecycle.reconcileAccountIdentities(incus, name, prefetched.instance(), preflight.settings(),
                     null, BuildOutput.bound());
         }
-        // Once it is up and reachable over SSH: the host halves of its tools (#1720), from the read
-        // before the start, which holds the branch's build and stamps. Here as well as in
-        // readyForUse: a branch opens its shell without it, and an orchestrator's create
-        // (isx branch --format=json) would not reach it until a later start
-        HostIntegration.startedAll(incus, name, prefetched.instance(), BuildOutput.bound());
-        return prefetched;
     }
 
     /**

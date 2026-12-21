@@ -88,6 +88,8 @@ Such a copy is owner-only in the key's own directory, and holds either the key i
 A public key is written `durable()` and `readable()`, since an empty one would count as present and be handed to every instance.
 Only the private key decides what it holds, so a public key that is a link to a missing target, or to one isx cannot reach, is derived again from the private key, as a missing one is.
 The managed SSH config and `known_hosts` take `durable().notFollowingLinks().ownerOnly()`: one lost to a power loss drops every Host block, or every pin until each instance starts again.
+A branch writes both on a virtual thread beside the rest of its start, since nothing before the shell reads them, and waits for them before its host integrations and before a failed branch's cleanup.
+Their syncs had cost a branch 10 to 18 ms in sequence (docs/dev/PERFORMANCE-NOTES.md "Durable host files on a branch's first start").
 Each is read with `readIfPresent`, so one that cannot be read is reported, never rewritten holding only the block or pin being added.
 `~/.ssh/config` takes `followingLinks()`, so a dotfiles link stays one, and a link to a missing target is reported rather than replaced by the `Include` line alone.
 Its bytes are written back as they were after the `Include` line, decoded only to look for that line, so a character that is not UTF-8 is never replaced.

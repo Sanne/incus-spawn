@@ -13,6 +13,14 @@ java --class-path common/target/classes:$(cat common/target/bench.classpath) ben
 
 To compare with another `HostLock`, compile that version's file into a directory of its own and put it first on the class path.
 
+## Durable host file writes
+
+`HostFileSync.java` times a `durable()` replace of a small host file against a `remadeWhenLost()` one, with the disk quiet, under a writing thread, and under a btrfs snapshot loop that needs `sudo btrfs` (docs/dev/PERFORMANCE-NOTES.md "Durable host files on a branch's first start"):
+
+```sh
+java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostFileSync.java [dir] [samples]
+```
+
 ## Git preparation
 
 `GitPreparationBench.java` exercises the production host preparation code three times with a fresh cache, reporting phase timings as JSON lines and removing its cache afterward:
