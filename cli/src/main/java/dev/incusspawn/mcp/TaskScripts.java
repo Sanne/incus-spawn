@@ -722,13 +722,18 @@ final class TaskScripts {
      * Stop the task's current run, and everything it started. Stopping the unit is not enough:
      * {@code su -} goes through PAM, which moves the run out of the unit's cgroup into a user
      * session scope, so the unit's KillMode never reaches it. Every process carrying the task's
-     * {@link #TASK_ENV} is signalled too, TERM first, then KILL.
+     * {@link #TASK_ENV} is signalled too, TERM first, then KILL to what is still there after two
+     * seconds; the wait ends as soon as none is left, so a run that stops on TERM is not waited for.
      */
     static String cancel(String taskId) {
         var d = dir(taskId);
-        var kill = "for s in TERM KILL; do for p in /proc/[0-9]*; do "
-                + "grep -qzx '" + TASK_ENV + "=" + taskId + "' \"$p/environ\" 2>/dev/null && kill -$s \"${p#/proc/}\" 2>/dev/null; "
-                + "done; [ $s = TERM ] && sleep 2; done; exit 0";
+        var task = "grep -qzx '" + TASK_ENV + "=" + taskId + "' \"$p/environ\" 2>/dev/null";
+        var kill = "left() { for p in /proc/[0-9]*; do " + task + " && return 0; done; return 1; }; "
+                + "for s in TERM KILL; do for p in /proc/[0-9]*; do "
+                + task + " && kill -$s \"${p#/proc/}\" 2>/dev/null; "
+                + "done; [ $s = TERM ] || break; i=0; t=$((SECONDS+2)); "
+                // Bounded in time as well as in polls: each poll reads every process's environment
+                + "while [ $i -lt 20 ] && [ $SECONDS -le $t ] && left; do sleep 0.1; i=$((i+1)); done; done; exit 0";
         var quoted = ExecScript.quote(kill);
         var sweep = "{ sudo -n bash -c " + quoted + " 2>/dev/null || bash -c " + quoted + "; }; ";
         return "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; " + NO_RUN_UNLESS_NUMBER
