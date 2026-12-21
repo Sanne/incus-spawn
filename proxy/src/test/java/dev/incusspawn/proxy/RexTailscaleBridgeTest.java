@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -755,16 +756,17 @@ class RexTailscaleBridgeTest {
         return range.first() + 5;
     }
 
-    /** A range whose port for 10.1.2.5 and 10.1.2.6 was free a moment ago. */
+    /**
+     * A range whose ports for 10.1.2.5 and 10.1.2.6 were both free a moment ago.
+     * The base is drawn below every OS's ephemeral range (Linux from 32768, macOS from 49152),
+     * so it never sits beside a port the OS just handed out (#3463).
+     */
     private static RexConfig.PortRange freeBase() throws IOException {
-        for (int attempt = 0; attempt < 50; attempt++) {
-            int port;
-            try (var probe = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-                port = probe.getLocalPort();
-            }
-            var first = port - 5;
-            if (first < 1024 || first + 300 > 65535) continue;
-            try (var other = new ServerSocket(first + 6, 1, InetAddress.getLoopbackAddress())) {
+        var random = ThreadLocalRandom.current();
+        for (int attempt = 0; attempt < 200; attempt++) {
+            var first = random.nextInt(10_000, 32_000 - 300);
+            try (var five = new ServerSocket(first + 5, 1, InetAddress.getLoopbackAddress());
+                 var six = new ServerSocket(first + 6, 1, InetAddress.getLoopbackAddress())) {
                 return new RexConfig.PortRange(first, first + 300);
             } catch (IOException taken) {
                 // try another
