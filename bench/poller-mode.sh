@@ -30,7 +30,11 @@ trap 'kill $fake 2>/dev/null || true; sudo rm -rf /run/incus; rm -rf "$out"' EXI
 sleep 1
 export HOME="$out/home"
 mkdir -p "$HOME"
-for bin in "$a" "$b"; do "$bin" ssh-proxy x </dev/null >/dev/null || { echo "$bin ssh-proxy failed against the fake" >&2; exit 1; }; done
+# Each build must work against the fake. One try may be a stall (on 25.6 it exits 1), so a second decides.
+for bin in "$a" "$b"; do
+  "$bin" ssh-proxy x </dev/null >/dev/null || "$bin" ssh-proxy x </dev/null >/dev/null \
+    || { echo "$bin ssh-proxy failed twice against the fake" >&2; exit 1; }
+done
 hyperfine -N -i --warmup 20 --runs "$runs" --export-json "$out/result.json" "$a ssh-proxy x" "$b ssh-proxy x" >/dev/null
 jq -r 'def ms: . * 10000 | round / 10;
   .results[] | (.times|sort) as $t | ($t|length) as $n | [$t[]|select(. < 1)] as $ok
