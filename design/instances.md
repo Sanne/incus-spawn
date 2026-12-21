@@ -230,6 +230,9 @@ Each piece of work on the path belongs to one of three classes, and its class de
 - Work the first screen needs, such as the secret and the proofs, runs in the one setup exec after the start.
 - Everything else runs beside the start or after the person can type.
   The branch waits for it before it returns only when its own cleanup depends on it, as it does for the host's Git remotes (design/git.md "Auto-remote: added while the branch starts").
+  The host halves of a template's tools (herdr, hc, Rex) start once the branch's SSH entry is written and run beside the shell that follows, on `isx shell` and the TUI's shell too (#3376).
+  Their messages are held and printed when the person leaves the shell, and a command without a shell, such as `isx branch --format=json` or `isx mcp`, waits for them before it returns.
+  They start after the branch's last step that can fail, so a failed branch's cleanup never runs while one of them is still adding the instance to its tool.
 
 A branch reads config.yaml and scans the tool directories once, in its preflight, and hands that read to every later step: the proofs, the CA check, the account-identity reconcile and the action's resolver (#3374).
 A step that read them again would make the person wait for the same files several times in a row.

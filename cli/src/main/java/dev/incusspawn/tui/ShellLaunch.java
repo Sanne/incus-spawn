@@ -86,35 +86,43 @@ final class ShellLaunch {
 
         BranchFlow.Preflight preflight;
         RuntimeSetup.RuntimeConfig prefetched;
-        // Held through the branch's start, so a rebuild cannot swap the template away meanwhile (#1212).
-        // The bound output: the TUI has released the terminal for the branch and the shell after it.
-        // The shell draws over what the branch printed; the TUI's binding keeps its warnings in the log.
-        try (var held = TemplateLock.reading(source, BuildOutput.bound())) {
-            // The dialog's read of the source, as isx branch passes its own, unless a swap or an
-            // event says the source changed since: then preflight reads it
-            var known = tui.branchSourceIfCurrent(source);
-            preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs, null, known, tui.branchBridge);
-            try (var block = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(source))) {
-                prefetched = BranchFlow.create(tui.incus, preflight);
-                held.close();
+        BranchFlow.Created branch = null;
+        try {
+            // Held through the branch's start, so a rebuild cannot swap the template away meanwhile (#1212).
+            // The bound output: the TUI has released the terminal for the branch and the shell after it.
+            // The shell draws over what the branch printed; the TUI's binding keeps its warnings in the log.
+            try (var held = TemplateLock.reading(source, BuildOutput.bound())) {
+                // The dialog's read of the source, as isx branch passes its own, unless a swap or an
+                // event says the source changed since: then preflight reads it
+                var known = tui.branchSourceIfCurrent(source);
+                preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs, null, known, tui.branchBridge);
+                try (var block = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(source))) {
+                    branch = BranchFlow.createHoldingIntegrations(tui.incus, preflight);
+                    prefetched = branch.runtime();
+                    held.close();
 
-                // As isx branch --mcp-client does: the terminal is released, so the user sees what it found
-                if (preflight.request().grantsMcpClient()) {
-                    McpClientGrant.reportScope(McpClientGrant.scope(preflight));
-                    McpClientGrant.check(tui.incus, name);
+                    // As isx branch --mcp-client does: the terminal is released, so the user sees what it found
+                    if (preflight.request().grantsMcpClient()) {
+                        McpClientGrant.reportScope(McpClientGrant.scope(preflight));
+                        McpClientGrant.check(tui.incus, name);
+                    }
+                    block.success(name + " ready");
                 }
-                block.success(name + " ready");
             }
+            var shellPrep = prefetched.toShellPrep();
+            var defaultCmd = new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, preflight.defs())
+                    .defaultCommandForBranch(preflight.template(), preflight.sourceInstance());
+            if (defaultCmd != null) {
+                shellPrep = shellPrep.withActionCommand(defaultCmd);
+            }
+            // From the instance read before its start, as isx branch does: no request of its own
+            ZmxSocketForward.interactiveShell(tui.incus, name, "agentuser", shellPrep,
+                    shellMenu(name, prefetched.instance(), shellPrep));
+        } finally {
+            // After the shell, which does not wait for herdr, hc or Rex (#3376); the TUI's
+            // binding keeps what they said in its log
+            if (branch != null) branch.integrations().finish(BuildOutput.bound());
         }
-        var shellPrep = prefetched.toShellPrep();
-        var defaultCmd = new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, preflight.defs())
-                .defaultCommandForBranch(preflight.template(), preflight.sourceInstance());
-        if (defaultCmd != null) {
-            shellPrep = shellPrep.withActionCommand(defaultCmd);
-        }
-        // From the instance read before its start, as isx branch does: no request of its own
-        ZmxSocketForward.interactiveShell(tui.incus, name, "agentuser", shellPrep,
-                shellMenu(name, prefetched.instance(), shellPrep));
     }
 
     /**
@@ -166,7 +174,18 @@ final class ShellLaunch {
         // and the TUI's binding keeps a copy in the log: a failed one would otherwise scroll away
         // under the shell.
         boolean wasStopped = "Stopped".equalsIgnoreCase(status);
-        InstancePrep.readyForUse(tui.incus, name, instance, machineType, BuildOutput.bound());
+        // Not waiting for herdr, hc or Rex (#3376): finished after the shell
+        var integrations = InstancePrep.readyForShell(tui.incus, name, instance, machineType, BuildOutput.bound()).integrations();
+        try {
+            shellIntoReady(name, instance, status, wasStopped, commandOverride, commandOnly, session);
+        } finally {
+            integrations.finish(BuildOutput.bound());
+        }
+    }
+
+    /** {@link #shellInto(ActionContext, String, boolean, ShellSession)} once the instance is ready for use. */
+    private void shellIntoReady(String name, io.hyperfoil.tools.jjq.value.JqValue instance, String status, boolean wasStopped,
+                                String commandOverride, boolean commandOnly, ShellSession session) {
         // A start changed its status, and a read that failed above holds nothing to prepare from
         if (wasStopped || status.isEmpty()) {
             instance = tui.incus.instanceMetadata(name);

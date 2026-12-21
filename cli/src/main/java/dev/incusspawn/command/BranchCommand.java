@@ -13,6 +13,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.PoolSpace;
 import dev.incusspawn.lifecycle.BranchFlow;
+import dev.incusspawn.lifecycle.HostIntegration;
 import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
@@ -128,7 +129,8 @@ public class BranchCommand extends BaseCommand {
 
     /** A branch {@link #create} made, and what opening its shell needs. */
     record Created(String source, BranchFlow.Preflight preflight,
-                           RuntimeSetup.RuntimeConfig prefetched, McpScope mcpScope) {}
+                           RuntimeSetup.RuntimeConfig prefetched, McpScope mcpScope,
+                           HostIntegration.Pending integrations) {}
 
     @Override
     protected CommandResult doExecute() throws Exception {
@@ -137,7 +139,8 @@ public class BranchCommand extends BaseCommand {
 
         if (outputFormat != OutputFormat.TABLE) {
             // A script captures the new name, so stdout holds only that, and no shell is opened.
-            var created = withStdoutOnStderr(this::create);
+            // A script gets the name once the instance is registered with the host's tools
+            var created = withStdoutOnStderr(() -> finished(create()));
             if (created == null) return CommandResult.valueOf(1);
             // plain stays the name alone, which name=$(isx branch ... --format=plain) captures
             outputFormat.printOne(BuildOutput.results(), outputFormat == OutputFormat.JSON
@@ -149,11 +152,29 @@ public class BranchCommand extends BaseCommand {
 
         var created = create();
         if (created == null) return CommandResult.valueOf(1);
+        try {
+            return openShell(created);
+        } finally {
+            // After the shell, which does not wait for herdr, hc or Rex (#3376): what they said
+            // is printed once the person is back, and none of their host commands is cut off
+            created.integrations().finish(BuildOutput.bound());
+        }
+    }
+
+    /** {@code created}, its host integrations finished; null for none. */
+    private static Created finished(Created created) {
+        if (created != null) created.integrations().finish(BuildOutput.bound());
+        return created;
+    }
+
+    /** What follows a branch made at a terminal: the shell, or why there is none. */
+    private CommandResult openShell(Created created) {
         if (noStart) {
             diskHint(created, false);
             return CommandResult.SUCCESS;
         }
         if (!IncusClient.hasTerminal()) {
+            finished(created);
             // The branch is done; only the shell needs a terminal (#1027).
             BuildOutput.step(format("isx did not open a shell, since this is not a terminal. From a terminal: isx shell %s", line(name)));
             return CommandResult.SUCCESS;
@@ -416,11 +437,11 @@ public class BranchCommand extends BaseCommand {
             return null;
         }
 
-        RuntimeSetup.RuntimeConfig prefetched;
+        BranchFlow.Created branch = null;
         McpScope mcpScope = null;
         try (var block = BuildOutput.branchHeader(line(name), line(named))) {
             try {
-                prefetched = BranchFlow.create(incus, preflight);
+                branch = BranchFlow.createHoldingIntegrations(incus, preflight);
             } catch (BranchFlow.BranchException e) {
                 if (!e.reported()) BuildOutput.error(lines(failure(e)));
                 return null;
@@ -432,8 +453,12 @@ public class BranchCommand extends BaseCommand {
                 if (!noStart) McpClientGrant.check(incus, name);
             }
             block.success(format("%s ready", line(name)));
+        } catch (RuntimeException | Error e) {
+            // A failure after the branch: what the integrations said still reaches the person
+            if (branch != null) branch.integrations().finish(BuildOutput.bound());
+            throw e;
         }
-        return new Created(named, preflight, prefetched, mcpScope);
+        return new Created(named, preflight, branch.runtime(), mcpScope, branch.integrations());
     }
 
     /** Who asks for the accounts a branch lacks: init's credential steps, at a terminal; overridden by tests. */
