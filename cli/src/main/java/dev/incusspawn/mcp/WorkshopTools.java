@@ -1148,7 +1148,8 @@ final class WorkshopTools {
         // edit staged at full stays current when the person lowers the tier
         return OverlayValidator.validate(entries, host.checkDefs, host.config, host.checkTools, ToolDefLoader.CDI_TOOLS,
                 new OverlayValidator.View(host.defs(), def -> checkView(manifest, def), def -> describe(manifest, def),
-                        host.tools()));
+                        host.tools(), def -> !def.isBuiltIn()
+                                && grant(manifest, DefinitionKind.TEMPLATE, def.getName(), sourceOf(def)) == Grant.NONE));
     }
 
     /**
@@ -1171,29 +1172,35 @@ final class WorkshopTools {
         var manifest = host.manifest();
         var checked = new LinkedHashMap<String, ImageDef>();
         host.defs().forEach((name, def) -> {
-            var seen = checkView(manifest, def);
-            if (seen != null) checked.put(name, seen);
+            checked.put(name, checkView(manifest, def));
         });
         return checked;
     }
 
     /**
-     * {@code def} as a check of this session sees it, or null when it sees none: whole when it
-     * is a built-in or the session may read its file; cut down to its name, parent, description
-     * and the names of its tools when the session may only list it; else the built-in of its name,
-     * if there is one. A finding then never quotes what the session may not read, its repositories
-     * and tool parameters included, and {@link #describe} names such a file by layer alone.
+     * {@code def} as a check of this session sees it: whole when it is a built-in or the session
+     * may read its file; cut down to its name, parent, description and the names of its tools when
+     * the session may only list it; else the built-in of its name, or, when there is none, its name
+     * and parent alone. A template on one the session may not read, such as the {@code tpl-agent}
+     * {@code isx init} wrote, then finds its parent and its chain (#3474): that it exists and what
+     * it inherits from is not a read. A finding never quotes what the session may not read, its
+     * repositories and tool parameters included, and {@link #describe} names such a file by layer alone.
      */
     private static ImageDef checkView(WorkshopManifest manifest, ImageDef def) {
         if (def.isBuiltIn()) return def;
         var grant = grant(manifest, DefinitionKind.TEMPLATE, def.getName(), sourceOf(def));
         if (grant == Grant.FULL) return def;
-        if (grant == Grant.NONE) return ImageDef.loadBuiltinByName(def.getName());
+        if (grant == Grant.NONE) {
+            var builtin = ImageDef.loadBuiltinByName(def.getName());
+            if (builtin != null) return builtin;
+        }
         var shown = new ImageDef();
         shown.setName(def.getName());
         shown.setParent(def.getParent());
-        shown.setDescription(def.getDescription());
-        shown.setTools(def.getTools().stream().map(ref -> new ToolDef.ToolRef(ref.getName())).toList());
+        if (grant == Grant.METADATA) {
+            shown.setDescription(def.getDescription());
+            shown.setTools(def.getTools().stream().map(ref -> new ToolDef.ToolRef(ref.getName())).toList());
+        }
         shown.setSource(def.getSource());
         return shown;
     }

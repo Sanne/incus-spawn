@@ -1445,7 +1445,10 @@ No tool takes a path: a create's destination must be one of the trusted director
 The server binds to the session its instance's stamp names, read from the instance and never from the guest, and checks that stamp again before every call.
 It stages through `StagingStore` alone, and only proposals: it never applies, answers a read request, raises the tier or discards a session, which are the person's on the host (`WorkshopNoWritePathTest`).
 A staged template is checked with everything already staged, and refused while it brings errors that were not there before it, so a refactoring stages a new parent before the templates that move onto it.
-That check, and every chain a listing shows, runs over the definitions the session may see: a hidden file of the person's is replaced by the built-in of its name, or left out.
+Every chain a listing shows runs over the definitions the session may see: a hidden file of the person's is replaced by the built-in of its name, or left out.
+The check replaces it the same way, but a hidden file with no built-in of its name stays in the check as its name and parent alone (#3474).
+So a template on the `tpl-agent` that `isx init` wrote stages at `builtin`, since that the parent exists and what it inherits from is not a read.
+A finding names such a template only when the agent already named it, as a parent; a child of it, such as one a staged delete would orphan, is counted instead (`OverlayValidator.View`).
 The check reads a template the session may list but not read as only what its listing shows: its name, parent, description and the names of its tools, without its repositories or tool parameters, and a finding names its file by layer, never by path.
 Whether a staged change still fits the file it was staged against is judged over the host's real definitions (`OverlayValidator.View`), so a change staged at `full` stays current when the person lowers the tier.
 A file a staged delete re-exposes from a lower layer is read the same way (`WorkshopTools.checkView`).
@@ -1457,7 +1460,7 @@ A stage reads the base of an edit, and runs the check of a delete, before it wri
 A session that names no instance binds none.
 Below `metadata` a create may not name a destination, so a stage never confirms a guessed `searchPaths` directory.
 
-What this gives up: whether a guessed name exists shows in a refusal, and a check the agent ran can pass where the review's check, over a hidden file, fails.
+What this gives up: whether a guessed name exists shows in a refusal and in a check of a template naming it as its parent, as does the chain above it, and a check the agent ran can pass where the review's check, over a hidden file, fails.
 The text of a hidden definition never leaves the host.
 
 ## Custom tools in the workshop

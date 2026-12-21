@@ -41,6 +41,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 /**
@@ -421,14 +422,23 @@ public final class OverlayValidator {
      * server's are (#3338). {@code targets} are the host's real definitions, read only to tell
      * whether a staged change still fits the file it was staged against, never for its content;
      * {@code exposed} gives the view of each definition a delete re-exposes from a lower layer,
-     * or null to leave it out; {@code describe} says where a definition comes from in a finding.
+     * or null to leave it out; {@code describe} says where a definition comes from in a finding;
+     * {@code hidden} is true of a definition the check may hold but no finding may name, which a
+     * finding then counts (#3474).
      */
     public record View(Map<String, ImageDef> targets, UnaryOperator<ImageDef> exposed,
-                       Function<ImageDef, String> describe, ToolDefLoader toolTargets) {
+                       Function<ImageDef, String> describe, ToolDefLoader toolTargets, Predicate<ImageDef> hidden) {
         public View {
             Objects.requireNonNull(targets, "targets");
             Objects.requireNonNull(exposed, "exposed");
             Objects.requireNonNull(describe, "describe");
+            Objects.requireNonNull(hidden, "hidden");
+        }
+
+        /** With every definition one a finding may name. */
+        public View(Map<String, ImageDef> targets, UnaryOperator<ImageDef> exposed,
+                    Function<ImageDef, String> describe, ToolDefLoader toolTargets) {
+            this(targets, exposed, describe, toolTargets, def -> false);
         }
 
         /**
@@ -531,6 +541,8 @@ public final class OverlayValidator {
         var servedTools = ToolProxyResolver.proxyToolSetups(config, tools);
 
         var served = new ServedDomains(config, toolTargets, tools);
+        // A staged name is the agent's own, so only the host's definitions are ever hidden
+        Predicate<ImageDef> hidden = def -> !stagedNames.contains(def.getName()) && view.hidden().test(def);
         var entryResults = new ArrayList<EntryValidation>(stagedEntries.size());
         var exposedTools = new LinkedHashMap<String, String>();
         for (var entry : stagedEntries) {
@@ -539,14 +551,14 @@ public final class OverlayValidator {
                         ? validateToolDelete(entry, toolTargets, tools, overlay, exposedTools, served)
                         : validateToolWrite(entry, parsedTools.get(entry.id()), toolTargets, tools, config, served));
             } else if (entry.operation() == Operation.DELETE) {
-                entryResults.add(validateDelete(entry, liveDefs, targets, overlay, cycleErrors, describe));
+                entryResults.add(validateDelete(entry, liveDefs, targets, overlay, cycleErrors, describe, hidden));
             } else {
                 entryResults.add(validateWrite(entry, parsedDefs.get(entry.id()), liveDefs, overlay,
                         cycleErrors, config, tools, cdiTools, allTools, servedTools, targets, describe));
             }
         }
 
-        var globalFindings = validateLiveDescendants(editedNames, stagedNames, overlay, cycleErrors);
+        var globalFindings = validateLiveDescendants(editedNames, stagedNames, overlay, cycleErrors, hidden);
         return new OverlayValidationResult(entryResults, globalFindings, overlay, exposedTools);
     }
 
@@ -707,7 +719,8 @@ public final class OverlayValidator {
                                                   Map<String, ImageDef> targets,
                                                   Map<String, ImageDef> overlay,
                                                   Map<String, String> cycleErrors,
-                                                  Function<ImageDef, String> describe) {
+                                                  Function<ImageDef, String> describe,
+                                                  Predicate<ImageDef> hidden) {
         var findings = new ArrayList<TemplateFinding>();
         var name = entry.name();
         var existing = targets.get(name);
@@ -730,13 +743,22 @@ public final class OverlayValidator {
         // If deleting removes the template from the overlay completely (no lower layer defines it),
         // any remaining template referencing it as parent would be orphaned.
         if (!overlay.containsKey(name)) {
-            overlay.values().stream()
+            var children = overlay.values().stream()
                     .filter(def -> !def.isRoot() && name.equals(def.getParent()))
+                    .toList();
+            children.stream()
+                    .filter(hidden.negate())
                     .map(ImageDef::getName)
                     .sorted()
                     .forEach(child -> findings.add(TemplateFinding.error("delete",
                             "Cannot delete template '" + name + "': template '"
                                     + OutputFormat.oneLine(child) + "' still uses it as its parent")));
+            var unnamed = children.stream().filter(hidden).count();
+            if (unnamed > 0) {
+                findings.add(TemplateFinding.error("delete", "Cannot delete template '" + name + "': "
+                        + (unnamed == 1 ? "a template this session may not read still uses it as its parent"
+                                : unnamed + " templates this session may not read still use it as their parent")));
+            }
         }
         // Its reach as the check sees it: the file's content only where the view shows it
         var seen = liveDefs.get(name);
@@ -876,7 +898,8 @@ public final class OverlayValidator {
             Set<String> editedNames,
             Set<String> stagedNames,
             Map<String, ImageDef> overlay,
-            Map<String, String> cycleErrors
+            Map<String, String> cycleErrors,
+            Predicate<ImageDef> hidden
     ) {
         if (editedNames.isEmpty()) return List.of();
         var findings = new ArrayList<TemplateFinding>();
@@ -888,8 +911,9 @@ public final class OverlayValidator {
             if (!inheritsEdited) continue;
             var repoConflict = ImageDef.repoConflict(def, overlay);
             if (repoConflict != null) {
-                findings.add(TemplateFinding.error("repos",
-                        "Live template '" + OutputFormat.oneLine(name) + "': " + repoConflict));
+                var which = hidden.test(def) ? "A template this session may not read"
+                        : "Live template '" + OutputFormat.oneLine(name) + "'";
+                findings.add(TemplateFinding.error("repos", which + ": " + repoConflict));
             }
         }
         return findings;
