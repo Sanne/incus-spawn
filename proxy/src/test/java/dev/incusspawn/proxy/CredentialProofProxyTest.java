@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -111,6 +112,11 @@ class CredentialProofProxyTest {
     final AtomicInteger listings = new AtomicInteger();
     /** How far the registry's clock runs ahead of the real one, to age its snapshot. */
     volatile long clockAhead;
+    /**
+     * The proxy's clock, and its registry's: a refused proof waits for the next listing, up to a
+     * second, which a test here passes at once rather than waiting out (#3425).
+     */
+    final AdvancingClock clock = new AdvancingClock();
 
     @BeforeAll static void start() throws Exception {
         previousHome = System.getProperty("user.home");
@@ -248,12 +254,14 @@ class CredentialProofProxyTest {
                 return JqValues.parse("[" + JqValues.toPrettyJsonString(JqObject.builder(3)
                         .put("name", "outer-instance").put("status", "Running").put("config", config.build()).build()) + "]");
             }
-        }, () -> System.currentTimeMillis() + clockAhead);
+        }, () -> clock.epochMillis() + clockAhead);
         registry.refresh();
+        clock.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load()) {
             @Override String fetchGcloudToken() { tokenFetches.incrementAndGet(); return "ya29.outer"; }
         };
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = clock;
         proxy.upstreamWsPort = upstreamPort;
         ContainerTls.startInBackground(proxy);
         proxy.useInstanceRegistry(registry);
@@ -938,6 +946,8 @@ class CredentialProofProxyTest {
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void theFirstNewProofWaitsForTheRefreshFloorAndOldProofsStayRefused(boolean websocket) throws Exception {
         serve(claude("api-key"));
+        // The floor is what this test checks, so its waits take real time
+        clock.passWaitsUpTo(Duration.ZERO);
         registry.refresh();
         var rotated = "66".repeat(32);
         stamp = ProofVerifier.stamp(rotated, ProofToken.declared());
@@ -970,12 +980,25 @@ class CredentialProofProxyTest {
                 catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
             });
             assertEquals("Bearer own-credential", independent.get(2, TimeUnit.SECONDS).authorization());
+            passTheRefreshDeadline();
             assertEquals(200, waiting.get(8, TimeUnit.SECONDS));
             for (int i = 0; i < 3; i++) assertEquals(200, http(GITHUB, "Authorization", invalid));
             assertEquals(before + 1, listings.get(), "the stalled worker remains shared even after its waiters time out");
         } finally {
             holdListing.complete(null);
         }
+    }
+
+    /**
+     * Once a refused proof waits for a listing that hangs, moves the clock past the deadline of
+     * that wait: {@link CallerCheck#REFRESH_WAIT_MILLIS}, from after the next listing was due.
+     */
+    private void passTheRefreshDeadline() throws Exception {
+        // Counted from the refusal, so longer by however old the snapshot was then, up to the
+        // interval between two listings
+        clock.advancePastTimerBetween("the proof refresh waits for its deadline",
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS - 500),
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS + InstanceRegistry.MISS_REFRESH_INTERVAL_MS));
     }
 
     @Test void aReloadWaitingOnAStalledListingDoesNotHoldUpAProofRefresh() throws Exception {
@@ -988,7 +1011,12 @@ class CredentialProofProxyTest {
             listingEntered.get(3, TimeUnit.SECONDS);
             // A proof the snapshot does not know refreshes from the event loop: it gives up at its
             // deadline and is relayed unchanged, rather than waiting for the reload to end
-            assertEquals(200, http(GITHUB, "Authorization", invalid));
+            var refused = CompletableFuture.supplyAsync(() -> {
+                try { return http(GITHUB, "Authorization", invalid); }
+                catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+            });
+            passTheRefreshDeadline();
+            assertEquals(200, refused.get(8, TimeUnit.SECONDS));
             assertEquals(invalid, received.get(1, TimeUnit.SECONDS).authorization());
             assertFalse(reloading.isDone(), "the reload is still waiting for its listing");
         } finally {
