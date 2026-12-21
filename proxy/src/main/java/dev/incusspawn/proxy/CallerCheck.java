@@ -39,9 +39,9 @@ final class CallerCheck {
      * (Vert.x closing) leaves the second try to the snapshot the proxy has, so the caller is
      * most likely refused again.
      */
-    static <T> void identify(Vertx vertx, HttpServerRequest req, InstanceRegistry registry,
+    static <T> void identify(Vertx vertx, ProxyClock clock, HttpServerRequest req, InstanceRegistry registry,
                              Function<InstanceRegistry, T> identify, Consumer<T> then) {
-        identify(vertx, registry, identify, then, e -> {
+        identify(vertx, clock, registry, identify, then, e -> {
             // The name it was routed by: a Host whose port does not parse has no authority
             ProxyLog.warn("Request to " + domainOf(req) + " failed: " + e.getMessage());
             refuse(req, 502, "Internal proxy error");
@@ -50,9 +50,9 @@ final class CallerCheck {
 
     /**
      * As above, for any caller, a WebSocket handshake included: {@code failed} answers instead
-     * of the 502.
+     * of the 502. {@code clock} sets the timers of the wait, so a test moves past them (#3425).
      */
-    static <T> void identify(Vertx vertx, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
+    static <T> void identify(Vertx vertx, ProxyClock clock, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
                              Consumer<T> then, Consumer<RuntimeException> failed) {
         var caller = identify.apply(registry);
         if (caller != null) {
@@ -63,12 +63,12 @@ final class CallerCheck {
         var wanted = registry.nextListing();
         var wait = registry.missRefreshDelayMillis();
         if (wait == 0) {
-            refreshAndRetry(vertx, registry, identify, then, failed, wanted);
+            refreshAndRetry(vertx, clock, registry, identify, then, failed, wanted);
             return;
         }
         // Each refused request waits once, and a listing is still taken at most once an interval:
         // one that started after the refusal meanwhile is the answer
-        vertx.setTimer(wait, id -> {
+        clock.setTimer(vertx, wait, id -> {
             T again;
             try {
                 again = identify.apply(registry);
@@ -77,16 +77,16 @@ final class CallerCheck {
                 return;
             }
             if (again != null || registry.listedFrom(wanted)) answer(then, failed, again);
-            else refreshAndRetry(vertx, registry, identify, then, failed, wanted);
+            else refreshAndRetry(vertx, clock, registry, identify, then, failed, wanted);
         });
     }
 
-    private static <T> void refreshAndRetry(Vertx vertx, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
+    private static <T> void refreshAndRetry(Vertx vertx, ProxyClock clock, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
                                             Consumer<T> then, Consumer<RuntimeException> failed, long wanted) {
         // Not refresh(): the request path schedules one for the same miss, which may be listing
         // already, and from before the start that rotated the secret. Shared, so a burst of refused
         // callers while Incus hangs holds one worker, not one each
-        ListingWait.from(vertx, registry, wanted, REFRESH_WAIT_MILLIS).onComplete(ignored -> {
+        ListingWait.from(vertx, clock, registry, wanted, REFRESH_WAIT_MILLIS).onComplete(ignored -> {
             T again;
             try {
                 again = identify.apply(registry);

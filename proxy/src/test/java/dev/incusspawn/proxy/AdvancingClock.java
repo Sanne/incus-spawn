@@ -31,6 +31,8 @@ final class AdvancingClock implements ProxyClock {
     record Timer(Vertx vertx, Context context, long dueNanos, long delayMillis, Handler<Long> handler) {}
 
     private final AtomicLong offsetNanos = new AtomicLong();
+    /** The longest timer that fires at once, moving the clock by its delay; 0 while none does. */
+    private volatile long passesMillis;
     private final Map<Long, Timer> pending = new ConcurrentHashMap<>();
     /** Every timer set since the last {@link #forget}, fired or not. */
     private final List<Timer> set = new CopyOnWriteArrayList<>();
@@ -49,6 +51,26 @@ final class AdvancingClock implements ProxyClock {
         return Instant.now(); // system clock: see above
     }
 
+    /**
+     * The wall clock in epoch milliseconds, moved by {@link #advance} as {@link #nanoTime} is: what
+     * a test hands an {@link InstanceRegistry} as its clock, so a listing's age grows with the waits
+     * this clock passes. Unlike {@link #now}, which the caches compare with file times.
+     */
+    long epochMillis() {
+        return System.currentTimeMillis() + TimeUnit.NANOSECONDS.toMillis(offsetNanos.get()); // system clock: moved on by the offset
+    }
+
+    /**
+     * From now on, a timer of up to {@code longest} fires as soon as it is set, the clock moved
+     * forward by its delay, as if that wait had passed at once (#3425): for a class whose code waits
+     * on every request, such as a refused proof's wait for the next listing, which a test does not
+     * check the length of. A longer timer still runs in real time, or until {@link #advance}.
+     * {@link #forget} ends it.
+     */
+    void passWaitsUpTo(Duration longest) {
+        passesMillis = longest.toMillis();
+    }
+
     @Override
     public long setTimer(Vertx vertx, long delayMillis, Handler<Long> handler) {
         var timer = new Timer(vertx, vertx.getOrCreateContext(),
@@ -59,6 +81,7 @@ final class AdvancingClock implements ProxyClock {
         });
         pending.put(id, timer);
         set.add(timer);
+        if (delayMillis <= passesMillis) advance(Duration.ofMillis(delayMillis));
         return id;
     }
 
@@ -69,10 +92,11 @@ final class AdvancingClock implements ProxyClock {
     }
 
     /**
-     * Leaves every timer set so far to the system clock alone: {@link #advance} no longer fires it.
-     * A test sharing this clock with earlier ones calls it first.
+     * Leaves every timer set so far to the system clock alone: {@link #advance} no longer fires it,
+     * and ends {@link #passWaitsUpTo}. A test sharing this clock with earlier ones calls it first.
      */
     void forget() {
+        passesMillis = 0;
         pending.clear();
         set.clear();
     }

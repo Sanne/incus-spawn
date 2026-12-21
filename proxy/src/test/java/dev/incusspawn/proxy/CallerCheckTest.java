@@ -41,7 +41,7 @@ class CallerCheckTest {
             for (int i = 0; i < 8; i++) {
                 var answer = new CompletableFuture<Object>();
                 answers.add(answer);
-                vertx.runOnContext(v -> CallerCheck.identify(vertx, registry, r -> null,
+                vertx.runOnContext(v -> CallerCheck.identify(vertx, ProxyClock.SYSTEM, registry, r -> null,
                         answer::complete, answer::completeExceptionally));
             }
             entered.get(3, TimeUnit.SECONDS);
@@ -84,7 +84,7 @@ class CallerCheckTest {
                 // A context of its own, round robin over the loops, as each accepted connection gets
                 ((VertxInternal) vertx).createEventLoopContext().runOnContext(v -> {
                     var own = Thread.currentThread();
-                    CallerCheck.identify(vertx, registry, r -> null,
+                    CallerCheck.identify(vertx, ProxyClock.SYSTEM, registry, r -> null,
                             caller -> answer.complete(new Thread[] {own, Thread.currentThread()}),
                             answer::completeExceptionally);
                     refused.countDown();

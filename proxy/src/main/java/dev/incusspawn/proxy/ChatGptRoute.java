@@ -372,7 +372,7 @@ final class ChatGptRoute {
             refuseProof(req.response(), op, sourceAddress, "no ChatGPT session is bound to this instance");
             return;
         }
-        CallerCheck.identify(vertx, req, registry, r -> {
+        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> {
             var named = named(r, sourceAddress, byProofAlone, digests);
             return named != null && proof.test(named.binding()) ? named : null;
         }, named -> {
@@ -764,7 +764,7 @@ final class ChatGptRoute {
         }
         // Decided like an HTTP call (#1800): a snapshot from before the instance's start is
         // listed again, so from here this method owns the flow and ends it on every refusal
-        CallerCheck.identify(vertx, registry, r -> validAccessCaller(r, sourceAddress, byProofAlone, digest), named -> {
+        CallerCheck.identify(vertx, proxy.upstream.clock, registry, r -> validAccessCaller(r, sourceAddress, byProofAlone, digest), named -> {
             if (named == null) {
                 warnOnce("Refusing a ChatGPT WebSocket from " + describe(sourceAddress) + ": no valid proof");
                 flow.end();

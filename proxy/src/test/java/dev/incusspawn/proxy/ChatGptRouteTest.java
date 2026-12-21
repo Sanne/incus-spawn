@@ -95,6 +95,12 @@ class ChatGptRouteTest {
     static volatile boolean backendRefuses;
     static volatile long mintedTtlSeconds = 3600;
 
+    /**
+     * The proxy's clock, and its registry's: a refused proof waits for the next listing, up to a
+     * second, which every test here passes at once rather than waiting out (#3425).
+     */
+    static final AdvancingClock CLOCK = new AdvancingClock();
+
     @BeforeAll
     static void start() throws Exception {
         originalHome = System.getProperty("user.home");
@@ -137,6 +143,7 @@ class ChatGptRouteTest {
 
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load());
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = CLOCK;
         proxy.overrideUpstream(ChatGptRoute.CHATGPT, "127.0.0.1", stubPort);
         proxy.overrideUpstream(ChatGptRoute.AUTH, "127.0.0.1", stubPort);
         // Where a Host spelled another way would be relayed, if the route did not take it
@@ -161,6 +168,8 @@ class ChatGptRouteTest {
     /** A fresh session for every test, and the worker instance bound to it with SECRET's proofs. */
     @BeforeEach
     void freshSession() {
+        CLOCK.forget();
+        CLOCK.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         seen.clear();
         refreshBodies.clear();
         revokeBodies.clear();
@@ -225,7 +234,7 @@ class ChatGptRouteTest {
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
         registry.refresh();
         proxy.useInstanceRegistry(registry);
     }
@@ -435,7 +444,7 @@ class ChatGptRouteTest {
         // The instance restarted: a new secret, new proofs, which Incus lists but the registry
         // has not read yet (a start does not signal the proxy)
         listing = listing(OTHER_SECRET, sessionId, OTHER_SECRET, ACCOUNT);
-        Thread.sleep(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 100);
+        CLOCK.advance(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 100));
         var proofs = ChatGptProof.derive(OTHER_SECRET, ACCOUNT, sessionId);
 
         var reply = backend("POST", "/backend-api/codex/responses", accessPlaceholder(proofs.access()));

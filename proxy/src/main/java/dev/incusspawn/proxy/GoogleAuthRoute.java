@@ -244,7 +244,7 @@ final class GoogleAuthRoute {
             refuseProof(resp, sourceAddress, "no instance is known to the proxy");
             return;
         }
-        CallerCheck.identify(vertx, req, registry, r -> provenBinding(r, sourceAddress, digest, byProofAlone), binding -> {
+        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> provenBinding(r, sourceAddress, digest, byProofAlone), binding -> {
             if (binding != null) {
                 identified.accept(binding.caller());
                 then.accept(binding);
@@ -370,7 +370,7 @@ final class GoogleAuthRoute {
         }
         // Paused before anything waits, as Upstream.relayRequest needs a body it may yet relay
         if (!req.isEnded()) req.pause();
-        CallerCheck.identify(vertx, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
+        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
             if (signIn == null || signIn.account() == null) {
                 relay.run();
                 return;
@@ -472,7 +472,7 @@ final class GoogleAuthRoute {
             refuse(req.response(), 403, "forbidden", "the proxy has not listed the instances yet; try again in a few seconds");
             return;
         }
-        CallerCheck.identify(vertx, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
+        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
             if (signIn == null || signIn.account() == null) {
                 proxy.upstream.relayBuffered(req, TOKEN, body);
                 return;
