@@ -75,6 +75,14 @@ final class WorkshopTools {
     private final InstanceBackend backend;
     private final StagingStore store;
     private final Supplier<WorkshopDocs> docs;
+    /**
+     * The read requests this server refused and recorded that the user has not answered as far
+     * as the agent knows, by kind and name (#3484): the next result after an answer says it.
+     */
+    private final Map<String, Waiting> waiting = new LinkedHashMap<>();
+
+    /** A read request the agent waits on: the file the host recorded for it. */
+    private record Waiting(DefinitionKind kind, String name, Path path) {}
 
     WorkshopTools(WorkshopBinding binding, InstanceBackend backend, StagingStore store, Supplier<WorkshopDocs> docs) {
         this.binding = binding;
@@ -142,7 +150,68 @@ final class WorkshopTools {
     List<McpTool> all() {
         return List.of(searchDocs(), readDoc(), listTemplates(), readTemplate(), listTools(), readTool(),
                 listAccounts(), validateTemplate(), stageTemplate(), stageDeleteTemplate(), validateTool(), stageTool(),
-                stageDeleteTool(), listStaged(), unstage());
+                stageDeleteTool(), listStaged(), unstage()).stream().map(this::tellingAnswers).toList();
+    }
+
+    /**
+     * {@code tool}, whose result, a refusal's included, ends with the user's answers to the read
+     * requests the agent waits on, so the agent learns of a grant without the user relaying it.
+     */
+    private McpTool tellingAnswers(McpTool tool) {
+        return new McpTool(tool.name(), tool.description(), tool.inputSchema(), tool.outputSchema(), tool.annotations(),
+                (args, ctx) -> {
+                    ToolResult result;
+                    try {
+                        result = tool.handler().call(args, ctx);
+                    } catch (ToolError e) {
+                        var answers = answers();
+                        if (answers.isEmpty()) throw e;
+                        throw new ToolError(e.code, e.getMessage() + "\n\n" + answers, e);
+                    }
+                    var answers = answers();
+                    return answers.isEmpty() ? result
+                            : new ToolResult(result.text() + "\n\n" + answers, result.structured(), result.error());
+                });
+    }
+
+    /**
+     * One line for each read request the user answered since the agent last heard of it: allowed
+     * when the session may now read the file whole, declined when the request is gone without
+     * that. "" when there is none, and without reading the session when nothing waits.
+     */
+    private String answers() {
+        List<Waiting> asked;
+        synchronized (waiting) {
+            if (waiting.isEmpty()) return "";
+            asked = List.copyOf(waiting.values());
+        }
+        WorkshopManifest manifest;
+        try {
+            manifest = store.loadRequired(binding.sessionId());
+        } catch (IOException | RuntimeException e) {
+            // The call's own result says what is wrong with the session
+            return "";
+        }
+        var lines = new ArrayList<String>();
+        for (var w : asked) {
+            var what = "the " + w.kind().wireName() + " '" + w.name() + "'";
+            String line;
+            if (grant(manifest, w.kind(), w.name(), w.path()) == Grant.FULL) {
+                line = "The user allowed your read of " + what + ": read_" + w.kind().wireName() + " reads it now.";
+            } else if (manifest.pendingReadRequests().stream().noneMatch(p -> p.kind() == w.kind() && p.name().equals(w.name()))) {
+                line = "The user declined your read of " + what + ": carry on without it, or ask the user why.";
+            } else {
+                continue;
+            }
+            synchronized (waiting) {
+                if (waiting.remove(key(w.kind(), w.name()), w)) lines.add(line);
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    private static String key(DefinitionKind kind, String name) {
+        return kind.wireName() + ":" + name;
     }
 
     // ---- Documentation ----
@@ -1384,7 +1453,11 @@ final class WorkshopTools {
         try {
             store.recordPendingRead(binding.sessionId(), new PendingReadRequest(kind, name, layer,
                     source.toAbsolutePath().normalize().toString(), why, Instant.now()));
-            recorded = "A read request is recorded. ";
+            var path = source.toAbsolutePath().normalize();
+            synchronized (waiting) {
+                waiting.put(key(kind, name), new Waiting(kind, name, path));
+            }
+            recorded = "A read request is recorded. When the user answers it, the result of your next call here says so. ";
         } catch (StagingStore.StagingLimitException e) {
             recorded = "Too many read requests are waiting already, so this one was not recorded. ";
         } catch (IOException | RuntimeException e) {
