@@ -49,7 +49,7 @@ public final class IncusDiagnostics {
     }
 
     /**
-     * Read memory stats from /proc/meminfo via container exec.
+     * Read memory stats from /proc/meminfo via container exec (grep, never awk: the base image has none).
      * Returns [MemTotal, MemAvailable, SwapTotal, SwapFree] in kB, or null on failure.
      */
     private long[] getMemoryInfo() {
@@ -57,7 +57,7 @@ public final class IncusDiagnostics {
             var running = firstRunning();
             if (running == null) return null;
             var result = read(running, "sh", "-c",
-                    "awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1, $2}' /dev/.lxc/proc/meminfo 2>/dev/null || awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1, $2}' /proc/meminfo");
+                    "grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /dev/.lxc/proc/meminfo 2>/dev/null || grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo");
             if (!result.success()) return null;
             long memTotal = 0, memAvail = 0, swapTotal = 0, swapFree = 0;
             for (var line : result.stdout().strip().split("\n")) {

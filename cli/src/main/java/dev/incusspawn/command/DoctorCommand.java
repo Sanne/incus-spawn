@@ -3099,7 +3099,7 @@ public class DoctorCommand extends BaseCommand {
         if (!gatewayIp.isEmpty()) {
             try {
                 var result = GuestExec.in(incus, name).within(DNS_CHECK_LIMIT).root("sh", "-c",
-                        "getent hosts " + probeDomain + " 2>/dev/null | awk '{print $1}'")
+                        "getent hosts " + probeDomain + " 2>/dev/null | cut -d' ' -f1")
                         .capture(CHECK_OUTPUT_BYTES).orThrow();
                 if (result.success() && result.stdout().strip().equals(gatewayIp)) {
                     findings.add(Finding.ok(prefix + "DNS interception", probeDomain + " -> gateway"));
