@@ -10,7 +10,7 @@ import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.tool.YamlToolAction;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -20,6 +20,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 @CommandDefinition(
         name = "run",
@@ -68,8 +71,8 @@ public class RunCommand extends BaseCommand {
             var noDefault = noDefaultAction(name, ref, allActions);
             if (noDefault != null) {
                 // Fall back to shell; a broken reference is a warning
-                if (ref == null) BuildOutput.step(noDefault + ", opening a shell");
-                else BuildOutput.warn(noDefault + ".", "Opening a shell instead.");
+                if (ref == null) BuildOutput.step(format("%s, opening a shell", line(noDefault)));
+                else BuildOutput.warn(format("%s.", line(noDefault)), "Opening a shell instead.");
                 var prep = prepared.shellPrep();
                 var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
                         resolver.shellMenu(name, instance, parent, prep.workdir()));
@@ -77,12 +80,12 @@ public class RunCommand extends BaseCommand {
                 return CommandResult.SUCCESS;
             }
             toolAction = ActionResolver.findActionByRef(ref, allActions).orElseThrow();
-            BuildOutput.step("Running default action: " + toolAction.label());
+            BuildOutput.step(format("Running default action: %s", line(toolAction.label())));
         } else {
             // Execute named action
             var namedAction = ActionResolver.findActionByRef(action, allActions);
             if (namedAction.isEmpty()) {
-                var available = new ArrayList<String>();
+                var available = new ArrayList<TerminalText>();
                 var actionsByTool = new LinkedHashMap<String, List<ToolAction>>();
                 for (var a : allActions) {
                     actionsByTool.computeIfAbsent(a.toolName(), k -> new ArrayList<>()).add(a);
@@ -92,21 +95,21 @@ public class RunCommand extends BaseCommand {
                     var toolName = entry.getKey();
                     var actions = entry.getValue();
                     if (actions.size() == 1 && actions.get(0).id().isEmpty()) {
-                        available.add(toolName + " - " + actions.get(0).label());
+                        available.add(format("%s - %s", line(toolName), line(actions.get(0).label())));
                     } else {
                         for (var a : actions) {
                             var ref = a.id().map(id -> toolName + ":" + id).orElse(toolName);
-                            available.add(ref + " - " + a.label());
+                            available.add(format("%s - %s", line(ref), line(a.label())));
                         }
                     }
                 }
-                BuildOutput.error("action '" + action + "' not found for instance '" + name + "'."
-                        + (available.isEmpty() ? "" : " Available actions:"),
-                        available.toArray(String[]::new));
+                BuildOutput.error(format(available.isEmpty() ? "action '%s' not found for instance '%s'."
+                                : "action '%s' not found for instance '%s'. Available actions:",
+                        line(action), line(name)), available.toArray(TerminalText[]::new));
                 return CommandResult.valueOf(1);
             }
             toolAction = namedAction.get();
-            BuildOutput.step("Running action: " + toolAction.label());
+            BuildOutput.step(format("Running action: %s", line(toolAction.label())));
         }
 
         var context = resolver.buildActionContext(name, instance, parent);
@@ -115,7 +118,7 @@ public class RunCommand extends BaseCommand {
         var cmd = toolAction.shellCommand(context);
         if (cmd.isPresent()) {
             // Action wants to run a shell command
-            BuildOutput.step("Connecting to " + name);
+            BuildOutput.step(format("Connecting to %s", line(name)));
             var prep = prepared.shellPrep();
             var shellCmd = cmd.get();
             var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
@@ -147,14 +150,15 @@ public class RunCommand extends BaseCommand {
      * What an action that ran directly did: a step, or why it failed as an error. Returns whether it
      * succeeded. A success may quote the action's own text (a copy-to-clipboard action without a
      * clipboard shows it), which a tool's YAML chooses, so nothing in it may drive the terminal
-     * ({@link TerminalLink#plainText}); its tabs and line breaks stay, since it is there to be copied.
+     * ({@link TerminalText#plain}); its tabs and line breaks stay, since it is there to be copied.
      */
     public static boolean report(ActionResult result) {
         var message = result.message();
         if (result.success()) {
-            if (message != null && !message.isBlank()) BuildOutput.step(TerminalLink.plainText(message));
+            if (message != null && !message.isBlank()) BuildOutput.step(TerminalText.plain(message));
         }
-        else BuildOutput.error(message == null || message.isBlank() ? "the action failed." : message);
+        else if (message == null || message.isBlank()) BuildOutput.error("the action failed.");
+        else BuildOutput.error(TerminalText.lines(message));
         return result.success();
     }
 

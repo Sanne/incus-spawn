@@ -9,6 +9,7 @@ import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Privilege;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -20,6 +21,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
 
 /**
  * Bare, {@code isx mcp} is the MCP server an agent starts; {@code isx mcp setup} is the person's
@@ -134,8 +140,8 @@ public class McpCommand extends BaseCommand {
         int register(String agent, String isxPath) {
             var client = Client.named(agent);
             if (client == null) {
-                BuildOutput.error(agent == null || agent.isBlank() ? "Name the agent to register with: claude, codex or opencode."
-                                : "isx mcp register knows claude, codex and opencode, not '" + OutputFormat.oneLine(agent) + "'.",
+                BuildOutput.error(agent == null || agent.isBlank() ? literal("Name the agent to register with: claude, codex or opencode.")
+                                : format("isx mcp register knows claude, codex and opencode, not '%s'.", line(agent)),
                         "For any other agent, add the entry 'isx mcp config' prints to its user-wide MCP settings.");
                 return 1;
             }
@@ -144,7 +150,7 @@ public class McpCommand extends BaseCommand {
                 return 1;
             }
             if (!hasCommand(client.tool)) {
-                BuildOutput.error(client.label + " is not installed on this host: '" + client.tool + "' is not on the PATH.");
+                BuildOutput.error(format("%s is not installed on this host: '%s' is not on the PATH.", line(client.label), line(client.tool)));
                 return 1;
             }
             var form = launch.form();
@@ -155,28 +161,32 @@ public class McpCommand extends BaseCommand {
             for (var remove : client.remove) replaced |= run(remove, directory).exit() == 0;
             var added = run(add, directory);
             if (added.exit() != 0) {
-                var details = new ArrayList<String>();
-                if (!added.output().isBlank()) details.add(OutputFormat.oneLine(added.output().strip()));
-                if (replaced) details.add("The earlier '" + McpClientRegistration.SERVER_NAME + "' entry was already removed.");
-                details.add("Register it yourself: " + McpLaunch.display(add));
-                BuildOutput.error(client.label + " could not register isx (exit " + added.exit() + ").", details.toArray(String[]::new));
+                var details = new ArrayList<TerminalText>();
+                if (!added.output().isBlank()) details.add(line(added.output().strip()));
+                if (replaced) details.add(literal("The earlier '" + McpClientRegistration.SERVER_NAME + "' entry was already removed."));
+                details.add(format("Register it yourself: %s", line(McpLaunch.display(add))));
+                BuildOutput.error(format("%s could not register isx (exit %s).", line(client.label), number(added.exit())),
+                        details.toArray(TerminalText[]::new));
                 return 1;
             }
-            BuildOutput.ok((replaced ? "Replaced the registration of '" : "Registered '") + McpClientRegistration.SERVER_NAME
-                    + "' with " + client.label + ": " + McpLaunch.display(McpLaunch.command(isxPath, form)));
+            BuildOutput.ok(format(replaced ? "Replaced the registration of '" + McpClientRegistration.SERVER_NAME + "' with %s: %s"
+                            : "Registered '" + McpClientRegistration.SERVER_NAME + "' with %s: %s",
+                    line(client.label), line(McpLaunch.display(McpLaunch.command(isxPath, form)))));
             if (form == McpLaunch.Form.SG) {
                 BuildOutput.stepNote("It runs under sg " + McpLaunch.GROUP + ", so it reaches Incus from a session older than that group.");
             } else if (launch.sessionRefused(form)) {
-                BuildOutput.warn("sg is not installed, so isx mcp runs with the groups of " + client.label + "'s session, which lacks "
-                        + McpLaunch.GROUP + ".", "Start " + client.label + " again from a new login, or log out and in, before using isx over MCP.");
+                BuildOutput.warn(format("sg is not installed, so isx mcp runs with the groups of %s's session, which lacks "
+                                + McpLaunch.GROUP + ".", line(client.label)),
+                        format("Start %s again from a new login, or log out and in, before using isx over MCP.", line(client.label)));
             }
             if (!client.timeout.isEmpty() && run(client.timeout, directory).exit() != 0) {
-                BuildOutput.warn("The entry works, but " + client.label + " still ends any isx call after its own default time limit,"
-                                + " so a long wait or command through isx will time out.",
-                        "Add 'tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "' under ["
-                                + "mcp_servers." + McpClientRegistration.SERVER_NAME + "] in " + client.label + "'s config.toml, or run this again.");
+                BuildOutput.warn(format("The entry works, but %s still ends any isx call after its own default time limit,"
+                                + " so a long wait or command through isx will time out.", line(client.label)),
+                        format("Add 'tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "' under ["
+                                + "mcp_servers." + McpClientRegistration.SERVER_NAME + "] in %s's config.toml, or run this again.",
+                                line(client.label)));
             }
-            BuildOutput.stepNote(client.label + " may load it only in a new session.");
+            BuildOutput.stepNote(format("%s may load it only in a new session.", line(client.label)));
             return 0;
         }
 

@@ -9,7 +9,11 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.proxy.McpClientCheck;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * The check after a branch granted MCP control (#915), the same from {@code isx branch} and the
@@ -31,7 +35,7 @@ public final class McpClientGrant {
         try {
             policy = McpConfig.load();
         } catch (McpConfig.Invalid e) {
-            BuildOutput.warn(e.getMessage(), "isx mcp refuses every call until it is fixed.");
+            BuildOutput.warn(lines(e.getMessage()), "isx mcp refuses every call until it is fixed.");
             return null;
         }
         var source = preflight.sourceInstance().path("config");
@@ -47,8 +51,8 @@ public final class McpClientGrant {
     /** Says what the coordinator may control, and warns of each way the two lists disagree. */
     public static void reportScope(McpScope scope) {
         if (scope == null) return;
-        BuildOutput.step("MCP control: " + scope.summary());
-        scope.mismatches().forEach(BuildOutput::warn);
+        BuildOutput.step(format("MCP control: %s", line(scope.summary())));
+        scope.mismatches().forEach(mismatch -> BuildOutput.warn(lines(mismatch)));
     }
 
     /**
@@ -56,14 +60,14 @@ public final class McpClientGrant {
      * user is here to see it, and reports what it found through {@link BuildOutput}.
      */
     public static void check(IncusClient incus, String name) {
-        BuildOutput.stepStart("Checking isx mcp from " + name);
+        BuildOutput.stepStart(format("Checking isx mcp from %s", line(name)));
         var reached = McpClientCheck.run(incus, name);
-        if (reached.ok()) BuildOutput.stepDone("isx " + OutputFormat.oneLine(reached.version()) + ", " + reached.tools() + " tools");
+        if (reached.ok()) BuildOutput.stepDone(format("isx %s, %s tools", line(reached.version()), TerminalText.number(reached.tools())));
         else {
             // A warning, not a failed step: the branch is made either way, and the TUI keeps a
             // warning in its log, where the shell that follows cannot draw over it
             BuildOutput.stepBreak();
-            BuildOutput.stepWarn(reached.describe(name));
+            BuildOutput.stepWarn(lines(reached.describe(name)));
         }
     }
 }
