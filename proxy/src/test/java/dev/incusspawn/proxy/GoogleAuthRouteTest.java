@@ -127,7 +127,7 @@ class GoogleAuthRouteTest {
     @BeforeEach
     void fresh() {
         CLOCK.forget();
-        CLOCK.passWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+        CLOCK.passListingWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         seen.clear();
         tokenBodies.clear();
         tokenRequests.set(0);

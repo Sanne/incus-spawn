@@ -1830,7 +1830,7 @@ public class MitmProxy {
                 promise.tryComplete();
                 releaseProofRefresh(promise);
             } else {
-                upstream.clock.setTimer(vertx, delay, ignored -> refreshProofsWhenDue(registry, promise, deadline));
+                upstream.clock.setListingWait(vertx, delay, ignored -> refreshProofsWhenDue(registry, promise, deadline));
             }
             return;
         }
