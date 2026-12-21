@@ -66,6 +66,8 @@ class WorkshopReviewTest {
     boolean buildSucceeds = true;
     /** What the editor seam does to the file it opens. */
     Consumer<Path> editor = file -> { };
+    /** What the editor seam throws instead, as when the editor could not start. */
+    IOException editorFails;
     /** What isx build would read in the working directory, when its .incus-spawn/ adds to the trusted layers. */
     Map<String, ImageDef> project = Map.of();
     /** The tools isx build would take from the working directory's .incus-spawn/tools/. */
@@ -133,7 +135,8 @@ class WorkshopReviewTest {
     WorkshopReview review(Prompts prompts, boolean offerReturn) {
         return new WorkshopReview(store, prompts, offerReturn) {
             @Override SpawnConfig config() { return config; }
-            @Override int edit(Path file) {
+            @Override int edit(Path file) throws IOException {
+                if (editorFails != null) throw editorFails;
                 editor.accept(file);
                 return 0;
             }
@@ -143,6 +146,7 @@ class WorkshopReviewTest {
                 return defs;
             }
             @Override Set<String> projectTools() { return tools; }
+            @Override String editorCommand() { return "isx-test-no-such-editor"; }
             @Override boolean build(List<String> templates) {
                 builds.add(List.copyOf(templates));
                 return buildSucceeds;
@@ -216,6 +220,8 @@ class WorkshopReviewTest {
         assertTrue(run.text().contains("The agent says: A template for the web app"), run.text());
         assertTrue(Files.readString(userImages.resolve("tpl-web.yaml")).contains("description: A web stack"));
         assertEquals(List.of(List.of("tpl-web")), builds);
+        // #3487: the build ends with the command that tries it
+        assertTrue(run.text().contains("Try it: isx branch web-1 --from tpl-web"), run.text());
         assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
     }
 
@@ -349,7 +355,7 @@ class WorkshopReviewTest {
 
         var text = run.text();
         assertTrue(text.contains("Host reach, more than before:"), text);
-        assertTrue(text.contains("+ new: accounts.github: signs in with the host's 'work' github\n      + account"), text);
+        assertTrue(text.contains("+ new: accounts.github: signs in with the host's 'work' github\n        account"), text);
         assertTrue(text.contains("│ gui: branches get the host's GPU"), text);
         assertTrue(text.contains("One proposal reaches more of the host than before: tpl-api"), text);
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
@@ -377,11 +383,88 @@ class WorkshopReviewTest {
         stageCreate("tpl-child", "name: tpl-child\nparent: tpl-base\n", "");
 
         // The parent is shown first, so 2 is the child alone
-        var run = run("06-pick-refused", "p", "2", "");
+        var run = run("06-pick-refused", "p", "2", "n", "");
 
-        assertTrue(run.text().contains("these files cannot be applied without the others"), run.text());
+        assertTrue(run.text().contains("tpl-child is built on tpl-base, which is staged but not picked."), run.text());
+        assertTrue(run.text().contains("Pick tpl-base too? (Y/n): n"), run.text());
+        assertTrue(run.text().contains("Nothing was written: tpl-child needs tpl-base."), run.text());
         assertFalse(Files.exists(userImages.resolve("tpl-child.yaml")));
         assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+    }
+
+    static final String RIPGREP = """
+            name: ripgrep
+            description: ripgrep
+            packages: [ripgrep]
+            """;
+
+    /** #3479: a picked template whose staged tool was left out is offered it, and Enter picks it too. */
+    @Test
+    void aPickedTemplateIsOfferedTheStagedToolItUses() throws Exception {
+        stageTool("ripgrep", RIPGREP, "");
+        stageCreate("tpl-rg", "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+
+        // The tool is shown first, so 2 is the template alone
+        var run = run("06b-pick-adds-tool", "p", "2", "", "s");
+
+        assertTrue(run.text().contains("tpl-rg uses the tool ripgrep, which is staged but not picked."), run.text());
+        assertTrue(run.text().contains("Picked ripgrep too"), run.text());
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertTrue(Files.exists(userImages.resolve("tpl-rg.yaml")));
+        assertTrue(Files.exists(dev.incusspawn.tool.ToolDefLoader.userToolsDir().resolve("ripgrep.yaml")));
+        assertFalse(run.text().contains("Templates do not list"), run.text());
+        assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    /** #3479: declining the tool writes nothing, rather than a template isx build refuses. */
+    @Test
+    void aPickedTemplateWithoutItsStagedToolIsNeverWritten() throws Exception {
+        stageTool("ripgrep", RIPGREP, "");
+        stageCreate("tpl-rg", "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+
+        var run = run("06c-pick-declines-tool", "p", "2", "n", "");
+
+        assertTrue(run.text().contains("Nothing was written: tpl-rg needs ripgrep."), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-rg.yaml")));
+        assertEquals(2, store.loadRequired("s1").stagedEntries().size());
+    }
+
+    /**
+     * A tool the agent stages after the session was shown, which a shown template needs, refuses an
+     * apply of everything shown in words that fit it, and the session is shown again with it.
+     */
+    @Test
+    void aToolStagedSinceTheSessionWasShownRefusesTheApplyAndIsShown() throws Exception {
+        stageCreate("tpl-rg", "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+        Runnable stagesTheTool = () -> {
+            try {
+                stageTool("ripgrep", RIPGREP, "");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        var run = run("06e-tool-staged-since", ScriptedPrompts.lines("s", ""), Map.of(1, stagesTheTool), false, null);
+
+        var text = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(text.contains("tpl-rg uses the tool ripgrep, which the session now stages and this apply leaves out"), run.text());
+        assertFalse(text.contains("staged but not picked"), run.text());
+        assertTrue(text.contains("The session is shown again as it is now."), run.text());
+        assertTrue(text.contains("NEW ripgrep"), run.text());
+        assertFalse(Files.exists(userImages.resolve("tpl-rg.yaml")));
+    }
+
+    /** #3487: a tool written alone, which no template lists, is said to do nothing until one does. */
+    @Test
+    void aToolNoTemplateListsIsNamedAfterItIsWritten() throws Exception {
+        stageTool("ripgrep", RIPGREP, "");
+
+        var run = run("06d-tool-alone", "s");
+
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ").contains(
+                "Templates do not list ripgrep yet, so builds do not install it: add it under 'tools:' with 'isx templates edit <template>'."),
+                run.text());
     }
 
     @Test
@@ -472,6 +555,9 @@ class WorkshopReviewTest {
         assertEquals(List.of("tpl-one"), manifest.readAllowlist().stream().map(a -> a.name()).toList());
         assertEquals(List.of("tpl-three"), manifest.pendingReadRequests().stream().map(r -> r.name()).toList());
         assertEquals(ReadTier.METADATA, manifest.readTier());
+        // #3484: a grant says what happens next, once
+        assertTrue(text.contains("The agent can read tpl-one now"), text);
+        assertEquals(1, text.split("Tell the agent to continue in the workshop's terminal.", -1).length - 1, text);
     }
 
     @Test
@@ -487,7 +573,23 @@ class WorkshopReviewTest {
         // Only the request shown is recorded with its path; the tier covers tpl-two, never shown
         assertEquals(List.of("tpl-one"), manifest.readAllowlist().stream().map(a -> a.name()).toList());
         assertFalse(run.text().contains("tpl-two"), run.text());
+        assertTrue(run.text().contains("Tell the agent to continue in the workshop's terminal."), run.text());
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
+    }
+
+    /** #3482: an editor that did not start is named in words, with how to choose one, never as the exception. */
+    @Test
+    void anEditorThatIsNotInstalledIsNamedWithHowToChooseOne() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        editorFails = new IOException("Cannot run program \"isx-test-no-such-editor\": error=2, No such file or directory");
+
+        var run = run("12b-no-editor", "e", "");
+
+        var text = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(text.contains("The editor did not start, so the proposal is unchanged."), run.text());
+        assertTrue(text.contains("isx tried isx-test-no-such-editor, which is not installed."), run.text());
+        assertTrue(text.contains("Set EDITOR to the editor you use, for example EDITOR=nano, and press e again."), run.text());
+        assertFalse(run.text().contains("Cannot run program"), run.text());
     }
 
     @Test

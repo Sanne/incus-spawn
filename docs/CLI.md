@@ -822,7 +822,7 @@ The name is used exactly as given, and the file is named after it: `isx tools ne
 isx refuses a name that a built-in tool or another tool file already has, including a file that did not load.
 
 The file holds a name, a description and a link to [every field a tool takes](TOOLS.md#tool-schema-fields).
-isx opens it in `$EDITOR`, or `$VISUAL` when `$EDITOR` is not set, and checks it as `isx tools validate` does when you close the editor.
+isx opens it in `$EDITOR`, else `$VISUAL`, else `vi`, or `nano` when `vi` is not installed, and checks it as `isx tools validate` does when you close the editor.
 Its `name:` must stay the name you gave.
 
 When you run it on a terminal and the check finds an error, isx asks whether to edit the file again.

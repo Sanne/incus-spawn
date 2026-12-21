@@ -141,6 +141,11 @@ class WorkshopReview {
         return TemplatesCommand.launchEditor(file);
     }
 
+    /** The editor {@link #edit} runs, which its failure names. */
+    String editorCommand() {
+        return TemplatesCommand.resolveEditor();
+    }
+
     /**
      * The definitions {@code isx build} reads here: the trusted layers and the working directory's
      * {@code .incus-spawn/}, whose definition of a name takes the place of the trusted one.
@@ -433,6 +438,7 @@ class WorkshopReview {
                 .toList();
         if (open.isEmpty()) return false;
         var tier = manifest.readTier();
+        var granted = false;
         for (var request : open) {
             try (var group = BuildOutput.group(literal("Read request"), line(request.name()))) {
                 stepWrapped(format("The agent asked to read the %s definition of %s, which this session may not read yet.",
@@ -464,18 +470,28 @@ class WorkshopReview {
                     deferredReads.add(readKey(request));
                     continue;
                 }
-                BuildOutput.ok(format("The agent may read %s", line(request.name())));
+                BuildOutput.ok(format("The agent can read %s now", line(request.name())));
+                granted = true;
             } else if (choice.startsWith("Allow every")) {
                 allowEvery(store, id, request);
                 tier = ReadTier.FULL;
-                BuildOutput.ok("The agent may read every template and tool file in this session");
+                BuildOutput.ok("The agent can read every template and tool file in this session now");
+                tellTheAgent();
                 return true;
             } else {
                 store.denyRead(id, request.kind(), request.name());
                 BuildOutput.ok(format("Denied reading %s", line(request.name())));
             }
         }
+        if (granted) tellTheAgent();
         return prompts != null;
+    }
+
+    /** After a grant: the agent is not told of it, so the person tells it where it runs (#3484). */
+    private void tellTheAgent() {
+        stepWrapped(literal(offerReturn
+                ? "Tell the agent to continue once you return to the workshop."
+                : "Tell the agent to continue in the workshop's terminal."));
     }
 
     /**
@@ -678,10 +694,17 @@ class WorkshopReview {
         return delta.hasNewReach();
     }
 
-    /** One reach, broken at spaces to the frame, each piece behind {@code mark}; new reach in warning colour. */
+    /**
+     * One reach, broken at spaces to the frame, its first piece behind {@code mark} and the rest
+     * under its text, so a wrapped reach never reads as a second one (#3483); a reach that is still
+     * there keeps its bar on every piece. New reach in warning colour.
+     */
     private static void reachLine(TerminalText mark, TerminalText text, boolean isNew) {
+        var continued = mark.text().startsWith("│") ? mark : literal("  ");
+        var first = true;
         for (var piece : Lines.wrap(text.text(), CONTENT_WIDTH)) {
-            var shownPiece = concat(mark, line(piece));
+            var shownPiece = concat(first ? mark : continued, line(piece));
+            first = false;
             BuildOutput.step(isNew ? styled(BuildOutput.YELLOW, shownPiece) : shownPiece);
         }
     }
@@ -775,7 +798,7 @@ class WorkshopReview {
             case ApplyResult.ValidationFailed failed -> {
                 var details = new ArrayList<TerminalText>();
                 failed.validation().allErrors().forEach(f -> details.add(line(f.message())));
-                details.add(literal("Every file is as it was."));
+                details.add(literal("Every file is as it was. The session is shown again as it is now."));
                 BuildOutput.error(literal("the proposals did not pass the check:"), wrapped(details));
                 return null;
             }
@@ -796,6 +819,7 @@ class WorkshopReview {
             case ApplyResult.Applied applied -> {
                 reportApplied(applied, round);
                 offerAccounts(applied, checked);
+                noteUnlistedTools(applied);
                 if (!thenBuild) return Outcome.SAVED;
                 var names = builtAfter(applied);
                 if (names.isEmpty()) return Outcome.APPLIED;
@@ -809,7 +833,12 @@ class WorkshopReview {
                                     line(String.join(" ", names))));
                     return Outcome.BUILD_FAILED;
                 }
-                if (build(names)) return Outcome.APPLIED;
+                if (build(names)) {
+                    for (var name : names) {
+                        BuildOutput.step(format("Try it: isx branch %s --from %s", line(branchName(name)), line(name)));
+                    }
+                    return Outcome.APPLIED;
+                }
                 BuildOutput.note(format("The files are written. 'isx build %s' builds them again.", line(String.join(" ", names))));
                 return Outcome.BUILD_FAILED;
             }
@@ -905,6 +934,39 @@ class WorkshopReview {
         }
     }
 
+    /** A name for a first instance of {@code template}: its name without the {@code tpl-} prefix, then {@code -1}. */
+    static String branchName(String template) {
+        var base = template.startsWith("tpl-") && template.length() > 4 ? template.substring(4) : template;
+        return base + "-1";
+    }
+
+    /**
+     * For each tool just written that no template lists and no tool requires, says that a build
+     * installs it only once a template lists it (#3487), read from the host's definitions as the
+     * apply left them.
+     */
+    private void noteUnlistedTools(ApplyResult.Applied applied) {
+        var written = new ArrayList<String>();
+        for (var change : applied.changes()) {
+            if (change.entry().kind() == DefinitionKind.TOOL && change.operation() != Operation.DELETE) {
+                written.add(change.entry().name());
+            }
+        }
+        if (written.isEmpty()) return;
+        var config = config();
+        var used = new HashSet<String>();
+        for (var def : liveDefs(config).values()) {
+            if (def.getTools() == null) continue;
+            for (var ref : def.getTools()) if (ref != null && ref.getName() != null) used.add(ref.getName());
+        }
+        for (var tool : tools(config).allToolSetups().values()) used.addAll(tool.requires());
+        for (var name : written) {
+            if (used.contains(name)) continue;
+            stepWrapped(format("Templates do not list %s yet, so builds do not install it: add it under 'tools:' with 'isx templates edit <template>'.",
+                    line(name)));
+        }
+    }
+
     /** The templates an apply wrote, which a build after it builds. */
     static List<String> builtAfter(ApplyResult.Applied applied) {
         var names = new ArrayList<String>();
@@ -960,7 +1022,10 @@ class WorkshopReview {
             BuildOutput.step(line(piece));
         }
         var config = config();
-        var check = OverlayValidator.validate(subset, liveDefs(config), config, tools(config), cdiTools());
+        var live = liveDefs(config);
+        subset = withWhatTheyNeed(round.ordered(), subset, live, tools(config));
+        if (subset == null) return null;
+        var check = OverlayValidator.validate(subset, live, config, tools(config), cdiTools());
         if (check.hasErrors()) {
             BuildOutput.error(literal("these files cannot be applied without the others:"),
                     wrapped(check.allErrors().stream().map(f -> line(f.message())).toList()));
@@ -985,6 +1050,30 @@ class WorkshopReview {
                 default -> prompts.say("Please answer a or s.");
             }
         }
+    }
+
+    /**
+     * {@code subset} with each file of the session it needs that the person agreed to pick too,
+     * asked one at a time, where Enter agrees, in the session's order; null when they declined
+     * one, since the subset would leave a template {@code isx build} refuses (#3479).
+     */
+    private List<StagedEntry> withWhatTheyNeed(List<StagedEntry> session, List<StagedEntry> subset,
+                                               Map<String, ImageDef> live, ToolDefLoader tools) {
+        var chosen = new LinkedHashSet<>(subset);
+        while (true) {
+            var needed = StagingApplier.leftOut(session, chosen, live, config(), tools, cdiTools());
+            if (needed.isEmpty()) break;
+            var first = needed.getFirst();
+            stepWrapped(line(first.message() + "."));
+            if (!BaseCommand.askYesNo(prompts, "Pick " + first.needed().name() + " too?", true)) {
+                warnWrapped(format("Nothing was written: %s needs %s.", line(first.picked().name()), line(first.needed().name())),
+                        literal("Pick both, or ask the agent to change the file."));
+                return null;
+            }
+            chosen.add(first.needed());
+            stepWrapped(format("Picked %s too", line(first.needed().name())));
+        }
+        return session.stream().filter(chosen::contains).toList();
     }
 
     /**
@@ -1017,8 +1106,9 @@ class WorkshopReview {
                 BuildOutput.warn(literal("The editor was stopped, so the proposal is unchanged."));
                 return false;
             } catch (IOException e) {
-                BuildOutput.warn(format("The editor did not start, so the proposal is unchanged: %s",
-                        TerminalText.lines(messageOf(e))));
+                warnWrapped(literal("The editor did not start, so the proposal is unchanged."),
+                        TemplatesCommand.editorNotStarted(editorCommand(), e),
+                        literal(TemplatesCommand.EDITOR_ADVICE + ", and press e again."));
                 return true;
             }
             if (code != 0) {

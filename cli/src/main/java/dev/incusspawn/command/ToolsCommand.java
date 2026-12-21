@@ -481,8 +481,9 @@ public class ToolsCommand extends BaseCommand {
                     int exitCode = editor.edit(file);
                     if (exitCode != 0) BuildOutput.warn(format("Editor exited with code %s", TerminalText.number(exitCode)));
                 } catch (IOException e) {
-                    BuildOutput.error(format("Failed to launch editor '%s': %s", TerminalText.line(TemplatesCommand.resolveEditor()),
-                            TerminalText.line(e.getMessage())), literal("Set $EDITOR or $VISUAL to your preferred editor."));
+                    BuildOutput.error(literal("the editor did not start."),
+                            TemplatesCommand.editorNotStarted(TemplatesCommand.resolveEditor(), e),
+                            literal(TemplatesCommand.EDITOR_ADVICE + "."));
                     return false;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

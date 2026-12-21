@@ -920,12 +920,36 @@ public class TemplatesCommand extends BaseCommand {
         return null;
     }
 
+    /** The editor isx opens a file in: EDITOR, else VISUAL, else vi, or nano when only nano is installed (#3482). */
     static String resolveEditor() {
-        var editor = System.getenv("EDITOR");
+        return resolveEditor(System::getenv, dev.incusspawn.util.HostPath::isOnPath);
+    }
+
+    static String resolveEditor(java.util.function.UnaryOperator<String> env, java.util.function.Predicate<String> installed) {
+        var editor = env.apply("EDITOR");
         if (editor != null && !editor.isBlank()) return editor;
-        editor = System.getenv("VISUAL");
+        editor = env.apply("VISUAL");
         if (editor != null && !editor.isBlank()) return editor;
-        return "vi";
+        return !installed.test("vi") && installed.test("nano") ? "nano" : "vi";
+    }
+
+    /** How to choose an editor, which every edit says when the editor did not start; its caller ends the sentence. */
+    static final String EDITOR_ADVICE = "Set EDITOR to the editor you use, for example EDITOR=nano";
+
+    /**
+     * Why {@code editor} did not start, in words rather than the exception's (#3482): that the
+     * program it names is not installed, or else what starting it reported. Shared by {@code isx
+     * templates edit}, {@code isx tools edit} and the workshop review.
+     */
+    static TerminalText editorNotStarted(String editor, IOException e) {
+        var words = WHITESPACE.split(editor.strip());
+        var program = words.length == 0 ? editor : words[0];
+        var installed = program.contains("/")
+                ? Files.isExecutable(Path.of(program))
+                : dev.incusspawn.util.HostPath.isOnPath(program);
+        return installed
+                ? format("isx tried %s: %s", line(editor), line(String.valueOf(e.getMessage())))
+                : format("isx tried %s, which is not installed.", line(program));
     }
 
     static int launchEditor(Path file) throws IOException, InterruptedException {
@@ -1002,8 +1026,8 @@ public class TemplatesCommand extends BaseCommand {
                     BuildOutput.warn(format("Editor exited with code %s", TerminalText.number(exitCode)));
                 }
             } catch (IOException e) {
-                BuildOutput.error(format("Failed to launch editor '%s': %s", line(resolveEditor()), line(e.getMessage())),
-                        literal("Set $EDITOR or $VISUAL to your preferred editor."));
+                BuildOutput.error(literal("the editor did not start."), editorNotStarted(resolveEditor(), e),
+                        literal(EDITOR_ADVICE + "."));
                 if (isBuiltinCopy) {
                     abandonCopy(file, copy, originalName);
                 }
