@@ -85,11 +85,11 @@ INOTIFY_INSTANCES=$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || e
 echo "  PASS: inotify instance limit raised ($INOTIFY_INSTANCES)"
 
 # With bridge netfilter calling iptables, the gateway's :443 DNAT happens before the per-NIC
-# chains, and the --proxy-only ACL drops every connection to the proxy (#1137).
-BRIDGE_NF=$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null || echo 0)
-[ "$BRIDGE_NF" = 0 ] \
-    || fail "net.bridge.bridge-nf-call-iptables is $BRIDGE_NF: the --proxy-only ACL would drop the proxy's DNAT'd connections"
-echo "  PASS: bridged frames skip iptables (the gateway's DNAT runs after the --proxy-only ACL)"
+# chains, and the --proxy-only ACL drops every connection to the proxy (#1137). The kernel has
+# no bridge netfilter (isx.config), so the switch for it must not exist at all.
+[ ! -e /proc/sys/net/bridge/bridge-nf-call-iptables ] \
+    || fail "the kernel has bridge netfilter (net.bridge.bridge-nf-call-iptables is $(cat /proc/sys/net/bridge/bridge-nf-call-iptables)): with it on, the --proxy-only ACL would drop the proxy's DNAT'd connections"
+echo "  PASS: bridged frames skip iptables, the kernel has no bridge netfilter (the gateway's DNAT runs after the --proxy-only ACL)"
 
 # security.ipv4_filtering is what makes the proxy's source-IP identity unforgeable, and Incus's
 # nftables driver enforces it in an nft "bridge"-family table. A kernel without that family
