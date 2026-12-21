@@ -28,7 +28,8 @@ class ClockGateTest {
     private static final Path SOURCES = Path.of("src/main/java/dev/incusspawn/proxy");
 
     /** The classes that read the time through {@link ProxyClock}. */
-    static final List<String> MIGRATED = List.of("ArtifactCacheHandler.java", "Upstream.java");
+    static final List<String> MIGRATED = List.of(
+            "ArtifactCacheHandler.java", "CallerCheck.java", "ListingWait.java", "Upstream.java");
 
     /**
      * A reading of the system clock, or a timer set or cancelled on Vert.x itself rather than through
