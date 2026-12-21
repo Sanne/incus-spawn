@@ -164,4 +164,67 @@ class DestroyOwnedTest {
                 new DestroyCommand().destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "mine").getResultValue()));
         assertNull(daemon.instance("mine"));
     }
+
+    /**
+     * A workshop's instance holds an agent's conversation and a session on the host (#3476): a
+     * plain destroy asks, fails closed without a terminal, and names the command that ends the
+     * session it leaves.
+     */
+    @Test
+    void aPlainDestroyOfAWorkshopInstanceAsksAndNamesItsSession() {
+        var session = Metadata.newWorkshopSession();
+        var daemon = new FakeIncusDaemon().container("workshop-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.WORKSHOP_SESSION, session));
+        var command = new DestroyCommand();
+        var refused = assertThrows(BaseCommand.NoTerminalException.class,
+                () -> RecordingOutput.during(() -> command.destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "workshop-1")));
+        assertTrue(refused.getMessage().contains("--skip-confirmation"), refused.getMessage());
+        assertNotNull(daemon.instance("workshop-1"));
+
+        command.skipConfirmation = true;
+        var recorded = RecordingOutput.during(() -> assertEquals(0,
+                command.destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "workshop-1").getResultValue()));
+        assertNull(daemon.instance("workshop-1"));
+        var said = recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList();
+        // The session is not in this home's staging store: it is said to have ended, with no command that would fail
+        assertTrue(said.stream().anyMatch(l -> l.contains("ran workshop session " + session + ", which has ended")), said.toString());
+    }
+
+    /** What a destroy of a workshop instance says of its session, which may hold proposals, nothing, or be gone. */
+    private static List<String> stepsAfterDestroying(dev.incusspawn.workshop.StagingStore store, String session) {
+        var daemon = new FakeIncusDaemon().container("workshop-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.WORKSHOP_SESSION, session));
+        var command = new DestroyCommand() {
+            @Override dev.incusspawn.workshop.StagingStore workshopStore() { return store; }
+        };
+        command.skipConfirmation = true;
+        var recorded = RecordingOutput.during(() -> assertEquals(0,
+                command.destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "workshop-1").getResultValue()));
+        assertNull(daemon.instance("workshop-1"));
+        return recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList();
+    }
+
+    @Test
+    void aDestroyNamesTheReviewOnlyForASessionThatHoldsSomething(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        var store = new dev.incusspawn.workshop.StagingStore(tmp.resolve("staging"));
+        var gone = Metadata.newWorkshopSession();
+        var goneSteps = stepsAfterDestroying(store, gone);
+        assertTrue(goneSteps.stream().anyMatch(l -> l.contains("which has ended")), goneSteps.toString());
+        assertTrue(goneSteps.stream().noneMatch(l -> l.startsWith("isx workshop review")), "a gone session has no command that works: " + goneSteps);
+
+        var empty = Metadata.newWorkshopSession();
+        store.createSession(empty, dev.incusspawn.workshop.WorkshopManifest.ReadTier.BUILTIN, "workshop-1", "tpl-agent", null);
+        var emptySteps = stepsAfterDestroying(store, empty);
+        assertTrue(emptySteps.contains("Workshop session " + empty + " holds nothing to review. This removes it:"), emptySteps.toString());
+        assertFalse(emptySteps.contains("isx workshop review " + empty), emptySteps.toString());
+
+        var held = Metadata.newWorkshopSession();
+        store.createSession(held, dev.incusspawn.workshop.WorkshopManifest.ReadTier.BUILTIN, "workshop-1", "tpl-agent", null);
+        store.recordPendingRead(held, new dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest(
+                dev.incusspawn.workshop.WorkshopManifest.DefinitionKind.TEMPLATE, "tpl-x", "user", tmp.resolve("tpl-x.yaml").toString(),
+                "its parent", java.time.Instant.now()));
+        var heldSteps = stepsAfterDestroying(store, held);
+        assertTrue(heldSteps.stream().anyMatch(l -> l.contains("which holds 0 proposals and 1 read request")), heldSteps.toString());
+        assertTrue(heldSteps.contains("isx workshop review " + held), heldSteps.toString());
+    }
 }
