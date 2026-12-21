@@ -72,6 +72,9 @@ class WorkshopLaunch {
     /** The most of a clone's error output kept. */
     private static final int CLONE_OUTPUT = 64 * 1024;
 
+    /** The agent's first message: the brief is in the instance, at {@link WorkshopAgent#BRIEF_PATH}. */
+    static final String KICKOFF = "Read ~/WORKSHOP.md and follow it, then ask what the template is for.";
+
     /** What the command line asked for. */
     record Options(String target, String repo, String from, String read, boolean verifyBuilds) {
         Options(String target, String repo, String from, String read) {
@@ -132,8 +135,9 @@ class WorkshopLaunch {
     /** The person's own definition files, templates and tools, outside the built-in ones. */
     List<Path> ownDefinitions(SpawnConfig config) {
         var files = new ArrayList<Path>();
-        for (var def : ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {}).values()) {
-            if (def.isBuiltIn() || DEFAULT_SOURCE.equals(def.getName()) || def.getSource() == null) continue;
+        for (var def : definitions(config).values()) {
+            // Init's tpl-agent included: the read gate guards it like any other file of the person's (#3474)
+            if (def.isBuiltIn() || def.getSource() == null) continue;
             files.add(Path.of(def.getSource()));
         }
         for (var dir : ToolDefLoader.userAndSearchPathToolDirs(config.getSearchPaths())) {
@@ -225,9 +229,21 @@ class WorkshopLaunch {
         return true;
     }
 
-    /** The review of {@code session}, with the return to the workshop offered. */
-    WorkshopReview.Outcome review(String session) throws IOException {
-        return new WorkshopReview(store, prompts, true).review(session);
+    /** The review of {@code session}, with the return to the workshop offered when {@code offerReturn}. */
+    WorkshopReview.Outcome review(String session, boolean offerReturn) throws IOException {
+        return new WorkshopReview(store, prompts, offerReturn).review(session);
+    }
+
+    /**
+     * Whether {@code instance} still exists and holds {@code session}'s stamp: one read, after the
+     * agent exits. A read that fails counts as held, so a passing fault never ends the workshop.
+     */
+    boolean holdsSession(String instance, String session) {
+        try {
+            return WorkshopDiscard.holdsSession(incus(), instance, session);
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** Destroys {@code instance}; whether it is gone. */
@@ -304,7 +320,14 @@ class WorkshopLaunch {
         if (options.repo() != null) {
             var url = WorkshopRepo.cloneUrl(options.repo());
             if (url == null) {
-                BuildOutput.error(literal("--repo takes an HTTPS, SSH or git:// URL."), format("It was given: %s", line(options.repo())));
+                var details = new ArrayList<TerminalText>();
+                details.add(format("It was given: %s", line(options.repo())));
+                if (looksLikeLocalPath(options.repo())) {
+                    // A checkout on the host is offered from inside it, never mounted (#3490)
+                    details.add(literal("To work on a local checkout, run isx workshop inside it:"));
+                    details.add(literal("isx offers its remote or a copy of its commits."));
+                }
+                BuildOutput.error(literal("--repo takes an HTTPS, SSH or git:// URL."), details.toArray(TerminalText[]::new));
                 return 1;
             }
             repo = new WorkshopRepo.Remote(url, null, WorkshopRepo.dirFor(url));
@@ -342,19 +365,29 @@ class WorkshopLaunch {
                 BuildOutput.warn(format("The workshop's brief could not be written to %s: %s", line(WorkshopAgent.BRIEF_PATH), lines(briefFailure)));
             }
             var cd = handed == null ? "cd ~ && " : "cd ~/workspace/" + handed.dir() + " && ";
+            // The brief is in the instance, so the agent's first message only points at it (#3486);
+            // the whole brief stands in only where writing it failed
+            var kickoff = briefFailure == null ? KICKOFF : brief;
+            BuildOutput.step("Talk to the agent about the template you need.");
+            BuildOutput.step("When you exit it, the review of what it proposed opens here.");
+            BuildOutput.step("'isx workshop review' in another terminal answers its read requests.");
             var first = true;
             while (true) {
-                var command = first ? source.agent().start(brief) : null;
+                var command = first ? source.agent().start(kickoff) : null;
                 if (command == null) {
                     if (first) {
                         BuildOutput.step(format("%s starts without a first message. Tell it:", line(source.agent().label)));
-                        BuildOutput.step(format("Read %s and follow it.", line(WorkshopAgent.BRIEF_PATH)));
+                        BuildOutput.step(KICKOFF);
                     }
                     command = source.agent().resume(toList(toolSetups()));
                 }
                 first = false;
                 if (!attach(instance, cd + command)) {
-                    keptNote(instance, session);
+                    if (!holdsSession(instance, session)) {
+                        gone(session, instance);
+                    } else {
+                        keptNote(instance, session);
+                    }
                     return 1;
                 }
                 if (afterAgent(session, instance) == Next.END) return 0;
@@ -368,6 +401,8 @@ class WorkshopLaunch {
 
     /** What happens once the agent exits: the review, a return, or the end of the workshop. */
     Next afterAgent(String session, String instance) throws IOException {
+        // One read per exit of the agent: a pass the menu or a review repeats does not ask again
+        var checked = false;
         while (true) {
             var manifest = store.load(session).orElse(null);
             if (manifest == null) {
@@ -375,24 +410,34 @@ class WorkshopLaunch {
                 destroy(instance);
                 return Next.END;
             }
+            if (!checked) {
+                checked = true;
+                if (!holdsSession(instance, session)) return gone(session, instance);
+            }
             if (!manifest.hasPendingWork()) {
-                var answer = prompts.choose("Nothing is waiting for review. What now?",
-                        List.of("Return to the workshop", "Keep the instance to come back to later"), null,
-                        "end the workshop and destroy its instance");
-                if (answer == null || answer.isBlank()) return end(session, instance);
+                // Enter goes back to the agent: ending destroys its conversation, so it is typed (#3485)
+                var answer = prompts.chooseDefault("Nothing is waiting for review. What now?",
+                        List.of("Return to the workshop", "Keep the instance to come back to later",
+                                "End the workshop and destroy " + line(instance).text()), null, 1);
+                if (answer == null) {
+                    keptNote(instance, session);
+                    return Next.END;
+                }
                 switch (answer.strip()) {
-                    case "1" -> { return Next.RETURN; }
+                    case "", "1" -> { return Next.RETURN; }
                     case "2" -> {
                         keptNote(instance, session);
                         return Next.END;
                     }
+                    case "3" -> { return end(session, instance); }
                     default -> {
-                        prompts.say("Please answer 1 or 2, or press Enter.");
+                        prompts.say("Please answer 1, 2 or 3.");
                         continue;
                     }
                 }
             }
-            var outcome = review(session);
+            var readsBefore = manifest.pendingReadRequests().size();
+            var outcome = review(session, true);
             switch (outcome) {
                 case RETURN -> { return Next.RETURN; }
                 case APPLIED, SAVED -> {
@@ -405,7 +450,11 @@ class WorkshopLaunch {
                     // A failed build, a discard or answered read requests leave the agent work to
                     // do: with nothing left waiting, the menu above offers the return
                     var left = store.load(session).orElse(null);
-                    if (outcome != WorkshopReview.Outcome.FAILED && (left == null || !left.hasPendingWork())) continue;
+                    if (outcome != WorkshopReview.Outcome.FAILED && (left == null || !left.hasPendingWork())) {
+                        // Read requests answered and nothing else waiting: the agent is what comes next (#3484)
+                        if (left != null && readsBefore > 0 && manifest.stagedEntries().isEmpty()) return Next.RETURN;
+                        continue;
+                    }
                     if (BaseCommand.askYesNo(prompts, "Keep the workshop instance, to return to it later?", true)) {
                         keptNote(instance, session);
                     } else {
@@ -419,9 +468,34 @@ class WorkshopLaunch {
         }
     }
 
+    /**
+     * The workshop's instance is gone, destroyed in another terminal (#3476): what its session
+     * still holds can be reviewed here, without a return, or is left for {@code isx workshop review}.
+     */
+    private Next gone(String session, String instance) throws IOException {
+        BuildOutput.warn(format("%s no longer exists, and its agent with it.", line(instance)));
+        var manifest = store.load(session).orElse(null);
+        // Read requests alone are not worth a review: no agent is left to read the answers
+        if (manifest != null && !manifest.stagedEntries().isEmpty()) review(session, false);
+        manifest = store.load(session).orElse(null);
+        if (manifest != null && !manifest.stagedEntries().isEmpty()) {
+            BuildOutput.step("Its proposals stay staged. These review them, or discard them:");
+            BuildOutput.step(format("isx workshop review %s", line(session)));
+            BuildOutput.step(format("isx workshop review --discard %s", line(session)));
+        } else if (manifest != null && manifest.hasPendingWork()) {
+            BuildOutput.step("Its read requests stay, though the agent is gone.");
+            BuildOutput.step("This ends the session:");
+            BuildOutput.step(format("isx workshop review --discard %s", line(session)));
+        } else if (manifest != null) {
+            store.discardSession(session);
+            BuildOutput.ok("Workshop ended");
+        }
+        return Next.END;
+    }
+
     /** Ends the workshop: destroys its instance, then its session, which holds nothing waiting. */
     private Next end(String session, String instance) throws IOException {
-        if (destroy(instance)) {
+        if (destroy(instance) || !holdsSession(instance, session)) {
             store.discardSession(session);
             BuildOutput.ok("Workshop ended");
         } else {
@@ -432,7 +506,7 @@ class WorkshopLaunch {
 
     private static void keptNote(String instance, String session) {
         BuildOutput.step(format("The workshop instance %s is kept.", line(instance)));
-        BuildOutput.step("These enter it, review what it staged, and end it:");
+        BuildOutput.step("These enter it, review its proposals, and end it:");
         BuildOutput.step(format("isx shell %s", line(instance)));
         BuildOutput.step(format("isx workshop review %s", line(session)));
         BuildOutput.step(format("isx workshop review --discard %s", line(session)));
@@ -491,6 +565,16 @@ class WorkshopLaunch {
         }
         var preferred = config().getPreferredAgent();
         if (from != null) {
+            // Whether it has an agent is read from its definition first, so a template that never
+            // could hold the workshop is not built for minutes before the next refusal (#3490)
+            var definitions = definitions();
+            var requires = toolRequires();
+            // A built template's own tools decide for it: its definition may have changed since
+            var defined = definitions.containsKey(from) && !built.containsKey(from);
+            if (defined && WorkshopAgent.of(chainTools(definitions, requires, from), preferred) == null) {
+                refuseNoAgent(from, definitions, requires, built, preferred);
+                return null;
+            }
             var template = built.get(from);
             if (template == null) {
                 BuildOutput.error(format("template '%s' is not built.", line(from)), format("'isx build %s' builds it.", line(from)));
@@ -509,8 +593,7 @@ class WorkshopLaunch {
             var tools = template.tools();
             var agent = WorkshopAgent.of(tools, preferred);
             if (agent == null) {
-                BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", line(from)),
-                        format("Choose a template whose tools include one of: %s.", line(String.join(", ", WorkshopAgent.toolNames()))));
+                refuseNoAgent(from, definitions, requires, built, preferred);
                 return null;
             }
             return new Source(from, agent);
@@ -519,7 +602,22 @@ class WorkshopLaunch {
         var picked = pick(built, preferred);
         if (picked != null) return picked;
         if (nested) {
-            var lines = WorkshopNested.noTemplate(runsVirtualMachines());
+            var runsVms = runsVirtualMachines();
+            var offered = runsVms.isEmpty() || runsVms.get() ? offerNestedTemplate() : Offer.DECLINED;
+            if (offered == Offer.REFUSED) return null;
+            if (offered == Offer.BUILT) {
+                Map<String, Built> again;
+                try {
+                    again = builtTemplates();
+                } catch (RuntimeException e) {
+                    BuildOutput.error(lines(BaseCommand.failure(e)));
+                    return null;
+                }
+                again.values().removeIf(template -> !WorkshopNested.fits(template));
+                picked = pick(again, preferred);
+                if (picked != null) return picked;
+            }
+            var lines = WorkshopNested.noTemplate(runsVms);
             BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
             return null;
         }
@@ -528,6 +626,136 @@ class WorkshopLaunch {
                 literal("Or name another template with --from."),
                 format("The workshop runs %s.", line(String.join(", ", WorkshopAgent.toolNames()))));
         return null;
+    }
+
+    /** Refuses {@code from}, which has no agent, naming the templates that have one. */
+    private static void refuseNoAgent(String from, Map<String, ImageDef> definitions, Map<String, List<String>> requires,
+            Map<String, Built> built, String preferred) {
+        var details = new ArrayList<TerminalText>();
+        var qualifying = new ArrayList<String>();
+        var names = new java.util.TreeSet<>(definitions.keySet());
+        names.addAll(built.keySet());
+        for (var name : names) {
+            var tools = built.containsKey(name) ? built.get(name).tools() : chainTools(definitions, requires, name);
+            if (WorkshopAgent.of(tools, preferred) == null) continue;
+            qualifying.add(line(name).text() + (built.containsKey(name) ? " (built)" : ""));
+        }
+        if (qualifying.isEmpty()) {
+            details.add(format("'isx init' writes %s with your agent.", line(DEFAULT_SOURCE)));
+        } else {
+            details.add(format("Templates with an agent: %s.", line(String.join(", ", qualifying))));
+        }
+        BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", line(from)),
+                details.toArray(TerminalText[]::new));
+    }
+
+    /** The templates this host can build, which name an agent; a seam for tests. */
+    Map<String, ImageDef> definitions() {
+        return definitions(config());
+    }
+
+    /**
+     * The trusted definitions over {@code config}'s search paths, loaded once per launch: the
+     * {@code --from} check and the read question both read them before the agent's first screen.
+     */
+    Map<String, ImageDef> definitions(SpawnConfig config) {
+        if (loadedDefinitions == null) loadedDefinitions = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        return loadedDefinitions;
+    }
+
+    /** {@link #definitions}, once loaded; null again once this launch writes a definition. */
+    private Map<String, ImageDef> loadedDefinitions;
+
+    /** What each tool requires, by name, as a build adds it; a seam for tests. */
+    Map<String, List<String>> toolRequires() {
+        var requires = new java.util.HashMap<String, List<String>>();
+        for (var tool : toolSetups()) requires.put(tool.name(), tool.requires());
+        return requires;
+    }
+
+    /**
+     * The tools {@code name}'s chain installs, from the definitions alone: those it lists and
+     * those they require, as a build adds them ({@code BuildSource.listedTools}).
+     */
+    static Set<String> chainTools(Map<String, ImageDef> definitions, Map<String, List<String>> requires, String name) {
+        var tools = new java.util.HashSet<String>();
+        var pending = new java.util.ArrayDeque<String>();
+        var seen = new java.util.HashSet<String>();
+        for (var def = definitions.get(name); def != null && seen.add(def.getName()); def = def.getParent() == null ? null : definitions.get(def.getParent())) {
+            if (def.getTools() != null) def.getTools().forEach(ref -> pending.add(ref.getName()));
+        }
+        while (!pending.isEmpty()) {
+            var tool = pending.poll();
+            if (tools.add(tool)) pending.addAll(requires.getOrDefault(tool, List.of()));
+        }
+        return tools;
+    }
+
+    /** How the offer of {@code tpl-workshop-vm} ended: built, declined or not made, or refused with its own error. */
+    enum Offer { BUILT, DECLINED, REFUSED }
+
+    /**
+     * Offers to write and build {@code tpl-workshop-vm} for {@code --verify-builds} (#3481), or to
+     * build it when its definition is already there and would fit.
+     */
+    Offer offerNestedTemplate() {
+        var name = WorkshopNested.TEMPLATE;
+        var definitions = definitions();
+        var defined = definitions.containsKey(name);
+        // The definition it writes builds on tpl-agent: without that, it would leave a file that never builds
+        if (!defined && !definitions.containsKey(DEFAULT_SOURCE)) return Offer.DECLINED;
+        if (defined) {
+            // A definition of the person's that would not fit once built is said as such, never built for minutes first
+            var tools = chainTools(definitions, toolRequires(), name);
+            var unfit = WorkshopNested.unfit(name, new Built(tools, ImageDef.resolveVm(definitions.get(name), definitions)));
+            if (unfit == null && WorkshopAgent.of(tools, config().getPreferredAgent()) == null) {
+                unfit = format("template '%s' has no coding agent the workshop can run.", line(name));
+            }
+            if (unfit != null) {
+                BuildOutput.error(unfit, format("--verify-builds needs a VM with %s and an agent.", line(WorkshopNested.TOOL)),
+                        format("'isx templates edit %s' changes it.", line(name)));
+                return Offer.REFUSED;
+            }
+        }
+        BuildOutput.step(format("--verify-builds needs a built VM template with %s.", line(WorkshopNested.TOOL)));
+        if (!defined) {
+            BuildOutput.step(format("isx can write %s: %s with %s, as a VM.", line(name), line(DEFAULT_SOURCE), line(WorkshopNested.TOOL)));
+        }
+        var question = (defined ? "Build " + name + " now?" : "Write it and build it now?") + " It takes a few minutes.";
+        if (!BaseCommand.askYesNo(prompts, question, false)) return Offer.DECLINED;
+        if (!defined) {
+            try {
+                writeNestedTemplate();
+            } catch (IOException | RuntimeException e) {
+                BuildOutput.error(format("%s could not be written: %s", line(name), lines(BaseCommand.failure(e))));
+                return Offer.REFUSED;
+            }
+            BuildOutput.step(format("Wrote %s.yaml, which 'isx templates edit' changes.", line(name)));
+        }
+        return buildTemplate(name) ? Offer.BUILT : Offer.REFUSED;
+    }
+
+    /** Writes {@link WorkshopNested#definition()} to the person's images directory, never over a file there. */
+    void writeNestedTemplate() throws IOException {
+        var file = ImageDef.userImagesDir().resolve(WorkshopNested.TEMPLATE + ".yaml");
+        OwnDirectory.create(file.getParent());
+        if (!dev.incusspawn.util.HostFile.at(file).durable().notFollowingLinks().readable()
+                .createOnce(WorkshopNested.definition() + "\n")) {
+            throw new IOException(file + " is already there");
+        }
+        loadedDefinitions = null;
+    }
+
+    /** Builds {@code template} as {@code isx build} does; whether it is built. Tests record it instead. */
+    boolean buildTemplate(String template) {
+        var build = new BuildCommand();
+        build.names = List.of(template);
+        try {
+            return build.doExecute().getResultValue() == 0;
+        } catch (Exception e) {
+            BuildOutput.error(lines(BaseCommand.failure(e)));
+            return false;
+        }
     }
 
     /**
@@ -701,7 +929,18 @@ class WorkshopLaunch {
         return false;
     }
 
-    /** The agent's first message: what the workshop is for, what it has, and the playbook. */
+    /** Whether {@code repo}, given to {@code --repo}, names a directory on the host rather than a URL. */
+    static boolean looksLikeLocalPath(String repo) {
+        if (repo.startsWith("/") || repo.startsWith("~") || repo.startsWith(".")) return true;
+        if (repo.contains("://") || repo.contains("@")) return false;
+        try {
+            return Files.isDirectory(Path.of(repo));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The brief left at {@link WorkshopAgent#BRIEF_PATH}: what the workshop is for, what it has, and the playbook. */
     static String brief(String target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier) {
         return brief(target, asked, handed, tier, false);
     }

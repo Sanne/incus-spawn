@@ -494,6 +494,7 @@ isx destroy --all-instances      # destroy all instances
 | `--owner-id <id>` | Destroy it only if the owner's handle for it is this one. Needs `--owner` |
 
 Destroying an instance an external tool owns without `--owner` asks first.
+So does destroying a workshop's instance, which names the workshop session it leaves on the host.
 Without a terminal, a script must pass `--skip-confirmation`.
 
 ## `isx list`
@@ -931,12 +932,15 @@ The agent builds the template with that isx and tries it, then proposes the file
 That isx uses the workshop's accounts, and does not reach your host's templates or Incus.
 
 The mode needs a Linux host with KVM and a built VM template with `nested-isx`.
-Without one, isx shows the definition to build.
+Without one, isx offers to write such a template, `tpl-workshop-vm`, and build it.
 
 When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
 
 Once you have applied every proposal, isx destroys the instance.
 After a discard or a failed build, isx offers to return to the agent, keep the instance or end the workshop.
+Enter returns to the agent, and ending the workshop is typed, since it destroys the agent's conversation.
+
+After you answer the agent's read requests, isx returns to the agent without asking.
 If you leave proposals waiting, isx asks whether to keep the instance.
 
 ### `isx workshop review`
