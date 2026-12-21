@@ -72,11 +72,21 @@ public class ShellCommand extends BaseCommand {
         if (!IncusClient.hasTerminal()) throw new NoTerminalForShellException(name);
         var incus = RuntimeServices.incus();
 
-        var prepared = InstancePrep.prepareInstanceWithMetadata(incus, name);
+        var prepared = InstancePrep.prepareShellWithMetadata(incus, name);
         if (prepared == null) {
             return CommandResult.valueOf(1);
         }
+        try {
+            return shell(incus, prepared, shellSession);
+        } finally {
+            // After the shell, which does not wait for herdr, hc or Rex (#3376): what they said
+            // is printed once the person is back, and none of their host commands is cut off
+            prepared.integrations().finish(BuildOutput.bound());
+        }
+    }
 
+    /** The shell, or the task's conversation, in the prepared instance. */
+    private CommandResult shell(IncusClient incus, InstancePrep.Prepared prepared, ShellSession shellSession) {
         // Resolved before the shell is prepared: a refusal needs none of it.
         var joined = task ? toJoin(incus) : null;
         if (task && joined == null) return CommandResult.valueOf(1);

@@ -51,7 +51,8 @@ class BranchDiskHintTest {
         def.setName("tpl-dev");
         var request = new BranchFlow.Request("tpl-dev", "dev-1", false, false, NetworkMode.AIRGAP,
                 null, null, null, null, List.of(), false, Map.of());
-        return new BranchCommand.Created("tpl-dev", BranchFlow.preflight(daemon.client(), request, Map.of("tpl-dev", def)), null, null);
+        return new BranchCommand.Created("tpl-dev", BranchFlow.preflight(daemon.client(), request, Map.of("tpl-dev", def)), null, null,
+                dev.incusspawn.lifecycle.HostIntegration.Pending.NONE);
     }
 
     private static long resourceReads(FakeIncusDaemon daemon) {

@@ -31,9 +31,14 @@ import java.util.function.BiConsumer;
 public class InstancePrep {
 
     /** Prepared instance metadata alongside the leaf template it descends from and any bridge subnet diagnostic. */
-    public record Prepared(String templateName, JqValue instance, String subnetDiagnostic) {
+    public record Prepared(String templateName, JqValue instance, String subnetDiagnostic,
+                           HostIntegration.Pending integrations) {
         public Prepared(String templateName, JqValue instance) {
             this(templateName, instance, null);
+        }
+
+        public Prepared(String templateName, JqValue instance, String subnetDiagnostic) {
+            this(templateName, instance, subnetDiagnostic, HostIntegration.Pending.NONE);
         }
 
         /**
@@ -68,9 +73,22 @@ public class InstancePrep {
      * {@code isx run}) do not re-fetch the same instance from Incus.
      */
     public static Prepared prepareInstanceWithMetadata(IncusClient incus, String name) {
+        return prepareWithMetadata(incus, name, false);
+    }
+
+    /**
+     * {@link #prepareInstanceWithMetadata} for a shell, which does not wait for the host
+     * integrations (#3376): the caller {@linkplain HostIntegration.Pending#finish finishes}
+     * {@link Prepared#integrations} on every path, after the shell.
+     */
+    public static Prepared prepareShellWithMetadata(IncusClient incus, String name) {
+        return prepareWithMetadata(incus, name, true);
+    }
+
+    private static Prepared prepareWithMetadata(IncusClient incus, String name, boolean holdIntegrations) {
         Prepared prepared;
         try {
-            prepared = prepareWithInstance(incus, name, BuildOutput.bound());
+            prepared = prepareWithInstance(incus, name, BuildOutput.bound(), holdIntegrations);
         } catch (Refused e) {
             if (!e.reported()) reportRefusal(e.getMessage());
             return null;
@@ -131,6 +149,10 @@ public class InstancePrep {
 
     /** {@link #prepare}, returning the leaf template and the instance metadata read once along the way. */
     public static Prepared prepareWithInstance(IncusClient incus, String name, Output out) {
+        return prepareWithInstance(incus, name, out, false);
+    }
+
+    private static Prepared prepareWithInstance(IncusClient incus, String name, Output out, boolean holdIntegrations) {
         var instance = incus.instanceMetadataOrThrow(name);
         if (Jjq.isMissing(instance)) {
             throw new Refused("no instance named '" + name + "' found.\n"
@@ -168,15 +190,21 @@ public class InstancePrep {
         }
 
         boolean wasStopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
-        var started = readyForUse(incus, name, instance, machineType, out);
-        if (started != null) {
-            instance = started;
-        } else if (wasStopped) {
-            // A VM's start reads nothing once it answers (recordSecretBoot never stamps a VM), nor
-            // does a container's whose read failed: read it again for its Running status
-            instance = incus.instanceMetadata(name);
+        var ready = readyForShell(incus, name, instance, machineType, out);
+        if (!holdIntegrations) ready.integrations().finish(out);
+        try {
+            if (ready.started() != null) {
+                instance = ready.started();
+            } else if (wasStopped) {
+                // A VM's start reads nothing once it answers (recordSecretBoot never stamps a VM), nor
+                // does a container's whose read failed: read it again for its Running status
+                instance = incus.instanceMetadata(name);
+            }
+        } catch (RuntimeException | Error e) {
+            ready.integrations().finish(out);
+            throw e;
         }
-        return new Prepared(templateName, instance, subnetDiagnostic);
+        return new Prepared(templateName, instance, subnetDiagnostic, ready.integrations());
     }
 
     /**
@@ -195,13 +223,37 @@ public class InstancePrep {
      */
     public static JqValue readyForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
                                       Output out) {
+        var ready = readyForShell(incus, name, instance, machineType, out);
+        ready.integrations().finish(out);
+        return ready.started();
+    }
+
+    /**
+     * {@link #readyForUse}'s result: the instance read after starting it, or null, and its host
+     * integrations, which may still be running.
+     */
+    public record Ready(JqValue started, HostIntegration.Pending integrations) {}
+
+    /**
+     * {@link #readyForUse} for a shell, which does not wait for the host integrations (#3376):
+     * they run beside it, and the caller {@linkplain HostIntegration.Pending#finish finishes} them
+     * on every path, after the shell.
+     */
+    public static Ready readyForShell(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                      Output out) {
         var started = InstanceLifecycle.ensureReady(incus, name, instance, machineType, out);
-        // From the same read: what ensureReady writes is none of what the reconcile looks at
-        InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, out);
-        ZmxSocketForward.ensureSymlink(name, out);
-        // The host halves of its tools (#1720): nothing to run once done, read from this instance
-        HostIntegration.startedAll(incus, name, instance, out);
-        return started;
+        // The host halves of its tools (#1720), beside the reconcile and the shell: nothing to
+        // run once done, read from this instance, and only once it has started
+        var integrations = HostIntegration.startedAllInBackground(incus, name, instance);
+        try {
+            // From the same read: what ensureReady writes is none of what the reconcile looks at
+            InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, out);
+            ZmxSocketForward.ensureSymlink(name, out);
+        } catch (RuntimeException | Error e) {
+            integrations.finish(out);
+            throw e;
+        }
+        return new Ready(started, integrations);
     }
 
     /**

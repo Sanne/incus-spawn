@@ -77,6 +77,9 @@ public final class BranchFlow {
     /** Whether a host path exists, which KVM passthrough asks; replaced by tests, so a host can lack /dev/kvm anywhere. */
     static java.util.function.Predicate<String> hostPathExists = path -> java.nio.file.Files.exists(Path.of(path));
 
+    /** The host integrations a started branch runs; replaced by tests. */
+    static List<HostIntegration> hostIntegrations = HostIntegration.BUILT_IN;
+
     /**
      * The CA fingerprints a template is checked against, with the trust set under the given config
      * that the CA check after the start compares the branch's stamp with; replaced by tests, which hold no CA.
@@ -644,8 +647,27 @@ public final class BranchFlow {
     /**
      * Copy, configure and (unless the request says otherwise) start the branch. Returns the
      * runtime config prefetched for the start, or null when the request asked not to start it.
+     * The host integrations have run and been reported when it returns.
      */
     public static RuntimeSetup.RuntimeConfig create(IncusClient incus, Preflight preflight) {
+        var created = createHoldingIntegrations(incus, preflight);
+        created.integrations().finish(BuildOutput.bound());
+        return created.runtime();
+    }
+
+    /**
+     * A started branch, whose host integrations may still be running: the caller
+     * {@linkplain HostIntegration.Pending#finish finishes} them on every path once the person can
+     * type, such as after the shell it opens (#3376).
+     */
+    public record Created(RuntimeSetup.RuntimeConfig runtime, HostIntegration.Pending integrations) {}
+
+    /**
+     * {@link #create}, leaving the host integrations (herdr, hc, Rex) to the caller, so the shell
+     * it opens next does not wait for their host commands. They start after the branch's last step
+     * that can fail, so a failed branch never leaves them running.
+     */
+    public static Created createHoldingIntegrations(IncusClient incus, Preflight preflight) {
         var req = preflight.request();
         var name = req.name();
         var source = req.source();
@@ -778,7 +800,7 @@ public final class BranchFlow {
     }
 
     /** The branch after its copy: configured and, unless the request says otherwise, started. */
-    private static RuntimeSetup.RuntimeConfig configureAndStart(IncusClient incus, Preflight preflight,
+    private static Created configureAndStart(IncusClient incus, Preflight preflight,
                                                                 InstanceSecret.Delivery secret,
                                                                 List<ProofToken.Placeholder> placeholders) {
         var req = preflight.request();
@@ -853,7 +875,15 @@ public final class BranchFlow {
             throw e;
         }
         remotes.finish(BuildOutput.bound());
-        return started;
+        if (started == null) return new Created(null, HostIntegration.Pending.NONE);
+        // Once it is up and reachable over SSH, and after the branch's last step that can fail, so
+        // a failed branch's cleanup never races them: the host halves of its tools (#1720), from
+        // the read before the start, which holds the branch's build and stamps. Beside the shell
+        // that follows (#3376): nothing the person waits for needs them. Here as well as in
+        // readyForUse: a branch opens its shell without it, and an orchestrator's create
+        // (isx branch --format=json) would not reach it until a later start
+        return new Created(started,
+                HostIntegration.startedInBackground(hostIntegrations, incus, name, started.instance()));
     }
 
     /** The configured branch's start, unless the request says otherwise. */
@@ -901,11 +931,6 @@ public final class BranchFlow {
         }
         // Before the host integrations, which read it
         sshEntry[0].finish(BuildOutput.bound());
-        // Once it is up and reachable over SSH: the host halves of its tools (#1720), from the read
-        // before the start, which holds the branch's build and stamps. Here as well as in
-        // readyForUse: a branch opens its shell without it, and an orchestrator's create
-        // (isx branch --format=json) would not reach it until a later start
-        HostIntegration.startedAll(incus, name, prefetched.instance(), BuildOutput.bound());
         return prefetched;
     }
 

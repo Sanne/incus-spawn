@@ -38,6 +38,9 @@ public final class Warnings {
     /** Where this thread's warnings are kept instead of reported ({@link #collected}), or null. */
     private static final ThreadLocal<List<TerminalText>> COLLECTED = new ThreadLocal<>();
 
+    /** Whether this thread's notices of a wait are collected too ({@link #collectedWithWaits}). */
+    private static final ThreadLocal<Boolean> WAITS_COLLECTED = ThreadLocal.withInitial(() -> false);
+
     private Warnings() {}
 
     /**
@@ -53,6 +56,21 @@ public final class Warnings {
             return work.get();
         } finally {
             COLLECTED.set(outer);
+        }
+    }
+
+    /**
+     * {@link #collected}, notices of a wait included: for work whose caller cannot print anything
+     * while it runs, such as the host integrations beside a shell (#3376), where a notice drawn at
+     * once would land on the agent's screen. Said later, such a notice describes a wait already over.
+     */
+    public static <T> T collectedWithWaits(List<TerminalText> into, Supplier<T> work) {
+        boolean outer = WAITS_COLLECTED.get();
+        WAITS_COLLECTED.set(true);
+        try {
+            return collected(into, work);
+        } finally {
+            WAITS_COLLECTED.set(outer);
         }
     }
 
@@ -94,11 +112,16 @@ public final class Warnings {
     }
 
     /**
-     * {@link #warn(TerminalText)} at once, even while this thread's warnings are {@link #collected}:
+     * {@link #warn(TerminalText)} at once, even while this thread's warnings are {@link #collected}
+     * (unless {@link #collectedWithWaits}):
      * for a notice of a wait that is going on, such as a host lock's "waiting", which said later
      * would describe a wait already over.
      */
     public static void warnNow(TerminalText message) {
+        if (WAITS_COLLECTED.get()) {
+            warn(message);
+            return;
+        }
         var collecting = COLLECTED.get();
         COLLECTED.remove();
         try {

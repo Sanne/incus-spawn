@@ -121,4 +121,25 @@ class WarningsTest {
         }
         org.junit.jupiter.api.Assertions.assertEquals(2, seen.size(), seen.toString());
     }
+
+    /** A wait notice beside a shell is held with the rest, where plain collecting says it at once. */
+    @Test
+    void collectingWithWaitsHoldsANoticeOfAWait() {
+        var held = new ArrayList<dev.incusspawn.util.TerminalText>();
+        var waiting = dev.incusspawn.util.TerminalText.literal("Another isx process is updating the SSH config");
+        try (var ignored = BuildOutput.bind(channel)) {
+            Warnings.collectedWithWaits(held, () -> {
+                Warnings.warnNow(waiting);
+                return null;
+            });
+            assertEquals(List.of(), received);
+            Warnings.collected(new ArrayList<>(), () -> {
+                Warnings.warnNow(waiting);
+                return null;
+            });
+        }
+
+        assertEquals(List.of(waiting.text()), held.stream().map(dev.incusspawn.util.TerminalText::text).toList());
+        assertEquals(List.of(waiting.text()), received);
+    }
 }

@@ -95,11 +95,102 @@ public interface HostIntegration {
 
     /** {@link #started} of every integration whose tool the instance's build installed. */
     static void startedAll(IncusClient incus, String name, JqValue instance, Output out) {
-        if (instance == null) return;
+        for (var integration : due(BUILT_IN, name, instance)) integration.started(incus, name, instance, out);
+    }
+
+    /**
+     * {@link #startedAll} on a thread of its own, so a start does not wait for the host commands
+     * (#3376): the caller {@linkplain Pending#finish finishes} it, which reports what they said.
+     * Only the integrations not yet {@link #done} run, so a start with nothing to do starts no thread.
+     */
+    static Pending startedAllInBackground(IncusClient incus, String name, JqValue instance) {
+        return startedInBackground(BUILT_IN, incus, name, instance);
+    }
+
+    /** {@link #startedAllInBackground} of {@code integrations}. */
+    static Pending startedInBackground(List<HostIntegration> integrations, IncusClient incus, String name,
+                                       JqValue instance) {
+        var due = due(integrations, name, instance);
+        if (due.isEmpty()) return Pending.NONE;
+        var held = new HeldOutput();
+        var task = new java.util.concurrent.FutureTask<Void>(() -> {
+            // Each one never throws; nothing of one stops the next. What code below them warns
+            // of without an output, such as the SSH config's lock, is held too: never drawn over the shell
+            dev.incusspawn.Warnings.collectedWithWaits(held.warnings(), () -> {
+                for (var integration : due) integration.started(incus, name, instance, held);
+                return null;
+            });
+            return null;
+        });
+        Thread.ofVirtual().name("isx-host-integrations").start(task);
+        return new Pending(task, held, due.stream().map(HostIntegration::shownName).distinct().toList());
+    }
+
+    /** Those of {@code integrations} with something left to do for the instance its build installs. */
+    private static List<HostIntegration> due(List<HostIntegration> integrations, String name, JqValue instance) {
+        if (instance == null) return List.of();
         var buildSource = instance.path("config").pathText(Metadata.BUILD_SOURCE, "");
-        for (var integration : BUILT_IN) {
-            if (integration.done(name)) continue;
-            if (BuildSource.installs(buildSource, integration.tool())) integration.started(incus, name, instance, out);
+        return integrations.stream()
+                .filter(integration -> !integration.done(name) && BuildSource.installs(buildSource, integration.tool()))
+                .toList();
+    }
+
+    /**
+     * Host integrations started in the background; {@link #finish} waits for them and reports what
+     * they said. A caller finishes it on every path, a failed one included, since a failed
+     * branch's cleanup removes the instance from each tool, and must find what was added.
+     */
+    final class Pending {
+        /** Nothing to wait for. */
+        public static final Pending NONE = new Pending(null, null, List.of());
+
+        private final java.util.concurrent.FutureTask<Void> task;
+        private final HeldOutput held;
+        private final List<String> shownNames;
+        private boolean finished;
+
+        private Pending(java.util.concurrent.FutureTask<Void> task, HeldOutput held, List<String> shownNames) {
+            this.task = task;
+            this.held = held;
+            this.shownNames = shownNames;
+        }
+
+        /** Whether the integrations have run, so {@link #finish} would not wait. */
+        public boolean isDone() {
+            return task == null || task.isDone();
+        }
+
+        /**
+         * Wait for the integrations, as a live step only when they are not done yet, then report on
+         * {@code out} what they said. Only the first call reports. Waits through an interrupt, which
+         * it passes on afterwards; every host command they run has a time limit.
+         */
+        public void finish(Output out) {
+            if (task == null || finished) return;
+            finished = true;
+            var waited = !task.isDone();
+            if (waited) out.stepStart(dev.incusspawn.util.TerminalText.format("Waiting for %s",
+                    dev.incusspawn.util.TerminalText.line(String.join(" and ", shownNames))));
+            var interrupted = false;
+            try {
+                while (true) {
+                    try {
+                        task.get();
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    } catch (java.util.concurrent.ExecutionException e) {
+                        if (waited) out.abandonStep();
+                        // started never throws, so only an Error reaches here
+                        if (e.getCause() instanceof Error error) throw error;
+                        throw new IllegalStateException(e.getCause());
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+            if (waited) out.stepDone();
+            held.replayOn(out);
         }
     }
 
