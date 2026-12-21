@@ -3094,6 +3094,16 @@ Times are from the start of the round to each connection's end:
 Native builds, six alternating rounds each, show no difference: the last connection ended at 575 to 623 ms on `main` and 603 to 617 ms with the change, 50 to 90 ms after the first on both.
 A native preparation of a ready instance is cheap enough that only the JVM, which JBang and `./install.sh` without `--native` run, gains.
 
+## A process that leaves its pipe open (issue #3271)
+
+`Subprocess` reads a process's output for up to `Subprocess.DRAIN` after it exits, for a descendant that still holds a pipe (design/host-processes.md).
+The case named for it is an SSH `ControlPersist` master that a Git fetch over SSH starts.
+On OpenSSH 10.6, against a local sshd, a master holds no pipe: `ssh` points its standard streams at `/dev/null` when the master detaches.
+It keeps stderr only when started with `-v`, as through `core.sshCommand` or `GIT_SSH_COMMAND`.
+Then the first `git ls-remote` through `Subprocess` took 2130 ms against 128 ms without `-v`, and later ones, which reuse the master, about 20 ms.
+With the drain at 500 ms it took 630 ms, and at 200 ms 330 ms.
+The drain stays at two seconds, since only a master a person started verbose meets it, once per master.
+
 ## AI Help models and effort on the ~2.1 MB bundle
 
 Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).
