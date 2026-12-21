@@ -135,7 +135,11 @@ class ProxyStopTest {
     void stopAfterVertxIsClosedThrowsNothing() throws Exception {
         vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         assertDoesNotThrow(proxy::stop);
+        var again = System.nanoTime();
         assertDoesNotThrow(proxy::stop, "a second stop is as harmless");
+        assertTrue(System.nanoTime() - again < TimeUnit.SECONDS.toNanos(MitmProxy.STOP_BUDGET_SECONDS),
+                "a second stop does not wait out the budget on closes that never complete:\n" + lifecycleLog());
+        assertFalse(lifecycleLog().contains("did not close"), "nothing was left to close:\n" + lifecycleLog());
     }
 
     private void stallEventLoop() throws InterruptedException {

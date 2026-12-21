@@ -1421,8 +1421,17 @@ public class MitmProxy {
 
     public void stop() {
         // First, so a start() still binding never gets ready (see lifecycleLock).
+        boolean again;
         synchronized (lifecycleLock) {
+            again = stopping;
             stopping = true;
+        }
+        if (again) {
+            // Once is enough: a stop after an earlier one, such as the shutdown hook's after an
+            // exit for a moved gateway, finds Vert.x closed, where closing the listeners again
+            // never completes, so it would wait out the whole budget (#3425)
+            awaitStopped();
+            return;
         }
         ProxyLog.info("Stopping proxy");
         try {
@@ -1449,6 +1458,15 @@ public class MitmProxy {
         } finally {
             // Guarantee stopLatch is always counted down, even if an unexpected exception occurs
             stopLatch.countDown();
+        }
+    }
+
+    /** Waits, for at most the stop's own budget, until the stop under way has closed what it could. */
+    private void awaitStopped() {
+        try {
+            stopLatch.await(STOP_BUDGET_SECONDS + HEALTH_CLOSE_FLOOR_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
