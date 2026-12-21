@@ -551,6 +551,7 @@ A socket that sub-poller serves is then read only once something closes it, so t
 The window is the time between the initializer's unpark and the sub-poller running, which is how long a carrier waits for a CPU.
 So it needs two carriers and too few free cores, which is a CI runner: `isx ssh-proxy` in the default mode stalled in none of 15,000 runs on 32 CPUs, in 12 of 15,000 held to two, and in 121 of 10,000 held to one.
 With platform pollers it stalled in none of 30,000 held to one CPU (docs/dev/PERFORMANCE-NOTES.md "Virtual-thread pollers").
+Oracle GraalVM 25.6 did not fix it: the default mode stalled even on 32 CPUs, and each stall failed the exec's handshake after 30 s, while platform pollers stalled in none of 33,000 runs (docs/dev/PERFORMANCE-NOTES.md "On the Oracle GraalVM 25.6 line").
 A HotSpot JVM told it has one processor did not stall in 3,000 runs.
 
 The steps were read from a native build with tracing patched into `Poller` and `VirtualThread`.
