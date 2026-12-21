@@ -111,6 +111,12 @@ class McpBridgeTest {
             done
             """;
 
+    /**
+     * The proxy's clock, and its registry's: a refused caller waits for the next listing, up to a
+     * second, which every test here passes at once rather than waiting out (#3425).
+     */
+    static final AdvancingClock CLOCK = new AdvancingClock();
+
     @BeforeAll
     static void startProxy() throws Exception {
         origHome = System.getProperty("user.home");
@@ -123,12 +129,13 @@ class McpBridgeTest {
         vertx = Vertx.vertx();
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1",
                 new ProxyCredentials("", "", false, "", "", List.of()));
+        proxy.upstream.clock = CLOCK;
         registry = new InstanceRegistry(new IncusClient() {
             @Override
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return io.hyperfoil.tools.jjq.value.JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
         proxy.useInstanceRegistry(registry);
         proxy.useMcpCommand(instance -> {
             var gate = startGate;
@@ -165,6 +172,8 @@ class McpBridgeTest {
 
     @BeforeEach
     void callerIsStamped() throws Exception {
+        CLOCK.forget();
+        CLOCK.passWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         instance(true);
         Files.deleteIfExists(pids);
         Files.deleteIfExists(workshopPids());
@@ -1024,12 +1033,15 @@ class McpBridgeTest {
     void slowTeardownOfOneInstanceDoesNotBlockAnotherInstance() throws Exception {
         var trapped = home.resolve("slow.trapped");
         var termed = home.resolve("slow.termed");
+        var exit = home.resolve("slow.exit");
         Files.deleteIfExists(trapped);
         Files.deleteIfExists(termed);
-        // Takes 5 s to exit after SIGTERM, and says when its trap is set and when the SIGTERM came
+        Files.deleteIfExists(exit);
+        // Exits after SIGTERM only once the test lets it, and says when its trap is set and when the SIGTERM came
         var bridge = new McpBridge(vertx, () -> null, inst -> inst.equals("slow")
-                ? List.of("sh", "-c", "trap 'touch \"$1\"; sleep 5; exit 0' TERM; touch \"$0\"; while :; do sleep 1; done",
-                        trapped.toString(), termed.toString())
+                ? List.of("sh", "-c", "trap 'touch \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.05; done; exit 0' TERM;"
+                                + " touch \"$0\"; while :; do sleep 1; done",
+                        trapped.toString(), termed.toString(), exit.toString())
                 : List.of("sleep", "60"));
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(1)) {
             var first = bridge.startSession("slow");
@@ -1043,6 +1055,7 @@ class McpBridgeTest {
             assertNotNull(other);
             assertTrue(elapsedMs < 2000, "another instance must not wait behind slow teardown (" + elapsedMs + " ms)");
             assertTrue(first.process.handle().isAlive(), "the slow session is still ending");
+            Files.createFile(exit);
             bridge.stop();
             try {
                 restarting.get(15, TimeUnit.SECONDS);
