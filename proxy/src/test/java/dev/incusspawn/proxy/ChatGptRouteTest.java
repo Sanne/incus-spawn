@@ -169,7 +169,7 @@ class ChatGptRouteTest {
     @BeforeEach
     void freshSession() {
         CLOCK.forget();
-        CLOCK.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+        CLOCK.passListingWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         seen.clear();
         refreshBodies.clear();
         revokeBodies.clear();

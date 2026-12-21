@@ -256,7 +256,7 @@ class CredentialProofProxyTest {
             }
         }, () -> clock.epochMillis() + clockAhead);
         registry.refresh();
-        clock.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+        clock.passListingWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load()) {
             @Override String fetchGcloudToken() { tokenFetches.incrementAndGet(); return "ya29.outer"; }
         };
@@ -947,7 +947,7 @@ class CredentialProofProxyTest {
     void theFirstNewProofWaitsForTheRefreshFloorAndOldProofsStayRefused(boolean websocket) throws Exception {
         serve(claude("api-key"));
         // The floor is what this test checks, so its waits take real time
-        clock.passWaitsUpTo(Duration.ZERO);
+        clock.passListingWaitsUpTo(Duration.ZERO);
         registry.refresh();
         var rotated = "66".repeat(32);
         stamp = ProofVerifier.stamp(rotated, ProofToken.declared());

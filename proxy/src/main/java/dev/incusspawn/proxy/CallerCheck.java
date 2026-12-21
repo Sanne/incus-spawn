@@ -68,7 +68,7 @@ final class CallerCheck {
         }
         // Each refused request waits once, and a listing is still taken at most once an interval:
         // one that started after the refusal meanwhile is the answer
-        clock.setTimer(vertx, wait, id -> {
+        clock.setListingWait(vertx, wait, id -> {
             T again;
             try {
                 again = identify.apply(registry);

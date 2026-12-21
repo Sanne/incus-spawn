@@ -346,12 +346,13 @@ A test of a budget first waits until the client has read part of the answer, so 
 A clock that ran with the system clock is what lets the same test class keep tests of real sockets beside these.
 The price is that a moved clock stays moved for the rest of the class, which is harmless as long as every reading of the migrated classes goes through it.
 `ClockGateTest` holds that: in the classes its `MIGRATED` list names, a direct reading of the system clock or a timer set on Vert.x itself fails, unless a `// system clock:` comment says why it must stay.
-A refused proof or caller waits up to a second for the next instance listing, on a timer of the same clock (`CallerCheck`, `ListingWait`, the proof refresh in `MitmProxy`).
-A class that sends many refused proofs calls `passWaitsUpTo`, and every timer up to that length then fires as soon as it is set, the clock moved forward by its delay.
-The test gives its `InstanceRegistry` the clock's `epochMillis` too, so the listing's age grows with the waits passed and the next one is due.
-A test of the wait itself, such as one that a burst of refused proofs shares one listing, keeps it in real time.
 An HTTP date in a `Retry-After` is one, since it names the real time.
 The list grows as each slow test class moves to the clock.
+A refused proof or caller waits up to a second for the next instance listing, on a timer of the same clock (`CallerCheck`, `ListingWait`, the proof refresh in `MitmProxy`).
+A class that sends many refused proofs calls `passListingWaitsUpTo`, and each such wait up to that length then fires as soon as it is set, the clock moved forward by its delay.
+The code sets that wait with `ProxyClock.setListingWait`, so every other timer of the class still runs in real time.
+The test gives its `InstanceRegistry` the clock's `epochMillis` too, so the listing's age grows with the waits passed and the next one is due.
+A test of the wait itself, such as one that a burst of refused proofs shares one listing, keeps it in real time.
 
 ## Site previews: built without secrets, deployed without PR code
 

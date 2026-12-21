@@ -173,7 +173,7 @@ class McpBridgeTest {
     @BeforeEach
     void callerIsStamped() throws Exception {
         CLOCK.forget();
-        CLOCK.passWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+        CLOCK.passListingWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         instance(true);
         Files.deleteIfExists(pids);
         Files.deleteIfExists(workshopPids());

@@ -136,7 +136,7 @@ class ApiActivityProxyTest {
     @BeforeEach
     void passTheWaitForTheNextListing() {
         CLOCK.forget();
-        CLOCK.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+        CLOCK.passListingWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
     }
 
     /**

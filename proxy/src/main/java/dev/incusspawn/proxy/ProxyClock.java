@@ -23,6 +23,14 @@ interface ProxyClock {
     /** Runs {@code handler} on the caller's context once {@code delayMillis} have passed, as {@link Vertx#setTimer}. */
     long setTimer(Vertx vertx, long delayMillis, Handler<Long> handler);
 
+    /**
+     * {@link #setTimer} for a refused caller's wait for the next instance listing, the one wait a
+     * test may pass at once: it does not check how long that is (#3425).
+     */
+    default long setListingWait(Vertx vertx, long delayMillis, Handler<Long> handler) {
+        return setTimer(vertx, delayMillis, handler);
+    }
+
     /** Cancels a timer {@link #setTimer} set, as {@link Vertx#cancelTimer}: whether it was still pending. */
     boolean cancelTimer(Vertx vertx, long id);
 
