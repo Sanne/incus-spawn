@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class GitProcessTest {
 
     private static final GitTransferConfig STALL_1S = new GitTransferConfig(Duration.ofSeconds(1), Duration.ofMinutes(1));
+    /** Shorter than any budget config.yaml can give: the watch then looks and samples CPU time at its pace. */
+    private static final GitTransferConfig STALL_400MS = new GitTransferConfig(Duration.ofMillis(400), Duration.ofMinutes(1));
 
     private static GitProcess.Result sh(String script, GitTransferConfig limits, List<GitProcess.Progress> seen)
             throws Exception {
@@ -48,9 +50,9 @@ class GitProcessTest {
     @Test
     void progressWrittenGraduallyIsReportedLiveAndKeepsTheTransferAlive() throws Exception {
         var seen = new CopyOnWriteArrayList<GitProcess.Progress>();
-        // Three seconds in all, past the one-second stall budget, but never silent for a second.
-        var result = sh("for p in 10 20 30 40 50 60 70 80 90; do printf 'Receiving objects: %s%%\\r' $p >&2; sleep 0.3; done;"
-                + " echo 'Receiving objects: 100%, done.' >&2", STALL_1S, seen);
+        // About a second in all, past the stall budget, but never silent for a quarter of it.
+        var result = sh("for p in 10 20 30 40 50 60 70 80 90; do printf 'Receiving objects: %s%%\\r' $p >&2; sleep 0.1; done;"
+                + " echo 'Receiving objects: 100%, done.' >&2", STALL_400MS, seen);
         assertEquals(GitProcess.Status.OK, result.status());
         var lines = seen.stream().map(GitProcess.Progress::line).filter(l -> l != null).distinct().toList();
         assertTrue(lines.size() >= 3, "progress seen as it happened: " + lines);
@@ -62,11 +64,11 @@ class GitProcessTest {
     void aSilentIdleHelperIsStoppedAsAStallAndKilled() throws Exception {
         var helper = new AtomicReference<Long>();
         long start = System.nanoTime();
-        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "echo started >&2; sleep 600 & wait")), null, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "echo started >&2; sleep 600 & wait")), null, PreparationGit.SshScope.CHECKOUT, STALL_400MS, p -> {
             if (helper.get() == null) GitProcessTest.children().forEach(c -> helper.compareAndSet(null, c));
         });
         assertEquals(GitProcess.Status.STALLED, result.status());
-        assertEquals("stalled: no output, I/O or CPU work for 1s", result.stopReason());
+        assertEquals("stalled: no output, I/O or CPU work for 400ms", result.stopReason());
         assertEquals("started", result.diagnostics());
         assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofSeconds(10)) < 0);
         assertNoneAlive(helper.get());
@@ -80,7 +82,7 @@ class GitProcessTest {
     @Test
     void whatTheKillMakesItPrintIsNotReported() throws Exception {
         var result = sh("trap 'echo Terminated: 15 >&2; exit 143' TERM; echo started >&2; sleep 600 & while :; do wait; done",
-                STALL_1S, new CopyOnWriteArrayList<>());
+                STALL_400MS, new CopyOnWriteArrayList<>());
         assertEquals(GitProcess.Status.STALLED, result.status());
         assertEquals("started", result.diagnostics());
     }
@@ -88,26 +90,38 @@ class GitProcessTest {
     /** A prompt Git's helper stalled on has no newline yet, and is still what it said. */
     @Test
     void anUnendedLineItStalledOnIsReported() throws Exception {
-        var result = sh("echo started >&2; printf 'Password: ' >&2; sleep 600 & wait", STALL_1S, new CopyOnWriteArrayList<>());
+        var result = sh("echo started >&2; printf 'Password: ' >&2; sleep 600 & wait", STALL_400MS, new CopyOnWriteArrayList<>());
         assertEquals(GitProcess.Status.STALLED, result.status());
         assertEquals("started\nPassword:", result.diagnostics());
     }
 
     @Test
     void quietButBusyLocalWorkIsNotAStall() throws Exception {
-        // Like resolving deltas: no output for three times the stall budget, but using the CPU throughout.
-        var result = sh("end=$(( $(date +%s) + 4 )); while [ $(date +%s) -lt $end ]; do i=0;"
-                + " while [ $i -lt 2000 ]; do i=$((i+1)); done; done", STALL_1S, new CopyOnWriteArrayList<>());
+        // Like resolving deltas: no output for two and a half times the stall budget, but using the CPU
+        // throughout, then a last line as Git prints one.
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("perl", "-MTime::HiRes=time", "-e",
+                        "my $end = time + 1.0; while (time < $end) { my $x = 0; $x++ for 1..2000; }"
+                        + " print STDERR qq{Resolving deltas: 100%, done.\\n};")),
+                null, PreparationGit.SshScope.CHECKOUT, STALL_400MS, p -> {});
+        assertEquals(GitProcess.Status.OK, result.status(), result.stopReason());
+        assertEquals("Resolving deltas: 100%, done.", result.diagnostics());
+    }
+
+    @Test
+    void aStallBudgetOfCenturiesIsNoError() throws Exception {
+        var result = sh("echo done >&2", new GitTransferConfig(Duration.ofDays(1_000_000), Duration.ofMinutes(1)),
+                new CopyOnWriteArrayList<>());
         assertEquals(GitProcess.Status.OK, result.status());
     }
 
     @Test
     void aHelperThatWakesBrieflyButNeverProgressesIsStillAStall() throws Exception {
         // Like git-remote-http polling curl against a server that never answers: a clock tick every
-        // couple of seconds (about 0.5% of a CPU), no output, no I/O and no new processes.
+        // couple of seconds (about 0.5% of a CPU), no output, no I/O and no new processes. The budget
+        // spans more than one second's sample, each holding about two of its wakes.
         var result = GitProcess.run(GitProcess.Command.merged(List.of("perl", "-e",
                         "while (1) { select(undef, undef, undef, 0.5); my $x = 0; $x++ for 1..200000; }")),
-                null, PreparationGit.SshScope.CHECKOUT, new GitTransferConfig(Duration.ofSeconds(3), Duration.ofMinutes(1)), p -> {});
+                null, PreparationGit.SshScope.CHECKOUT, new GitTransferConfig(Duration.ofMillis(1500), Duration.ofMinutes(1)), p -> {});
         assertEquals(GitProcess.Status.STALLED, result.status());
     }
 

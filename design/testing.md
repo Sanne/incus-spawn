@@ -357,6 +357,8 @@ A test of a real connection's timing, such as a relay cut after its client's sil
 It lowers the budget instead, so it keeps exercising real sockets without production's wait: the client's silence budget is in milliseconds for that (`Upstream.clientSilenceBudgetMillis`), and so is the stop's (`MitmProxy.stopBudgetMillis`).
 Incus's exec bounds stay in whole seconds, since Incus's `/wait` and the socket transport take seconds, so a test lowers the kill's grace and the probe's timeout no further than a whole second (`IncusApi.killGraceSeconds`).
 A lowered budget must still leave a loaded runner room: a test that the budget must not cut paces its bytes well inside it.
+A test of a Git process's stall gives a budget shorter than `config.yaml` can, and the stall watch then samples CPU time at that budget rather than each second (`GitProcess`).
+Otherwise a quiet but busy process would be called stalled before its CPU time was read.
 
 ## Site previews: built without secrets, deployed without PR code
 

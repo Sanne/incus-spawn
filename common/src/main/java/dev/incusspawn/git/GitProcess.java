@@ -106,7 +106,7 @@ final class GitProcess {
         var ready = (command.stdout() != null ? output.toFile(command.stdout(), tail)
                 : command.stdoutSink() != null ? output.stream(command.stdoutSink(), tail)
                 : output.merged(tail))
-                .environment(environment).watch(Duration.ofMillis(POLL_MILLIS), watch);
+                .environment(environment).watch(watch.poll(), watch);
         if (scope == PreparationGit.SshScope.BUILD) ready.ownSession();
         return switch (ready.run()) {
             case Subprocess.Outcome.Exited exited -> {
@@ -153,6 +153,11 @@ final class GitProcess {
         private final Tail tail;
         private final Duration stall;
         private final Consumer<Progress> progress;
+        /**
+         * How often CPU time is sampled: a second, or the stall budget when that is shorter, so a quiet
+         * but busy tree is sampled before it could be called stalled.
+         */
+        private final long sampleNanos;
         private final long start = System.nanoTime();
         private long lastActivity = start, lastCpuSample = start, lastChars;
         private boolean sampled;
@@ -165,6 +170,14 @@ final class GitProcess {
             this.tail = tail;
             this.stall = stall;
             this.progress = progress;
+            // Compared as Durations: a stall of centuries must not overflow nanoseconds.
+            this.sampleNanos = stall == null || stall.compareTo(Duration.ofNanos(CPU_SAMPLE_NANOS)) >= 0
+                    ? CPU_SAMPLE_NANOS : stall.toNanos();
+        }
+
+        /** How often the watch looks: a quarter of a second, or a quarter of a shorter sample. */
+        Duration poll() {
+            return Duration.ofNanos(Math.min(TimeUnit.MILLISECONDS.toNanos(POLL_MILLIS), Math.max(1, sampleNanos / 4)));
         }
 
         @Override
@@ -179,7 +192,7 @@ final class GitProcess {
                 lastActivity = now;
             }
             // Sampling scans the process table: only when a stall could be declared and output is quiet.
-            if (stall != null && now - lastActivity >= CPU_SAMPLE_NANOS && now - lastCpuSample >= CPU_SAMPLE_NANOS) {
+            if (stall != null && now - lastActivity >= sampleNanos && now - lastCpuSample >= sampleNanos) {
                 lastCpuSample = now;
                 var sample = activity(process, now);
                 // Against the previous sample, a second ago (or from before output that just stopped,
@@ -295,6 +308,7 @@ final class GitProcess {
     }
 
     static String describe(Duration duration) {
+        if (duration.toMillis() % 1000 != 0) return duration.toMillis() + "ms";
         long s = duration.toSeconds();
         if (s > 0 && s % 3600 == 0) return s / 3600 + "h";
         if (s > 0 && s % 60 == 0) return s / 60 + "m";
