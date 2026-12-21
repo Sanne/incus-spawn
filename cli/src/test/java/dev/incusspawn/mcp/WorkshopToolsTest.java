@@ -230,6 +230,41 @@ class WorkshopToolsTest {
     }
 
     @Test
+    void aTemplateOnAParentTheSessionMayNotReadStillStages() throws Exception {
+        // The tpl-agent isx init writes, which the default tier does not let the session read
+        Files.writeString(userImages.resolve("tpl-agent.yaml"), """
+                name: tpl-agent
+                parent: tpl-dev
+                description: agent-hidden-description
+                tools: [tmux]
+                repos:
+                  - url: https://example.com/private/agent-secret-repo.git
+                    path: ~/work
+                """);
+        var yaml = json("name: tpl-tamboui\nparent: tpl-agent\n");
+        var check = call("validate_template", "{\"name\":\"tpl-tamboui\",\"yaml\":" + yaml + "}");
+        assertTrue(check.path("structuredContent").path("valid").asBoolean(false), check.toString());
+        var staged = call("stage_template", "{\"name\":\"tpl-tamboui\",\"operation\":\"create\",\"yaml\":" + yaml + "}");
+        assertFalse(staged.path("isError").asBoolean(false), staged.toString());
+        // Its existence and chain are not a read: nothing of its file shows, and it is still unlisted
+        for (var hidden : List.of("agent-secret-repo", "agent-hidden-description", "tmux")) {
+            assertFalse(check.toJsonString().contains(hidden), hidden + ": " + check);
+            assertFalse(staged.toJsonString().contains(hidden), hidden + ": " + staged);
+        }
+        assertFalse(names(call("list_templates", "{}").path("structuredContent").path("templates")).contains("tpl-agent"));
+        assertTrue(failed(call("read_template", "{\"name\":\"tpl-agent\"}"), "refused"));
+
+        // A hidden template below one the agent may delete is counted, never named
+        store.setReadTier(session, ReadTier.FULL);
+        assertFalse(call("stage_delete_template", "{\"name\":\"tpl-app\"}").path("isError").asBoolean(false));
+        Files.writeString(userImages.resolve("tpl-secret-client.yaml"), "name: tpl-secret-client\nparent: tpl-app\n");
+        store.setReadTier(session, ReadTier.BUILTIN);
+        var deleted = call("validate_template", "{}").toJsonString();
+        assertFalse(deleted.contains("tpl-secret-client"), deleted);
+        assertTrue(deleted.contains("a template this session may not read still uses it as its parent"), deleted);
+    }
+
+    @Test
     void atTheMetadataTierACheckSeesOnlyWhatTheListingShows() throws Exception {
         Files.writeString(userImages.resolve("tpl-corp.yaml"), """
                 name: tpl-corp
