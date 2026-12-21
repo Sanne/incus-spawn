@@ -637,6 +637,7 @@ Each factory says how it became safe: `literal` is isx's own wording, `line` one
 **Why not:** the sources have no end, and a bare `String` from an origin nobody typed stays unprotected, while the places that draw are few.
 All of common is held but `Output` and `BuildOutput`, whose `String` overloads hand their text on as they were given it.
 In cli, the commands that act on one instance and `isx list` are held, with the preparation and the lock they share, and so are `isx branch` and `isx build` with the build's steps, `isx update-all` and `isx update-base` with the template update they share, `isx templates`, `isx tools`, `isx project` and `isx validate`, and `isx account` with the AI Help account step and the credential steps it shares with the first run.
+`isx clean` and `isx reset` are held too, with the backup of the config directory they share.
 `isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`), while the rest of cli, the TUI and `isx mcp` are not yet.
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
 `Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.

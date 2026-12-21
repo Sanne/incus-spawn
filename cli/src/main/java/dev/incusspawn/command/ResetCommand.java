@@ -20,6 +20,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
+import static dev.incusspawn.util.TerminalText.each;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
+
 @CommandDefinition(
         name = "reset",
         description = "Remove what isx set up: every instance and template, the VM on macOS, the proxy service and its routing rules, caches and configuration; Git checkouts and search paths stay",
@@ -56,7 +63,7 @@ public class ResetCommand extends BaseCommand {
                             || !poolScan.baseImages().isEmpty() || poolScan.dnfCacheExists());
         } catch (Exception e) {
             incusReachable = false;
-            BuildOutput.warn("Could not reach Incus: " + e.getMessage(),
+            BuildOutput.warn(format("Could not reach Incus: %s", lines(e.getMessage())),
                     "The reset leaves what Incus holds in place: instances, templates and the storage pool.");
         }
 
@@ -126,8 +133,8 @@ public class ResetCommand extends BaseCommand {
                     if (Files.exists(Environment.vmDataImage()))
                         diskSize += Files.size(Environment.vmDataImage());
                 } catch (Exception ignored) {}
-                BuildOutput.step("DELETE VM disk images (" + CleanCommand.formatSize(diskSize)
-                        + ") — the VM will need to be recreated from scratch");
+                BuildOutput.step(format("DELETE VM disk images (%s) — the VM will need to be recreated from scratch",
+                        line(CleanCommand.formatSize(diskSize))));
             }
 
             var hostData = Report.fields().rightValue();
@@ -173,15 +180,15 @@ public class ResetCommand extends BaseCommand {
                     var result = CleanCommand.cleanPool(incus);
                     if (result != null) {
                         if (result.failedBuildsDeleted() > 0)
-                            BuildOutput.step("Removed " + result.failedBuildsDeleted() + " failed build(s)");
+                            BuildOutput.step(format("Removed %s failed build(s)", number(result.failedBuildsDeleted())));
                         if (result.unusedImagesDeleted() > 0)
-                            BuildOutput.step("Removed " + result.unusedImagesDeleted() + " unused image(s)");
+                            BuildOutput.step(format("Removed %s unused image(s)", number(result.unusedImagesDeleted())));
                         if (result.baseImagesDeleted() > 0)
-                            BuildOutput.step("Removed " + result.baseImagesDeleted() + " cached base image(s)");
+                            BuildOutput.step(format("Removed %s cached base image(s)", number(result.baseImagesDeleted())));
                         if (result.dnfCacheDeleted())
                             BuildOutput.step("Removed DNF cache volume");
                         if (!result.warnings().isEmpty()) {
-                            BuildOutput.warn("Some of what isx left in the storage pool is still there:", result.warnings().toArray(String[]::new));
+                            BuildOutput.warn(literal("Some of what isx left in the storage pool is still there:"), each(result.warnings().toArray(String[]::new)));
                             failed = true;
                         }
                     }
@@ -196,7 +203,7 @@ public class ResetCommand extends BaseCommand {
                     try {
                         if (!ProxyService.uninstallService()) failed = true;
                     } catch (Exception e) {
-                        BuildOutput.warn("Could not remove the proxy service: " + e.getMessage());
+                        BuildOutput.warn(format("Could not remove the proxy service: %s", lines(e.getMessage())));
                         failed = true;
                     }
                 }
@@ -240,15 +247,15 @@ public class ResetCommand extends BaseCommand {
                     keepNow.addAll(KeptPaths.paths(zmxKept));
                     for (var info : hostDirInfos) {
                         if (vmStillRunning && info.path().equals(Environment.vmStateDir())) {
-                            BuildOutput.warn("Kept " + info.path() + ": the VM is still running, so its disks cannot be deleted safely.");
+                            BuildOutput.warn(format("Kept %s: the VM is still running, so its disks cannot be deleted safely.", line(info.path())));
                             continue;
                         }
-                        BuildOutput.stepStart("Deleting " + info.path());
+                        BuildOutput.stepStart(format("Deleting %s", line(info.path())));
                         try {
                             HostFile.delete(info.path()).insideOwnDirectory().treeGivingOwnerWrite(keepNow);
                             BuildOutput.stepDone();
                         } catch (Exception e) {
-                            BuildOutput.stepFail(e.getMessage());
+                            BuildOutput.stepFail(lines(e.getMessage()));
                             failed = true;
                         }
                     }
@@ -297,8 +304,8 @@ public class ResetCommand extends BaseCommand {
      */
     static boolean overridesStayOn(Path dataDisk) {
         if (!Files.exists(dataDisk)) return false;
-        BuildOutput.warn("Could not clear the bridge DNS overrides: Incus is not reachable, and the VM's data disk"
-                + " that holds them was not deleted (" + dataDisk + ").", OVERRIDES_STAY);
+        BuildOutput.warn(format("Could not clear the bridge DNS overrides: Incus is not reachable, and the VM's data disk"
+                + " that holds them was not deleted (%s).", line(dataDisk)), OVERRIDES_STAY);
         return true;
     }
 
