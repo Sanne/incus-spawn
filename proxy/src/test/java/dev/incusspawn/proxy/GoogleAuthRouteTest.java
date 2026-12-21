@@ -73,6 +73,12 @@ class GoogleAuthRouteTest {
     static volatile boolean holdBackendAnswers;
     static final ConcurrentLinkedQueue<Runnable> heldBackendAnswers = new ConcurrentLinkedQueue<>();
 
+    /**
+     * The proxy's clock, and its registry's: a refused proof waits for the next listing, up to a
+     * second, which every test here passes at once rather than waiting out (#3425).
+     */
+    static final AdvancingClock CLOCK = new AdvancingClock();
+
     @BeforeAll
     static void start() throws Exception {
         originalHome = System.getProperty("user.home");
@@ -102,6 +108,7 @@ class GoogleAuthRouteTest {
 
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load());
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = CLOCK;
         for (var host : GoogleAccounts.DOMAINS) proxy.overrideUpstream(host, "127.0.0.1", stubPort);
         ContainerTls.startInBackground(proxy);
         mitmPort = proxy.mitmPort();
@@ -119,6 +126,8 @@ class GoogleAuthRouteTest {
 
     @BeforeEach
     void fresh() {
+        CLOCK.forget();
+        CLOCK.passWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         seen.clear();
         tokenBodies.clear();
         tokenRequests.set(0);
@@ -195,7 +204,7 @@ class GoogleAuthRouteTest {
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
         registry.refresh();
         proxy.useInstanceRegistry(registry);
     }
@@ -967,7 +976,7 @@ class GoogleAuthRouteTest {
                 if (fail.get()) throw new dev.incusspawn.incus.IncusException("incus unreachable");
                 return JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
         assertTrue(registry.refresh());
         proxy.useInstanceRegistry(registry);
 
