@@ -316,6 +316,19 @@ sign_sums signer 7.2.8 7.2.9 > "$WORK/sums-old.asc"; serve https://cdn.kernel.or
 P="$(plan none)"; [ "$(action "$P" kernel)" = none ] || fail "an older-only sums file proposed something: $(cat "$P/plan.tsv")"
 [ ! -f "$P/issues/kernel-7.3.json" ] || fail "no 7.3 in the file, yet a series issue"
 serve https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc "$WORK/sums.asc"
+# A pin on a series' first release, which kernel.org names with two parts (7.3, not 7.3.0), is
+# in that series: its point releases are proposed, the newest first, and the next series is an
+# issue, never a PR (#3461, a person's move to 7.4).
+sign_sums signer 7.3 7.3.1 7.3.2 7.4 > "$WORK/sums-first.asc"; serve https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc "$WORK/sums-first.asc"
+( cd "$REPO" && kernel_file 7.3 "$(sumof 7.3)" > appliance/kernel/build-kernel.sh \
+    && git -c user.name=t -c user.email=t@t commit -qam "pin 7.3" )
+P="$(plan first-release)"
+[ "$(action "$P" kernel)" = pr ] && [ "$(version "$P" kernel)" = 7.3.2 ] || fail "a 7.3 pin: expected a PR for 7.3.2: $(cat "$P/plan.tsv")"
+[ -f "$P/issues/kernel-7.4.json" ] || fail "a 7.3 pin: no issue for the 7.4 series: $(ls "$P/issues")"
+[ ! -f "$P/issues/kernel-7.3.json" ] || fail "a 7.3 pin: its own series opened an issue"
+git -C "$REPO" reset -q --hard "$BASE"
+serve https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc "$WORK/sums.asc"
+echo "plan first release of a series: ok"
 # A signature by another key fails the whole run: nothing is proposed.
 sign_sums other 7.2.8 7.2.9 7.2.10 > "$WORK/sums-bad.asc"; serve https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc "$WORK/sums-bad.asc"
 "$E" plan "$WORK/plan-badsig" > "$WORK/badsig.log" 2>&1 && fail "a sums file signed by another key was accepted"
