@@ -127,8 +127,10 @@ class WorkflowAptInstallTest {
         cmd.addAll(List.of(packages));
         var pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(dir.resolve("out").toFile());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        // timeout takes a fraction of a second: a stalled phase costs the test 0.3 s, and the stand-in's
+        // other calls end in a few milliseconds.
         pb.environment().putAll(Map.of("STATE", dir.toString(), "STALL_ON", stallOn,
-                "APT_MIRRORS", mirrors.toString(), "APT_PHASE_TIMEOUT", "1", "APT_ATTEMPTS", "3",
+                "APT_MIRRORS", mirrors.toString(), "APT_PHASE_TIMEOUT", "0.3", "APT_ATTEMPTS", "3",
                 "APT_FALLBACK_MIRROR", fallback, "APT_SOURCES_DIR", sourcesDir.toString(), "APT_KEEP_SOURCES", keepSources));
         var p = pb.start();
         assertTrue(p.waitFor(30, TimeUnit.SECONDS), "the script must not wait for a stalled apt");
@@ -157,7 +159,7 @@ class WorkflowAptInstallTest {
         assertEquals(2, run.apt().stream().filter(c -> c.endsWith(" update")).count(), run.apt().toString());
         assertEquals(List.of("https://archive.ubuntu.com/ubuntu/\tpriority:2", "https://security.ubuntu.com/ubuntu/\tpriority:3"),
                 run.mirrors());
-        assertTrue(run.out().contains("did not finish within 1s"), run.out());
+        assertTrue(run.out().contains("did not finish within 0.3s"), run.out());
         assertInstalledOnceFromDownloads(run, "qemu-system-x86 socat");
     }
 
