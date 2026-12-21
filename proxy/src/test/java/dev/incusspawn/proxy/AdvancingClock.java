@@ -137,8 +137,12 @@ final class AdvancingClock implements ProxyClock {
      * second less, so it fires; false, with time left as it was, when none is pending.
      */
     boolean advanceIfWaiting(Duration delay) {
+        return advanceIfWaiting(t -> asked(t, delay));
+    }
+
+    private boolean advanceIfWaiting(java.util.function.Predicate<Timer> asked) {
         var now = nanoTime();
-        var left = pending.values().stream().filter(t -> asked(t, delay)).mapToLong(t -> t.dueNanos() - now).min();
+        var left = pending.values().stream().filter(asked).mapToLong(t -> t.dueNanos() - now).min();
         if (left.isEmpty()) return false;
         advance(Duration.ofNanos(Math.max(0, left.getAsLong())).plusMillis(1));
         return true;
@@ -151,6 +155,15 @@ final class AdvancingClock implements ProxyClock {
      */
     void advancePastTimer(String what, Duration delay) throws Exception {
         Eventually.await(what, () -> advanceIfWaiting(delay));
+    }
+
+    /**
+     * As {@link #advancePastTimer}, for a timer that asked for anything from {@code shortest} to
+     * {@code longest}: a deadline counted from before a wait this clock may or may not have passed.
+     */
+    void advancePastTimerBetween(String what, Duration shortest, Duration longest) throws Exception {
+        Eventually.await(what, () -> advanceIfWaiting(
+                t -> t.delayMillis() >= shortest.toMillis() && t.delayMillis() <= longest.toMillis()));
     }
 
     /**
