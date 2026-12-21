@@ -16,6 +16,7 @@ import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.SocketAddress;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,8 +25,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -68,6 +71,12 @@ class ApiActivityProxyTest {
     static EventLog eventLog;
     static Path eventFile;
 
+    /**
+     * The proxy's clock, and its registry's: a refused proof waits for the next listing, up to a
+     * second, which every test here passes at once rather than waiting out (#3425).
+     */
+    static final AdvancingClock CLOCK = new AdvancingClock();
+
     @BeforeAll
     static void start() throws Exception {
         origHome = System.getProperty("user.home");
@@ -89,6 +98,7 @@ class ApiActivityProxyTest {
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1",
                 new ProxyCredentials("sk-ant-api03-real", "", false, "", "", toolProxies));
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = CLOCK;
         // The real clock, moving on every reading as a slow machine's does between two handlers (#1281)
         var last = new java.util.concurrent.atomic.AtomicLong();
         proxy.apiActivity = new ApiActivity(() -> last.updateAndGet(t -> Math.max(t + 1, System.currentTimeMillis())));
@@ -115,12 +125,35 @@ class ApiActivityProxyTest {
                 }
                 return io.hyperfoil.tools.jjq.value.JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
         registry.refresh();
         proxy.useInstanceRegistry(registry);
 
         client = vertx.createHttpClient(new HttpClientOptions()
                 .setSsl(true).setTrustAll(true).setVerifyHost(false).setKeepAlive(false));
+    }
+
+    @BeforeEach
+    void passTheWaitForTheNextListing() {
+        CLOCK.forget();
+        CLOCK.passWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
+    }
+
+    /**
+     * Sends {@code key} while a listing hangs, and moves the clock past the deadline of the proof's
+     * wait for it, {@link CallerCheck#REFRESH_WAIT_MILLIS}, rather than waiting it out.
+     */
+    static int postWithKeyPastTheRefreshDeadline(String key) throws Exception {
+        var answer = CompletableFuture.supplyAsync(() -> {
+            try { return postWithKey(key); }
+            catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+        });
+        // Counted from the refusal, so longer by however old the snapshot was then, up to the
+        // interval between two listings
+        CLOCK.advancePastTimerBetween("the proof refresh waits for its deadline",
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS - 500),
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS + InstanceRegistry.MISS_REFRESH_INTERVAL_MS));
+        return answer.get(10, TimeUnit.SECONDS);
     }
 
     @AfterAll
@@ -455,7 +488,7 @@ class ApiActivityProxyTest {
         var before = activity();
         listingHeld = new java.util.concurrent.CountDownLatch(1);
         try {
-            assertEquals(200, postWithKey("sk-ant-isx_" + ProofToken.derive("42".repeat(32), "claude")));
+            assertEquals(200, postWithKeyPastTheRefreshDeadline("sk-ant-isx_" + ProofToken.derive("42".repeat(32), "claude")));
         } finally {
             listingHeld.countDown();
         }
@@ -475,7 +508,7 @@ class ApiActivityProxyTest {
         var stalled = new Thread(registry::refresh);
         try {
             stalled.start();
-            assertEquals(200, postWithKey("sk-ant-isx_" + ProofToken.derive("42".repeat(32), "claude")));
+            assertEquals(200, postWithKeyPastTheRefreshDeadline("sk-ant-isx_" + ProofToken.derive("42".repeat(32), "claude")));
             // A hung listing throws nothing: how long it has run is what says the proxy cannot vouch for proofs
             assertTrue(activity().path("registry_stale").asBoolean(false), "while the listing hangs");
         } finally {
