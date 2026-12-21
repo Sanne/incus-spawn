@@ -95,6 +95,8 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/McpServerRegistration.java",
             "src/main/java/dev/incusspawn/command/NpmUpdate.java",
             "src/main/java/dev/incusspawn/command/ProjectCommand.java",
+            "src/main/java/dev/incusspawn/command/ProxyCommand.java",
+            "src/main/java/dev/incusspawn/command/ProxyStartCommand.java",
             "src/main/java/dev/incusspawn/command/PurposeCommand.java",
             "src/main/java/dev/incusspawn/command/RepoCloner.java",
             "src/main/java/dev/incusspawn/command/ResetCommand.java",
