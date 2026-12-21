@@ -27,7 +27,7 @@ app:
 items:
   kernel:
     class: mechanical
-    # 7.3.x only: a new series needs its fragments checked by a person, so it opens an issue.
+    # The pinned series only: a new series needs its fragments checked by a person, so it opens an issue.
     within: series
     cooling: 0
     judgement: design
