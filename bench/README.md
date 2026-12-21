@@ -564,8 +564,9 @@ latency on macOS" come from this script. Nothing is saved: it prints.
 
 Runs `isx ssh-proxy x` under two native builds against `fake-incus-exec.py`, a fake Incus on
 `/run/incus/unix.socket` that answers the exec and its websockets at once, so the whole exec
-relay runs and nothing on the far side waits. It prints each build's latency and every run over
-1 s, which is a wait only a timer ended. docs/dev/PERFORMANCE-NOTES.md "Virtual-thread pollers"
+relay runs and nothing on the far side waits. It prints each build's latency, every run over
+1 s, which is a wait only a timer ended, and how many runs exited non-zero, which a 30 s stall
+on the GraalVM 25.6 line does. docs/dev/PERFORMANCE-NOTES.md "Virtual-thread pollers"
 comes from it. It needs sudo and a host with no `/run/incus`, which it creates and removes.
 
 ```bash
