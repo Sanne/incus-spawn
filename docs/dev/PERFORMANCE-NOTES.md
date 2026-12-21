@@ -1647,6 +1647,29 @@ A stall is a run over 1 s; every one lasted 2.0 s, the stdin forwarder's join.
 - **At the stall:** the stdin forwarder is parked in `Poller.poll` reading its handshake reply, and its sub-poller is parked there too, with no permit and off the master poller's list.
   A build with tracing patched into `sun.nio.ch.Poller` and `java.lang.VirtualThread` (`-J--patch-module=java.base=<classes>` to the image builder) showed the order: the initializing thread's unpark, the master poller's unpark finding the permit set, one resume, then the park that never ends.
 
+### On the Oracle GraalVM 25.6 line
+
+Measured on 2026-12-21 in a Linux box with 32 CPUs (AMD Ryzen 9 9950X3D2, kernel 7.3.9), native CLIs from Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1, taken from the `25i6-ol10` builder image), unprofiled, built from 5630f667a.
+One build is that commit unchanged; the other adds an environment variable that picks the poller mode, which its threads confirmed: `MasterPoller` in the default mode, `Read-Poller` and `Write-Poller` in mode 1.
+Each run was `isx ssh-proxy x` against `bench/fake-incus-exec.py`, one after another, held to its CPUs with `taskset`; the fake Incus was not held.
+The platform-mode rows ran under hyperfine with 20 warmups, the default-mode rows under a loop that recorded each run's time and exit code, since a stalled run now fails.
+The 1-CPU and 2-CPU default runs overlapped for part of their time, on separate CPUs.
+
+| Poller mode | CPUs allowed | Runs | Stalls | Median of the other runs |
+|---|---|---|---|---|
+| default (`VTHREAD_POLLERS`), by the variable | 32 | 3,000 | 2 | 2.1 ms |
+| default | 2 (CPUs 7 and 8) | 1,000 | 29 | 2.7 ms |
+| default | 1 | 239 | 44 | 22.5 ms |
+| platform (`jdk.pollerMode=1`), by the variable | 32 | 3,000 | 0 | 2.2 ms |
+| platform, by the variable | 1 | 15,000 | 0 | 22.4 ms |
+| platform, 5630f667a unchanged | 1 | 15,000 | 0 | 22.4 ms |
+
+- **The default mode stalls more on 25.6 than on 25.0.5:** about 1 in 5 runs held to one CPU, 1 in 34 on two, and 2 of 3,000 on all 32, where 25.0.5 stalled in none of 15,000.
+- **A stall now lasts 30 s and fails the command:** every one ended with `Error: Failed to open exec WebSocket`, the handshake of an exec socket never read before the transport's timeout, which is the symptom CI showed in #2129.
+- **Platform pollers still stall in none:** 0 of 33,000 runs, and they cost nothing measurable here (2.2 against 2.1 ms on all CPUs, the same 22.4 ms on one).
+- **Held to one CPU every run is about 20 ms slower in both modes,** so that cost is not the pollers'.
+- **Decision:** `VirtualThreadPollers.usePlatformThreads()` stays; nothing in 25.6 fixed the lost wakeup.
+
 ## The launcher's machine stops at 248 held connections, on a Mac (issue #2031)
 
 Measured on 2026-11-13 on the Mac runner (macOS 27.2, Mac18,5) by `appliance/launcher-on-mac.sh` with `isx-vm` of commit `695969b8`; the record is on PR #2197.
