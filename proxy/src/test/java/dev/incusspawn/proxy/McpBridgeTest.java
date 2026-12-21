@@ -717,15 +717,27 @@ class McpBridgeTest {
     /**
      * Sends {@link McpBridge#MAX_PENDING} requests isx mcp never answers, each on its own
      * connection of {@code pool}, and returns their replies once the process has read them all.
+     * Each connection is opened once the one before it is established, so the proxy has
+     * accepted it: a kernel resets a connection its listen queue has no room for, and macOS's
+     * holds only 128 by default, which a loaded Mac's proxy did not drain in time (#3452).
      */
     private static List<Future<Reply>> unanswered(HttpClient pool, String session) throws Exception {
         var replies = new ArrayList<Future<Reply>>();
+        Future<?> established = Future.succeededFuture();
         for (int i = 0; i < McpBridge.MAX_PENDING; i++) {
             var body = "{\"jsonrpc\":\"2.0\",\"id\":" + (100 + i) + ",\"method\":\"ignore\"}";
-            replies.add(onClient(() -> pool.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+            var previous = established;
+            var request = Promise.<Void>promise();
+            replies.add(onClient(() -> previous
+                    .compose(v -> pool.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session)))
+                    .andThen(opened -> request.handle(opened.mapEmpty()))
                     .compose(req -> req.send(Buffer.buffer(body)))
                     .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString())))));
+            established = request.future();
         }
+        // The connections open one after another, so the wait for the reads starts at the last one;
+        // a failed one is left to the wait below, which names how each request ended
+        established.otherwiseEmpty().toCompletionStage().toCompletableFuture().get(120, TimeUnit.SECONDS);
         // A recurrence says whether the stand-in was slow to read or the bridge ended some POSTs.
         Eventually.await("isx mcp has read every request", java.time.Duration.ofSeconds(30),
                 () -> ignoredCount() == McpBridge.MAX_PENDING, () -> {
