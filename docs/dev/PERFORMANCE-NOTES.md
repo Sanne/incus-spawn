@@ -868,10 +868,10 @@ What it shows:
 - **Memory slows the kernel, vCPUs slow the firmware.** 12 GiB instead of 4 added ~1.7 s of kernel time (memory zone setup).
   30 vCPUs instead of 8 added ~12 s of firmware, all of it SMM, which turning Secure Boot off removes.
   The VM in #1238 had 32 vCPUs and 15 GiB (isx's default VM memory is a quarter of host RAM, up to 16 GiB).
-- **isx's own polling can add at most a quarter of a second, by its code.**
+- **isx's own polling can add at most a quarter of a second, by its code, and a shorter interval measured no gain.**
   Exec answered 0.06-0.11 s after Incus reported the agent connected, with the script probing every 50 ms.
   `waitForReady` reads the same report every 250 ms (`VM_POLL_INTERVAL_MS`) and probes with exec in the pass that sees it, so what it adds is the delay in noticing, up to that interval.
-  This was read from the code, not measured through isx.
+  Through isx it was measured in "Polling a VM's readiness more often", after the direct-boot image's figures.
 
 Not measured: a VM on bare metal (one level of virtualization, as on Sanne's host) and VMs inside the macOS appliance (aarch64 firmware has no SMM, so the Secure Boot finding is x86-only).
 
@@ -910,6 +910,30 @@ In plain QEMU with the boot test (`appliance/test-vm-kernel.sh`), firmware to `b
 At one level of virtualization #1255 measured 2.4 s, against 6.0 s for the stock-based image with Secure Boot off.
 The firmware, about 1 s at one level of virtualization, is what remains.
 A trimmed OVMF measured 0.26 s less under nested KVM, which suggests about 0.1 s at one level.
+
+### Polling a VM's readiness more often (issue #3271)
+
+The question was whether a shorter `VM_POLL_INTERVAL_MS` makes a VM branch ready sooner.
+Measured on 2026-12-21 under nested KVM in an isx VM (AMD Ryzen 9 9950X3D2, Incus 6.23, 8 vCPUs), on `tpl-minimal` built as a VM on the direct-boot `fedora-45` image.
+Three builds of isx differed only in the interval: 250, 100 and 50 ms.
+Each ran 12 `bench/vm-boot.sh --isx` branches, the three builds alternating in a rotating order.
+The readiness reads were counted from the daemon's debug log (`incus monitor --type=logging`).
+
+| Interval | `isx branch`, mean | median | standard deviation | branch minus agent active, mean | `GET /state` per branch | exec requests per branch |
+|---|---|---|---|---|---|---|
+| 250 ms | 13.63 s | 13.58 s | 0.47 s | 2.20 s | 47 | 6 |
+| 100 ms | 13.78 s | 13.67 s | 0.40 s | 2.24 s | 110 | 6 |
+| 50 ms | 13.82 s | 13.63 s | 0.34 s | 2.32 s | 198 | 6 |
+
+What it shows:
+
+- **A shorter interval saved nothing measurable.**
+  The most it could save is half the interval on average, 0.1 s from 250 to 50 ms, under a spread of about 0.4 s between runs.
+  The means moved the other way by 0.2 s, which is within that spread.
+- **It multiplied the daemon's reads.**
+  The state reads went from 47 to 198 per branch, while the exec probes stayed at 6.
+- **So the interval stays at 250 ms.**
+  At one level of virtualization a VM boots in about 2.4 s, so the possible saving would be a larger share there; it was not measured on bare metal.
 
 ## VM root disk: bus and host cache mode (issue #810)
 
