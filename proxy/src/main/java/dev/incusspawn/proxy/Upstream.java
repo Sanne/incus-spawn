@@ -129,8 +129,9 @@ class Upstream {
     // How long a client fetching into the cache may go without a byte from us. Below the MITM
     // server's idle timeout, which drops the client silently, with the upstream read still
     // pending: the upstream client's read-idle timeout (300s) outlasts it. Waiting for a
-    // response head and every resume get only what is left of it.
-    int clientSilenceBudgetSeconds = MitmProxy.MITM_IDLE_TIMEOUT_SECONDS - 10;
+    // response head and every resume get only what is left of it. In milliseconds, so a test of a
+    // real connection's silence can lower it below a second (#3425).
+    long clientSilenceBudgetMillis = TimeUnit.SECONDS.toMillis(MitmProxy.MITM_IDLE_TIMEOUT_SECONDS - 10);
     // How long the rest of a body the proxy answered without reading may pause, and take in all,
     // before its connection closes without it (LingeringClose). Package-private for tests.
     volatile long lingerMillis = 5000;
@@ -208,7 +209,7 @@ class Upstream {
                 .setKeepAliveTimeout(30)
                 .setConnectTimeout(connectTimeoutMillis)
                 // Outlasts the MITM server's idle timeout: a stalled relay or wait for the cache is
-                // ended by clientSilenceBudgetSeconds instead (RelayWatchdog, CachingDownload). Not
+                // ended by clientSilenceBudgetMillis instead (RelayWatchdog, CachingDownload). Not
                 // lowered for everything: an upload gets no bytes back for as long as it sends.
                 .setReadIdleTimeout(300);
         var upstreamTrust = upstreamTrust();
@@ -648,8 +649,13 @@ class Upstream {
 
     /** What is left of the client's silence budget, counted from {@code since}. */
     long silenceLeftMillis(long since) {
-        return TimeUnit.SECONDS.toMillis(clientSilenceBudgetSeconds)
+        return clientSilenceBudgetMillis
                 - TimeUnit.NANOSECONDS.toMillis(clock.nanoTime() - since);
+    }
+
+    /** The client's silence budget as a log line says it: whole seconds, or milliseconds a test set. */
+    String clientSilenceBudgetText() {
+        return clientSilenceBudgetMillis % 1000 == 0 ? clientSilenceBudgetMillis / 1000 + "s" : clientSilenceBudgetMillis + "ms";
     }
 
     /** {@link #silenceLeftMillis} as a timeout, which must be positive. */
@@ -886,7 +892,7 @@ class Upstream {
     }
 
     /**
-     * Ends a relay whose client has gone {@link #clientSilenceBudgetSeconds} without a byte either
+     * Ends a relay whose client has gone {@link #clientSilenceBudgetMillis} without a byte either
      * way, with a line and a 502, or a reset once the head was sent (#929). Just short of the MITM
      * server's idle timeout, which would drop the client silently with the upstream read still
      * pending (the upstream client's read-idle timeout outlasts it), so it cuts nothing that
@@ -1021,7 +1027,7 @@ class Upstream {
             ProxyLog.warn("Relay cut (" + domain + clientReq.path() + "): "
                     // A head in hand is an answer, though Vert.x only writes it with the first chunk
                     + (clientResp.headWritten() || upResp != null ? "no data from upstream" : "no answer from upstream")
-                    + " for the client in " + clientSilenceBudgetSeconds + "s");
+                    + " for the client in " + clientSilenceBudgetText());
             sendError(clientResp, 502, "Upstream timed out");
             letUpstreamGo();
         }

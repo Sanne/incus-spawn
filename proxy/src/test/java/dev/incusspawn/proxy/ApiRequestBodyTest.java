@@ -941,7 +941,7 @@ class ApiRequestBodyTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"no-answer", "hold-open"})
     void stalledVertexCallIsCutAtTheBudget(String model) throws Exception {
         heldOpen = new CompletableFuture<>();
-        RelayRequestBodyTest.withBudget(vertexProxy.upstream, 1, () -> withSpoolBudget(SpoolBudget.DEFAULT_LIMIT, () -> {
+        RelayRequestBodyTest.withBudget(vertexProxy.upstream, 1_000, () -> withSpoolBudget(SpoolBudget.DEFAULT_LIMIT, () -> {
             var path = "/v1/projects/proj/locations/us-east5/publishers/anthropic/models/" + model + ":streamRawPredict";
             var body = "{\"anthropic_version\":\"vertex-2023-10-16\",\"messages\":[]}";
             var socket = connect(vertexProxy, "api.anthropic.com");

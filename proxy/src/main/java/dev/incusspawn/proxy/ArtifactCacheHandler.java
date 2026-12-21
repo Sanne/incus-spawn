@@ -1139,7 +1139,7 @@ class ArtifactCacheHandler {
                     // but the upstream client's read-idle timeout, as before resumes
                     if (clientGone) return;
                     wait = Math.max(upstream.silenceLeftMillis(clientActive), grace);
-                    why = "no byte for the client in " + upstream.clientSilenceBudgetSeconds + "s";
+                    why = "no byte for the client in " + upstream.clientSilenceBudgetText();
                 } else {
                     wait = Math.min(idleMillis() - quiet, Math.max(resumeBudgetMillis(), grace));
                     why = "no data for " + quiet / 1000 + "s";
@@ -1235,7 +1235,7 @@ class ArtifactCacheHandler {
             if (received >= length) return "every byte had arrived";
             if (resumes >= MAX_DOWNLOAD_RESUMES) return MAX_DOWNLOAD_RESUMES + " resumes in a row got nowhere";
             if (resumeBudgetMillis() < 0) {
-                return "the client has waited " + upstream.clientSilenceBudgetSeconds + "s for the next byte";
+                return "the client has waited " + upstream.clientSilenceBudgetText() + " for the next byte";
             }
             return null;
         }
@@ -1998,7 +1998,7 @@ class ArtifactCacheHandler {
         return ask.get().compose(lookup -> {
             var status = lookup.answer().status();
             if (status >= 500
-                    && upstream.silenceLeftMillis(started) > TimeUnit.SECONDS.toMillis(upstream.clientSilenceBudgetSeconds) / 2) {
+                    && upstream.silenceLeftMillis(started) > upstream.clientSilenceBudgetMillis / 2) {
                 return ask.get();
             }
             var delay = status == 429 && clientWaits.getAsBoolean()
