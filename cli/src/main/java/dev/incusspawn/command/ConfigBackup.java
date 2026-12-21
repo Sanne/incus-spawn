@@ -17,6 +17,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 /**
  * The archive of what a reset or a clean deletes from the config directory, written to the
  * directory the command runs in before anything is deleted (#2666).
@@ -86,12 +89,12 @@ final class ConfigBackup {
 
     /** The plan's lines: where the archive goes and what it holds. */
     void announce() {
-        BuildOutput.step("Will first write " + file + ", a backup of what is deleted from " + configDir + ".");
+        BuildOutput.step(format("Will first write %s, a backup of what is deleted from %s.", line(file), line(configDir)));
         BuildOutput.stepNote("It holds your credentials, and it is yours to delete. Pass --no-backup to skip the backup.");
         var checkout = gitCheckoutHolding(file);
         if (checkout != null) {
-            BuildOutput.warn("The backup goes into the Git checkout " + checkout + ", and it holds your credentials.",
-                    "Do not commit " + file.getFileName() + ".");
+            BuildOutput.warn(format("The backup goes into the Git checkout %s, and it holds your credentials.", line(checkout)),
+                    format("Do not commit %s.", line(file.getFileName())));
         }
     }
 
@@ -101,7 +104,7 @@ final class ConfigBackup {
      * @throws IOException when it could not be written whole; the file is removed and the caller deletes nothing
      */
     void write() throws IOException {
-        BuildOutput.stepStart("Writing the backup " + file);
+        BuildOutput.stepStart(format("Writing the backup %s", line(file)));
         Path archive = null;
         var created = false;
         try {

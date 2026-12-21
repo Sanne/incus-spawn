@@ -10,7 +10,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
@@ -34,6 +33,11 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.number;
 
 @CommandDefinition(
         name = "clean",
@@ -115,7 +119,7 @@ public class CleanCommand extends BaseCommand {
 
     /** The directories and their total, then the DNF cache volume if there is one, as a group. */
     static void printSummary(String title, List<DirInfo> infos, DnfCacheVolume dnfCache) {
-        try (var group = BuildOutput.group(title, null)) {
+        try (var group = BuildOutput.group(line(title), null)) {
             long total = 0;
             int totalFiles = 0;
             var fields = Report.fields().rightValue();
@@ -126,14 +130,14 @@ public class CleanCommand extends BaseCommand {
             }
             // The volume's size is not known here, so it stays out of the total, below it
             if (!infos.isEmpty()) fields.entry("Total:", formatSize(total), "(" + totalFiles + " files)");
-            for (var line : fields.lines()) BuildOutput.step(line);
-            if (dnfCache != null) BuildOutput.step("and the " + dnfCache.label());
+            for (var row : fields.lines()) BuildOutput.step(line(row));
+            if (dnfCache != null) BuildOutput.step(format("and the %s", line(dnfCache.label())));
         }
     }
 
     /** One line for each path a person keeps (#2666). */
     static void sayKept(List<KeptPaths.Kept> kept) {
-        for (var each : kept) BuildOutput.step("Kept " + each.path() + ": " + each.what() + ".");
+        for (var each : kept) BuildOutput.step(format("Kept %s: %s.", line(each.path()), line(each.what())));
     }
 
     /**
@@ -158,17 +162,17 @@ public class CleanCommand extends BaseCommand {
                 // Nor one already gone, which would only be named as kept
                 if (dir.getParent() != null && dir.getParent().equals(root)
                         && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                    kept.add(new KeptPaths.Kept(dir, "the zmx sessions of " + OutputFormat.oneLine(name) + ", which is running"));
+                    kept.add(new KeptPaths.Kept(dir, "the zmx sessions of " + name + ", which is running"));
                     // And isx's links to them, which host zmx reaches them through (#1832)
                     var links = ZmxSocketForward.linksDir(name);
                     if (Files.isDirectory(links, LinkOption.NOFOLLOW_LINKS)) {
-                        kept.add(new KeptPaths.Kept(links, "the zmx links of " + OutputFormat.oneLine(name) + ", which is running"));
+                        kept.add(new KeptPaths.Kept(links, "the zmx links of " + name + ", which is running"));
                     }
                 }
             });
             return kept;
         } catch (RuntimeException e) {
-            BuildOutput.warn("Could not ask Incus which instances are running: " + e.getMessage(),
+            BuildOutput.warn(format("Could not ask Incus which instances are running: %s", lines(e.getMessage())),
                     "Their zmx sessions are kept, since deleting them hangs every shell into a running instance.");
             return List.of(new KeptPaths.Kept(root, "the zmx sessions of every instance"));
         }
@@ -218,17 +222,17 @@ public class CleanCommand extends BaseCommand {
         if (holdsDisk && !deleteInstances) keep.add(disk);
         var infos = collectInfo(dirs, keep);
         if (infos.isEmpty() && dnfCache == null) {
-            BuildOutput.step("Nothing to clean — no " + category + " data found.");
+            BuildOutput.step(format("Nothing to clean — no %s data found.", line(category)));
             return false;
         }
 
         printSummary(dryRun ? "Would delete" : header, infos, dnfCache);
         if (holdsDisk) {
             if (deleteInstances) {
-                BuildOutput.warn("This includes the VM's data disk (" + disk + "): every instance, template and image.",
+                BuildOutput.warn(format("This includes the VM's data disk (%s): every instance, template and image.", line(disk)),
                         "They cannot be recovered.");
             } else {
-                BuildOutput.step("Kept " + disk + ": the VM's data disk, with every instance, template and image.");
+                BuildOutput.step(format("Kept %s: the VM's data disk, with every instance, template and image.", line(disk)));
                 BuildOutput.stepNote("Pass --delete-instances to delete it too.");
             }
         }
@@ -242,7 +246,7 @@ public class CleanCommand extends BaseCommand {
 
         if (!confirm.test(question)) return false;
 
-        try (var block = BuildOutput.header("Cleaning " + category)) {
+        try (var block = BuildOutput.header(format("Cleaning %s", line(category)))) {
             // Before any delete: a backup that could not be written whole deletes nothing
             if (archive != null) archive.write();
             // First: Incus may need what the directories hold, such as the config
@@ -254,7 +258,7 @@ public class CleanCommand extends BaseCommand {
             if (!infos.isEmpty()) {
                 long total = infos.stream().mapToLong(i -> i.size).sum();
                 int totalFiles = infos.stream().mapToInt(i -> i.files).sum();
-                block.success("Freed " + formatSize(total) + " from " + totalFiles + " files");
+                block.success(format("Freed %s from %s files", line(formatSize(total)), number(totalFiles)));
             }
         }
         return true;
@@ -294,7 +298,7 @@ public class CleanCommand extends BaseCommand {
             try {
                 return find(incus);
             } catch (IllegalStateException e) {
-                BuildOutput.warn(failure(e));
+                BuildOutput.warn(lines(failure(e)));
                 return null;
             }
         }
@@ -322,7 +326,7 @@ public class CleanCommand extends BaseCommand {
             try {
                 deleteOrThrow();
             } catch (IllegalStateException e) {
-                BuildOutput.warn(failure(e));
+                BuildOutput.warn(lines(failure(e)));
             }
         }
 
@@ -330,8 +334,8 @@ public class CleanCommand extends BaseCommand {
         void deleteOrThrow() {
             try {
                 BuildOutput.step(incus.deleteStorageVolume(pool, GuestProvisioning.DNF_CACHE_VOLUME)
-                        ? "Deleted " + label()
-                        : "The " + label() + " was already gone.");
+                        ? format("Deleted %s", line(label()))
+                        : format("The %s was already gone.", line(label())));
             } catch (Exception e) {
                 var msg = reason(e);
                 var why = msg.toLowerCase().contains("in use")
@@ -842,7 +846,7 @@ public class CleanCommand extends BaseCommand {
 
             try (var block = BuildOutput.header("Reclaim pool space")) {
                 var usage = incus.getStoragePoolUsage(pool);
-                BuildOutput.step(usage);
+                BuildOutput.step(line(usage));
 
                 boolean found = false;
 
@@ -860,14 +864,14 @@ public class CleanCommand extends BaseCommand {
                     BuildOutput.step("Nothing to clean — no reclaimable artifacts found.");
                 }
                 if (!baseImages && !images.base().isEmpty()) {
-                    BuildOutput.note("Kept " + images.base().size() + " cached base image(s) (~"
-                            + formatSize(totalSize(images.base())) + "); pass --base-images to remove them"
-                            + " (the next build downloads them again).");
+                    BuildOutput.note(format("Kept %s cached base image(s) (~%s); pass --base-images to remove them"
+                            + " (the next build downloads them again).",
+                            number(images.base().size()), line(formatSize(totalSize(images.base())))));
                 }
 
                 if (found && !dryRun) {
                     var newUsage = incus.getStoragePoolUsage(pool);
-                    block.success("Reclaimed — " + newUsage);
+                    block.success(format("Reclaimed — %s", line(newUsage)));
                 }
 
                 return CommandResult.SUCCESS;
@@ -882,7 +886,7 @@ public class CleanCommand extends BaseCommand {
             groupOfSteps("Workshop instances whose session ended (" + abandoned.size() + ")", abandoned);
 
             if (dryRun) {
-                BuildOutput.step("Would delete " + abandoned.size() + " workshop instance(s).");
+                BuildOutput.step(format("Would delete %s workshop instance(s).", number(abandoned.size())));
                 return true;
             }
 
@@ -900,7 +904,7 @@ public class CleanCommand extends BaseCommand {
             groupOfSteps("Failed builds (" + failed.size() + ")", failed);
 
             if (dryRun) {
-                BuildOutput.step("Would delete " + failed.size() + " failed build instance(s).");
+                BuildOutput.step(format("Would delete %s failed build instance(s).", number(failed.size())));
                 return true;
             }
 
@@ -908,8 +912,8 @@ public class CleanCommand extends BaseCommand {
                 return true;
             }
 
-            deleteFailedBuilds(incus, failed, name -> BuildOutput.step("Deleted " + name),
-                    (name, e) -> BuildOutput.warn("Could not delete " + name + ": " + failure(e)));
+            deleteFailedBuilds(incus, failed, name -> BuildOutput.step(format("Deleted %s", line(name))),
+                    (name, e) -> BuildOutput.warn(format("Could not delete %s: %s", line(name), lines(failure(e)))));
             return true;
         }
 
@@ -921,7 +925,7 @@ public class CleanCommand extends BaseCommand {
                     .map(image -> image.label() + " (" + formatSize(image.size()) + ")").toList());
 
             if (dryRun) {
-                BuildOutput.step("Would delete " + images.size() + " " + noun + ".");
+                BuildOutput.step(format("Would delete %s %s.", number(images.size()), line(noun)));
                 return true;
             }
 
@@ -932,9 +936,9 @@ public class CleanCommand extends BaseCommand {
             for (var image : images) {
                 try {
                     deleteImage(incus, image);
-                    BuildOutput.step("Deleted " + image.label());
+                    BuildOutput.step(format("Deleted %s", line(image.label())));
                 } catch (Exception e) {
-                    BuildOutput.warn("Could not delete image " + image.label() + ": " + failure(e));
+                    BuildOutput.warn(format("Could not delete image %s: %s", line(image.label()), lines(failure(e))));
                 }
             }
             return true;
@@ -948,7 +952,7 @@ public class CleanCommand extends BaseCommand {
                 volume = DnfCacheVolume.find(incus, pool);
             } catch (IllegalStateException e) {
                 // The pool listing just answered, so this is rare; the other categories still stand
-                BuildOutput.warn(failure(e));
+                BuildOutput.warn(lines(failure(e)));
                 return false;
             }
             if (volume == null) return false;
