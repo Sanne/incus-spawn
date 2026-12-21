@@ -117,6 +117,9 @@ class ProxyStopTest {
 
     @Test
     void aCloseThatOutlastsTheBudgetIsReported() throws Exception {
+        // A budget the stall outlasts at once, rather than production's nine seconds
+        proxy.stopBudgetMillis = 300;
+        proxy.healthCloseFloorMillis = 100;
         stallEventLoop();
 
         proxy.stop();

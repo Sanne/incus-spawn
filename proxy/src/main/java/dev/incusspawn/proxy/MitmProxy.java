@@ -1314,12 +1314,19 @@ public class MitmProxy {
     /** What the health listener, closed last, still gets when the closes before it used the budget up. */
     private static final long HEALTH_CLOSE_FLOOR_SECONDS = 1;
 
-    private static long stopDeadline() {
-        return System.nanoTime() + TimeUnit.SECONDS.toNanos(STOP_BUDGET_SECONDS);
+    /**
+     * {@link #STOP_BUDGET_SECONDS} and {@link #HEALTH_CLOSE_FLOOR_SECONDS}, which a test of a close
+     * that outlasts them lowers, so it does not wait out production's budget (#3425).
+     */
+    volatile long stopBudgetMillis = TimeUnit.SECONDS.toMillis(STOP_BUDGET_SECONDS);
+    volatile long healthCloseFloorMillis = TimeUnit.SECONDS.toMillis(HEALTH_CLOSE_FLOOR_SECONDS);
+
+    private long stopDeadline() {
+        return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(stopBudgetMillis);
     }
 
-    private static long healthDeadline(long deadline) {
-        return Math.max(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(HEALTH_CLOSE_FLOOR_SECONDS));
+    private long healthDeadline(long deadline) {
+        return Math.max(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(healthCloseFloorMillis));
     }
 
     private static void awaitClose(String what, HttpServer server, long deadline) {
@@ -1464,7 +1471,7 @@ public class MitmProxy {
     /** Waits, for at most the stop's own budget, until the stop under way has closed what it could. */
     private void awaitStopped() {
         try {
-            stopLatch.await(STOP_BUDGET_SECONDS + HEALTH_CLOSE_FLOOR_SECONDS, TimeUnit.SECONDS);
+            stopLatch.await(stopBudgetMillis + healthCloseFloorMillis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
