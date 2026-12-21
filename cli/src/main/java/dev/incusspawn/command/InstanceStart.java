@@ -20,7 +20,10 @@ import java.time.Duration;
  * caller that finds it taken (another connection starting it, a stop under way) waits for it, where
  * {@code start_instance} answers busy, and
  * then prepares the instance itself rather than taking {@code Running} for ready: an instance is
- * running before its start has delivered the proofs. Preparing a ready instance costs little.
+ * running before its start has delivered the proofs. A caller may pass a check of its own for after
+ * such a wait, as {@code isx ssh-proxy --start} does: several connections an IDE opens at once then
+ * each read the instance once more rather than prepare it again, one after another
+ * (docs/dev/PERFORMANCE-NOTES.md "Parallel ssh-proxy connections to a stopped instance").
  */
 public final class InstanceStart {
 
@@ -39,6 +42,12 @@ public final class InstanceStart {
             var prepared = InstancePrep.prepareWithInstance(incus, name, out);
             dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(prepared.instance(), name, out);
         };
+    }
+
+    /** Whether the holder this start waited for left the instance ready, so it needs no preparation. */
+    @FunctionalInterface
+    interface ReadyCheck {
+        boolean ready(IncusClient incus, String name);
     }
 
     /**
@@ -65,7 +74,20 @@ public final class InstanceStart {
      */
     static void start(IncusClient incus, InstanceLockManager locks, String name, Output out,
                       Preparer preparer, Duration wait) throws InterruptedException {
-        try (var held = lock(locks, name, Metadata.OP_STARTING, out, wait)) {
+        start(incus, locks, name, out, preparer, null, wait);
+    }
+
+    /**
+     * {@link #start(IncusClient, InstanceLockManager, String, Output, Preparer, Duration)}, asking
+     * {@code readyAfterWait} first when it waited for another holder, and preparing the instance
+     * only when that says it is not ready. A start that took the lock at once asks nothing, so it
+     * repeats no read.
+     */
+    static void start(IncusClient incus, InstanceLockManager locks, String name, Output out,
+                      Preparer preparer, ReadyCheck readyAfterWait, Duration wait) throws InterruptedException {
+        var waited = new boolean[1];
+        try (var held = lock(locks, name, Metadata.OP_STARTING, out, wait, waited)) {
+            if (waited[0] && readyAfterWait != null && readyAfterWait.ready(incus, name)) return;
             preparer.prepare(incus, name, out);
         }
     }
@@ -77,6 +99,12 @@ public final class InstanceStart {
      */
     static InstanceLockManager.LockHandle lock(InstanceLockManager locks, String name, String operation,
                                                Output out, Duration wait) throws InterruptedException {
+        return lock(locks, name, operation, out, wait, new boolean[1]);
+    }
+
+    /** {@link #lock(InstanceLockManager, String, String, Output, Duration)}, setting {@code waited[0]} when it waited. */
+    private static InstanceLockManager.LockHandle lock(InstanceLockManager locks, String name, String operation,
+                                                       Output out, Duration wait, boolean[] waited) throws InterruptedException {
         var deadline = System.nanoTime() + wait.toNanos();
         var said = false;
         try {
@@ -93,6 +121,7 @@ public final class InstanceStart {
                 if (!said) {
                     out.stepStart(TerminalText.format("Waiting for another isx process using %s", TerminalText.line(name)));
                     said = true;
+                    waited[0] = true;
                 }
                 Thread.sleep(POLL.toMillis());
             }

@@ -124,7 +124,7 @@ public class SshProxyCommand extends BaseCommand {
                     throw new InstancePrep.Refused("'" + n + "' was stopped while this connection waited for it.", false);
                 }
                 preparer.prepare(i, n, out);
-            }, InstanceStart.WAIT);
+            }, SshProxyCommand::readyForThisBoot, InstanceStart.WAIT);
             return true;
         } catch (InstancePrep.Refused e) {
             if (!e.reported()) InstancePrep.reportRefusal(e.getMessage());
@@ -133,6 +133,16 @@ public class SshProxyCommand extends BaseCommand {
             BuildOutput.error(format("could not start '%s': %s", shown, line(failure(e))));
             return false;
         }
+    }
+
+    /**
+     * After waiting for another connection's start: whether it left the instance up with this
+     * boot's secret, as the first read asks, so this connection does not prepare it again.
+     */
+    private static boolean readyForThisBoot(IncusClient incus, String name) {
+        var read = incus.instanceMetadataOrThrow(name);
+        return read != null && "Running".equalsIgnoreCase(read.path("status").asText(""))
+                && InstanceLifecycle.readyForThisBoot(read);
     }
 
     /** A socket listening on port 22 (hex {@code 0016}), as a line of {@code /proc/net/tcp} or {@code tcp6} shows it. */

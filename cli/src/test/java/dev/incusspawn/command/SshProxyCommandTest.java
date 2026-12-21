@@ -300,11 +300,13 @@ class SshProxyCommandTest {
     /**
      * A running instance no isx process holds is used as it is: every connection of an orchestrator,
      * git and scp included, runs this ProxyCommand, and must not pay a whole preparation each time.
-     * One held (a start delivering its proofs) is waited for and prepared.
+     * One held (a start delivering its proofs) is waited for, and prepared when that start did not
+     * leave this boot holding its secret.
      */
     @Test
     void withStartARunningInstanceIsPreparedOnlyWhileAnotherIsxHoldsIt() throws Exception {
-        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of());
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of(
+                dev.incusspawn.incus.Metadata.INSTANCE_SECRET_BOOT, "2026-10-27T09:00:00Z"));
         var prepared = new ArrayList<String>();
         var command = new SshProxyCommand();
         command.instance = "box";
@@ -317,6 +319,8 @@ class SshProxyCommandTest {
         assertEquals(List.of(), prepared);
         assertEquals(List.of("GET /1.0/instances/box"), daemon.requests(), "one read per connection");
 
+        // A boot after the stamped one, whose holder ends without giving it the secret
+        daemon.lastUsedAt("box", "2026-10-28T08:00:00Z");
         locks.held.add("box");
         var release = new Thread(() -> {
             try { Thread.sleep(300); } catch (InterruptedException e) { return; }
@@ -326,6 +330,39 @@ class SshProxyCommandTest {
         RecordingOutput.during(() -> assertTrue(assertDoesNotThrow(() -> command.ensureRunning(daemon.client(), locks))));
         release.join();
         assertEquals(List.of("box"), prepared);
+    }
+
+    /**
+     * Connections an IDE opens at once to a stopped instance: one starts it, and each other one waits
+     * for it, then reads the instance once more and uses what that start prepared, rather than
+     * preparing it again in turn (#3271).
+     */
+    @Test
+    void withStartAConnectionThatWaitedForAnotherStartUsesWhatItPrepared() throws Exception {
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("box", java.util.Map.of());
+        var locks = new StartStopCommandTest.Locks();
+        locks.held.add("box");
+        var command = new SshProxyCommand();
+        command.instance = "box";
+        command.start = true;
+        command.preparer = (incus, name, out) -> fail("the other connection's start prepared it");
+        var otherStart = new Thread(() -> {
+            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+            // The other start: the boot, and its stamp once the secret is delivered
+            daemon.client().start("box");
+            daemon.lastUsedAt("box", "2026-11-02T19:04:00Z");
+            daemon.client().configSet("box", dev.incusspawn.incus.Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:");
+            synchronized (locks) { locks.held.remove("box"); }
+        });
+        otherStart.start();
+
+        daemon.clearRequests();
+        RecordingOutput.during(() -> assertTrue(assertDoesNotThrow(() -> command.ensureRunning(daemon.client(), locks))));
+        otherStart.join();
+
+        assertEquals(List.of("GET /1.0/instances/box", "GET /1.0/instances/box"),
+                daemon.requests().stream().filter(r -> r.startsWith("GET /1.0/instances/box")).toList(),
+                "the first read, then one after the wait");
     }
 
     /**

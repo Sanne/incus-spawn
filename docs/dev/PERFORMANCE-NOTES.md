@@ -3075,6 +3075,25 @@ Whole branches were 1397 against 1394 ms at the median on the JVM, twenty runs e
 java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostFileSync.java [dir] [samples]
 ```
 
+## Parallel ssh-proxy connections to a stopped instance (issue #3271)
+
+An IDE opens several SSH connections at once, each through `isx ssh-proxy --start`.
+One starts the instance under its lock, and each other one waits for the lock.
+Each then prepared the instance again, one after another, though the first start had left it ready.
+Each now reads the instance once more after its wait, and uses it as it is when this boot holds its secret (design/mcp.md "External orchestrators: owners, start, stop and destroy").
+A connection that took the lock at once reads nothing more.
+
+Measured on 2026-12-21 on the nested Incus above, JVM builds, a container with `sshd` stopped before each round, four `ssh true` started at once, six alternating rounds each.
+Times are from the start of the round to each connection's end:
+
+| build | first connection | last connection | first to last |
+|---|---|---|---|
+| `main` | 761 to 830 ms | 1015 to 1083 ms, median 1036 | about 260 ms |
+| re-read after the wait | 751 to 879 ms | 798 to 946 ms, median 865 | 60 to 90 ms |
+
+Native builds, six alternating rounds each, show no difference: the last connection ended at 575 to 623 ms on `main` and 603 to 617 ms with the change, 50 to 90 ms after the first on both.
+A native preparation of a ready instance is cheap enough that only the JVM, which JBang and `./install.sh` without `--native` run, gains.
+
 ## AI Help models and effort on the ~2.1 MB bundle
 
 Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).
