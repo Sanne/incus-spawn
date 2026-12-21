@@ -397,6 +397,25 @@ class TaskScriptsTest {
     }
 
     @Test
+    void aRunThatStopsOnTermIsNotWaitedForAndOneThatIgnoresItIsKilled() throws Exception {
+        var stops = "t40-abc";
+        sh(TaskScripts.launch(stops, 1, Tasks.COMMAND, TaskScripts.commandRun(stops, work.toString(), Map.of(), "sleep 300")), "");
+        var start = System.nanoTime();
+        sh(TaskScripts.cancel(stops), "");
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2), "the cancel waits only while something is left");
+        assertEquals(143, Tasks.parse(sh(TaskScripts.status(stops, 1000), "")).exit());
+
+        var ignores = "t41-abc";
+        var pidFile = home.resolve("ignores-term.pid");
+        sh(TaskScripts.launch(ignores, 1, Tasks.COMMAND, TaskScripts.commandRun(ignores, work.toString(), Map.of(),
+                "echo $$ > " + pidFile + "; trap '' TERM; while :; do sleep 0.1; done")), "");
+        Eventually.await("the run that ignores TERM has started", () -> Files.exists(pidFile) && Files.size(pidFile) > 0);
+        var pid = Long.parseLong(Files.readString(pidFile).trim());
+        sh(TaskScripts.cancel(ignores), "");
+        Eventually.await("the run that ignores TERM is killed", () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
+
+    @Test
     void cancellingSeveralTasksAtOnceStopsEachInOneWait() throws Exception {
         var ids = java.util.List.of("t6-abc", "t7-abc", "t8-abc");
         for (var id : ids) {
