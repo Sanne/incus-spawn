@@ -194,6 +194,37 @@ static int count_proc_fds(pid_t pid) {
     return count;
 }
 
+/* A status query returns once the forwarder has sent its answer, before it closes its end of
+ * that connection, so a count read right after a query can hold one extra fd. The baseline is
+ * read once the count has stayed the same for several polls, and is the lowest count seen, since
+ * that connection only ever adds one. */
+static int settled_proc_fds(pid_t pid) {
+    int64_t deadline = now_ms() + 2000;
+    int last = count_proc_fds(pid);
+    int lowest = last;
+    int same = 0;
+    while (same < 5 && now_ms() < deadline) {
+        usleep(10000);
+        int n = count_proc_fds(pid);
+        same = (n == last) ? same + 1 : 0;
+        last = n;
+        if (n < lowest) lowest = n;
+    }
+    return lowest;
+}
+
+/* Waits for the count to come back to the baseline or below: the status connection of the last
+ * query may still be open, but a leaked fd keeps it above for good. */
+static int wait_for_fds_at_most(pid_t pid, int limit, int timeout_ms) {
+    int64_t deadline = now_ms() + timeout_ms;
+    int n = count_proc_fds(pid);
+    while (n > limit && now_ms() < deadline) {
+        usleep(10000);
+        n = count_proc_fds(pid);
+    }
+    return n;
+}
+
 static double proc_cpu_seconds(pid_t pid) {
     char path[64];
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
@@ -545,7 +576,7 @@ static void slow_read_whole(int writer, int reader, const uint8_t *data, uint8_t
 static void test_slow_reader_gets_every_byte_and_close(void) {
     Rig rig;
     rig_start(&rig, "60");
-    int fds_before = count_proc_fds(rig.pid);
+    int fds_before = settled_proc_fds(rig.pid);
     CHECK(fds_before > 0, "count_proc_fds");
 
     const size_t total = 16u << 20;
@@ -571,8 +602,8 @@ static void test_slow_reader_gets_every_byte_and_close(void) {
     slow_read_whole(client, target, data, got, total, "peer to target");
     CHECK(wait_for_count(rig.status_sock, 1, 1000), "count back to 1");
 
-    int fds_after = count_proc_fds(rig.pid);
-    CHECK(fds_after == fds_before, "fd leak: before=%d after=%d", fds_before, fds_after);
+    int fds_after = wait_for_fds_at_most(rig.pid, fds_before, 2000);
+    CHECK(fds_after <= fds_before, "fd leak: before=%d after=%d", fds_before, fds_after);
     free(data);
     free(got);
     rig_stop(&rig);
@@ -582,7 +613,7 @@ static void test_slow_reader_gets_every_byte_and_close(void) {
 static void test_burst_and_no_fd_leak(void) {
     Rig rig;
     rig_start(&rig, "60");
-    int fds_before = count_proc_fds(rig.pid);
+    int fds_before = settled_proc_fds(rig.pid);
     CHECK(fds_before > 0, "count_proc_fds");
 
     enum { BURST = 64 };
@@ -611,8 +642,8 @@ static void test_burst_and_no_fd_leak(void) {
         close((i % 2 == 0) ? targets[i] : clients[i]);
     }
 
-    int fds_after = count_proc_fds(rig.pid);
-    CHECK(fds_after == fds_before, "fd leak: before=%d after=%d", fds_before, fds_after);
+    int fds_after = wait_for_fds_at_most(rig.pid, fds_before, 2000);
+    CHECK(fds_after <= fds_before, "fd leak: before=%d after=%d", fds_before, fds_after);
     rig_stop(&rig);
     printf("  PASS: test_burst_and_no_fd_leak (64 conns, fds=%d)\n", fds_after);
 }
