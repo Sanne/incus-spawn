@@ -780,17 +780,18 @@ That wait was added for vfkit's relay, which dropped close frames.
 It does not.
 
 Measured on 2026-12-21 at 7fdd58c23 on the same Apple M6 (macOS 27.3), under `isx-vm` with appliance 0.6.6 (Incus 7.0.2), with the native CLI built by Oracle GraalVM 25.6 and a temporary line logging how each drain ended (not committed).
-The run: 20 cycles of `isx branch` from `tpl-minimal`, an interactive `isx shell` left with `exit`, and `isx destroy`; then 20 `isx exec <running> true` and 5 execs that print 20,000 lines each.
+The run: 20 cycles of `isx branch` from `tpl-minimal`, an interactive `isx shell` left with `exit`, and `isx destroy`; then one more `isx branch` for an instance left running, 20 `isx exec <running> true` on it and 5 execs that print 20,000 lines each.
+In all, 86 drains.
 
 | How the drain ended | Drains | Its wait |
 |---|---|---|
-| Close frames already in: returned at once | 66 | 0 ms |
+| Close frames already in: returned at once | 81 | 0 ms |
 | Close frames in during the first pause | 5 | 20-30 ms |
 | Output idle for 200 ms | 0 | |
 | The 5 s ceiling | 0 | |
 
-By command: `isx branch` 20, all at once; `isx shell` 40, 4 of them after a pause; `isx destroy` 1; `isx exec` 25, 1 after a pause.
-The interactive session itself logged no drain: only the execs that set it up did.
+By command: `isx branch` 21, one each, all at once; `isx shell` 40, two for each shell, 4 of them after a pause; `isx exec` 25, one each, 1 after a pause; `isx destroy` none, since it runs no exec in the instance.
+The interactive session itself logged no drain: only the two execs that set it up did.
 All five large outputs arrived whole.
 
 What it shows:
@@ -798,7 +799,7 @@ What it shows:
 - **Under `isx-vm` the idle wait is never reached**, so on the healthy path it costs nothing.
   It stays as the guard for a relay that drops close frames.
 - **The only wait left is one poll.**
-  When the close frame lands just after the first check, the drain sleeps its 20 ms poll before it sees it: 5 drains in 71.
+  When the close frame lands just after the first check, the drain sleeps its 20 ms poll before it sees it: 5 drains in 86.
   That is too little to be worth a change.
 
 ## Claude Code's first screen: where the wait goes
