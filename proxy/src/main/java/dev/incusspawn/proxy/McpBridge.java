@@ -217,6 +217,8 @@ final class McpBridge {
     }
 
     private long keepaliveTimer = -1;
+    /** Sets the timers of a refused caller's wait for a listing ({@link CallerCheck}); a test replaces it (#3425). */
+    volatile ProxyClock clock = ProxyClock.SYSTEM; // system clock: the production default, which a test replaces
     /** Tests only: handed each session once its process has started. */
     volatile java.util.function.Consumer<Session> sessionStarted = session -> {};
 
@@ -330,7 +332,7 @@ final class McpBridge {
             refuse(req, 503, "the proxy cannot tell instances apart yet; try again shortly");
             return;
         }
-        CallerCheck.identify(vertx, req, current, r -> r.identifyWithLineage(address, secret, bySecretAlone), caller -> {
+        CallerCheck.identify(vertx, clock, req, current, r -> r.identifyWithLineage(address, secret, bySecretAlone), caller -> {
             identified.accept(caller == null ? null : caller.caller());
             if (caller != null && route.admits(caller)) serve(req, caller.instanceName(), route.admission(caller));
             else refuse(req, 403, whyNot(current, address, bySecretAlone, caller));

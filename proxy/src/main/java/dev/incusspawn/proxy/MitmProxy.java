@@ -1169,11 +1169,13 @@ public class MitmProxy {
                 if (mcpBridge == null) {
                     mcpBridge = new McpBridge(vertx, () -> instanceRegistry, mcpCommand);
                     mcpBridge.sessionStarted = mcpSessionStarted;
+                    mcpBridge.clock = upstream.clock;
                     mcpBridge.start();
                 }
                 if (workshopBridge == null) {
                     workshopBridge = new McpBridge(vertx, McpBridge.Route.WORKSHOP, () -> instanceRegistry, workshopCommand);
                     workshopBridge.sessionStarted = mcpSessionStarted;
+                    workshopBridge.clock = upstream.clock;
                     workshopBridge.start();
                 }
             }
@@ -1797,7 +1799,7 @@ public class MitmProxy {
         }
         // One timer and one worker for every waiter, with a bounded total wait even if other
         // registry consumers keep refreshing. Ordinary independent credentials never get here.
-        refreshProofsWhenDue(registry, promise, System.nanoTime()
+        refreshProofsWhenDue(registry, promise, upstream.clock.nanoTime()
                 + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(InstanceRegistry.MISS_REFRESH_INTERVAL_MS
                         + CallerCheck.REFRESH_WAIT_MILLIS));
         return promise.future();
@@ -1806,16 +1808,16 @@ public class MitmProxy {
     private void refreshProofsWhenDue(InstanceRegistry registry, io.vertx.core.Promise<Void> promise, long deadline) {
         var delay = registry.missRefreshDelayMillis();
         if (delay > 0) {
-            if (System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(delay) >= deadline) {
+            if (upstream.clock.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(delay) >= deadline) {
                 promise.tryComplete();
                 releaseProofRefresh(promise);
             } else {
-                vertx.setTimer(delay, ignored -> refreshProofsWhenDue(registry, promise, deadline));
+                upstream.clock.setTimer(vertx, delay, ignored -> refreshProofsWhenDue(registry, promise, deadline));
             }
             return;
         }
-        var remaining = Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
-        var timeout = vertx.setTimer(remaining, ignored -> promise.tryFail("Credential registry refresh timed out"));
+        var remaining = Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - upstream.clock.nanoTime()));
+        var timeout = upstream.clock.setTimer(vertx, remaining, ignored -> promise.tryFail("Credential registry refresh timed out"));
         long wanted;
         synchronized (proofRefreshLock) {
             wanted = proofRefreshWanted;
@@ -1824,7 +1826,7 @@ public class MitmProxy {
             registry.refreshFrom(wanted, CallerCheck.REFRESH_WAIT_MILLIS);
             return null;
         }, false).onComplete(result -> {
-            vertx.cancelTimer(timeout);
+            upstream.clock.cancelTimer(vertx, timeout);
             // Keep coalescing onto even a timed-out waiter while its Incus job still runs.
             // Otherwise a stalled daemon could accumulate one worker job per request.
             if (result.succeeded()) promise.tryComplete();

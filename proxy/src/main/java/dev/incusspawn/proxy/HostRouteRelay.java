@@ -160,7 +160,7 @@ final class HostRouteRelay {
             return;
         }
         var secret = req.getHeader(InstanceSecret.HEADER);
-        CallerCheck.identify(vertx, req, current, r -> r.identifyWithLineage(address, secret, bySecretAlone), caller -> {
+        CallerCheck.identify(vertx, upstream.clock, req, current, r -> r.identifyWithLineage(address, secret, bySecretAlone), caller -> {
             identified.accept(caller == null ? null : caller.caller());
             if (caller != null) admit(req, route, caller);
             else CallerCheck.refuse(req, 403, CallerCheck.unidentified(current, address, bySecretAlone, "a host route"));

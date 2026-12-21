@@ -34,13 +34,15 @@ final class ListingWait {
     private static final class Waiter {
         final long wanted;
         final Vertx vertx;
+        final ProxyClock clock;
         final Context context;
         final Promise<Void> promise = Promise.promise();
         long timer;
 
-        Waiter(long wanted, Vertx vertx, Context context) {
+        Waiter(long wanted, Vertx vertx, ProxyClock clock, Context context) {
             this.wanted = wanted;
             this.vertx = vertx;
+            this.clock = clock;
             this.context = context;
         }
 
@@ -50,7 +52,7 @@ final class ListingWait {
          * both stay armed and the first to run answers.
          */
         void answer(boolean listed) {
-            if (listed) vertx.cancelTimer(timer);
+            if (listed) clock.cancelTimer(vertx, timer);
             context.runOnContext(v -> promise.tryComplete());
         }
     }
@@ -65,17 +67,18 @@ final class ListingWait {
      * Completes once a listing numbered {@code wanted} or later has ended, listed or failed, or once
      * {@code timeoutMillis} have passed, whichever is first; it never fails. At most one worker job
      * runs for {@code registry} at a time, however many callers wait and however long Incus hangs.
+     * {@code clock} sets each caller's timer.
      */
-    static Future<Void> from(Vertx vertx, InstanceRegistry registry, long wanted, long timeoutMillis) {
+    static Future<Void> from(Vertx vertx, ProxyClock clock, InstanceRegistry registry, long wanted, long timeoutMillis) {
         if (registry.listedFrom(wanted)) return Future.succeededFuture();
-        return BY_REGISTRY.computeIfAbsent(registry, r -> new ListingWait()).await(vertx, registry, wanted, timeoutMillis);
+        return BY_REGISTRY.computeIfAbsent(registry, r -> new ListingWait()).await(vertx, clock, registry, wanted, timeoutMillis);
     }
 
-    private Future<Void> await(Vertx vertx, InstanceRegistry registry, long wanted, long timeoutMillis) {
-        var waiter = new Waiter(wanted, vertx, vertx.getOrCreateContext());
+    private Future<Void> await(Vertx vertx, ProxyClock clock, InstanceRegistry registry, long wanted, long timeoutMillis) {
+        var waiter = new Waiter(wanted, vertx, clock, vertx.getOrCreateContext());
         // Set on the caller's own context, so the timer answers it there; set before the waiter is
         // listed, so a job that answers it at once cancels it rather than leaving it to run out
-        waiter.timer = vertx.setTimer(timeoutMillis, id -> {
+        waiter.timer = clock.setTimer(vertx, timeoutMillis, id -> {
             synchronized (waiting) {
                 waiting.remove(waiter);
             }
