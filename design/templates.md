@@ -1436,6 +1436,9 @@ At `builtin` they are left out of every listing, which says how many it left out
 An approval names a file, so a name another file defines later is a new request.
 A read past the grant is refused, and the refusal records a request with the host's path and layer for the file, never the agent's words for them, and the agent's reason beside them.
 Rewriting or deleting one of the person's definitions needs the same grant as reading it whole.
+The server remembers each request it recorded, and the result of the agent's next call after the person answers it, a refusal's included, ends with that answer: allowed, or declined (#3484).
+So the agent learns of a grant without the person relaying it, at the cost of one read of the session per call while a request waits.
+The memory is the server process's, so an answer that comes after the agent's session restarts is not told; the agent can ask again.
 
 Every file a read returns is scrubbed first, at every tier: the host's own credential values from `config.yaml`, the values the definition gives its credential variables (`ToolDefValidator.credentialValues`), and every credential shape `SecretRedactor.scrubText` knows become markers.
 Each redaction, each read allowed or refused, and each stage or withdrawal is a line of the MCP audit log under the session's id.

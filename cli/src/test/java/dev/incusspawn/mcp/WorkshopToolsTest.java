@@ -162,6 +162,30 @@ class WorkshopToolsTest {
     }
 
     @Test
+    void theNextResultTellsTheAgentHowTheUserAnsweredItsReadRequest() throws Exception {
+        var refused = call("read_template", "{\"name\":\"tpl-app\"}");
+        assertTrue(failed(refused, "refused"), refused.toString());
+        assertTrue(text(refused).contains("the result of your next call here says so"), text(refused));
+        // Nothing is said while the request waits
+        assertFalse(text(call("list_tools", "{}")).contains("tpl-app"));
+
+        store.approveRead(session, DefinitionKind.TEMPLATE, "tpl-app",
+                userImages.resolve("tpl-app.yaml").toAbsolutePath().normalize().toString());
+        var next = text(call("list_tools", "{}"));
+        assertTrue(next.contains("The user allowed your read of the template 'tpl-app': read_template reads it now."), next);
+        // Once
+        assertFalse(text(call("list_tools", "{}")).contains("tpl-app"));
+
+        // A declined request is said too, on a refusal's result as well
+        Files.writeString(userImages.resolve("tpl-other.yaml"), "name: tpl-other\nparent: tpl-minimal\n");
+        assertTrue(failed(call("read_template", "{\"name\":\"tpl-other\"}"), "refused"));
+        store.denyRead(session, DefinitionKind.TEMPLATE, "tpl-other");
+        var after = call("read_tool", "{\"name\":\"no-such-tool\"}");
+        assertTrue(failed(after, "not_found"), after.toString());
+        assertTrue(text(after).contains("The user declined your read of the template 'tpl-other'"), text(after));
+    }
+
+    @Test
     void aHiddenFileOfTheUserNeverShowsThroughAChainOrACheck() throws Exception {
         // The user's own tpl-minimal, which every built-in inherits from, adds a tool and a repo
         Files.writeString(userImages.resolve("minimal.yaml"), """
