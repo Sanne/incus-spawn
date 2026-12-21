@@ -1355,6 +1355,12 @@ Each edit checks its file again just before writing it, so an editor save during
 An edit, or the undo of a delete, keeps a file that other users could not read from them: it writes it readable by its owner alone.
 What this gives up: workshop sessions cannot mutate project-local `.incus-spawn/` templates, and a concurrent edit on the host requires re-staging instead of merging automatically.
 In return, no unreviewed proposal reaches active host configuration, and an approved subset is applied whole or not at all, unless an undo itself fails, which the failure names.
+A subset is refused too when one of its files needs a file of the session left out of it (`StagingApplier.leftOut`, #3479).
+That is a tool a picked template lists or a picked tool requires, or a picked template's parent, when the session creates or edits it and the host does not define it, and for a template's delete, the staged edit that moves a child to another parent or the staged delete of the child.
+For a tool's delete, it is the staged edit of a template or tool that stops using it, or the staged delete of one that uses it.
+A delete needs no such edit when its name still resolves once the file is gone, to a built-in or a lower layer's file, since the child then still builds.
+The refusal says the file may have been staged since the session was shown, since an apply of everything shown leaves out what the agent staged meanwhile, and the review shows the session again with it.
+The overlay check alone lets such a subset through, since a template naming an unknown tool is only a warning, and the file written would be one `isx build` refuses.
 
 ## Reviewing a workshop session on the host
 
@@ -1364,6 +1370,7 @@ Allowing every template and tool file raises the session's tier and records only
 Under each file it shows the template's host reach (`TemplateReach`), what the change adds in warning colour, and the check's errors, warnings and missing accounts.
 Every name, summary, reason, path and line of YAML in a session is the agent's text, so it is shown through `TerminalText.line`, one line with its controls made spaces.
 A long line of a file continues on the next line behind the same mark, so the frame never hides its end.
+A wrapped line of host reach carries its `+` or `-` on its first piece alone, so it never reads as a second addition (#3483).
 
 A person applies exactly what they were shown.
 The agent may stage again while the review waits for an answer, so the apply compares every entry it was asked to write with the session as it is under the session's lock, and refuses the whole apply when one differs (`StagingApplier.applyReviewed`); the review then shows the session again.
@@ -1376,7 +1383,11 @@ A build that fails leaves the files written and exits non-zero, naming the `isx 
 So when the project there defines a template of a written file's chain, parents included, or a tool that chain uses, the files are written but not built, and the review says to build them from another directory.
 An edit the session refuses, because the agent staged that file again meanwhile, is kept beside the staging directory in `workshop-edits/`, so the person's text is not lost.
 A file written in a `searchPaths` checkout ends with a pointer to `git diff` and `git commit` there, since that checkout is the person's own work.
+Picking files asks, for each file the picked ones need that the session holds, whether to pick it too, where Enter agrees and a no writes nothing.
+After a read grant the review says to tell the agent to continue, since nothing tells the agent of it.
+A build ends with the `isx branch` that tries each template, and a tool written that no template lists is named as one no build installs yet (#3487).
 Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
+The editor is `EDITOR`, else `VISUAL`, else `vi`, or `nano` when it alone is installed; one that does not start is named in words with how to choose another, the same in `isx templates edit` and `isx tools edit` (#3482).
 Discarding removes only the proposals the person was shown, so a read grant and a proposal staged since stay.
 
 The launcher passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
