@@ -17,6 +17,8 @@ import java.util.Objects;
  *   <li>{@link #line} is one line, every control a space ({@link OutputFormat#oneLine});</li>
  *   <li>{@link #lines} keeps its line feeds and makes each line safe as {@link #line} does: a
  *       message that wraps another, such as an exception's;</li>
+ *   <li>{@link #plain} keeps its line feeds and tabs and makes every other control a space
+ *       ({@link TerminalLink#plainText}): text someone else wrote that a person may copy;</li>
  *   <li>{@link #guest} is what a program printed, its escapes dropped whole and each line's last
  *       carriage-return frame kept ({@link BuildOutput#guestText}).</li>
  * </ul>
@@ -56,6 +58,15 @@ public final class TerminalText {
      */
     public static TerminalText[] each(String... values) {
         return Arrays.stream(values).map(TerminalText::lines).toArray(TerminalText[]::new);
+    }
+
+    /**
+     * {@code text} with its line feeds and tabs kept and every other control a space
+     * ({@link TerminalLink#plainText}): text someone else wrote that is shown to be copied, such as
+     * an action's message, whose layout must survive.
+     */
+    public static TerminalText plain(String text) {
+        return new TerminalText(TerminalLink.plainText(text));
     }
 
     /** What a guest or another program printed, shown as {@link BuildOutput#guestText} shows it. */

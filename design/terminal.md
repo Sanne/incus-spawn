@@ -629,7 +629,7 @@ It counts `isx branch`, `isx start` and `isx update-all` the same way, the comma
 Text isx did not write kept reaching the terminal unfiltered, and each case was found by a person: prime output, VM console lines, repository paths, an exception's message quoting a guest's `/proc/uptime` (#3160).
 The opposite mistake was as common: `OutputFormat.oneLine` wrapped names validated long before and whole messages of isx's own wording, so a reader could not tell which calls protected anything.
 `TerminalText` (`common/util`) is text that is safe to draw, named for that guarantee rather than for where the text came from.
-Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `guest` is `BuildOutput.guestText`, `link` is `TerminalLink.link`, which drops every control from the URL, and `format` and `concat` join only `TerminalText`.
+Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `plain` keeps line feeds and tabs and makes every other control a space (`TerminalLink.plainText`) for text a person may copy, `guest` is `BuildOutput.guestText`, `link` is `TerminalLink.link`, which drops every control from the URL, and `format` and `concat` join only `TerminalText`.
 `styled` adds a constant colour, and `boldRgb` and `boldIndexed` a colour made from numbers alone, which the logo's gradient computes cell by cell.
 `"x" + text` gives back a plain `String`, so a mistake no longer looks like a filtered call.
 `Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds the areas its `MIGRATED` list names to it, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
@@ -639,7 +639,8 @@ All of common is held but `Output` and `BuildOutput`, whose `String` overloads h
 In cli, the commands that act on one instance and `isx list` are held, with the preparation and the lock they share, and so are `isx branch` and `isx build` with the build's steps, `isx update-all` and `isx update-base` with the template update they share, `isx templates`, `isx tools`, `isx project` and `isx validate`, and `isx account` with the AI Help account step and the credential steps it shares with the first run.
 `isx clean` and `isx reset` are held too, with the backup of the config directory they share.
 `isx proxy` is held, its foreground `isx proxy start` included.
-`isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`), while the rest of cli, the TUI and `isx mcp` are not yet.
+`isx run` is held, and so is the `isx mcp` command with the check after a branch grants MCP control, though not the server in the `mcp` package.
+`isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`), while the rest of cli, the TUI and the MCP server are not yet.
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
 `Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.
 **What it gives up:** the `String` overloads stay until every area is moved, so code outside the gate's list is still held only by the sinks that filter (`warn`, `note`, `stepStart` and the like make each line safe, while `step`, `ok` and `success` print as given).
