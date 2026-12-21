@@ -772,6 +772,35 @@ The request budgets keep their purpose: a count is deterministic where a wall cl
 What changes is one of the reasons given for them.
 "Far more expensive on macOS" was an assumption; measured, it is not so on this hardware and this vfkit.
 
+### The post-exit drain under `isx-vm` (#3271)
+
+After an exec's process exits, isx waits for its output sockets' close frames; where they do not come, `OutputDrain` reads on until output has been idle 200 ms, at most 5 s.
+That wait was added for vfkit's relay, which dropped close frames.
+`isx-vm`'s relay ends both sides of a connection at once, so the question was whether a Mac still reaches the wait.
+It does not.
+
+Measured on 2026-12-21 at 7fdd58c23 on the same Apple M6 (macOS 27.3), under `isx-vm` with appliance 0.6.6 (Incus 7.0.2), with the native CLI built by Oracle GraalVM 25.6 and a temporary line logging how each drain ended (not committed).
+The run: 20 cycles of `isx branch` from `tpl-minimal`, an interactive `isx shell` left with `exit`, and `isx destroy`; then 20 `isx exec <running> true` and 5 execs that print 20,000 lines each.
+
+| How the drain ended | Drains | Its wait |
+|---|---|---|
+| Close frames already in: returned at once | 66 | 0 ms |
+| Close frames in during the first pause | 5 | 20-30 ms |
+| Output idle for 200 ms | 0 | |
+| The 5 s ceiling | 0 | |
+
+By command: `isx branch` 20, all at once; `isx shell` 40, 4 of them after a pause; `isx destroy` 1; `isx exec` 25, 1 after a pause.
+The interactive session itself logged no drain: only the execs that set it up did.
+All five large outputs arrived whole.
+
+What it shows:
+
+- **Under `isx-vm` the idle wait is never reached**, so on the healthy path it costs nothing.
+  It stays as the guard for a relay that drops close frames.
+- **The only wait left is one poll.**
+  When the close frame lands just after the first check, the drain sleeps its 20 ms poll before it sees it: 5 drains in 71.
+  That is too little to be worth a change.
+
 ## Claude Code's first screen: where the wait goes
 
 For a template whose default action is Claude Code, the wait a user feels ends at Claude's first screen, not at a shell prompt, so `bench/cli.sh` (which keeps the default action out with `--shell`) did not measure it (#802).
