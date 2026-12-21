@@ -193,6 +193,10 @@ public class DestroyCommand extends BaseCommand {
                 + "' and still expects it. Destroy it anyway?", skipConfirmation, "--skip-confirmation")) {
             return CommandResult.SUCCESS;
         }
+        // A workshop's instance (#3476): its agent's conversation goes with it, and its session stays
+        var workshop = WorkshopLaunch.sessionOf(instance);
+        var session = workshop == null ? null : readWorkshop(workshop);
+        if (workshop != null && !confirmWorkshopDestroy(shown, workshop, session)) return CommandResult.SUCCESS;
 
         InstanceLockManager.LockHandle acquired;
         switch (tryAcquireLock(lockManager, target, true)) {
@@ -220,7 +224,69 @@ public class DestroyCommand extends BaseCommand {
 
             block.success(format("Destroyed %s", shown));
         }
+        // Read again: the agent may have staged more while the question waited
+        if (workshop != null) leftSession(workshop, readWorkshop(workshop));
         return CommandResult.SUCCESS;
+    }
+
+    /** What the host holds of a workshop session: its manifest, gone, or not read. */
+    private sealed interface WorkshopSession {
+        record Held(dev.incusspawn.workshop.WorkshopManifest manifest) implements WorkshopSession {}
+        record Gone() implements WorkshopSession {}
+        record Unread() implements WorkshopSession {}
+    }
+
+    private WorkshopSession readWorkshop(String session) {
+        try {
+            return workshopStore().load(session).<WorkshopSession>map(WorkshopSession.Held::new).orElseGet(WorkshopSession.Gone::new);
+        } catch (java.io.IOException | RuntimeException e) {
+            return new WorkshopSession.Unread();
+        }
+    }
+
+    /**
+     * Asks before the instance of workshop session {@code id} goes, naming what the session holds
+     * and the command that ends it whole: an agent may be working in it right now.
+     */
+    private boolean confirmWorkshopDestroy(TerminalText shown, String id, WorkshopSession session) {
+        switch (session) {
+            case WorkshopSession.Held(var manifest) -> {
+                BuildOutput.step(format("%s runs workshop session %s, which holds %s and %s.", shown, line(id),
+                        count(manifest.stagedEntries().size(), "proposal"), count(manifest.pendingReadRequests().size(), "read request")));
+                BuildOutput.step(format("'isx workshop review --discard %s' ends the session with its instance.", line(id)));
+            }
+            case WorkshopSession.Gone() ->
+                    BuildOutput.step(format("%s ran workshop session %s, which has ended.", shown, line(id)));
+            case WorkshopSession.Unread() ->
+                    BuildOutput.step(format("%s runs workshop session %s, which could not be read.", shown, line(id)));
+        }
+        return confirmDestructive("Destroy '" + shown.text() + "' and its agent's conversation anyway?",
+                skipConfirmation, "--skip-confirmation");
+    }
+
+    /** Says what is left of session {@code id} once its instance is gone, and how to end it. */
+    private static void leftSession(String id, WorkshopSession session) {
+        switch (session) {
+            case WorkshopSession.Held(var manifest) when manifest.hasPendingWork() -> {
+                BuildOutput.step(format("Workshop session %s stays, with what it holds. These review it, or discard it:", line(id)));
+                BuildOutput.step(format("isx workshop review %s", line(id)));
+                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+            }
+            case WorkshopSession.Held ignored -> {
+                BuildOutput.step(format("Workshop session %s holds nothing to review. This removes it:", line(id)));
+                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+            }
+            case WorkshopSession.Gone() -> { }
+            case WorkshopSession.Unread() -> {
+                BuildOutput.step(format("Workshop session %s could not be read. This ends it:", line(id)));
+                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+            }
+        }
+    }
+
+    /** The staging store workshop sessions are in; a test's seam. */
+    dev.incusspawn.workshop.StagingStore workshopStore() {
+        return new dev.incusspawn.workshop.StagingStore();
     }
 
     private CommandResult destroyAllTemplates() throws Exception {
@@ -233,7 +299,8 @@ public class DestroyCommand extends BaseCommand {
         var instances = clones(RuntimeServices.incus());
         // Say which belong to a tool (#1720): deleting them under it breaks the tool's view of them
         var shown = instances.stream().map(i -> OutputFormat.oneLine(i.name())
-                + (i.owner() == null ? "" : " (owned by " + OutputFormat.oneLine(i.owner()) + ")")).toList();
+                + (i.owner() == null ? "" : " (owned by " + OutputFormat.oneLine(i.owner()) + ")")
+                + (i.workshopSession() == null ? "" : " (workshop session " + OutputFormat.oneLine(i.workshopSession()) + ")")).toList();
         return destroyAll(instances.stream().map(InstanceListing.InstanceInfo::name).toList(), shown, "instance");
     }
 
