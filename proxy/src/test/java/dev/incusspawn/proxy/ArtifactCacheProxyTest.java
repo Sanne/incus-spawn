@@ -492,7 +492,7 @@ class ArtifactCacheProxyTest {
         rangesToDrop.set(0);
         rangesDropped.set(0);
         proxy.artifactCache.downloadIdleSeconds = 20;
-        proxy.upstream.clientSilenceBudgetSeconds = 110;
+        proxy.upstream.clientSilenceBudgetMillis = 110_000;
         proxy.artifactCache.maxBackgroundConfirmations = 16;
         // Most tests are about confirming a hit; the tiers that skip it have tests of their own
         proxy.artifactCache.artifactCacheTiers = ArtifactCacheTiers.CONFIRM_EVERY_HIT;
@@ -2457,7 +2457,7 @@ class ArtifactCacheProxyTest {
      * once more: it does while upstream's answer is held back, which is not a stall.
      */
     static void passTheBudget(Future<?> sent) throws Exception {
-        var budget = Duration.ofSeconds(proxy.upstream.clientSilenceBudgetSeconds);
+        var budget = Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis);
         CLOCK.advancePastTimer("the watchdog to wait out the client's budget", budget);
         await("the client's budget to end its request", () -> {
             if (!sent.isComplete()) CLOCK.advanceIfWaiting(budget);
@@ -2534,7 +2534,7 @@ class ArtifactCacheProxyTest {
             first.connect(blackHole.getLocalSocketAddress());
             second.connect(blackHole.getLocalSocketAddress());
             proxy.overrideUpstream(CENTRAL, "127.0.0.1", blackHole.getLocalPort());
-            proxy.upstream.clientSilenceBudgetSeconds = 2;
+            proxy.upstream.clientSilenceBudgetMillis = 2_000;
 
             assertEquals(502, getAsync(CENTRAL, RELAYED_JAR).toCompletionStage().toCompletableFuture()
                     .get(8, TimeUnit.SECONDS).status());
@@ -2551,7 +2551,7 @@ class ArtifactCacheProxyTest {
         var content = publishCutJar(false);
         nextGetDelayMs = 2_000;
         cutPauseMs = 2_000;
-        proxy.upstream.clientSilenceBudgetSeconds = 3;
+        proxy.upstream.clientSilenceBudgetMillis = 3_000;
 
         assertEquals(content, get(CENTRAL, RELAYED_JAR).text());
     }
@@ -2564,7 +2564,7 @@ class ArtifactCacheProxyTest {
         // The head gets 1.5s of slack; after it, less of the budget is left than a resume needs
         var headDelay = Duration.ofMillis(2_500);
         nextGetDelayMs = headDelay.toMillis();
-        proxy.upstream.clientSilenceBudgetSeconds = 4;
+        proxy.upstream.clientSilenceBudgetMillis = 4_000;
 
         requestAsync(CENTRAL, JAR, req -> {
             req.send();
@@ -2591,7 +2591,7 @@ class ArtifactCacheProxyTest {
             first.connect(blackHole.getLocalSocketAddress());
             second.connect(blackHole.getLocalSocketAddress());
             proxy.overrideUpstream(CENTRAL, "127.0.0.1", blackHole.getLocalPort());
-            proxy.upstream.clientSilenceBudgetSeconds = 2;
+            proxy.upstream.clientSilenceBudgetMillis = 2_000;
 
             assertEquals(502, get(CENTRAL, JAR).status());
             assertFalse(proxy.artifactCache.inBackoff(CENTRAL), "our own short timeout says nothing about the domain");
@@ -2745,7 +2745,7 @@ class ArtifactCacheProxyTest {
         // Otherwise the MITM server's idle timeout drops the client, silently (#925)
         publishJar(CENTRAL, JAR, "v1");
         getsToIgnore.set(1);
-        proxy.upstream.clientSilenceBudgetSeconds = 1;
+        proxy.upstream.clientSilenceBudgetMillis = 1_000;
 
         assertEquals(502, get(CENTRAL, JAR).status());
     }
@@ -2762,7 +2762,7 @@ class ArtifactCacheProxyTest {
         honourRange = false;
         proxy.artifactCache.downloadIdleSeconds = 20;
         nextGetDelayMs = 2_000;
-        proxy.upstream.clientSilenceBudgetSeconds = 4;
+        proxy.upstream.clientSilenceBudgetMillis = 4_000;
 
         // What is under test is the timeout: the proxy answers before the MITM server would
         // drop the client (10s past the budget in production), not a stall check 20s away

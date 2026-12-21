@@ -432,7 +432,7 @@ Key design:
   The npm disk checks run on unordered workers, serialized per package name (`runForNpmPackage`), so a tarball's ETag read stays behind its own packument's ETag write.
   All three commit through `Verification` (`fetchCacheAndServe`): nothing reaches the cache unverified.
   A cache download that stalls (`downloadIdleSeconds`, 20s, not counting our own backpressure) or breaks mid-body is resumed with `Range` + `If-Range` inside the same client response (`CachingDownload`, #925), since npm silently drops an optional dependency whose download breaks.
-  The head wait and every resume fit into `clientSilenceBudgetSeconds` (110s since the client's request or last byte, threaded as `started` from `routeRequest`), below the MITM server's 120s idle timeout, which otherwise drops the client silently.
+  The head wait and every resume fit into `Upstream.clientSilenceBudgetMillis` (110s since the client's request or last byte, threaded as `started` from `routeRequest`), below the MITM server's 120s idle timeout, which otherwise drops the client silently.
   The stall watchdog re-checks whenever a pause ends (`resumeWhenWritable`) so a late head cannot outsleep it.
   No validator (a strong ETag, or with no ETag a Last-Modified a second or more before `Date`), no resume, and then no stall cut either (`neverResumable`): only the client's budget ends it.
   Cache fetches, redirects and resumes never send `Connection: close` (#2082).

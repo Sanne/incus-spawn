@@ -1074,15 +1074,15 @@ class GoogleAuthRouteTest {
 
     @Test
     void stalledBufferedRelayIsCutByWatchdog() throws Exception {
-        int savedBudget = proxy.upstream.clientSilenceBudgetSeconds;
-        proxy.upstream.clientSilenceBudgetSeconds = 1;
+        long savedBudget = proxy.upstream.clientSilenceBudgetMillis;
+        proxy.upstream.clientSilenceBudgetMillis = 1_000;
         try {
             stallTokenAnswer = true;
             // Independent refresh token (not a placeholder) takes Upstream.relayBuffered
             var reply = token(form(Map.of("grant_type", "refresh_token", "refresh_token", "1//own-token")));
             assertEquals(502, reply.status(), "RelayWatchdog cuts a stalled buffered relay");
         } finally {
-            proxy.upstream.clientSilenceBudgetSeconds = savedBudget;
+            proxy.upstream.clientSilenceBudgetMillis = savedBudget;
         }
     }
 }

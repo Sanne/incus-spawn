@@ -43,6 +43,13 @@ class RelayRequestBodyTest {
     static Path tempHome;
 
     static String origHome;
+    /**
+     * The client's silence budget of the tests that wait on it, over real sockets: long enough
+     * that a byte every quarter of it is never late on a loaded runner, far shorter than
+     * production's, which a test would wait out (#3425).
+     */
+    static final long BUDGET_MILLIS = 1000;
+
     static Vertx vertx;
     static MitmProxy proxy;
     static NetClient client;
@@ -259,17 +266,16 @@ class RelayRequestBodyTest {
         var port = blackHole.listen(0, "127.0.0.1").toCompletionStage().toCompletableFuture()
                 .get(5, TimeUnit.SECONDS).actualPort();
         proxy.overrideUpstream(host, "127.0.0.1", port);
-        var budget = proxy.upstream.clientSilenceBudgetSeconds;
-        proxy.upstream.clientSilenceBudgetSeconds = 2;
         try {
-            var answer = exchange(host, Buffer.buffer("POST /v2/app/blobs/uploads/ HTTP/1.1\r\n"
-                    + "Host: " + host + "\r\n"
-                    + "Content-Length: 2\r\n"
-                    + "Connection: close\r\n\r\n{}"), 6);
-            assertTrue(answer.startsWith("HTTP/1.1 502"), answer);
-            assertTrue(answer.contains("Upstream timed out"), answer);
+            withBudget(BUDGET_MILLIS, () -> {
+                var answer = exchange(host, Buffer.buffer("POST /v2/app/blobs/uploads/ HTTP/1.1\r\n"
+                        + "Host: " + host + "\r\n"
+                        + "Content-Length: 2\r\n"
+                        + "Connection: close\r\n\r\n{}"), 6);
+                assertTrue(answer.startsWith("HTTP/1.1 502"), answer);
+                assertTrue(answer.contains("Upstream timed out"), answer);
+            });
         } finally {
-            proxy.upstream.clientSilenceBudgetSeconds = budget;
             blackHole.close();
         }
     }
@@ -317,11 +323,14 @@ class RelayRequestBodyTest {
             port = closed.getLocalPort();
         }
         proxy.overrideUpstream(host, "127.0.0.1", port);
-        var reply = exchange(host, Buffer.buffer("PATCH /v2/app/blobs/uploads/1 HTTP/1.1\r\n"
-                + "Host: " + host + "\r\n"
-                + "Content-Length: 100000\r\n\r\n"
-                + "only the start of it"));
-        assertTrue(reply.startsWith("HTTP/1.1 502"), reply);
+        // The rest never comes: the connection closes once it has paused for the linger
+        ApiRequestBodyTest.withLinger(proxy, 200, 60_000, () -> {
+            var reply = exchange(host, Buffer.buffer("PATCH /v2/app/blobs/uploads/1 HTTP/1.1\r\n"
+                    + "Host: " + host + "\r\n"
+                    + "Content-Length: 100000\r\n\r\n"
+                    + "only the start of it"));
+            assertTrue(reply.startsWith("HTTP/1.1 502"), reply);
+        });
     }
 
     /** A relayed domain's 429 reaches the client as upstream sent it: a client waits as long as its headers say (#2309). */
@@ -391,7 +400,7 @@ class RelayRequestBodyTest {
                 var writes = new java.util.ArrayList<io.vertx.core.Future<Void>>();
                 for (int at = split; at < body.length(); at += slice) {
                     writes.add(socket.write(body.substring(at, Math.min(body.length(), at + slice))));
-                    Thread.sleep(100); // pause is the test: paces the rest of the upload
+                    Thread.sleep(25); // pause is the test: paces the rest of the upload
                 }
                 closed.get(10, TimeUnit.SECONDS);
                 for (var write : writes) {
@@ -415,7 +424,7 @@ class RelayRequestBodyTest {
     @Test
     void uploadIsNotCutWhileTheClientSendsAfterAnEarlyAnswer() throws Exception {
         var host = "ghcr.io";
-        withBudget(2, () -> {
+        withBudget(BUDGET_MILLIS, () -> {
             var socket = connect(host);
             socket.pause();
             var answer = collectUntilClose(socket);
@@ -424,12 +433,12 @@ class RelayRequestBodyTest {
                     + "Content-Length: 9\r\n"
                     + "Connection: close\r\n\r\n"
                     + "a"));
-            Thread.sleep(500);
+            Thread.sleep(BUDGET_MILLIS / 4);
             // Takes the early answer: the proxy's write queue to it drains
             socket.resume();
             // Twice the budget, a byte at a time
             for (var b : "bcdefghi".toCharArray()) {
-                Thread.sleep(500); // pause is the test: a byte every 500 ms outlasts the budget
+                Thread.sleep(BUDGET_MILLIS / 4); // pause is the test: a byte every quarter budget outlasts it
                 socket.write(String.valueOf(b));
             }
             var reply = answer.get(10, TimeUnit.SECONDS);
@@ -442,7 +451,7 @@ class RelayRequestBodyTest {
     @Test
     void clientHoldingBackAnEarlyAnswerAfterItsUploadIsNotCut() throws Exception {
         var host = "ghcr.io";
-        withBudget(2, () -> {
+        withBudget(BUDGET_MILLIS, () -> {
             var socket = connect(host);
             socket.pause();
             var answer = collectUntilClose(socket);
@@ -452,10 +461,10 @@ class RelayRequestBodyTest {
                     + "Connection: close\r\n\r\n"
                     + "ab"));
             // The early answer has filled what the client does not read by now
-            Thread.sleep(500);
+            Thread.sleep(BUDGET_MILLIS / 4);
             socket.write(Buffer.buffer("cd"));
             // Twice the budget holding the answer back after the upload has ended
-            Thread.sleep(4000);
+            Thread.sleep(2 * BUDGET_MILLIS);
             socket.resume();
             var reply = answer.get(10, TimeUnit.SECONDS);
             assertTrue(reply.startsWith("HTTP/1.1 200"), reply.substring(0, Math.min(200, reply.length())));
@@ -467,7 +476,7 @@ class RelayRequestBodyTest {
     @Test
     void stalledEarlyAnswerIsCutOnceTheUploadHasEnded() throws Exception {
         var host = "ghcr.io";
-        withBudget(2, () -> {
+        withBudget(BUDGET_MILLIS, () -> {
             var socket = connect(host);
             var answer = collectUntilClose(socket);
             socket.write(Buffer.buffer("PUT /answer-then-stall/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
@@ -475,10 +484,10 @@ class RelayRequestBodyTest {
                     + "Content-Length: 4\r\n"
                     + "Connection: close\r\n\r\n"
                     + "ab"));
-            Thread.sleep(500);
+            Thread.sleep(BUDGET_MILLIS / 4);
             socket.write(Buffer.buffer("cd"));
             try {
-                var reply = answer.get(6, TimeUnit.SECONDS);
+                var reply = answer.get(3 * BUDGET_MILLIS, TimeUnit.MILLISECONDS);
                 assertTrue(reply.contains("started"), reply);
             } catch (java.util.concurrent.TimeoutException e) {
                 socket.close();
@@ -491,19 +500,19 @@ class RelayRequestBodyTest {
         void run() throws Exception;
     }
 
-    /** Runs {@code body} with the client's silence budget at {@code seconds}. */
-    static void withBudget(int seconds, Body body) throws Exception {
-        withBudget(proxy.upstream, seconds, body);
+    /** Runs {@code body} with the client's silence budget at {@code millis}. */
+    static void withBudget(long millis, Body body) throws Exception {
+        withBudget(proxy.upstream, millis, body);
     }
 
     /** As above, for another proxy's {@code upstream}. */
-    static void withBudget(Upstream upstream, int seconds, Body body) throws Exception {
-        var budget = upstream.clientSilenceBudgetSeconds;
-        upstream.clientSilenceBudgetSeconds = seconds;
+    static void withBudget(Upstream upstream, long millis, Body body) throws Exception {
+        var budget = upstream.clientSilenceBudgetMillis;
+        upstream.clientSilenceBudgetMillis = millis;
         try {
             body.run();
         } finally {
-            upstream.clientSilenceBudgetSeconds = budget;
+            upstream.clientSilenceBudgetMillis = budget;
         }
     }
 

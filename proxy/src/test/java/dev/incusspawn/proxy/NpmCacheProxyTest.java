@@ -491,7 +491,7 @@ class NpmCacheProxyTest {
         var lookup = "/retried/1.0.0";
         stalledLookup = lookup;
         var cache = proxy.artifactCache;
-        var spent = System.nanoTime() - TimeUnit.SECONDS.toNanos(proxy.upstream.clientSilenceBudgetSeconds);
+        var spent = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(proxy.upstream.clientSilenceBudgetMillis);
         var exhausted = cache.fetchNpmVersion(REGISTRY, "retried", "1.0.0", spent, () -> true);
         ArtifactCacheProxyTest.await("the first lookup to be held", () -> stalled.size() == 1);
         var joined = cache.npmLookups.joined();
@@ -789,12 +789,12 @@ class NpmCacheProxyTest {
         var path = publish("slow");
         unavailable.put("/slow/1.0.0", new AtomicInteger(1));
         unavailableDelayMillis = 1200;
-        var budget = proxy.upstream.clientSilenceBudgetSeconds;
-        proxy.upstream.clientSilenceBudgetSeconds = 2;
+        var budget = proxy.upstream.clientSilenceBudgetMillis;
+        proxy.upstream.clientSilenceBudgetMillis = 2_000;
         try {
             assertEquals(new Response(200, "tarball of slow"), get(path, 10));
         } finally {
-            proxy.upstream.clientSilenceBudgetSeconds = budget;
+            proxy.upstream.clientSilenceBudgetMillis = budget;
         }
 
         assertEquals(1, hits.get("/slow/1.0.0").get());
@@ -812,7 +812,7 @@ class NpmCacheProxyTest {
         unavailableStatus = 404;
         unavailableDelayMillis = 3000;
         stalledLookup = path;
-        RelayRequestBodyTest.withBudget(proxy.upstream, 4, () -> {
+        RelayRequestBodyTest.withBudget(proxy.upstream, 4_000, () -> {
             var start = System.nanoTime();
             var response = get(path, 10);
             var elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
