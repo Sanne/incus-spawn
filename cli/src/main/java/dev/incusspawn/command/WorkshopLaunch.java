@@ -29,7 +29,6 @@ import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -195,15 +194,15 @@ class WorkshopLaunch {
 
     /** Runs {@code script} as the agent in {@code instance}, {@code stdin} on its input; null when it exited 0, else why not. */
     String runAsAgent(String instance, String script, InputStream stdin, Duration limit) {
-        var errors = new ByteArrayOutputStream();
+        // Its last bytes alone: a clone has no time limit, so its errors could grow without end
+        var errors = new dev.incusspawn.util.TailBuffer(CLONE_OUTPUT);
         var stage = limit == null
                 ? GuestExec.in(incus(), instance).unbounded("a clone takes as long as the repository needs")
                 : GuestExec.in(incus(), instance).within(limit);
         var outcome = stage.loginShell("agentuser", script).piped(stdin, OutputStream.nullOutputStream(), errors);
         if (outcome instanceof GuestExec.Outcome.Exited exited) {
             if (exited.success()) return null;
-            var said = errors.toString(StandardCharsets.UTF_8).strip();
-            if (said.length() > CLONE_OUTPUT) said = said.substring(said.length() - CLONE_OUTPUT);
+            var said = errors.text().strip();
             return said.isEmpty() ? "it exited with " + exited.code() : said;
         }
         return "it did not finish in time";
