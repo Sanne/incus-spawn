@@ -210,6 +210,17 @@ class HcIntegrationTest {
         assertEquals(1, recorded.events(RecordingOutput.Kind.WARN).size(), "one warning, not a thrown error");
     }
 
+    /** hc's error message is scrubbed like any program's output: it can quote a URL with its password (#3163). */
+    @Test
+    void hcsErrorMessageShowsNoPassword() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        host.answers.put("hc machine add", error(1, "unreachable", "cannot reach https://me:hunter2secret@ws/ now"));
+        var said = steps(started(herdr(host), daemon, "ws")).toString();
+        assertTrue(said.contains("cannot reach https://"), said);
+        assertFalse(said.contains("hunter2secret"), said);
+    }
+
     /**
      * A failed add (a timeout, a refused connection) is tried once more, on the next start; a second
      * failure is one warning with the command, recorded as not added, and never tried again (Sanne's

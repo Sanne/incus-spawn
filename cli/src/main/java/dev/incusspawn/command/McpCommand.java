@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.mcp.McpMain;
 import dev.incusspawn.proxy.McpClientRegistration;
 import dev.incusspawn.proxy.ProxyService;
@@ -162,7 +163,7 @@ public class McpCommand extends BaseCommand {
             var added = run(add, directory);
             if (added.exit() != 0) {
                 var details = new ArrayList<TerminalText>();
-                if (!added.output().isBlank()) details.add(line(added.output().strip()));
+                if (!added.output().isBlank()) details.addAll(List.of(TerminalText.guestLines(SecretRedactor.scrubGuest(added.output()).strip())));
                 if (replaced) details.add(literal("The earlier '" + McpClientRegistration.SERVER_NAME + "' entry was already removed."));
                 details.add(format("Register it yourself: %s", line(McpLaunch.display(add))));
                 BuildOutput.error(format("%s could not register isx (exit %s).", line(client.label), number(added.exit())),

@@ -2,11 +2,11 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -250,7 +250,7 @@ public final class HcIntegration implements HostIntegration {
         var add = format("hc machine add %s --name %s", shown, shown);
         var hint = answer == null ? "" : answer.path("error").pathText("hint", "");
         if ("already_added".equals(errorKind(answer)) && !hint.isEmpty())
-            return format("hc says: %s: %s", line(hint), add);
+            return format("hc says: %s: %s", line(SecretRedactor.scrubGuest(hint)), add);
         return format("Add it yourself: %s", add);
     }
 
@@ -399,9 +399,10 @@ public final class HcIntegration implements HostIntegration {
     /** What to say about a command that failed: hc's error message, or its output's last line. */
     private static TerminalText failure(HostCommands.Result result, JqValue answer) {
         var message = answer == null ? "" : answer.path("error").pathText("message", "");
-        if (!message.isEmpty()) return line(message);
+        // Scrubbed as lastLine() is: hc can quote a URL with its password
+        if (!message.isEmpty()) return line(SecretRedactor.scrubGuest(message));
         if (result.exit() < 0) return literal("hc did not answer in time");
-        return line(lastLine(result.output()));
+        return result.lastLine();
     }
 
     private String recordedId(String name) {
@@ -440,10 +441,5 @@ public final class HcIntegration implements HostIntegration {
 
     private void record(String name, String value) throws IOException {
         IntegrationRecord.write(record(name), value + "\n");
-    }
-
-    private static String lastLine(String output) {
-        var lines = output.strip().lines().toList();
-        return lines.isEmpty() ? "(no output)" : OutputFormat.oneLine(lines.getLast());
     }
 }
