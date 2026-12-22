@@ -19,7 +19,7 @@ pi-default: claude-sonnet-5-5
 opencode-default: claude-sonnet-5-5
 
 # Suggestions in help text and error messages.
-example-claude-opus: claude-opus-5-5
+example-claude-opus: claude-opus-5-6
 example-claude-sonnet: claude-sonnet-5-5
 example-claude-haiku: claude-haiku-5-5
 example-openai: gpt-6-luna
