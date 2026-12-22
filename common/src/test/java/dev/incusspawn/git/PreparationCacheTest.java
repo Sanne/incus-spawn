@@ -121,11 +121,11 @@ class PreparationCacheTest {
             try {
                 assertTimeoutPreemptively(Duration.ofSeconds(5), () -> { try (var lock = cache.writer(otherKey)) { } });
                 // a writer past its own wait fails rather than taking the held lock
-                var impatient = new PreparationCache(root, GitCacheConfig.DEFAULT, Duration.ofSeconds(1));
+                var impatient = new PreparationCache(root, GitCacheConfig.DEFAULT, Duration.ofMillis(200));
                 assertThrows(dev.incusspawn.util.HostLock.HostLockException.class, () -> impatient.writer(key));
                 // while one with a longer wait is still waiting
                 assertThrows(java.util.concurrent.TimeoutException.class,
-                        () -> waiting.get(3, java.util.concurrent.TimeUnit.SECONDS));
+                        () -> waiting.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
             } finally {
                 child.getOutputStream().close(); // EOF releases the child lock
             }

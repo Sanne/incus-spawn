@@ -157,6 +157,8 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final java.util.Set<String> killedExecs = new java.util.HashSet<>();
     /** Command-line needles of hanging execs that a kill does not end; see {@link #execOutlivesKill}. */
     private final List<String> execOutlivesKill = new ArrayList<>();
+    /** The longest a {@code /wait} long-poll takes; see {@link #longPollsAtMost}. */
+    private java.time.Duration longPollCap;
     /** Needles of {@link #execHangsOnce}, each dropped once an exec has matched it. */
     private final List<String> execHangsOnce = new ArrayList<>();
     /** How long an exec matching each needle of {@link #execEndsAfter} runs, and the ids of those that ended. */
@@ -831,12 +833,25 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     /**
+     * A {@code /wait} on an exec that does not end answers {@code Running} after {@code most}, sooner
+     * than the whole seconds it is asked for: a client asks again until its own limit, so a test whose
+     * limit is shorter than a second does not wait a second out (#3425).
+     */
+    public synchronized FakeIncusDaemon longPollsAtMost(java.time.Duration most) {
+        longPollCap = most;
+        return this;
+    }
+
+    /**
      * A client whose time-limited root execs ({@link IncusClient#shellExecWithin}) are cut off
      * after {@code cap} whatever limit their caller gave, so a test of a command that never ends
      * ({@link #execHangs}) does not wait out the caller's real limit.
      */
     public synchronized IncusClient clientWithBoundedExecsCappedAt(java.time.Duration cap) {
-        var client = client();
+        var api = new IncusApi(this);
+        api.killGraceSeconds = 1; // for a command the kill does not end, in whole seconds
+        longPollsAtMost(cap);
+        var client = client(api);
         client.capBoundedExecs(cap);
         return client;
     }
@@ -877,7 +892,11 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     public synchronized IncusClient client() {
-        var client = new IncusClient(new IncusApi(this));
+        return client(new IncusApi(this));
+    }
+
+    private synchronized IncusClient client(IncusApi api) {
+        var client = new IncusClient(api);
         client.renames = renames;
         // What a real connect's read of /1.0 answers without another request
         client.swapTakesSize = apiExtensions.contains(SWAP_BYTES_EXTENSION);
@@ -1248,7 +1267,9 @@ public final class FakeIncusDaemon implements IncusTransport {
                 // A long-poll: until the timeout it names, or until the command is killed
                 var at = path.indexOf("timeout=");
                 var timeout = at < 0 ? 0 : Long.parseLong(path.substring(at + "timeout=".length()).split("&", 2)[0]);
-                long until = System.nanoTime() + java.time.Duration.ofSeconds(timeout).toNanos();
+                long nanos = java.time.Duration.ofSeconds(timeout).toNanos();
+                if (longPollCap != null) nanos = Math.min(nanos, longPollCap.toNanos());
+                long until = System.nanoTime() + nanos;
                 try {
                     while (!execEnded(id) && System.nanoTime() - until < 0) {
                         wait(Math.max(1, (until - System.nanoTime()) / 1_000_000));

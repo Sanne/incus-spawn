@@ -33,7 +33,7 @@ class HostRepoRefreshStallTest {
 
             var config = new SpawnConfig();
             config.setRepoPaths(Map.of("releases", host.toString()));
-            config.setConfigByPath("git-transfer.stall", "2s");
+            config.setConfigByPath("git-transfer.stall", "1s");
             var repo = new ImageDef.RepoEntry();
             repo.setUrl(url);
             var said = assertTimeoutPreemptively(Duration.ofSeconds(30), () ->

@@ -152,7 +152,8 @@ class StaticAddressOnStartTest {
 
         Subprocess.command(List.of("mkfifo", file.toString())).timeout(Duration.ofSeconds(10)).noInput()
                 .capture(1024, 1024).run().orThrow(IllegalStateException::new);
-        assertEquals(0, sh(script), "a FIFO's read is cut short, then the file is written");
+        // Only here: a loaded host could take longer than this to read the right file below
+        assertEquals(0, sh(script.replace("timeout 5 ", "timeout 0.2 ")), "a FIFO's read is cut short, then the file is written");
         assertEquals("nameserver 10.166.11.1\n", Files.readString(file));
 
         var right = "search lan\nnameserver 10.166.11.1\n";

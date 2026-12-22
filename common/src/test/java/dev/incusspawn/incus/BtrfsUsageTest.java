@@ -140,12 +140,12 @@ class BtrfsUsageTest {
         // child lived. Draining both streams off-thread is what makes the timeout real.
         var cmd = java.util.List.of("sh", "-c", "echo partial; sleep 60");
         var started = System.nanoTime();
-        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofSeconds(2), null);
+        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofMillis(500), null);
         var elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
 
         assertNull(result, "a child that outlives the timeout must yield no result");
         assertTrue(elapsedSeconds < 15,
-                "must give up near the 2s timeout, not wait for the child; took " + elapsedSeconds + "s");
+                "must give up near the 500 ms timeout, not wait for the child; took " + elapsedSeconds + "s");
     }
 
     /**
@@ -159,12 +159,12 @@ class BtrfsUsageTest {
     void timeoutIsEnforcedWhenAGrandchildHoldsThePipesAfterTheChildIsKilled() {
         var cmd = java.util.List.of("sh", "-c", "sleep 30 & wait");
         var started = System.nanoTime();
-        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofSeconds(1), null);
+        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofMillis(500), null);
         var elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
 
         assertNull(result, "a timed-out child yields no result");
         assertTrue(elapsedSeconds < 5,
-                "must return after the 1 s timeout and the bounded stop and drain, not after the grandchild's 30 s; took "
+                "must return after the 500 ms timeout and the bounded stop and drain, not after the grandchild's 30 s; took "
                         + elapsedSeconds + "s");
     }
 

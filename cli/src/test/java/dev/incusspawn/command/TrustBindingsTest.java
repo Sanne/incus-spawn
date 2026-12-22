@@ -674,6 +674,14 @@ class TrustBindingsTest {
 
         var pb = new ProcessBuilder(helper(tmp).toString(), "--settle", tmp.resolve("opt").toString())
                 .redirectErrorStream(true);
+        // A stub sleep: the pause between the passes lasts until the late runtime is there, or for
+        // about 10 s, so a first pass that binds nothing fails this test rather than hanging it
+        var unpacked = tmp.resolve("unpacked");
+        var bin = Files.createDirectories(tmp.resolve("bin"));
+        var sleep = Files.writeString(bin.resolve("sleep"),
+                "#!/bin/sh\nPATH=${PATH#*:}\ni=0\nwhile [ ! -e '" + unpacked + "' ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.02; done\n");
+        assertTrue(sleep.toFile().setExecutable(true));
+        pb.environment().put("PATH", bin + ":" + pb.environment().get("PATH"));
         pb.environment().put("ISX_TRUST_JAVA_STORE", store.toString());
         pb.environment().put("ISX_TRUST_SETTLE", "5");
         var p = pb.start();
@@ -681,6 +689,7 @@ class TrustBindingsTest {
         // The first pass has bound "first"; "late" finishes unpacking only now.
         assertTrue(reader.readLine().contains("opt/first/lib/security/cacerts"));
         var cacerts = Files.writeString(late.resolve("cacerts"), "vendor");
+        Files.createFile(unpacked);
         var rest = reader.lines().collect(java.util.stream.Collectors.joining("\n"));
         assertEquals(0, p.waitFor(), rest);
 

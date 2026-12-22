@@ -261,6 +261,7 @@ class McpClientRegistrationTest {
             Files.setPosixFilePermissions(bin.resolve("readlink"), PosixFilePermissions.fromString("rwxr-xr-x"));
         }
         var edit = McpClientRegistration.CLAUDE_EDIT.replace(McpClientRegistration.CLAUDE_CONFIG, claudeConfig().toString());
+        edit = edit.replace("sleep 0.1 ", "sleep 0.01 "); // as many tries for the lock, sooner
         var pb = new ProcessBuilder(bin.resolve("bash").toString(), "-c", edit, "bash", op).redirectErrorStream(true);
         pb.environment().clear();
         pb.environment().put("PATH", bin.toString());
@@ -501,10 +502,16 @@ class McpClientRegistrationTest {
 
     /** Run {@link McpClientRegistration#configHasEntry(String)}, reading {@code read} where it tests {@code tested}. */
     private boolean configHasEntry(Path tested, Path read) throws Exception {
+        return configHasEntry(tested, read, String.valueOf(McpClientRegistration.CONFIG_READ_SECONDS));
+    }
+
+    /** As above, the read cut after {@code seconds}, which a read that never ends has no use for the real length of. */
+    private boolean configHasEntry(Path tested, Path read, String seconds) throws Exception {
         var test = McpClientRegistration.configHasEntry(McpClientRegistration.CLAUDE_CONFIG);
         var config = McpClientRegistration.CLAUDE_CONFIG;
         var at = test.indexOf(config);
-        var script = test.substring(0, at) + tested + test.substring(at + config.length()).replace(config, read.toString());
+        var script = test.substring(0, at) + tested + test.substring(at + config.length()).replace(config, read.toString())
+                .replace("timeout -k 1 " + McpClientRegistration.CONFIG_READ_SECONDS + " ", "timeout -k 1 " + seconds + " ");
         var pb = new ProcessBuilder("sh", "-c", script + " && echo yes || echo no").redirectErrorStream(true);
         pb.environment().put("PATH", guestPath(root.resolve("shim")));
         var run = pb.start();
@@ -528,7 +535,7 @@ class McpClientRegistrationTest {
         // The agent swaps a FIFO in between the regular-file test and the read
         var fifo = root.resolve("fifo");
         new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor();
-        assertFalse(configHasEntry(config, fifo));
+        assertFalse(configHasEntry(config, fifo, "0.2"));
 
         // Or a file larger than worth reading, the entry past the cap: read quickly, so it is
         // the size bound and not the time bound that answers

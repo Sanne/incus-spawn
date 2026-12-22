@@ -151,9 +151,11 @@ class BuildOutputTest {
     @Test
     void aPlainTerminalSaysHowLongASlowStepTook() throws Exception {
         BuildOutput.forceAnsi = false;
-        BuildOutput.stepStart("Importing base image");
-        Thread.sleep(2100);
-        BuildOutput.stepDone();
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        var terminal = TerminalOutput.to(System.out, System.err, now::get);
+        terminal.stepStart(TerminalText.literal("Importing base image"));
+        now.addAndGet(java.time.Duration.ofMillis(2100).toNanos());
+        terminal.stepDone();
         assertTrue(text().matches("    Importing base image\\.\\.\\. done in 2(\\.\\d)?s\\.\n"), text());
     }
 

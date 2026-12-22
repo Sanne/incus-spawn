@@ -46,10 +46,13 @@ class PoolQgroupLockTest {
     @Test
     void aRescanWhileTheLockIsHeldRunsNothing() {
         var held = PoolQgroupLock.acquire("p4", Duration.ofSeconds(5), false).orElseThrow();
+        var wait = BtrfsUsage.rescanLockWait;
+        BtrfsUsage.rescanLockWait = Duration.ofMillis(100);
         try {
             // Reports a rescan in progress, which the holder's settle starts, and runs no btrfs
             assertTrue(BtrfsUsage.rescan("p4"));
         } finally {
+            BtrfsUsage.rescanLockWait = wait;
             held.release();
         }
     }

@@ -34,11 +34,18 @@ class ReadinessProbeLimitTest {
         return client;
     }
 
+    /** {@link #client}, its execs killed after {@code capMs} whatever their limit, and no {@code /wait} longer. */
+    private IncusClient capped(long containerMs, long vmMs, long graceMs, long capMs) {
+        daemon.longPollsAtMost(Duration.ofMillis(capMs));
+        var client = client(containerMs, vmMs, graceMs);
+        client.capBoundedExecs(Duration.ofMillis(capMs));
+        return client;
+    }
+
     @Test
     void aProbeThatNeverEndsIsKilledAndTheWaitEndsWithItsOwnMessage() {
         daemon.instance("c1", "container", "Running", Map.of()).execHangs("echo ready");
-        var incus = client(200, 5_000, 100);
-        incus.capBoundedExecs(Duration.ofMillis(200));
+        var incus = capped(200, 5_000, 100, 200);
 
         var e = assertTimeoutPreemptively(HELD,
                 () -> assertThrows(IncusException.class, () -> incus.waitForReady("c1", MachineType.CONTAINER)));
@@ -51,8 +58,7 @@ class ReadinessProbeLimitTest {
     void aProbeThatNeverEndsIsKilledAndALaterOneAnswers() {
         daemon.instance("c1", "container", "Running", Map.of())
                 .execHangsOnce("echo ready").execOutput("echo ready", "ready\n");
-        var incus = client(5_000, 5_000, 100);
-        incus.capBoundedExecs(Duration.ofMillis(200));
+        var incus = capped(5_000, 5_000, 100, 200);
 
         assertTimeoutPreemptively(HELD, () -> incus.waitForReady("c1", MachineType.CONTAINER));
 
@@ -87,8 +93,7 @@ class ReadinessProbeLimitTest {
     @Test
     void anInstanceLearntToBeAVmAfterAProbeThatNeverEndedGetsTheVmsWait() {
         daemon.instance("vm1", "virtual-machine", "Running", Map.of()).execHangs("echo ready");
-        var incus = client(100, 1_000, 100);
-        incus.capBoundedExecs(Duration.ofMillis(100));
+        var incus = capped(100, 1_000, 100, 100);
 
         var e = assertTimeoutPreemptively(HELD,
                 () -> assertThrows(IncusException.class, () -> incus.waitForReady("vm1")));
@@ -101,8 +106,7 @@ class ReadinessProbeLimitTest {
     void aVmWhoseAgentFailsEndsEarlyThoughItsProbesNeverEnd() {
         daemon.instance("vm1", "virtual-machine", "Running", Map.of()).execHangs("echo ready")
                 .consoleLog("vm1", "[FAILED] Failed to start incus-agent.service - Incus - agent.\n");
-        var incus = client(100, 60_000, 150);
-        incus.capBoundedExecs(Duration.ofMillis(100));
+        var incus = capped(100, 60_000, 150, 100);
 
         var e = assertTimeoutPreemptively(HELD,
                 () -> assertThrows(IncusException.class, () -> incus.waitForReady("vm1", MachineType.VM)));
@@ -114,8 +118,7 @@ class ReadinessProbeLimitTest {
     void aSetupScriptThatNeverEndsIsKilledAndTriedAgain() {
         daemon.instance("c1", "container", "Running", Map.of())
                 .execHangsOnce("setup").execOutput("setup", "isx-host-key a b\n");
-        var incus = client(200, 5_000, 100);
-        incus.capBoundedExecs(Duration.ofMillis(200));
+        var incus = capped(200, 5_000, 100, 200);
 
         var answer = assertTimeoutPreemptively(HELD,
                 () -> incus.pollUntilReadyOutput("c1", 30, IncusClient.READY_SCRIPT_LIMIT, Map.of(), "sh", "-c", "setup"));
@@ -127,8 +130,7 @@ class ReadinessProbeLimitTest {
     @Test
     void aSetupScriptThatNeverEndsEndsTheWaitWithNoAnswer() {
         daemon.instance("c1", "container", "Running", Map.of()).execHangs("setup");
-        var incus = client(200, 5_000, 100);
-        incus.capBoundedExecs(Duration.ofMillis(200));
+        var incus = capped(200, 5_000, 100, 200);
 
         var answer = assertTimeoutPreemptively(HELD,
                 () -> incus.pollUntilReadyOutput("c1", 1, IncusClient.READY_SCRIPT_LIMIT, Map.of(), "sh", "-c", "setup"));

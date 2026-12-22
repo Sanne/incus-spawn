@@ -327,7 +327,8 @@ class SshOnStartTest {
         var fifo = home.resolve("authorized_keys");
         assertEquals(0, new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor());
 
-        var status = runBounded(RuntimeSetup.keysPresentCheck(fifo.toString()), KEY + "\n", 8);
+        var status = runBounded(RuntimeSetup.keysPresentCheck(fifo.toString())
+                .replace("timeout -k 1 2 ", "timeout -k 1 0.2 "), KEY + "\n", 8);
 
         assertEquals(124, status, "timeout's own status: the bound ended the read");
     }

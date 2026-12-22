@@ -343,6 +343,7 @@ That adds to every later monotonic reading and fires at once each timer then due
 Its wall clock stays real, since the caches' confirmation times are file times that `VerifiedArtifactStore` compares with the real time.
 `advancePastTimer` first waits until the code has set a timer of the expected length, so the test advances only once the code is waiting.
 A test of a budget first waits until the client has read part of the answer, so the budget counts from that last byte.
+A test of a download that stalls first waits until the client has read all that upstream sent, since moving the clock during a transfer would cut one that is still arriving.
 A clock that ran with the system clock is what lets the same test class keep tests of real sockets beside these.
 The price is that a moved clock stays moved for the rest of the class, which is harmless as long as every reading of the migrated classes goes through it.
 `ClockGateTest` holds that: in the classes its `MIGRATED` list names, a direct reading of the system clock or a timer set on Vert.x itself fails, unless a `// system clock:` comment says why it must stay.
@@ -356,9 +357,11 @@ A test of the wait itself, such as one that a burst of refused proofs shares one
 A test of a real connection's timing, such as a relay cut after its client's silence or a close that outlasts the proxy's stop, cannot move a clock that a socket waits on.
 It lowers the budget instead, so it keeps exercising real sockets without production's wait: the client's silence budget is in milliseconds for that (`Upstream.clientSilenceBudgetMillis`), and so is the stop's (`MitmProxy.stopBudgetMillis`).
 Incus's exec bounds stay in whole seconds, since Incus's `/wait` and the socket transport take seconds, so a test lowers the kill's grace and the probe's timeout no further than a whole second (`IncusApi.killGraceSeconds`).
+`FakeIncusDaemon` may answer such a `/wait` sooner than it was asked to (`longPollsAtMost`), and the client asks again until its own limit, so a test of a command that never ends takes that limit and not a second.
 A lowered budget must still leave a loaded runner room: a test that the budget must not cut paces its bytes well inside it.
 A test of a Git process's stall gives a budget shorter than `config.yaml` can, and the stall watch then samples CPU time at that budget rather than each second (`GitProcess`).
 Otherwise a quiet but busy process would be called stalled before its CPU time was read.
+A guest script's own `timeout` or `sleep` is shortened in the script's text by the test that waits it out, and only where the wait must run out: a read that must succeed keeps the real bound.
 
 ## Site previews: built without secrets, deployed without PR code
 

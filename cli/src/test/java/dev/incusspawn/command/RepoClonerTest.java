@@ -532,8 +532,10 @@ class RepoClonerTest {
             assertTrue(stub.toFile().setExecutable(true), "could not make the stub mountpoint executable");
             assertEquals(0, runSh(path + RepoCloner.awaitMount("/mounted", 5)));
             assertEquals(0, runSh(path + RepoCloner.awaitMount("/mounted", 5) + " && true"));
-            assertEquals(124, runSh(path + RepoCloner.awaitMount("/not-mounted", 1)));
-            assertNotEquals(0, runSh(path + RepoCloner.awaitMount("/not-mounted", 1) + " && true"));
+            // Its bound is in whole seconds; the stub never says yes, so a shorter one loses nothing
+            var never = RepoCloner.awaitMount("/not-mounted", 1).replace("timeout 1 ", "timeout 0.2 ");
+            assertEquals(124, runSh(path + never));
+            assertNotEquals(0, runSh(path + never + " && true"));
         } finally {
             java.nio.file.Files.deleteIfExists(stub);
             java.nio.file.Files.delete(bin);
