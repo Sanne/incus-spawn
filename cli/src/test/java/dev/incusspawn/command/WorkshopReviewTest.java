@@ -66,6 +66,8 @@ class WorkshopReviewTest {
     int columns = 80;
     /** What the build seam answers. */
     boolean buildSucceeds = true;
+    /** Whether the person declines to replace the template's old build, which the build command counts as a success. */
+    boolean rebuildDeclined;
     /** What the editor seam does to the file it opens. */
     Consumer<Path> editor = file -> { };
     /** What the editor seam throws instead, as when the editor could not start. */
@@ -150,8 +152,9 @@ class WorkshopReviewTest {
             }
             @Override Set<String> projectTools() { return tools; }
             @Override String editorCommand() { return "isx-test-no-such-editor"; }
-            @Override boolean build(List<String> templates) {
+            @Override boolean build(List<String> templates, Set<String> built) {
                 builds.add(List.copyOf(templates));
+                if (buildSucceeds && !rebuildDeclined) built.addAll(templates);
                 return buildSucceeds;
             }
             @Override int addAccount(String namespace) {
@@ -314,6 +317,10 @@ class WorkshopReviewTest {
         stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
 
         var run = run("02-save-only", "s");
+
+        // #3487: without a build, the build comes before the branch
+        assertTrue(run.text().contains("Build it: isx build tpl-web"), run.text());
+        assertTrue(run.text().contains("Then try it: isx branch web-1 --from tpl-web"), run.text());
 
         assertEquals(WorkshopReview.Outcome.SAVED, run.outcome());
         assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
@@ -815,8 +822,50 @@ class WorkshopReviewTest {
         assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
         assertEquals(1, WorkshopCommand.Review.exitCode(run.outcome()));
         assertTrue(Files.exists(userImages.resolve("tpl-web.yaml")));
-        assertTrue(run.text().contains("The files are written. 'isx build tpl-web' builds them again."), run.text());
+        assertTrue(run.text().contains("The files are written. This builds them again:\n    isx build tpl-web\n"), run.text());
         assertEquals(0, WorkshopCommand.Review.exitCode(WorkshopReview.Outcome.APPLIED));
+    }
+
+    /** #3487: a declined "Rebuild?" is no failure, and leaves the old build, so the edit still needs its build. */
+    @Test
+    void aDeclinedRebuildIsStillToBeBuilt() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        rebuildDeclined = true;
+
+        var run = run("25c-rebuild-declined", "a");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome());
+        assertTrue(run.text().contains("Build it: isx build tpl-web"), run.text());
+        assertTrue(run.text().contains("Then try it: isx branch web-1 --from tpl-web"), run.text());
+    }
+
+    /** #3487: isx build stops at a parent that is up to date, so the command to try again names those between too. */
+    @Test
+    void aFailedBuildNamesTheParentsBetweenTwoWrittenTemplates() throws Exception {
+        Files.writeString(userImages.resolve("tpl-gp.yaml"), "name: tpl-gp\nparent: tpl-minimal\n");
+        Files.writeString(userImages.resolve("tpl-p.yaml"), "name: tpl-p\nparent: tpl-gp\n");
+        Files.writeString(userImages.resolve("tpl-q.yaml"), "name: tpl-q\nparent: tpl-p\n");
+        stageEdit("tpl-gp", "name: tpl-gp\nparent: tpl-minimal\npackages: [git]\n", "");
+        stageCreate("tpl-c", "name: tpl-c\nparent: tpl-q\n", "");
+        buildSucceeds = false;
+
+        var run = run("25d-build-failed-parents-between", "a");
+
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(run.text().contains("This builds them again:\n    isx build tpl-gp tpl-p tpl-q tpl-c\n"), run.text());
+    }
+
+    /** #3487: a tool written beside the template whose build failed is still named as one no build installs. */
+    @Test
+    void aFailedBuildStillNamesTheToolNoTemplateLists() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        stageTool("ripgrep", RIPGREP, "");
+        buildSucceeds = false;
+
+        var run = run("25b-build-failed-tool", "a");
+
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(run.text().contains("Templates do not list ripgrep yet"), run.text());
     }
 
     @Test
@@ -834,6 +883,21 @@ class WorkshopReviewTest {
         assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
         assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ")
                 .contains("the project in this directory has its own template tpl-web,"), run.text());
+    }
+
+    /** #3487: the build command a save ends with would build the project's file here, so it says to go elsewhere. */
+    @Test
+    void aSavedTemplateTheProjectHereAlsoDefinesIsToBeBuiltElsewhere() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        var theirs = new ImageDef();
+        theirs.setName("tpl-web");
+        theirs.setSource(tmp.resolve("project/.incus-spawn/images/tpl-web.yaml").toString());
+        project = Map.of("tpl-web", theirs);
+
+        var run = run("29b-saved-shadowed-by-project", "s");
+
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ").contains("The project in this directory has its own"
+                + " template tpl-web, so run this build from another directory. Build it: isx build tpl-web"), run.text());
     }
 
     @Test

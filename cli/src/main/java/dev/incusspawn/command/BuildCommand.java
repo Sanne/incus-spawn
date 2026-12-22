@@ -316,6 +316,11 @@ public class BuildCommand extends BaseCommand {
 
     /** Templates whose build failed in this invocation, so a later target built on them is skipped. */
     private final Set<String> failedInRun = new LinkedHashSet<>();
+    /**
+     * Templates this invocation built and put in place, a parent it built first included. One whose
+     * rebuild the person declined is not among them, though the command then succeeds.
+     */
+    final Set<String> builtInRun = new LinkedHashSet<>();
     /** Building several targets, whose run names every failure once, at its end. */
     private boolean severalTargets;
 
@@ -1156,6 +1161,7 @@ public class BuildCommand extends BaseCommand {
             // copies the template only after, and would otherwise keep its taint for good
             TemplateLock.replace(incus, tempName, canonicalName, BuildOutput.bound(), () -> trustBuilt(incus, canonicalName));
             activeBuild = null;
+            builtInRun.add(canonicalName);
             buildDone(block, canonicalName);
         } catch (Exception e) {
             BuildOutput.abandonStep();

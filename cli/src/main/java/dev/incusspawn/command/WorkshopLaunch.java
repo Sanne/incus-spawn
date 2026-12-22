@@ -93,6 +93,8 @@ class WorkshopLaunch {
 
     final StagingStore store;
     final Prompts prompts;
+    /** What this workshop's reviews wrote, whose next steps are its last lines. */
+    final WorkshopNextSteps nextSteps = new WorkshopNextSteps();
 
     WorkshopLaunch(StagingStore store, Prompts prompts) {
         this.store = store;
@@ -229,9 +231,14 @@ class WorkshopLaunch {
         return true;
     }
 
+    /** Says how to use what the workshop's reviews wrote. */
+    void sayNextSteps() {
+        new WorkshopReview(store, prompts, false, nextSteps).sayNextSteps();
+    }
+
     /** The review of {@code session}, with the return to the workshop offered when {@code offerReturn}. */
     WorkshopReview.Outcome review(String session, boolean offerReturn) throws IOException {
-        return new WorkshopReview(store, prompts, offerReturn).review(session);
+        return new WorkshopReview(store, prompts, offerReturn, nextSteps).review(session);
     }
 
     /**
@@ -354,6 +361,7 @@ class WorkshopLaunch {
             store.discardSession(session);
             return 1;
         }
+        int exit;
         try {
             var handed = repo != null && handOver(instance, repo) ? repo : null;
             if (handed != null) trustClone(instance, handed);
@@ -388,15 +396,27 @@ class WorkshopLaunch {
                     } else {
                         keptNote(instance, session);
                     }
-                    return 1;
+                    exit = 1;
+                    break;
                 }
-                if (afterAgent(session, instance) == Next.END) return 0;
+                if (afterAgent(session, instance) == Next.END) {
+                    exit = 0;
+                    break;
+                }
             }
         } catch (IOException | RuntimeException e) {
             // The instance and its session outlive the failure: say how to come back to them or end them
             keptNote(instance, session);
+            try {
+                sayNextSteps();
+            } catch (RuntimeException unsaid) {
+                e.addSuppressed(unsaid);
+            }
             throw e;
         }
+        // However the workshop ended, its last lines are how to use what its reviews wrote (#3487)
+        sayNextSteps();
+        return exit;
     }
 
     /** What happens once the agent exits: the review, a return, or the end of the workshop. */

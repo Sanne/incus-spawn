@@ -1393,7 +1393,9 @@ An edit the session refuses, because the agent staged that file again meanwhile,
 A file written in a `searchPaths` checkout ends with a pointer to `git diff` and `git commit` there, since that checkout is the person's own work.
 Picking files asks, for each file the picked ones need that the session holds, whether to pick it too, where Enter agrees and a no writes nothing.
 After a read grant the review says to tell the agent to continue, since nothing tells the agent of it.
-A build ends with the `isx branch` that tries each template, and a tool written that no template lists is named as one no build installs yet (#3487).
+The review ends with the next step of each result: the `isx branch` that tries a template, after the `isx build` that a saved one still needs, and a tool that no template lists is named as one no build installs yet (#3487).
+A review the launcher opened leaves them to the launcher (`WorkshopNextSteps`), which says them last, once the instance is destroyed or kept, for everything the workshop's reviews wrote.
+`isx build` stops at the first parent that is up to date, so when a parent further up holds a change that is not built, the command names each template from there down.
 Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
 The editor is `EDITOR`, else `VISUAL`, else `vi`, or `nano` when it alone is installed; one that does not start is named in words with how to choose another, the same in `isx templates edit` and `isx tools edit` (#3482).
 Discarding removes only the proposals the person was shown, so a read grant and a proposal staged since stay.
