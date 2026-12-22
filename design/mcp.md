@@ -718,10 +718,12 @@ The pieces, and why each is the way it is:
   Its config check looks for the endpoint in the `mcp_servers.isx` table because a custom bridge may already use the same endpoint under another name.
   Codex ends every MCP call at its own default deadline, which progress notifications do not extend.
   A foreground `exec` that outlasts that deadline is cancelled by Codex and killed with its work.
-  So the registration adds `tool_timeout_sec` to that table, set by `McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS`: longer than any wait, and than most commands.
+  So the registration adds `tool_timeout_sec` to that table, set by `McpClientRegistration.CALL_TIMEOUT_SECONDS`: longer than any wait, and than most commands.
   `codex mcp add` has no option for it and drops it when it rewrites the table, so `CODEX_TOOL_TIMEOUT_SCRIPT` writes the line after each add, and the config check also requires the key, so a start repairs an entry a hand-run add replaced.
   `isx mcp register codex` runs the same script on the host.
-  What this gives up: Codex no longer ends a hung isx call by itself; cancelling the call still ends it, and isx kills an `exec`'s commands when it is cancelled.
+  Antigravity CLI ends a call after three minutes unless the server's entry sets `timeoutSeconds`, so the entry isx writes for it sets the same value there.
+  What this gives up: neither agent ends a hung isx call by itself any longer; cancelling the call still ends it, and isx kills an `exec`'s commands when it is cancelled.
+  In Antigravity CLI the value also replaces its limit of five minutes for connecting to the server and listing its tools, so it waits as long for a server that never answers.
   Pi gets the same treatment, beside Claude Code and independent of it, so a coordinator may run either.
   The script runs `pi mcp add isx` with the URL and an `X-Isx-Instance-Secret` header whose value is `!cat /run/isx/instance-secret`, which Pi runs on each connection, so it too reads the current secret.
   It has its own marker (`/var/lib/isx/mcp-client-registered-pi`, `PI_ENTRY_VERSION`) and config test (`~/.pi/agent/mcp.json`), so a template with only one of the two agents leaves the other's marker absent.

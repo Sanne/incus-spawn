@@ -137,7 +137,7 @@ public final class McpClientRegistration {
 
         /** Codex's timeout edit for it ({@link McpClients#codexToolTimeoutScript}). */
         String codexToolTimeoutScript() {
-            return McpClients.codexToolTimeoutScript(name, CODEX_TOOL_TIMEOUT_SECONDS);
+            return McpClients.codexToolTimeoutScript(name, CALL_TIMEOUT_SECONDS);
         }
 
         /** The add, then the timeout it cannot set: one step, so a failed edit leaves the marker for the next start. */
@@ -195,15 +195,17 @@ public final class McpClientRegistration {
          * Antigravity CLI's entry: it reads no variable, file or helper in its config, so the server is
          * {@link McpStdioBridge}, a stdio server that reads the secret's file for each request. Nothing
          * secret is in the entry. Registered only where the bridge is installed (a build of this
-         * version); an older image tries again after it is rebuilt.
+         * version); an older image tries again after it is rebuilt. {@code timeoutSeconds} replaces
+         * agy's own limit of three minutes for one call ({@link #CALL_TIMEOUT_SECONDS}).
          */
         String antigravityServerJson() {
-            return JqObject.builder(2)
+            return JqObject.builder(3)
                     .put("command", "node")
                     .put("args", io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder()
                             .add(McpStdioBridge.PATH).add("--url").add(url())
                             .add("--header").add(InstanceSecret.HEADER)
                             .add("--header-file").add(InstanceSecret.GUEST_PATH).build())
+                    .put("timeoutSeconds", (long) CALL_TIMEOUT_SECONDS)
                     .build().toJsonString();
         }
 
@@ -254,16 +256,16 @@ public final class McpClientRegistration {
     }
 
     /**
-     * How long Codex waits for one call to the server, in seconds: a day. Codex ends every MCP
-     * call at its own default deadline, which progress notifications do not extend, so a foreground
-     * {@code exec}, which has no limit, would be killed when Codex cancelled it (design/mcp.md
-     * "MCP server: delegating work to isx instances"). A day covers long commands; a hung call is
-     * still ended by cancelling it. Set explicitly, it also stops depending on Codex's default.
+     * How long Codex and Antigravity CLI wait for one call to the server, in seconds: a day. Each
+     * ends an MCP call at a default deadline of its own, so a foreground {@code exec}, which has no
+     * limit, would be killed when the agent cancelled it (design/mcp.md "MCP server: delegating work
+     * to isx instances"). A day covers long commands; a hung call is still ended by cancelling it.
+     * Set explicitly, it also stops depending on the agent's default.
      */
-    public static final int CODEX_TOOL_TIMEOUT_SECONDS = 86400;
+    public static final int CALL_TIMEOUT_SECONDS = 86400;
 
     /** Codex's timeout edit for the coordinator ({@link McpClients#codexToolTimeoutScript}), on the host as in an instance. */
-    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = McpClients.codexToolTimeoutScript(SERVER_NAME, CODEX_TOOL_TIMEOUT_SECONDS);
+    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = McpClients.codexToolTimeoutScript(SERVER_NAME, CALL_TIMEOUT_SECONDS);
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",
