@@ -7,11 +7,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigWatcherTest {
+
+    /** Lowered from production's second and half second, which each reload here would wait out (#3425). */
+    private static final long POLL_MILLIS = 50;
+    private static final long DEBOUNCE_MILLIS = 50;
+
+    private static ConfigWatcher watcher(Path configDir, Supplier<List<Path>> toolDirs, Runnable onReload) {
+        return watcher(configDir, toolDirs, onReload, () -> false);
+    }
+
+    private static ConfigWatcher watcher(Path configDir, Supplier<List<Path>> toolDirs, Runnable onReload, BooleanSupplier stale) {
+        var watcher = new ConfigWatcher(configDir, toolDirs, onReload, stale);
+        watcher.pollMillis = POLL_MILLIS;
+        watcher.debounceMillis = DEBOUNCE_MILLIS;
+        return watcher;
+    }
 
     /** #1110: a reload a stale state calls for is one, not one a second while it stays stale. */
     @Test
@@ -20,12 +37,12 @@ class ConfigWatcherTest {
         var reloads = new java.util.concurrent.Semaphore(0);
         var stale = new java.util.concurrent.atomic.AtomicBoolean();
         // A reload that fails leaves the state stale
-        var watcher = new ConfigWatcher(configDir, List::of, reloads::release, stale::get);
+        var watcher = watcher(configDir, List::of, reloads::release, stale::get);
         watcher.start();
         try {
             stale.set(true);
             assertTrue(reloads.tryAcquire(5, TimeUnit.SECONDS), "turning stale should reload");
-            assertFalse(reloads.tryAcquire(2, TimeUnit.SECONDS), "staying stale should not reload every second");
+            assertFalse(reloads.tryAcquire(8 * POLL_MILLIS, TimeUnit.MILLISECONDS), "staying stale should not reload at every poll");
         } finally {
             watcher.stop();
         }
@@ -38,7 +55,7 @@ class ConfigWatcherTest {
         var configDir = Files.createDirectories(dir.resolve("config"));
         var toolsDir = Files.createDirectories(dir.resolve("dotfiles/tools"));
         var reloads = new java.util.concurrent.Semaphore(0);
-        var watcher = new ConfigWatcher(configDir, () -> List.of(toolsDir), reloads::release);
+        var watcher = watcher(configDir, () -> List.of(toolsDir), reloads::release);
         watcher.start();
         try {
             assertTrue(reloadsOnEdit(toolsDir, reloads), "an edited tool under a search path should reload the proxy");
@@ -53,7 +70,7 @@ class ConfigWatcherTest {
         var configDir = Files.createDirectories(dir.resolve("config"));
         var toolsDir = Files.createDirectories(dir.resolve("dotfiles/tools"));
         var reloads = new java.util.concurrent.Semaphore(0);
-        var watcher = new ConfigWatcher(configDir, () -> List.of(toolsDir), reloads::release);
+        var watcher = watcher(configDir, () -> List.of(toolsDir), reloads::release);
         watcher.start();
         try {
             assertTrue(reloadsOnEdit(toolsDir, reloads));
@@ -65,7 +82,7 @@ class ConfigWatcherTest {
             // check so it cannot stand in for it. macOS may instead cancel the directory's key
             // without reporting them, so a reload is waited for, not required.
             reloads.tryAcquire(2, TimeUnit.SECONDS);
-            Thread.sleep(1000);
+            Thread.sleep(3 * (POLL_MILLIS + DEBOUNCE_MILLIS)); // pause is the test: a reload still due for the deletion passes
             reloads.drainPermits();
             Files.createDirectories(toolsDir);
             assertTrue(reloadsOnEdit(toolsDir, reloads), "a recreated tool directory should be watched again");
@@ -81,7 +98,7 @@ class ConfigWatcherTest {
         var secrets = Files.createDirectories(configDir.resolve(HostRouteSecret.DIR));
         var secret = Files.writeString(secrets.resolve("work.isx.internal" + HostRouteSecret.SUFFIX), "a".repeat(64));
         var reloads = new java.util.concurrent.Semaphore(0);
-        var watcher = new ConfigWatcher(configDir, List::of, reloads::release);
+        var watcher = watcher(configDir, List::of, reloads::release);
         watcher.start();
         try {
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
@@ -107,7 +124,7 @@ class ConfigWatcherTest {
         var configDir = Files.createDirectories(dir.resolve("config"));
         var secrets = Files.createDirectories(configDir.resolve(HostRouteSecret.DIR));
         var reloads = new java.util.concurrent.Semaphore(0);
-        var watcher = new ConfigWatcher(configDir, List::of, reloads::release);
+        var watcher = watcher(configDir, List::of, reloads::release);
         watcher.start();
         try {
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);

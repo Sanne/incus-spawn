@@ -43,7 +43,10 @@ import java.util.function.Supplier;
  */
 public class ConfigWatcher {
 
-    private static final long DEBOUNCE_MS = 500;
+    /** How long a poll waits for an event, so how often {@code stale} is asked; a test lowers it before {@link #start}. */
+    long pollMillis = 1000;
+    /** How long a reload waits for more events; a test lowers it before {@link #start}. */
+    long debounceMillis = 500;
     private static final Set<String> WATCHED_FILES = Set.of("ca.crt", "ca.key", "config.yaml");
 
     private static final WatchEvent.Kind<?>[] KINDS = {
@@ -94,7 +97,7 @@ public class ConfigWatcher {
                 watchToolDirs(watchService, toolDirKeys);
                 WatchKey key;
                 try {
-                    key = watchService.poll(1, TimeUnit.SECONDS);
+                    key = watchService.poll(pollMillis, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
@@ -127,7 +130,7 @@ public class ConfigWatcher {
                 if (!key.reset() && key == configKey) break;
 
                 if (relevant) {
-                    Thread.sleep(DEBOUNCE_MS);
+                    Thread.sleep(debounceMillis);
                     // Drain events that arrived during the debounce window
                     WatchKey drainKey;
                     while ((drainKey = watchService.poll()) != null) {
