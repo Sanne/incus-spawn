@@ -134,6 +134,7 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/VmCommand.java",
             "src/main/java/dev/incusspawn/command/WorkshopCommand.java",
             "src/main/java/dev/incusspawn/command/WorkshopReview.java",
+            "src/main/java/dev/incusspawn/mcp/",
             "src/main/java/dev/incusspawn/tui/");
 
     /**
