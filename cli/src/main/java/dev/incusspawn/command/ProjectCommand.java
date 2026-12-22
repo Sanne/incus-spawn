@@ -4,6 +4,7 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.ProjectConfig;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -203,7 +204,7 @@ public class ProjectCommand extends BaseCommand {
                 BuildOutput.stepStart("Waiting for network");
                 var offline = GuestNetwork.waitForAddress(incus, buildName, machineType);
                 if (offline != null) {
-                    BuildOutput.stepFail(TerminalText.guest(offline));
+                    BuildOutput.stepFail(TerminalText.guest(SecretRedactor.scrubGuest(offline)));
                     return false;
                 }
                 BuildOutput.stepDone();

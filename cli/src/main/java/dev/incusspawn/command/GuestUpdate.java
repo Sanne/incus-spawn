@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
@@ -127,7 +128,7 @@ final class GuestUpdate {
             var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
             if (!result.success()) {
                 BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
-                        TerminalText.guest(result.stderr().strip()));
+                        TerminalText.guest(SecretRedactor.scrubGuest(result.stderr()).strip()));
             }
         } catch (RuntimeException e) {
             BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
@@ -152,7 +153,7 @@ final class GuestUpdate {
                 case "diverged" -> TerminalText.literal("its branch diverged from the one it tracks");
                 default -> TerminalText.literal("Git refused to fast-forward it, an untracked file may be in the way");
             };
-            BuildOutput.note(format("Kept %s at its commit: %s", TerminalText.guest(reasonAndDir[1]), why));
+            BuildOutput.note(format("Kept %s at its commit: %s", TerminalText.guest(SecretRedactor.scrubGuest(reasonAndDir[1])), why));
         }
         return true;
     }
@@ -168,7 +169,7 @@ final class GuestUpdate {
         if (!result.success()) {
             var output = format("%s failed (exit code %s)", line(what), TerminalText.number(result.exitCode()));
             for (var stream : new String[] {result.stdout(), result.stderr()}) {
-                if (!stream.isBlank()) output = format("%s\n%s", output, TerminalText.guest(BuildOutput.lastLines(stream, TAIL_LINES)));
+                if (!stream.isBlank()) output = format("%s\n%s", output, TerminalText.guest(SecretRedactor.scrubGuest(stream).lastLines(TAIL_LINES)));
             }
             BuildOutput.stepFail(output);
             return false;

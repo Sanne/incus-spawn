@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -149,7 +150,7 @@ class BuildLogTest {
         var out = RecordingOutput.during(log::close);
         assertEquals(1, out.events().size(), out.events().toString());
         assertTrue(out.events().getFirst().msg().startsWith("Could not save the build log to "), out.events().toString());
-        assertTrue(String.join("\n", log.lines()).contains("$ echo hi"));
+        assertTrue(String.join("\n", log.lines().stream().map(TerminalText::text).toList()).contains("$ echo hi"));
         assertEquals("", log.reportLine(), "a report must not point at a log that is not there");
         assertNull(log.savedFile());
     }

@@ -168,7 +168,7 @@ class TerminalTextGateTest {
                         BuildOutput.stepStart(format("Starting %s (%s CPUs)", line(name), number(4)));
                         BuildOutput.stepDone();
                         BuildOutput.header("Resizing", null);
-                        out.stepFail(guest(name));
+                        out.stepFail(guest(dev.incusspawn.config.SecretRedactor.scrubGuest(name)));
                         BuildOutput.styled(BuildOutput.DIM, name);
                         BuildOutput.stepProgress("verifying");
                         BuildOutput.windowTitle(NAME);

@@ -30,7 +30,7 @@ class BuildProgressTest {
         var p = BuildProgress.StepProgress.failed("\033[31mboom\033[0m\033]52;c;eA==\007\u009b2J\u0007end",
                 "\033[31mred\033[0m\r\n\033]0;pwned\007tab\there\n");
         assertEquals("boom end", p.detail());
-        assertEquals("red\ntab\there\n", p.log());
+        assertEquals("red\ntab\there\n", p.log().text());
         var running = BuildProgress.StepProgress.running("Installing", "1/2  \033]8;;x\007pkg");
         assertEquals("1/2  pkg", running.detail());
     }
@@ -43,7 +43,7 @@ class BuildProgressTest {
         var p = BuildProgress.StepProgress.failed("https://u:hunter2\u0001secretpw@host",
                 armour + "BEGIN PRIVATE KEY" + armour + "\rcloning...\nfake-key-body\n" + armour + "END PRIVATE KEY" + armour + "\nhttps://u:hunter2\u0001secretpw@host\n");
         assertEquals("https://u:<isx:redacted:url-credentials>@host", p.detail());
-        assertEquals("<isx:redacted:private-key>\nhttps://u:<isx:redacted:url-credentials>@host\n", p.log());
+        assertEquals("<isx:redacted:private-key>\nhttps://u:<isx:redacted:url-credentials>@host\n", p.log().text());
     }
 
     @Test
@@ -55,8 +55,8 @@ class BuildProgressTest {
         // Raw, as a caller that quotes the log's last line itself would pass it
         var p = BuildProgress.StepProgress.failed("MIIElast-body", log);
         assertEquals("<isx:redacted:private-key>", p.detail());
-        assertFalse(p.log().contains("MIIElast-body"), p.log());
-        assertEquals("<isx:redacted:private-key>", BuildProgress.StepProgress.failed(BuildProgress.lastNonEmptyLine(log), log).detail());
+        assertFalse(p.log().text().contains("MIIElast-body"), p.log().text());
+        assertEquals("<isx:redacted:private-key>", BuildProgress.StepProgress.failed(BuildProgress.lastNonEmptyLine(log).text(), log).detail());
         // A prime's detail names its command before the log's last line
         var prime = BuildProgress.StepProgress.failed("prime", "make",
                 "prime `make` failed: MIIElast-body", log);
@@ -82,7 +82,7 @@ class BuildProgressTest {
     void theLastLineOfGuestOutputIsScrubbedAsTheWholeOutputIs() {
         // update-all warns with it, outside any StepProgress (#1890)
         assertEquals("fatal: https://u:<isx:redacted:url-credentials>@host/",
-                BuildProgress.lastNonEmptyLine("ok\nfatal: https://u:hunter2\u0001secretpw@host/\n"));
+                BuildProgress.lastNonEmptyLine("ok\nfatal: https://u:hunter2\u0001secretpw@host/\n").text());
     }
 
     @Test
@@ -109,8 +109,8 @@ class BuildProgressTest {
 
     @Test
     void theFailureLineIsTheLastOneATerminalShowsText() {
-        assertEquals("npm error", BuildProgress.lastNonEmptyLine("\033[31mnpm error\n\033[0m\n\033]0;t\007"));
-        assertEquals("100%", BuildProgress.lastNonEmptyLine(" 10%\r 50%\r100%"));
+        assertEquals("npm error", BuildProgress.lastNonEmptyLine("\033[31mnpm error\n\033[0m\n\033]0;t\007").text());
+        assertEquals("100%", BuildProgress.lastNonEmptyLine(" 10%\r 50%\r100%").text());
         assertEquals("fatal: denied", RepoCloner.firstGitError("remote: x\n\033[31mfatal: denied\033[0m\n\033]0;t\007\n"));
     }
 
@@ -147,18 +147,18 @@ class BuildProgressTest {
         // The command is the failure report's too: scrubbed as written and as shown (#1886)
         var command = "git clone https://u:hunter2\u0001secretpw@host/r";
         var p = BuildProgress.StepProgress.failed("prime", command, "prime failed", "fatal\n");
-        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", p.command());
+        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", p.command().text());
         // The failure line names the command as RepoCloner shows it, scrubbed the same way
-        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", RepoCloner.commandText(command));
+        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", RepoCloner.commandText(command).text());
         // A carriage return shows as a space too, and a shell keeps it inside the password
         var returned = "git clone https://u:hunter2\rsecretpw@host/r";
         assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r",
-                BuildProgress.StepProgress.failed("prime", returned, "prime failed", "fatal\n").command());
-        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", RepoCloner.commandText(returned));
+                BuildProgress.StepProgress.failed("prime", returned, "prime failed", "fatal\n").command().text());
+        assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r", RepoCloner.commandText(returned).text());
         // So do a form feed and a vertical tab, which the scrub's patterns also read as whitespace
         for (var kept : new String[] {"\f", "\u000B"}) {
             assertEquals("git clone https://u:<isx:redacted:url-credentials>@host/r",
-                    RepoCloner.commandText("git clone https://u:hunter2" + kept + "secretpw@host/r"));
+                    RepoCloner.commandText("git clone https://u:hunter2" + kept + "secretpw@host/r").text());
         }
     }
 

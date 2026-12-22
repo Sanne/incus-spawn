@@ -4,9 +4,9 @@ import static dev.incusspawn.util.TerminalText.number;
 import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.util.TerminalText.lines;
 import static dev.incusspawn.util.TerminalText.line;
-import static dev.incusspawn.util.TerminalText.guest;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.each;
+import static dev.incusspawn.util.TerminalText.guestLines;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
@@ -17,6 +17,7 @@ import dev.incusspawn.config.ReadyTimeoutsConfig;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.Output;
@@ -1123,7 +1124,7 @@ public final class ProxyService {
         BuildOutput.error(msg, each(advice.toArray(String[]::new)));
         if (!journal.isEmpty()) {
             BuildOutput.failureDetail("Recent logs:");
-            journal.forEach(entry -> BuildOutput.failureDetail(guest(entry)));
+            for (var entry : guestLines(SecretRedactor.scrubGuest(String.join("\n", journal)))) BuildOutput.failureDetail(entry);
         }
     }
 

@@ -1,9 +1,12 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.guest;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 
+import dev.incusspawn.config.ScrubbedText;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
@@ -91,7 +94,7 @@ public final class ToolVerifier {
             group.stepDone(version(result));
         } else {
             group.stepDone();
-            group.stepWarn(guest(failure(check.command(), result)));
+            group.stepWarn(failure(check.command(), result));
         }
     }
 
@@ -103,14 +106,13 @@ public final class ToolVerifier {
      */
     static TerminalText version(IncusClient.ExecResult result) {
         return firstLine(result.stdout(), false).or(() -> firstLine(result.stderr(), true))
-                .map(TerminalText::guest).orElse(literal(NO_VERSION));
+                .orElse(literal(NO_VERSION));
     }
 
-    private static java.util.Optional<String> firstLine(String text, boolean skipDiagnostics) {
-        return text == null ? java.util.Optional.empty()
-                : text.lines().map(String::strip).filter(l -> !l.isEmpty())
-                        .filter(l -> !skipDiagnostics || !(l.startsWith("Picked up ") || l.startsWith("WARNING")))
-                        .findFirst();
+    private static java.util.Optional<TerminalText> firstLine(String text, boolean skipDiagnostics) {
+        return SecretRedactor.scrubGuest(text).filledLines().stream()
+                .filter(l -> !skipDiagnostics || !(l.text().startsWith("Picked up ") || l.text().startsWith("WARNING")))
+                .findFirst().map(TerminalText::guest);
     }
 
     /**
@@ -118,17 +120,17 @@ public final class ToolVerifier {
      * every line of the output, joined: messages wrap across lines ("...not defined correctly,"
      * / "this environment variable is needed..."), and the first alone ends mid-sentence.
      */
-    static String failure(String command, IncusClient.ExecResult result) {
+    static TerminalText failure(String command, IncusClient.ExecResult result) {
         var reason = joinedLines(result.stderr());
         if (reason.isEmpty()) reason = joinedLines(result.stdout());
         if (reason.isEmpty()) reason = "exit code " + result.exitCode();
-        return "Verification failed (" + command + "): " + reason;
+        return format("Verification failed (%s): %s", guest(SecretRedactor.scrubGuest(command)), line(reason));
     }
 
     private static String joinedLines(String text) {
-        if (text == null) return "";
-        // Made safe before the cut: an escape must not count toward the length, nor be cut in two
-        var joined = String.join(" ", BuildOutput.guestText(text).lines().map(String::strip).filter(l -> !l.isEmpty()).toList());
+        // Scrubbed and made safe before the cut: a secret cut in two has no shape left to know it
+        // by, and an escape must not count toward the length
+        var joined = String.join(" ", SecretRedactor.scrubGuest(text).filledLines().stream().map(ScrubbedText::text).toList());
         return joined.length() > MAX_REASON ? joined.substring(0, MAX_REASON - 1) + "…" : joined;
     }
 }

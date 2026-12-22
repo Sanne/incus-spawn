@@ -249,20 +249,9 @@ public final class BuildOutput {
     }
 
     /**
-     * The lines of what a guest command printed, each stream in turn, as {@link #guestText}: the
-     * details of a warning that shows why the command failed. Blank streams add nothing.
-     */
-    public static String[] guestLines(String... texts) {
-        return Arrays.stream(texts)
-                .filter(t -> t != null && !t.isBlank())
-                .flatMap(t -> guestText(t).lines())
-                .toArray(String[]::new);
-    }
-
-    /**
-     * The streams {@link #guestLines} shows, raw, for a scrub that must see what showing them
-     * hides (#1878): each that shows a line, ending in a line break once shown. One of escapes
-     * alone shows nothing, so it adds no line, as in guestLines.
+     * The streams that show a line, raw, for a scrub that must see what showing them hides
+     * (#1878), each ending in a line break once shown. A blank one, or one of escapes alone, is
+     * left out.
      */
     public static String[] guestStreams(String... texts) {
         var streams = new java.util.ArrayList<String>(texts.length);

@@ -522,7 +522,11 @@ public final class SecretRedactor {
      * draws no cell splits a token in both, so the shown text is also scrubbed with those dropped
      * (#1888, #1900), and the raw text as a terminal's screen shows it ({@link Screen}).
      */
-    public static String scrubGuest(String... raw) {
+    public static ScrubbedText scrubGuest(String... raw) {
+        return new ScrubbedText(scrubPrinted(raw));
+    }
+
+    private static String scrubPrinted(String... raw) {
         // Shown as printed, the common case: a raw scrub would find the same spans, so neither
         // the second scrub nor the map from shown to raw characters is needed
         boolean asPrinted = asPrinted(raw);

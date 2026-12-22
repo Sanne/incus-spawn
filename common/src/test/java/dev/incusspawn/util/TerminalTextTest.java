@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static dev.incusspawn.config.SecretRedactor.scrubGuest;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.guest;
 import static dev.incusspawn.util.TerminalText.line;
@@ -19,7 +20,7 @@ class TerminalTextTest {
     void eachFactoryLeavesNothingATerminalActsOn() {
         assertEquals("a [2J b c", line("a\u001b[2J\nb\u009bc").text(), "every control a space");
         assertEquals("one\ntwo ", lines("one\ntwo\u0007").text(), "line feeds kept, other controls spaced");
-        assertEquals("cleared\nshown", guest("\u001b[2Jcleared\nhidden\rshown").text(), "escapes dropped whole, the last carriage-return frame kept");
+        assertEquals("cleared\nshown", guest(scrubGuest("\u001b[2Jcleared\nhidden\rshown")).text(), "escapes dropped whole, the last carriage-return frame kept");
         assertEquals("null", line(null).text());
         assertEquals(List.of("Run: sudo kill  [2J1", "two\nlines "), java.util.Arrays.stream(TerminalText.each("Run: sudo kill \u001b[2J1", "two\nlines\u0007"))
                 .map(TerminalText::text).toList(), "each detail as lines makes it");
@@ -38,11 +39,11 @@ class TerminalTextTest {
 
     @Test
     void aFailedCommandsLinesAreShownAsGuestTextAndOnlyTheirEnd() {
-        assertEquals(List.of("red", "kept"), List.of(TerminalText.guestLines("\u001b[31mred\u001b[0m\n", "  \n", "gone\rkept"))
+        assertEquals(List.of("red", "kept"), List.of(TerminalText.guestLines(scrubGuest("\u001b[31mred\u001b[0m\n"), scrubGuest("  \n"), scrubGuest("gone\rkept")))
                 .stream().map(TerminalText::text).toList(), "escapes dropped whole, blank output left out");
         var many = new String[BuildOutput.FAILED_OUTPUT_LINES + 5];
         for (int i = 0; i < many.length; i++) many[i] = "line " + i;
-        var shown = TerminalText.lastOf(TerminalText.guestLines(String.join("\n", many)));
+        var shown = TerminalText.lastOf(TerminalText.guestLines(scrubGuest(String.join("\n", many))));
         assertEquals(BuildOutput.FAILED_OUTPUT_LINES + 1, shown.length);
         assertEquals("(5 earlier lines not shown)", shown[0].text());
         assertEquals("line " + (many.length - 1), shown[shown.length - 1].text());

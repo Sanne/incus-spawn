@@ -492,10 +492,10 @@ public class GuestProvisioning {
     static List<String> leftUnbound(IncusClient.ExecResult run) {
         var output = BuildProgress.combinedOutput(run);
         // Scrubbed as printed and as shown, as lastNonEmptyLine's is: these lines are the guest's
-        var shown = BuildOutput.guestText(SecretRedactor.scrubGuest(output));
+        var shown = SecretRedactor.scrubGuest(output).text();
         var whys = shown.lines().map(String::strip).filter(l -> l.startsWith(TRUST_UNBOUND_LINE))
                 .map(l -> l.substring(TRUST_UNBOUND_LINE.length()).strip()).distinct().toList();
-        return whys.isEmpty() ? List.of(BuildProgress.lastNonEmptyLine(output)) : whys;
+        return whys.isEmpty() ? List.of(BuildProgress.lastNonEmptyLine(output).text()) : whys;
     }
 
     /**

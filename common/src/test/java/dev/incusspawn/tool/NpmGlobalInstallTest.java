@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -305,7 +306,7 @@ class NpmGlobalInstallTest {
         assertEquals(List.of(
                 "npm http fetch GET https://registry.npmjs.org/@openai/codex/-/codex-0.157.1-linux-x64.tgz attempt 1 failed with ECONNRESET",
                 "npm verbose reify failed optional dependency /usr/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64"),
-                NpmGlobalInstall.skipReasons(NPM_SKIPPED_IT));
+                NpmGlobalInstall.skipReasons(NPM_SKIPPED_IT).stream().map(ScrubbedText::text).toList());
     }
 
     @Test
@@ -313,7 +314,16 @@ class NpmGlobalInstallTest {
         // The failure report keeps them: scrubbed as npm printed them and as shown (#1878)
         var npm = new IncusClient.ExecResult(0, "", "npm error fetch https://u:hunter2\u0001secretpw@host/pkg.tgz\nnpm ok\n");
         assertEquals(List.of("npm error fetch https://u:<isx:redacted:url-credentials>@host/pkg.tgz"),
-                NpmGlobalInstall.skipReasons(npm));
+                NpmGlobalInstall.skipReasons(npm).stream().map(ScrubbedText::text).toList());
+    }
+
+    @Test
+    void skipReasonsQuoteNoLineOfAKeysBody() {
+        // The armour is put together at run time, so a secret scanner does not take this for a key
+        var armour = "-----";
+        var npm = new IncusClient.ExecResult(0, "", armour + "BEGIN PRIVATE KEY" + armour + "\nfake+Fail+body\n"
+                + armour + "END PRIVATE KEY" + armour + "\nnpm error real\n");
+        assertEquals(List.of("npm error real"), NpmGlobalInstall.skipReasons(npm).stream().map(ScrubbedText::text).toList());
     }
 
     @Test
@@ -321,7 +331,7 @@ class NpmGlobalInstallTest {
         // A title escape run across two lines shows them as one, so the shown line after it is
         // the third raw one, not the second (#1920)
         var npm = new IncusClient.ExecResult(0, "", "a\033]0;t\nu\007b\nnpm error real\nnpm ok\n");
-        assertEquals(List.of("npm error real"), NpmGlobalInstall.skipReasons(npm));
+        assertEquals(List.of("npm error real"), NpmGlobalInstall.skipReasons(npm).stream().map(ScrubbedText::text).toList());
     }
 
     @Test

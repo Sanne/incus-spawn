@@ -1,5 +1,8 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.config.ScrubbedText;
+import dev.incusspawn.config.SecretRedactor;
+
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Objects;
@@ -21,7 +24,8 @@ import java.util.Objects;
  *   <li>{@link #plain} keeps its line feeds and tabs and makes every other control a space
  *       ({@link TerminalLink#plainText}): text someone else wrote that a person may copy;</li>
  *   <li>{@link #guest} is what a program printed, its escapes dropped whole and each line's last
- *       carriage-return frame kept ({@link BuildOutput#guestText}).</li>
+ *       carriage-return frame kept ({@link BuildOutput#guestText}), after the credential shapes in
+ *       it were scrubbed: it takes a {@link ScrubbedText}.</li>
  * </ul>
  * {@link #concat}, {@link #join} and {@link #format} join only {@code TerminalText}, so
  * {@code "x" + text} is a plain {@code String} again, which a call site cannot hand the seam: a
@@ -70,14 +74,24 @@ public final class TerminalText {
         return new TerminalText(TerminalLink.plainText(text));
     }
 
-    /** What a guest or another program printed, shown as {@link BuildOutput#guestText} shows it. */
-    public static TerminalText guest(String output) {
-        return new TerminalText(BuildOutput.guestText(output));
+    /**
+     * What a guest or another program printed, shown as {@link BuildOutput#guestText} shows it. It
+     * is scrubbed first ({@link SecretRedactor#scrubGuest}), which its type alone can say.
+     */
+    public static TerminalText guest(ScrubbedText output) {
+        return new TerminalText(BuildOutput.guestText(output.text()));
     }
 
-    /** Each line of what guests or other programs printed, as {@link BuildOutput#guestLines} shows them. */
-    public static TerminalText[] guestLines(String... outputs) {
-        return wrap(BuildOutput.guestLines(outputs));
+    /**
+     * Each line of what guests or other programs printed, as {@link #guest} shows it: the details of
+     * a warning that shows why a command failed. Blank output adds nothing.
+     */
+    public static TerminalText[] guestLines(ScrubbedText... outputs) {
+        return Arrays.stream(outputs)
+                .filter(output -> !output.isBlank())
+                .flatMap(output -> output.lines().stream())
+                .map(TerminalText::guest)
+                .toArray(TerminalText[]::new);
     }
 
     /** The end of {@code lines}, as {@link BuildOutput#lastOf} keeps it for a failure's warning. */
