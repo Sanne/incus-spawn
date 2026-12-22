@@ -7,6 +7,7 @@ import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.CredentialCheck;
+import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -20,6 +21,7 @@ import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.DestinationPolicy;
@@ -34,12 +36,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static dev.incusspawn.util.TerminalText.format;
@@ -62,7 +66,9 @@ class WorkshopLaunch {
     /** The template a workshop starts from when the person names none and it is built. */
     static final String DEFAULT_SOURCE = "tpl-agent";
     /** The prefix of every workshop instance's name, followed by the start of its session's id. */
-    static final String INSTANCE_PREFIX = "workshop-";
+    static final String INSTANCE_PREFIX = StagingStore.INSTANCE_PREFIX;
+    /** What {@link #hasBrief}'s script prints when the brief is not there. */
+    static final String NO_BRIEF = "isx-no-brief";
     /** How long writing the brief into the instance may take. */
     private static final Duration BRIEF_LIMIT = Duration.ofSeconds(30);
     /** How long trusting the clone in the agents' settings may take. */
@@ -95,6 +101,8 @@ class WorkshopLaunch {
     final Prompts prompts;
     /** What this workshop's reviews wrote, whose next steps are its last lines. */
     final WorkshopNextSteps nextSteps = new WorkshopNextSteps();
+    /** The id Incus gave this workshop's instance: tells it from a copy once the session that recorded it is removed; null when not read. */
+    String instanceId;
 
     WorkshopLaunch(StagingStore store, Prompts prompts) {
         this.store = store;
@@ -219,6 +227,11 @@ class WorkshopLaunch {
         return WorkshopRepo.bundle(snapshot, file);
     }
 
+    /** Starts {@code instance} when it is stopped, as every command that enters one does; false when it could not be readied. */
+    boolean ready(String instance) {
+        return InstancePrep.prepareInstanceWithMetadata(incus(), instance) != null;
+    }
+
     /** Gives the person the agent: {@code command} as the agent, in the instance's terminal. False when the instance could not be readied. */
     boolean attach(String instance, String command) {
         var incus = incus();
@@ -251,14 +264,15 @@ class WorkshopLaunch {
      */
     Standing standing(String instance, String session) {
         try {
+            var id = store.load(session).map(m -> m.metadata().instanceId()).orElse(instanceId);
             var read = incus().instanceMetadataOrThrow(instance);
-            if (read == null || !session.equals(sessionOf(read))) return Standing.GONE;
+            if (!WorkshopDiscard.isSessions(read, session, id)) return Standing.GONE;
             // The mark is written before the instance stops, so before the agent it ends exits
             if (!Metadata.OP_DELETING.equals(read.path("config").pathText(Metadata.PENDING_OP, ""))) return Standing.HELD;
             if (lockedElsewhere(instance)) return Standing.ENDING;
             // The lock is free: the destroy finished since the read, or it failed or was killed
-            return WorkshopDiscard.holdsSession(incus(), instance, session) ? Standing.HELD : Standing.GONE;
-        } catch (RuntimeException e) {
+            return WorkshopDiscard.holdsSession(incus(), instance, session, id) ? Standing.HELD : Standing.GONE;
+        } catch (IOException | RuntimeException e) {
             return Standing.HELD;
         }
     }
@@ -266,6 +280,20 @@ class WorkshopLaunch {
     /** Whether another isx process holds {@code instance}'s lock, as one destroying it does. */
     boolean lockedElsewhere(String instance) {
         return RuntimeServices.lockManager().isHeldByOther(instance);
+    }
+
+    /** The id Incus gave {@code instance}; null when it could not be read, and a resume then records it. */
+    String idOf(String instance) {
+        try {
+            return WorkshopSessions.idOf(incus().instanceMetadataOrThrow(instance));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Incus's instances, to find one renamed since its session was made. */
+    JqValue listing() {
+        return incus().listJsonConfig();
     }
 
     /** Destroys {@code instance}; whether it is gone. */
@@ -370,14 +398,35 @@ class WorkshopLaunch {
         if (repo == null && options.repo() == null) repo = askRepo();
 
         var session = Metadata.newWorkshopSession();
-        var instance = INSTANCE_PREFIX + session.substring(0, 8);
-        store.createSession(session, tier, instance, source.template(), repo == null ? null : repo.label());
+        var instance = INSTANCE_PREFIX + StagingStore.shortId(session);
+        var chosenRepo = repo;
+        var chosenTier = tier;
+        // Held until this process ends, however it ends: what says a kept session from an open one (#3478)
+        try (var open = store.open(session)) {
+            return endingWithNextSteps(() -> launch(options, session, instance, source, chosenRepo, chosenTier, config));
+        }
+    }
+
+    /** Makes {@code session} and its instance, readies it, and gives the person its agent. */
+    private int launch(Options options, String session, String instance, Source source, WorkshopRepo.Choice repo,
+                       ReadTier tier, SpawnConfig config) throws IOException {
+        store.createSession(session, tier, instance, source.template(), repo == null ? null : repo.label(),
+                source.agent().tool, repo == null ? null : repo.dir());
         if (!branch(source.template(), instance, session, options.target())) {
             store.discardSession(session);
             return 1;
         }
-        int exit;
         try {
+            // What tells the workshop from a copy of it once either is renamed
+            instanceId = idOf(instance);
+            try {
+                store.recordInstance(session, instance, instanceId);
+            } catch (NoSuchFileException e) {
+                if (store.load(session).isPresent()) throw e;
+                // Discarded in another terminal while the branch ran, which found no instance to destroy
+                sessionRemoved(session, instance);
+                return 0;
+            }
             var handed = repo != null && handOver(instance, repo) ? repo : null;
             if (handed != null) trustClone(instance, handed);
             var nested = options.verifyBuilds() && readyNestedIsx(instance, config);
@@ -392,36 +441,29 @@ class WorkshopLaunch {
             // the whole brief stands in only where writing it failed
             var kickoff = briefFailure == null ? KICKOFF : brief;
             BuildOutput.step("Talk to the agent about the template you need.");
-            BuildOutput.step("When you exit it, the review of what it proposed opens here.");
-            BuildOutput.step("'isx workshop review' in another terminal answers its read requests.");
-            var first = true;
-            while (true) {
-                var command = first ? source.agent().start(kickoff) : null;
-                if (command == null) {
-                    if (first) {
-                        BuildOutput.step(format("%s starts without a first message. Tell it:", line(source.agent().label)));
-                        BuildOutput.step(KICKOFF);
-                    }
-                    command = source.agent().resume(toList(toolSetups()));
-                }
-                first = false;
-                if (!attach(instance, cd + command)) {
-                    switch (standing(instance, session)) {
-                        case GONE -> gone(session, instance);
-                        case ENDING -> endedElsewhere(session, instance);
-                        case HELD -> keptNote(instance, session);
-                    }
-                    exit = 1;
-                    break;
-                }
-                if (afterAgent(session, instance) == Next.END) {
-                    exit = 0;
-                    break;
-                }
+            sayHowItGoes();
+            var command = source.agent().start(kickoff);
+            if (command == null) {
+                BuildOutput.step(format("%s starts without a first message. Tell it:", line(source.agent().label)));
+                BuildOutput.step(KICKOFF);
             }
+            return converse(session, instance, cd, source.agent(), command);
         } catch (IOException | RuntimeException e) {
             // The instance and its session outlive the failure: say how to come back to them or end them
             keptNote(instance, session);
+            throw e;
+        }
+    }
+
+    /** A launch or a resume, from its instance to its end; its exit code. */
+    private interface Workshop { int run() throws IOException; }
+
+    /** Runs {@code workshop}; however it ends, its last lines are how to use what its reviews wrote (#3487). */
+    private int endingWithNextSteps(Workshop workshop) throws IOException {
+        int exit;
+        try {
+            exit = workshop.run();
+        } catch (IOException | RuntimeException e) {
             try {
                 sayNextSteps();
             } catch (RuntimeException unsaid) {
@@ -429,9 +471,160 @@ class WorkshopLaunch {
             }
             throw e;
         }
-        // However the workshop ended, its last lines are how to use what its reviews wrote (#3487)
         sayNextSteps();
         return exit;
+    }
+
+    private static void sayHowItGoes() {
+        BuildOutput.step("When you exit it, the review of what it proposed opens here.");
+        BuildOutput.step("'isx workshop review' in another terminal answers its read requests.");
+    }
+
+    /**
+     * Gives the person the agent, then what follows its exit, until the workshop ends or is kept.
+     * {@code first} is the first round's command, null to resume the conversation as every later one does.
+     */
+    private int converse(String session, String instance, String cd, WorkshopAgent agent, String first) throws IOException {
+        var command = first;
+        while (true) {
+            if (command == null) command = agent.resume(toList(toolSetups()));
+            if (!attach(instance, cd + command)) return notReadied(session, instance);
+            command = null;
+            if (afterAgent(session, instance) == Next.END) return 0;
+        }
+    }
+
+    /**
+     * {@code isx workshop --resume}, and {@code r} in {@code isx workshop review}: goes back to the
+     * agent of the kept workshop {@code named}, by its instance or its session's id, and from
+     * there on is the same workshop, its exit opening the review (#3478).
+     */
+    int resume(String named) throws IOException {
+        if (prompts == null) {
+            BuildOutput.error(literal("isx workshop needs a terminal: the agent runs in it, and you review what it proposes there."));
+            return 1;
+        }
+        var session = WorkshopSessions.resolve(store, named, "isx workshop --resume", this::listing);
+        if (session == null) return 1;
+        HostLock open;
+        try {
+            open = store.open(session);
+        } catch (HostLock.HostLockException e) {
+            if (e.getCause() instanceof IOException unusable) {
+                BuildOutput.error(format("workshop session %s could not be opened.", line(StagingStore.shortId(session))),
+                        literal("isx cannot use its lock file:"), lines(WorkshopReview.messageOf(unusable)));
+                return 1;
+            }
+            BuildOutput.error(format("workshop session %s is open in another terminal.", line(StagingStore.shortId(session))),
+                    literal("Go on there, or exit its agent and keep the instance first."));
+            return 1;
+        }
+        try (open) {
+            return endingWithNextSteps(() -> goBack(session));
+        }
+    }
+
+    /** {@link #resume} of {@code session}, which this process holds open. */
+    private int goBack(String session) throws IOException {
+        // Read once it is held: the terminal that had it may have ended it meanwhile
+        var manifest = store.load(session).orElse(null);
+        if (manifest == null) {
+            BuildOutput.error(format("workshop session %s has ended.", line(StagingStore.shortId(session))));
+            return 1;
+        }
+        var meta = manifest.metadata();
+        var match = WorkshopSessions.match(listing(), meta);
+        if (match.unsure()) {
+            BuildOutput.error(WorkshopSessions.UNSURE, WorkshopSessions.unsureDetails(match, meta));
+            return 1;
+        }
+        if (match.node() == null) {
+            if (!match.others().isEmpty()) {
+                WorkshopSessions.sayOnlyCopies(match, manifest);
+                return 1;
+            }
+            gone(session, meta.instanceName() == null ? INSTANCE_PREFIX + StagingStore.shortId(session) : meta.instanceName());
+            return 1;
+        }
+        var instance = match.name();
+        instanceId = match.id();
+        // Before the agent connects: the workshop server refuses an instance the session does not name
+        if (!instance.equals(meta.instanceName()) || !Objects.equals(match.id(), meta.instanceId())) {
+            store.recordInstance(session, instance, match.id());
+        }
+        var agent = agentOf(manifest);
+        if (agent == null) {
+            BuildOutput.error(format("isx did not record which agent runs in %s.", line(instance)),
+                    format("'isx shell %s' opens a shell there.", line(instance)));
+            return 1;
+        }
+        // The clone may have failed, and the agent then started in the home
+        var cd = meta.workspaceDir() == null ? "cd ~ && "
+                : "{ cd ~/workspace/" + Container.shellQuote(meta.workspaceDir()) + " 2>/dev/null || cd ~; } && ";
+        try {
+            if (!ready(instance)) return notReadied(session, instance);
+            var briefed = hasBrief(instance);
+            if (!briefed && !goesBackWithoutBrief(session, instance)) return 0;
+            BuildOutput.step(format("Going back to the agent in %s.", line(instance)));
+            sayHowItGoes();
+            if (briefed) {
+                // The first launch may have ended before the agent got its first message
+                BuildOutput.step("If it starts a new conversation, tell it:");
+                BuildOutput.step(KICKOFF);
+            }
+            return converse(session, instance, cd, agent, null);
+        } catch (IOException | RuntimeException e) {
+            keptNote(instance, session);
+            throw e;
+        }
+    }
+
+    /** Says where the workshop stands once its instance could not be readied; the exit code. */
+    private int notReadied(String session, String instance) throws IOException {
+        switch (standing(instance, session)) {
+            case GONE -> gone(session, instance);
+            case ENDING -> endedElsewhere(session, instance);
+            case HELD -> keptNote(instance, session);
+        }
+        return 1;
+    }
+
+    /**
+     * Whether the running {@code instance} holds the workshop's brief, which the launch writes last,
+     * once the clone and the nested isx are set up. A read that fails counts as held.
+     */
+    private boolean hasBrief(String instance) {
+        // An answer on a line of its own: a login shell may print more
+        String[] answer;
+        try {
+            answer = runAsAgentReading(instance, "[ -s " + WorkshopAgent.BRIEF_PATH + " ] || printf '\\n%s\\n' " + NO_BRIEF, BRIEF_LIMIT);
+        } catch (RuntimeException e) {
+            return true;
+        }
+        return answer[0].lines().noneMatch(NO_BRIEF::equals);
+    }
+
+    /**
+     * Says that {@code instance} lacks its brief and what that means, and asks whether to go back
+     * all the same: where writing it failed, the agent got it as its first message, so it may still
+     * hold a conversation.
+     */
+    private boolean goesBackWithoutBrief(String session, String instance) {
+        BuildOutput.warn(format("The setup of %s did not finish.", line(instance)),
+                literal("It lacks ~/WORKSHOP.md, which tells the agent what to do,"),
+                literal("and the repository may be missing too."),
+                literal("To start over, end this workshop:"),
+                format("isx workshop review --discard %s", line(StagingStore.shortId(session))),
+                literal("Then 'isx workshop' starts a new one."));
+        return BaseCommand.askYesNo(prompts, "Go back to its agent all the same?", false);
+    }
+
+    /** The agent {@code manifest}'s workshop runs; for one that does not say, the agent its template would run now. */
+    private WorkshopAgent agentOf(WorkshopManifest manifest) {
+        var recorded = manifest.metadata().agent();
+        if (recorded != null) return WorkshopAgent.of(List.of(recorded), null);
+        var template = builtTemplates().get(manifest.metadata().baseTemplate());
+        return template == null ? null : WorkshopAgent.of(template.tools(), config().getPreferredAgent());
     }
 
     /** What happens once the agent exits: the review, a return, or the end of the workshop. */
@@ -440,13 +633,7 @@ class WorkshopLaunch {
         var checked = false;
         while (true) {
             var manifest = store.load(session).orElse(null);
-            if (manifest == null) {
-                // Whoever ended the session destroys its instance too: only one still held is left to destroy here
-                if (standing(instance, session) != Standing.HELD) return endedElsewhere(session, instance);
-                BuildOutput.step(format("Workshop session %s was discarded", line(session)));
-                destroy(instance);
-                return Next.END;
-            }
+            if (manifest == null) return sessionRemoved(session, instance);
             if (!checked) {
                 checked = true;
                 switch (standing(instance, session)) {
@@ -501,7 +688,7 @@ class WorkshopLaunch {
                     } else {
                         destroy(instance);
                         BuildOutput.step("The proposals stay staged. This shows them again:");
-                        BuildOutput.step(format("isx workshop review %s", line(session)));
+                        BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
                     }
                     return Next.END;
                 }
@@ -521,16 +708,24 @@ class WorkshopLaunch {
         manifest = store.load(session).orElse(null);
         if (manifest != null && !manifest.stagedEntries().isEmpty()) {
             BuildOutput.step("Its proposals stay staged. These review them, or discard them:");
-            BuildOutput.step(format("isx workshop review %s", line(session)));
-            BuildOutput.step(format("isx workshop review --discard %s", line(session)));
+            BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
+            BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(session))));
         } else if (manifest != null && manifest.hasPendingWork()) {
             BuildOutput.step("Its read requests stay, though the agent is gone.");
             BuildOutput.step("This ends the session:");
-            BuildOutput.step(format("isx workshop review --discard %s", line(session)));
+            BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(session))));
         } else if (manifest != null) {
             store.discardSession(session);
             BuildOutput.ok("Workshop ended");
         }
+        return Next.END;
+    }
+
+    /** The session was removed in another terminal: only an instance still held is left to destroy here. */
+    private Next sessionRemoved(String session, String instance) throws IOException {
+        if (standing(instance, session) != Standing.HELD) return endedElsewhere(session, instance);
+        BuildOutput.step(format("Workshop session %s was discarded", line(StagingStore.shortId(session))));
+        destroy(instance);
         return Next.END;
     }
 
@@ -544,7 +739,7 @@ class WorkshopLaunch {
         var manifest = store.load(session).orElse(null);
         if (manifest != null && !manifest.stagedEntries().isEmpty()) {
             BuildOutput.step("If its proposals were kept, this shows them:");
-            BuildOutput.step(format("isx workshop review %s", line(session)));
+            BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
         }
         return Next.END;
     }
@@ -565,10 +760,10 @@ class WorkshopLaunch {
 
     private static void keptNote(String instance, String session) {
         BuildOutput.step(format("The workshop instance %s is kept.", line(instance)));
-        BuildOutput.step("These enter it, review its proposals, and end it:");
-        BuildOutput.step(format("isx shell %s", line(instance)));
-        BuildOutput.step(format("isx workshop review %s", line(session)));
-        BuildOutput.step(format("isx workshop review --discard %s", line(session)));
+        BuildOutput.step("These go back to its agent, review its proposals, and end it:");
+        BuildOutput.step(format("isx workshop --resume %s", line(instance)));
+        BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
+        BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(session))));
     }
 
     // ── the source ───────────────────────────────────────────────────────────
@@ -944,7 +1139,7 @@ class WorkshopLaunch {
         entry.setPath("~/workspace/" + handed.dir());
         if (handed instanceof WorkshopRepo.Remote remote) entry.setUrl(remote.url());
         var repos = List.of(entry);
-        var container = dev.incusspawn.incus.Container.within(incus(), instance, BuildOutput.bound(), TRUST_LIMIT);
+        var container = Container.within(incus(), instance, BuildOutput.bound(), TRUST_LIMIT);
         try {
             GuestProvisioning.trustInClaude(container, repos);
             GuestProvisioning.trustInCodex(container, repos);

@@ -187,7 +187,7 @@ class DestroyOwnedTest {
         assertNull(daemon.instance("workshop-1"));
         var said = recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList();
         // The session is not in this home's staging store: it is said to have ended, with no command that would fail
-        assertTrue(said.stream().anyMatch(l -> l.contains("ran workshop session " + session + ", which has ended")), said.toString());
+        assertTrue(said.stream().anyMatch(l -> l.contains("ran workshop session " + dev.incusspawn.workshop.StagingStore.shortId(session) + ", which has ended")), said.toString());
     }
 
     /** What a destroy of a workshop instance says of its session, which may hold proposals, nothing, or be gone. */
@@ -215,8 +215,8 @@ class DestroyOwnedTest {
         var empty = Metadata.newWorkshopSession();
         store.createSession(empty, dev.incusspawn.workshop.WorkshopManifest.ReadTier.BUILTIN, "workshop-1", "tpl-agent", null);
         var emptySteps = stepsAfterDestroying(store, empty);
-        assertTrue(emptySteps.contains("Workshop session " + empty + " holds nothing to review. This removes it:"), emptySteps.toString());
-        assertFalse(emptySteps.contains("isx workshop review " + empty), emptySteps.toString());
+        assertTrue(emptySteps.contains("Workshop session " + dev.incusspawn.workshop.StagingStore.shortId(empty) + " holds nothing to review. This removes it:"), emptySteps.toString());
+        assertFalse(emptySteps.contains("isx workshop review " + dev.incusspawn.workshop.StagingStore.shortId(empty)), emptySteps.toString());
 
         var held = Metadata.newWorkshopSession();
         store.createSession(held, dev.incusspawn.workshop.WorkshopManifest.ReadTier.BUILTIN, "workshop-1", "tpl-agent", null);
@@ -225,6 +225,6 @@ class DestroyOwnedTest {
                 "its parent", java.time.Instant.now()));
         var heldSteps = stepsAfterDestroying(store, held);
         assertTrue(heldSteps.stream().anyMatch(l -> l.contains("which holds 0 proposals and 1 read request")), heldSteps.toString());
-        assertTrue(heldSteps.contains("isx workshop review " + held), heldSteps.toString());
+        assertTrue(heldSteps.contains("isx workshop review " + dev.incusspawn.workshop.StagingStore.shortId(held)), heldSteps.toString());
     }
 }

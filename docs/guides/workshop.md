@@ -119,16 +119,15 @@ Expect a read request for your current file, unless you let the agent read your 
 To stop before the template is ready, exit the agent and keep the instance.
 isx offers that when nothing waits for review, and when you leave proposals waiting.
 
-It then prints three commands with the names of your workshop, to enter the instance, review its proposals and end it.
-The first one, `isx shell`, opens a shell rather than the agent.
-To go on with the conversation, use `isx run` with the name of your workshop's instance instead:
+It then prints three commands with the name of your workshop, to go back to the agent, review its proposals and end it.
+The first one continues the conversation, and the review opens again when you exit the agent:
 
 ```shell
-isx run workshop-7147cfe2
+isx workshop --resume workshop-7147cfe2
 ```
 
-It runs the template's default action, which in the `tpl-agent` that `isx init` wrote is your agent.
-The review does not open by itself when you leave the instance after either command, so run the review command yourself.
+The same command brings back a workshop whose terminal you closed.
+If you no longer have the name, `isx workshop list` shows every workshop on your host.
 
 The command that ends it destroys the instance and removes the proposals you did not apply.
 Run it also after you apply the files with `isx workshop review`, because that review leaves the instance running.

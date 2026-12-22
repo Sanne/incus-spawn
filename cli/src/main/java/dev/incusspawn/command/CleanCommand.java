@@ -12,12 +12,15 @@ import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.vm.VmManager;
+import dev.incusspawn.workshop.StagingStore;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Option;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -661,8 +664,8 @@ public class CleanCommand extends BaseCommand {
      * directory is missing: run under another home, such as through sudo, every session would
      * look gone.
      */
-    static List<String> abandonedWorkshops(io.hyperfoil.tools.jjq.value.JqValue listing,
-                                           dev.incusspawn.workshop.StagingStore store) {
+    static List<String> abandonedWorkshops(JqValue listing,
+                                           StagingStore store) {
         var abandoned = new ArrayList<String>();
         if (!listing.isArray() || !java.nio.file.Files.isDirectory(store.stagingRoot())) return abandoned;
         for (var node : listing.asList()) {
@@ -820,7 +823,7 @@ public class CleanCommand extends BaseCommand {
 
     @CommandDefinition(
             name = "pool",
-            description = "Reclaim space from the storage pool (failed builds, workshop instances whose session ended, unused images, build caches)",
+            description = "Reclaim space from the storage pool (failed builds, workshop instances whose session ended or that you kept, unused images, build caches)",
             generateHelp = true
     )
     public static class Pool extends BaseCommand {
@@ -851,7 +854,14 @@ public class CleanCommand extends BaseCommand {
                 boolean found = false;
 
                 found |= cleanFailedBuilds(incus, dryRun, skipConfirmation);
-                found |= cleanAbandonedWorkshops(incus, new dev.incusspawn.workshop.StagingStore(), dryRun, skipConfirmation);
+                var workshops = new StagingStore();
+                var instances = incus.listJsonConfig();
+                found |= cleanAbandonedWorkshops(incus, instances, workshops, dryRun, skipConfirmation);
+                found |= cleanKeptWorkshops(incus, instances, workshops, dryRun, skipConfirmation ? null : Prompts.terminal(),
+                        name -> {
+                            var result = DestroyCommand.destroyNames(incus, List.of(name));
+                            return result.failed() == 0 && result.skipped() == 0;
+                        });
                 var images = scanImages(incus);
                 found |= cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation);
                 if (baseImages) {
@@ -878,9 +888,9 @@ public class CleanCommand extends BaseCommand {
             }
         }
 
-        private boolean cleanAbandonedWorkshops(IncusClient incus, dev.incusspawn.workshop.StagingStore store,
+        private boolean cleanAbandonedWorkshops(IncusClient incus, JqValue listing, StagingStore store,
                                                 boolean dryRun, boolean skip) {
-            var abandoned = abandonedWorkshops(incus.listJsonConfig(), store);
+            var abandoned = abandonedWorkshops(listing, store);
             if (abandoned.isEmpty()) return false;
 
             groupOfSteps("Workshop instances whose session ended (" + abandoned.size() + ")", abandoned);
@@ -895,6 +905,64 @@ public class CleanCommand extends BaseCommand {
             }
             DestroyCommand.destroyNames(incus, abandoned);
             return true;
+        }
+
+        /**
+         * The workshop instances whose session is still there and which no terminal has open (#3478):
+         * keeping one was the person's choice, or its terminal closed, so each is asked about by
+         * itself, and none goes without its own yes. {@code prompts} is null where nothing may be
+         * asked, {@code --skip-confirmation} included: they are then only listed. {@code destroy}
+         * destroys an instance by name and says whether it is gone.
+         */
+        static boolean cleanKeptWorkshops(IncusClient incus, JqValue listing, StagingStore store,
+                                          boolean dryRun, Prompts prompts, Predicate<String> destroy) throws IOException {
+            var kept = WorkshopSessions.list(store, listing).stream()
+                    .filter(s -> s.state() == WorkshopSessions.State.KEPT).toList();
+            if (kept.isEmpty()) return false;
+
+            groupOfSteps("Kept workshop instances (" + kept.size() + ")", kept.stream()
+                    .map(s -> s.instance() + " (" + s.status() + ", " + s.holds() + ")").toList());
+            BuildOutput.note("'isx workshop --resume <instance>' goes back to its agent.");
+            if (dryRun || prompts == null) {
+                BuildOutput.note("isx destroys one only after a yes of its own, asked at a terminal.");
+                return false;
+            }
+            for (var session : kept) {
+                var name = line(session.instance());
+                if (!askYesNo(prompts, "Destroy " + name.text() + " and its agent's conversation?", false)) continue;
+                destroyKept(incus, store, session, destroy);
+            }
+            return true;
+        }
+
+        /** Destroys {@code session}'s instance while no terminal can open it, and the session with it when it holds nothing to review. */
+        private static void destroyKept(IncusClient incus, StagingStore store, WorkshopSessions.Session session,
+                                        Predicate<String> destroy) throws IOException {
+            var name = line(session.instance());
+            var id = line(StagingStore.shortId(session.id()));
+            HostLock open;
+            try {
+                open = store.open(session.id());
+            } catch (HostLock.HostLockException e) {
+                BuildOutput.warn(format("%s is open in a terminal again, so it stays.", name));
+                return;
+            }
+            try (open) {
+                // Read again: the question may have waited long
+                if (!WorkshopDiscard.holdsSession(incus, session.instance(), session.id(), session.manifest().metadata().instanceId())) {
+                    BuildOutput.step(format("%s is no longer that workshop's instance, so it stays.", name));
+                    return;
+                }
+                if (!destroy.test(session.instance())) return;
+                var left = store.load(session.id()).orElse(null);
+                if (left == null) return;
+                if (left.stagedEntries().isEmpty()) {
+                    // Read requests alone go too: no agent is left to read the answers
+                    store.discardSession(session.id());
+                } else {
+                    BuildOutput.step(format("Its proposals stay staged: 'isx workshop review %s' shows them.", id));
+                }
+            }
         }
 
         private boolean cleanFailedBuilds(IncusClient incus, boolean dryRun, boolean skip) {

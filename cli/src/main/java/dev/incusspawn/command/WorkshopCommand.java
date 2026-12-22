@@ -2,14 +2,25 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.StagingStore;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
+import org.aesh.command.completer.CompleterInvocation;
 import org.aesh.command.option.Argument;
 import org.aesh.command.option.Option;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * {@code isx workshop}: a coding agent in a disposable instance writes templates with the person,
@@ -25,7 +36,7 @@ import java.io.IOException;
         name = "workshop",
         description = "Write or improve a template with your coding agent, in a disposable instance, and review what it proposes",
         generateHelp = true,
-        groupCommands = {WorkshopCommand.Review.class}
+        groupCommands = {WorkshopCommand.Review.class, WorkshopCommand.ListSub.class}
 )
 public class WorkshopCommand extends BaseCommand {
 
@@ -49,8 +60,19 @@ public class WorkshopCommand extends BaseCommand {
             + " on a Linux host with KVM")
     boolean verifyBuilds;
 
+    @Option(name = "resume", completer = SessionName.class, description = "Go back to the agent of a workshop you kept,"
+            + " or whose terminal closed, by its instance's name or its session, instead of starting a new one")
+    String resume;
+
     @Override
     protected CommandResult doExecute() throws Exception {
+        if (resume != null) {
+            if (target != null || repo != null || from != null || read != null || verifyBuilds) {
+                BuildOutput.error(literal("--resume goes back to a workshop as it is, so it takes no template and no other option."));
+                return CommandResult.valueOf(1);
+            }
+            return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal()).resume(resume));
+        }
         return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal())
                 .run(new WorkshopLaunch.Options(target, repo, from, read, verifyBuilds)));
     }
@@ -63,6 +85,58 @@ public class WorkshopCommand extends BaseCommand {
         return new WorkshopLaunch(new StagingStore(), Prompts.terminal()).run(new WorkshopLaunch.Options(target, null, null, null));
     }
 
+    /** A workshop session by its instance's name: one directory listing, no Incus request. */
+    public static class SessionName extends Completers.Names {
+        @Override
+        Collection<String> names(CompleterInvocation invocation) {
+            try {
+                return new StagingStore().listSessions().stream()
+                        .map(id -> StagingStore.INSTANCE_PREFIX + StagingStore.shortId(id)).toList();
+            } catch (IOException e) {
+                return List.of();
+            }
+        }
+    }
+
+    @CommandDefinition(
+            name = "list",
+            description = "List the workshop sessions on this host: each one's instance, whether its agent is open in a terminal, and what waits for review",
+            generateHelp = true
+    )
+    public static class ListSub extends BaseCommand {
+
+        @Option(name = "format", completer = Completers.Format.class, description = "Output format: table (default), plain or json")
+        String format;
+
+        /** Incus's instances, or null once the warning is said: the sessions are on the host, so they are still listed. */
+        JqValue listing() {
+            try {
+                return RuntimeServices.incus().listJsonConfig();
+            } catch (RuntimeException e) {
+                BuildOutput.warn(format("Incus did not say which workshop instances exist: %s", TerminalText.lines(failure(e))));
+                return null;
+            }
+        }
+
+        @Override
+        protected CommandResult doExecute() throws Exception {
+            var outputFormat = OutputFormat.parse(format);
+            var store = new StagingStore();
+            // Without a session there is nothing to ask Incus
+            var none = store.listSessions().isEmpty();
+            var sessions = none ? List.<WorkshopSessions.Session>of() : WorkshopSessions.list(store, listing());
+            if (outputFormat != OutputFormat.TABLE) {
+                outputFormat.print(BuildOutput.results(), WorkshopSessions.records(sessions));
+            } else if (none) {
+                BuildOutput.step("There are no workshop sessions. 'isx workshop' starts one.");
+            } else if (!sessions.isEmpty()) { // when none could be read, the warnings are the answer
+                WorkshopSessions.printTable(BuildOutput.results(), sessions);
+                WorkshopSessions.sayNext(sessions);
+            }
+            return CommandResult.SUCCESS;
+        }
+    }
+
     @CommandDefinition(
             name = "review",
             description = "Show what a workshop session proposed, with its diffs and what it reaches on the host, then apply, build or discard it",
@@ -70,7 +144,8 @@ public class WorkshopCommand extends BaseCommand {
     )
     public static class Review extends BaseCommand {
 
-        @Argument(description = "The session to review; without it, the one waiting for review")
+        @Argument(completer = SessionName.class, description = "The session to review, by its id, the start of it or its instance's name;"
+                + " without it, the one waiting for review")
         String session;
 
         @Option(name = "discard", hasValue = false, description = "End the session instead: remove its proposals"
@@ -87,11 +162,10 @@ public class WorkshopCommand extends BaseCommand {
                         question -> confirmDestructive(question, skipConfirmation, "--skip-confirmation")));
             }
             if (skipConfirmation) {
-                BuildOutput.error(dev.incusspawn.util.TerminalText.literal("--skip-confirmation goes with --discard."));
+                BuildOutput.error(literal("--skip-confirmation goes with --discard."));
                 return CommandResult.valueOf(1);
             }
-            var outcome = review(new StagingStore(), Prompts.terminal());
-            return CommandResult.valueOf(exitCode(outcome));
+            return CommandResult.valueOf(run(new StagingStore(), Prompts.terminal()));
         }
 
         /** 1 when the review could not start or a build it ran failed, else 0. */
@@ -99,9 +173,110 @@ public class WorkshopCommand extends BaseCommand {
             return outcome == WorkshopReview.Outcome.FAILED || outcome == WorkshopReview.Outcome.BUILD_FAILED ? 1 : 0;
         }
 
-        /** The review of {@link #session} through {@code prompts}, null without a terminal; a test's seam. */
-        WorkshopReview.Outcome review(StagingStore store, Prompts prompts) throws Exception {
-            return new WorkshopReview(store, prompts, false).review(session);
+        // ── seams a test replaces ────────────────────────────────────────────
+
+        /** Incus's instances, or null when it does not answer: a review needs none of them. */
+        JqValue listing() {
+            try {
+                return RuntimeServices.incus().listJsonConfig();
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+
+        /** The review of {@code id}, offering the return to its agent when {@code offerReturn}. */
+        WorkshopReview.Outcome review(StagingStore store, Prompts prompts, String id, boolean offerReturn) throws IOException {
+            return new WorkshopReview(store, prompts, offerReturn).review(id);
+        }
+
+        int resume(StagingStore store, Prompts prompts, String id) throws IOException {
+            return new WorkshopLaunch(store, prompts).resume(id);
+        }
+
+        // ── the flow ─────────────────────────────────────────────────────────
+
+        /**
+         * The review of {@link #session}, or of the one waiting, saying first how its workshop
+         * stands, and going back to the agent of a kept one when the person asks (#3478).
+         */
+        int run(StagingStore store, Prompts prompts) throws IOException {
+            String id = null;
+            if (session != null) {
+                id = WorkshopSessions.resolve(store, session, "isx workshop review", this::listing);
+                if (id == null) return 1;
+            }
+            var all = store.listSessions().isEmpty() ? List.<WorkshopSessions.Session>of()
+                    : WorkshopSessions.list(store, listing());
+            WorkshopSessions.Session chosen;
+            if (id != null) {
+                var named = id;
+                chosen = all.stream().filter(s -> s.id().equals(named)).findFirst().orElse(null);
+                // It could not be read, which the listing has said
+                if (chosen == null) return 1;
+            } else {
+                var waiting = all.stream().filter(s -> s.manifest().hasPendingWork()).toList();
+                if (waiting.isEmpty()) {
+                    BuildOutput.step("Nothing is waiting for review in any workshop session.");
+                    if (!all.isEmpty()) {
+                        WorkshopSessions.printTable(BuildOutput.results(), all);
+                        WorkshopSessions.sayNext(all);
+                    }
+                    return 0;
+                }
+                chosen = waiting.size() == 1 ? waiting.getFirst() : choose(waiting, prompts);
+                // Without a terminal nothing was asked: the error named the sessions to choose from
+                if (chosen == null) return prompts == null ? 1 : 0;
+            }
+            var kept = chosen.state() == WorkshopSessions.State.KEPT;
+            sayStanding(chosen);
+            if (!chosen.manifest().hasPendingWork()) {
+                BuildOutput.step(format("Nothing is waiting for review in workshop session %s.", line(StagingStore.shortId(chosen.id()))));
+                return kept ? askReturn(store, prompts, chosen.id()) : 0;
+            }
+            var outcome = review(store, prompts, chosen.id(), kept);
+            if (outcome == WorkshopReview.Outcome.RETURN) return resume(store, prompts, chosen.id());
+            // Read requests answered and nothing else waiting: the answers are for its agent
+            if (kept && outcome == WorkshopReview.Outcome.LEFT && chosen.manifest().stagedEntries().isEmpty()
+                    && store.load(chosen.id()).filter(left -> !left.hasPendingWork()).isPresent()) {
+                return askReturn(store, prompts, chosen.id());
+            }
+            return exitCode(outcome);
+        }
+
+        /** Asks whether to go back to the agent of the kept session {@code id}, and does; the exit code. */
+        private int askReturn(StagingStore store, Prompts prompts, String id) throws IOException {
+            return prompts != null && BaseCommand.askYesNo(prompts, "Return to its agent?", true) ? resume(store, prompts, id) : 0;
+        }
+
+        /** How the workshop of {@code chosen} stands, when that is more than its agent being open elsewhere. */
+        private static void sayStanding(WorkshopSessions.Session chosen) {
+            switch (chosen.state()) {
+                case KEPT -> {
+                    BuildOutput.step(format("%s is kept, and its agent is not open in a terminal.", line(chosen.instance())));
+                    BuildOutput.step(format("'isx workshop --resume %s' goes back to it.", line(chosen.instance())));
+                }
+                case GONE -> BuildOutput.step("Its instance is gone, and its agent with it.");
+                case OPEN, UNKNOWN -> { }
+            }
+        }
+
+        private static WorkshopSessions.Session choose(List<WorkshopSessions.Session> waiting, Prompts prompts) {
+            if (prompts == null) {
+                var details = new ArrayList<TerminalText>();
+                details.add(literal("Name the one to review:"));
+                waiting.forEach(s -> details.add(format("isx workshop review %s", line(StagingStore.shortId(s.id())))));
+                BuildOutput.error(literal("several workshop sessions are waiting for review."), details.toArray(TerminalText[]::new));
+                return null;
+            }
+            var options = waiting.stream().map(s -> format("%s: %s (%s)", line(StagingStore.shortId(s.id())),
+                    line(s.holds()), line(s.state().label)).text()).toList();
+            while (true) {
+                var answer = prompts.choose("Which workshop session should be reviewed?", options, null, "leave them for later");
+                if (answer == null || answer.isBlank()) return null;
+                var picked = WorkshopReview.parseNumber(answer, options.size());
+                if (picked > 0) return waiting.get(picked - 1);
+                prompts.say("Please answer a number from 1 to " + options.size() + ".");
+            }
         }
     }
 }

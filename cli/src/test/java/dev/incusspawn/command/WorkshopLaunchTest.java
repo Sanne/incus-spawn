@@ -6,6 +6,7 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.ForcedAnsi;
 import dev.incusspawn.util.Subprocess;
@@ -91,6 +92,18 @@ class WorkshopLaunchTest {
     boolean instanceGone;
     /** Whether another isx is destroying the workshop's instance, which still holds the session. */
     boolean instanceEnding;
+    /** Whether the launch could read the id Incus gave the instance. */
+    boolean recordsId = true;
+    /** Raw copies of the workshop's instance, which carry its stamp. */
+    List<String> copies = List.of();
+    /** Whether the launch ended before it wrote the brief. */
+    boolean briefMissing;
+    /** Whether the exec that looks for the brief fails. */
+    boolean briefReadFails;
+    /** What the workshop's instance was renamed to, or null. */
+    String renamedTo;
+    /** What another terminal does while the instance is branched. */
+    Agent whileBranching = session -> { };
     /** Whether each review offered the return to the workshop. */
     final List<Boolean> reviewsOfferingReturn = new ArrayList<>();
     /** The templates the launcher built, and the tools and VM-ness each build gives. */
@@ -114,6 +127,10 @@ class WorkshopLaunchTest {
         Files.createDirectories(ImageDef.userImagesDir());
     }
 
+    static Map<String, String> stamped(String session, String id) {
+        return Map.of(dev.incusspawn.incus.Metadata.WORKSHOP_SESSION, session, "volatile.uuid", id);
+    }
+
     WorkshopLaunch launch(Prompts prompts) {
         return launched = new WorkshopLaunch(store, prompts) {
             @Override SpawnConfig config() { return config; }
@@ -131,11 +148,20 @@ class WorkshopLaunchTest {
             }
             @Override String[] runAsAgentReading(String instance, String script, Duration limit) {
                 readScripts.add(script);
+                if (script.contains(WorkshopLaunch.NO_BRIEF)) {
+                    if (briefReadFails) throw new dev.incusspawn.incus.IncusException("exec failed");
+                    return new String[] {briefMissing ? "Welcome\n" + WorkshopLaunch.NO_BRIEF + "\n" : "Welcome\n", null};
+                }
                 if (nestedThrows != null) throw nestedThrows;
                 return nestedAnswer;
             }
             @Override boolean branch(String source, String instance, String session, String target) {
                 branched.add(source + " -> " + instance);
+                try {
+                    whileBranching.run(session);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
                 return true;
             }
             @Override String runAsAgent(String instance, String script, InputStream stdin, Duration limit) {
@@ -156,6 +182,7 @@ class WorkshopLaunchTest {
                 }
                 return null;
             }
+            @Override boolean ready(String instance) { return true; }
             @Override boolean attach(String instance, String command) {
                 attached.add(command);
                 if (attached.size() == attachFailsAt) return false;
@@ -172,7 +199,20 @@ class WorkshopLaunchTest {
             }
             @Override Standing standing(String instance, String session) {
                 instanceReads++;
-                return instanceGone ? Standing.GONE : instanceEnding ? Standing.ENDING : Standing.HELD;
+                if (instanceGone || renamedTo != null && !renamedTo.equals(instance)) return Standing.GONE;
+                return instanceEnding ? Standing.ENDING : Standing.HELD;
+            }
+            @Override String idOf(String instance) { return recordsId ? "uuid-own" : null; }
+            @Override io.hyperfoil.tools.jjq.value.JqValue listing() {
+                var daemon = new dev.incusspawn.incus.FakeIncusDaemon();
+                try {
+                    var session = store.listSessions().getFirst();
+                    for (var copy : copies) daemon.container(copy, stamped(session, "uuid-" + copy));
+                    if (!instanceGone) daemon.container(renamedTo != null ? renamedTo : "workshop-" + session.substring(0, 8), stamped(session, "uuid-own"));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return daemon.client().listJsonConfig();
             }
             @Override boolean buildTemplate(String template) {
                 builtByLaunch.add(template);
@@ -194,14 +234,25 @@ class WorkshopLaunchTest {
     record Run(int exit, String text) {}
 
     Run run(String name, WorkshopLaunch.Options options, String... answers) throws Exception {
+        return transcript(name, "", launch -> launch.run(options), answers);
+    }
+
+    /** {@code isx workshop --resume named}. */
+    Run resume(String name, String named, String... answers) throws Exception {
+        return transcript(name, " --resume", launch -> launch.resume(named), answers);
+    }
+
+    interface Launching { int run(WorkshopLaunch launch) throws IOException; }
+
+    private Run transcript(String name, String option, Launching launching, String... answers) throws Exception {
         var scripted = ScriptedPrompts.lines(answers);
         var bytes = new ByteArrayOutputStream();
         var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
         var echoing = new InitTranscriptsTest.Echoing(scripted, out);
         int exit;
         try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
-            out.println("⟪isx workshop: " + name + "⟫");
-            exit = launch(echoing).run(options);
+            out.println("⟪isx workshop" + option + ": " + name + "⟫");
+            exit = launching.run(launch(echoing));
             out.println("⟪exit " + exit + "⟫");
         }
         var text = InitTranscriptsTest.drawn(bytes.toString(StandardCharsets.UTF_8))
@@ -513,6 +564,19 @@ class WorkshopLaunchTest {
         var last = run.text().substring(run.text().indexOf("Workshop ended"));
         assertTrue(last.contains("Build it: isx build tpl-web"), run.text());
         assertTrue(last.contains("Then try it: isx branch web-1 --from tpl-web"), run.text());
+    }
+
+    /** #3487: a workshop that was kept and resumed ends the same way. */
+    @Test
+    void aResumedWorkshopEndsWithTheNextStepsToo() throws Exception {
+        run("63-kept", options(), "2");
+        agent = this::stage;
+        reviews.add(reallyReviews(true));
+
+        var run = resume("64-resume-next-steps", store.listSessions().getFirst(), "a");
+
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Try it: isx branch web-1 --from tpl-web"), run.text());
     }
 
     /** #3487: a workshop whose instance is gone at the return still says how to use what was written. */
@@ -837,7 +901,7 @@ class WorkshopLaunchTest {
         var run = run("28-ending-elsewhere-proposals", options());
 
         assertTrue(reviewsOfferingReturn.isEmpty(), run.text());
-        assertTrue(run.text().contains("isx workshop review " + store.listSessions().getFirst()), run.text());
+        assertTrue(run.text().contains("isx workshop review " + store.listSessions().getFirst().substring(0, 8) + "\n"), run.text());
         assertTrue(destroyed.isEmpty(), run.text());
     }
 
@@ -851,16 +915,35 @@ class WorkshopLaunchTest {
         assertEquals(1, destroyed.size());
     }
 
+    /** A discard during the branch finds no instance, so the launch destroys it rather than calling it kept. */
+    @Test
+    void aSessionDiscardedDuringTheBranchTakesItsInstanceWithIt() throws Exception {
+        whileBranching = store::discardSession;
+
+        var run = run("65-discarded-while-branching", options());
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("was discarded"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertEquals(1, destroyed.size());
+        assertTrue(attached.isEmpty());
+    }
+
     /** The read tells a held instance from one marked for deletion and from one that is gone or holds another session. */
     @Test
-    void theInstancesStandingIsReadFromItsStampAndItsPendingOperation() {
+    void theInstancesStandingIsReadFromItsStampItsIdAndItsPendingOperation() throws Exception {
         var session = Metadata.newWorkshopSession();
+        var identified = Metadata.newWorkshopSession();
+        store.createSession(identified, ReadTier.BUILTIN, "own", "tpl-agent", null, "claude", null);
+        store.recordInstance(identified, "own", "uuid-own");
         var daemon = new FakeIncusDaemon()
                 .container("held", Map.of(Metadata.WORKSHOP_SESSION, session))
                 .container("stopping", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_STOPPING))
                 .container("deleting", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_DELETING))
                 .container("killed", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_DELETING))
-                .container("another", Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()));
+                .container("another", Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()))
+                .container("own", stamped(identified, "uuid-own"))
+                .container("copy", stamped(identified, "uuid-copy"));
         var client = daemon.client();
         var launch = new WorkshopLaunch(store, null) {
             @Override IncusClient incus() { return client; }
@@ -874,6 +957,13 @@ class WorkshopLaunchTest {
                 "a mark whose destroy was killed leaves the instance to the launcher");
         assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("another", session));
         assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("missing", session));
+        assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("own", identified));
+        assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("copy", identified), "a copy has an id of its own");
+
+        launch.instanceId = "uuid-own";
+        store.discardSession(identified);
+        assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("own", identified));
+        assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("copy", identified), "nor is one the workshop's once its session is removed");
     }
 
     /** The agent's first message points at the brief already in the instance, rather than holding it (#3486). */
@@ -916,6 +1006,231 @@ class WorkshopLaunchTest {
         assertTrue(destroyed.isEmpty());
         assertEquals(1, store.listSessions().size());
         assertTrue(run.text().contains("isx workshop review --discard"), run.text());
+    }
+
+    // ── coming back to a kept workshop (#3478) ───────────────────────────────
+
+    @Test
+    void aKeptWorkshopNamesTheResumeThatGoesBackToItsConversationAndItsReview() throws Exception {
+        checkout = new WorkshopRepo.Checkout(tmp.resolve("shop"), "https://github.com/acme/shop.git", "main", true, false);
+        var kept = run("26-kept", options(), "", "2");
+        var session = store.listSessions().getFirst();
+        var instance = "workshop-" + session.substring(0, 8);
+        assertTrue(kept.text().contains("isx workshop --resume " + instance), kept.text());
+        assertFalse(kept.text().contains("isx shell"), kept.text());
+        assertFalse(kept.text().contains(session), "the short id alone is shown: " + kept.text());
+        attached.clear();
+        branched.clear();
+        agent = this::stage;
+        reviews.add(applies());
+
+        var run = resume("27-resumed", instance);
+
+        assertEquals(0, run.exit());
+        assertEquals(1, attached.size());
+        assertTrue(attached.getFirst().contains("claude --continue"), attached.getFirst());
+        assertTrue(run.text().contains(WorkshopLaunch.KICKOFF), "for a workshop whose agent never got it: " + run.text());
+        assertTrue(attached.getFirst().startsWith("{ cd ~/workspace/'shop' 2>/dev/null || cd ~; } && "), attached.getFirst());
+        assertTrue(branched.isEmpty(), "no second instance is made");
+        assertEquals(List.of(true), reviewsOfferingReturn, "its exit opens the review again");
+        assertEquals(List.of(instance), destroyed);
+        assertTrue(store.listSessions().isEmpty());
+    }
+
+    /** The agent that holds the conversation, whatever the preferred one is by now. */
+    @Test
+    void aResumeRunsTheAgentTheWorkshopStartedWith() throws Exception {
+        built = new LinkedHashMap<>(Map.of("tpl-agent", Set.of("claude", "codex")));
+        config.setPreferredAgent("codex");
+        run("28-kept-codex", options(), "2");
+        config.setPreferredAgent("claude");
+        attached.clear();
+
+        resume("29-resumed-codex", store.listSessions().getFirst().substring(0, 8), "2");
+
+        assertEquals("cd ~ && codex", attached.getFirst());
+    }
+
+    @Test
+    void aWorkshopOpenInAnotherTerminalIsNotResumed() throws Exception {
+        run("30-kept", options(), "2");
+        attached.clear();
+        var session = store.listSessions().getFirst();
+        Run refused;
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var open = pool.submit(() -> store.open(session)).get();
+            refused = resume("31-open-elsewhere", session);
+            pool.submit(open::close).get();
+        }
+
+        assertEquals(1, refused.exit());
+        assertTrue(refused.text().contains("is open in another terminal"), refused.text());
+        assertTrue(attached.isEmpty());
+        assertEquals(List.of(session), store.listSessions());
+    }
+
+    /** A lock file isx cannot use is no terminal to look for. */
+    @Test
+    void aLockFileThatCannotBeUsedIsNotCalledATerminal() throws Exception {
+        run("61-kept", options(), "2");
+        attached.clear();
+        var session = store.listSessions().getFirst();
+        var lock = store.stagingRoot().resolve(".locks").resolve(session + ".open.lock");
+        Files.delete(lock);
+        Files.createDirectory(lock);
+
+        // Not a transcript: the file's path is one word, longer than the frame
+        var recorded = RecordingOutput.during(() -> assertEquals(1, launch(ScriptedPrompts.lines()).resume(session)));
+
+        var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst().toString();
+        assertFalse(error.contains("another terminal"), error);
+        assertTrue(error.contains(".open.lock"), error);
+        assertTrue(attached.isEmpty());
+    }
+
+    @Test
+    void theSessionIsOpenWhileTheAgentRunsAndNotOnceItIsKept() throws Exception {
+        var whileRunning = new ArrayList<Boolean>();
+        agent = session -> {
+            try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                whileRunning.add(pool.submit(() -> store.isOpen(session)).get());
+            } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        run("32-open-while-running", options(), "2");
+
+        assertEquals(List.of(true), whileRunning);
+        assertFalse(store.isOpen(store.listSessions().getFirst()));
+    }
+
+    /** The TUI renames a stopped instance: its stamp, not its name, says which workshop it is. */
+    @Test
+    void aRenamedInstanceIsResumedByItsNewNameAndItsSessionStays() throws Exception {
+        run("35-kept", options(), "2");
+        attached.clear();
+        renamedTo = "my-workshop";
+        var namedAtAttach = new ArrayList<String>();
+        agent = session -> namedAtAttach.add(store.loadRequired(session).metadata().instanceName());
+
+        var run = resume("36-resumed-renamed", "my-workshop", "2");
+
+        assertEquals(0, run.exit());
+        assertEquals(1, attached.size());
+        assertTrue(run.text().contains("isx workshop --resume my-workshop"), run.text());
+        assertEquals(1, store.listSessions().size());
+        assertEquals(List.of("my-workshop"), namedAtAttach, "the workshop server serves only the instance the session names");
+    }
+
+    /** Incus lists the copy first: the id says which one is the workshop. */
+    @Test
+    void aRenamedInstanceWithACopyIsResumedAndTheCopyIsNot() throws Exception {
+        run("53-kept", options(), "2");
+        attached.clear();
+        renamedTo = "my-workshop";
+        copies = List.of("a-copy");
+
+        var refused = resume("54-resume-copy", "a-copy");
+        assertEquals(1, refused.exit());
+        assertTrue(refused.text().contains("isx workshop --resume my-workshop"), refused.text());
+        assertTrue(attached.isEmpty());
+
+        assertEquals(0, resume("55-resume-renamed-with-copy", "my-workshop", "2").exit());
+        assertEquals(1, attached.size());
+        assertEquals("my-workshop", store.loadRequired(store.listSessions().getFirst()).metadata().instanceName());
+    }
+
+    /** No id was recorded: the instance under another name may be the workshop or a copy, so neither is taken. */
+    @Test
+    void withoutARecordedIdAnInstanceOfAnotherNameIsNotResumed() throws Exception {
+        recordsId = false;
+        run("56-kept-no-id", options(), "2");
+        attached.clear();
+        renamedTo = "my-workshop";
+        var session = store.listSessions().getFirst();
+
+        var refused = resume("57-resume-unsure", session);
+
+        assertEquals(1, refused.exit());
+        assertTrue(refused.text().contains("isx cannot tell"), refused.text());
+        assertTrue(refused.text().contains("my-workshop"), refused.text());
+        assertTrue(attached.isEmpty());
+        assertEquals("workshop-" + session.substring(0, 8), store.loadRequired(session).metadata().instanceName());
+
+        renamedTo = null;
+        assertEquals(0, resume("58-resume-name-back", session, "2").exit());
+        assertEquals("uuid-own", store.loadRequired(session).metadata().instanceId(), "recorded once the name proved it");
+    }
+
+    /** A terminal closed during a long clone: nothing after the clone was set up, the brief included. */
+    @Test
+    void aResumeOfAWorkshopWhoseSetupWasCutShortSaysSoAndAsks() throws Exception {
+        run("50-kept", options(), "2");
+        attached.clear();
+        briefMissing = true;
+
+        var declined = resume("51-setup-cut-short", store.listSessions().getFirst(), "");
+
+        assertEquals(0, declined.exit());
+        assertTrue(declined.text().contains("did not finish"), declined.text());
+        assertTrue(declined.text().contains("isx workshop review --discard"), declined.text());
+        assertTrue(attached.isEmpty());
+
+        var gone = resume("52-setup-cut-short-yes", store.listSessions().getFirst(), "y", "2");
+
+        assertEquals(1, attached.size());
+        assertFalse(gone.text().contains(WorkshopLaunch.KICKOFF), "the file it points at is not there: " + gone.text());
+    }
+
+    @Test
+    void aFailedLookForTheBriefDoesNotStopTheResume() throws Exception {
+        run("53-kept", options(), "2");
+        attached.clear();
+        briefReadFails = true;
+
+        var run = resume("54-brief-not-read", store.listSessions().getFirst(), "2");
+
+        assertEquals(0, run.exit());
+        assertEquals(1, attached.size());
+    }
+
+    @Test
+    void aResumeWhoseInstanceIsGoneSaysSoAndReviewsItsProposals() throws Exception {
+        agent = this::stage;
+        run("33-kept-with-proposals", options(), "");
+        attached.clear();
+        reviewsOfferingReturn.clear();
+        instanceGone = true;
+
+        var run = resume("34-resume-gone", store.listSessions().getFirst());
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("no longer exists"), run.text());
+        assertTrue(attached.isEmpty());
+        assertEquals(List.of(false), reviewsOfferingReturn);
+    }
+
+    /** A copy given the workshop's old name: the resume names it, and leaves the session that tells it apart. */
+    @Test
+    void aResumeThatFindsOnlyACopyNamesItAndEndsNothing() throws Exception {
+        run("59-kept", options(), "2");
+        attached.clear();
+        var session = store.listSessions().getFirst();
+        var name = "workshop-" + session.substring(0, 8);
+        instanceGone = true;
+        copies = List.of(name);
+
+        for (var named : List.of(name, session.substring(0, 8), session)) {
+            var refused = resume("60-resume-only-a-copy", named);
+
+            assertEquals(1, refused.exit());
+            assertTrue(refused.text().contains(name), refused.text());
+            assertFalse(refused.text().contains("--resume " + named), "no resume can work: " + refused.text());
+            assertFalse(refused.text().contains("no longer exists"), refused.text());
+        }
+        assertTrue(attached.isEmpty());
+        assertEquals(List.of(session), store.listSessions());
     }
 
     @Test

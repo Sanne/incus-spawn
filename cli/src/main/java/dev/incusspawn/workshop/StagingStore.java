@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -77,6 +78,18 @@ public final class StagingStore {
             super(message);
         }
     }
+
+    /** The prefix of every workshop instance's name, followed by {@link #shortId} of its session. */
+    public static final String INSTANCE_PREFIX = "workshop-";
+
+    /** How much of a session's ID its instance's name holds. */
+    static final int SHORT_ID = 8;
+
+    /** The least of a session's ID that names it: one character typed by mistake never does. */
+    static final int MIN_NAMED = 4;
+
+    /** How long {@link #open} waits, long enough to outlast someone's {@link #isOpen}. */
+    private static final Duration OPEN_WAIT = Duration.ofSeconds(1);
 
     private final Path stagingRoot;
     private final int maxEntryBytes;
@@ -141,10 +154,16 @@ public final class StagingStore {
      */
     public WorkshopManifest createSession(String sessionId, ReadTier readTier, String instanceName,
                                           String baseTemplate, String workspaceRepo) throws IOException {
+        return createSession(sessionId, readTier, instanceName, baseTemplate, workspaceRepo, null, null);
+    }
+
+    /** {@link #createSession(String, ReadTier, String, String, String)}, with the agent and the directory a resume needs. */
+    public WorkshopManifest createSession(String sessionId, ReadTier readTier, String instanceName, String baseTemplate,
+                                          String workspaceRepo, String agent, String workspaceDir) throws IOException {
         Objects.requireNonNull(readTier, "readTier");
         var dir = sessionDir(sessionId);
         var manifest = WorkshopManifest.create(sessionId, readTier, instanceName, baseTemplate,
-                workspaceRepo, clock.instant());
+                workspaceRepo, agent, workspaceDir, clock.instant());
         OwnDirectory.createPrivate(dir);
         var file = dir.resolve(MANIFEST_FILENAME);
         var created = HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(manifest.toJson());
@@ -165,6 +184,59 @@ public final class StagingStore {
                     + "' does not match directory '" + sessionId + "'");
         }
         return Optional.of(manifest);
+    }
+
+    /**
+     * The sessions {@code named} names, sorted: the one of that whole ID, else every one whose ID
+     * starts with it, with or without the {@link #INSTANCE_PREFIX} a workshop instance's name puts
+     * before it (#3477). Empty for text that names none, or is shorter than {@link #MIN_NAMED}.
+     */
+    public List<String> find(String named) throws IOException {
+        if (named == null) return List.of();
+        var all = listSessions();
+        if (all.contains(named)) return List.of(named);
+        var start = named.startsWith(INSTANCE_PREFIX) ? named.substring(INSTANCE_PREFIX.length()) : named;
+        if (start.length() < MIN_NAMED) return List.of();
+        return all.stream().filter(id -> id.startsWith(start)).toList();
+    }
+
+    /** The start of {@code sessionId} its instance's name holds, which names the session in every command. */
+    public static String shortId(String sessionId) {
+        return sessionId.length() <= SHORT_ID ? sessionId : sessionId.substring(0, SHORT_ID);
+    }
+
+    /**
+     * Marks the session as open in this process, which gives its agent a terminal, until the lock
+     * is closed or the process ends however it ends, a closed terminal included (#3478). Held by
+     * one process at a time, so two never drive one conversation; a
+     * {@link HostLock.HostLockException} when another holds it.
+     */
+    public HostLock open(String sessionId) throws IOException {
+        OwnDirectory.createPrivate(stagingRoot.resolve(LOCKS_DIRNAME));
+        return HostLock.acquire(openLockFile(sessionId), "running workshop session " + sessionId, waiting -> {}, OPEN_WAIT);
+    }
+
+    /**
+     * Whether a process holds {@link #open}. One that cannot be asked counts as open, so nothing
+     * is offered for cleaning up on a guess. So does one that another process asks about at the
+     * same moment, until the next call: {@link HostLock#acquireShared} would let both ask, but it
+     * says that it degraded only once per file and process, and then takes the file for free.
+     */
+    public boolean isOpen(String sessionId) {
+        var file = openLockFile(sessionId);
+        if (!Files.exists(file)) return false;
+        // Never the degrading form, which takes a file that cannot be locked for a free one
+        try (var free = HostLock.acquire(file, "asking after workshop session " + sessionId, waiting -> {}, Duration.ZERO)) {
+            return false;
+        } catch (HostLock.HostLockException | IllegalStateException held) {
+            return true;
+        }
+    }
+
+    private Path openLockFile(String sessionId) {
+        validateSessionId(sessionId);
+        // No session ID holds a dot, so this is never another session's own lock
+        return stagingRoot.resolve(LOCKS_DIRNAME).resolve(sessionId + ".open.lock");
     }
 
     /** Read an existing session manifest, throwing {@link NoSuchFileException} if absent. */
@@ -393,6 +465,19 @@ public final class StagingStore {
         return locked(sessionId, () -> {
             var manifest = loadRequired(sessionId);
             var updated = manifest.withReadTier(tier, clock.instant());
+            writeManifest(updated);
+            return updated;
+        });
+    }
+
+    /**
+     * Records which instance is the session's: its name, since the workshop server serves only the
+     * instance the manifest names, and Incus's id of it, which tells it from a copy after a rename.
+     */
+    public WorkshopManifest recordInstance(String sessionId, String instance, String instanceId) throws IOException {
+        Objects.requireNonNull(instance, "instance");
+        return locked(sessionId, () -> {
+            var updated = loadRequired(sessionId).withInstance(instance, instanceId, clock.instant());
             writeManifest(updated);
             return updated;
         });
