@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: rex
-description: Rex 1.1.0-preview.1 – terminal multiplexer, with each instance added to the host's Rex
+description: Rex 1.1.0-preview.2 – terminal multiplexer, with each instance added to the host's Rex
 requires:
   - sshd
 
@@ -21,12 +21,12 @@ parameters:
 # The stable channel had no packages yet.
 # The upstream watch's rex item (upstream/manifest.yaml) proposes each newer preview the same way.
 downloads:
-  - url: https://pkgs.superlogical.com/rex/rpm/preview/x86_64/rex-1.1.0~preview.1-1.x86_64.rpm
-    sha256: d1ef80f031022c4cec818df25c0bb705510068c4fab4a6e10044ce398f612969
+  - url: https://pkgs.superlogical.com/rex/rpm/preview/x86_64/rex-1.1.0~preview.2-1.x86_64.rpm
+    sha256: 1d63c54fb0f6c78242856394b2fafb430fea50cb63b1276ebdffe940424a7024
     destination_file: /tmp/rex-dl/rex.rpm
     arch: x86_64
-  - url: https://pkgs.superlogical.com/rex/rpm/preview/aarch64/rex-1.1.0~preview.1-1.aarch64.rpm
-    sha256: 04eae666bf42c146ad6f35f2029702fbbc521b572e553a4292478aa84d98d46e
+  - url: https://pkgs.superlogical.com/rex/rpm/preview/aarch64/rex-1.1.0~preview.2-1.aarch64.rpm
+    sha256: 3c82a984c1d083830fd077bbe7a831209f25666cad4d5873156cedd5800a612e
     destination_file: /tmp/rex-dl/rex.rpm
     arch: aarch64
 
