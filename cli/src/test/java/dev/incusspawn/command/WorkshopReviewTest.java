@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -150,7 +151,7 @@ class WorkshopReviewTest {
                 defs.putAll(project);
                 return defs;
             }
-            @Override Set<String> projectTools() { return tools; }
+            @Override Set<String> projectTools(dev.incusspawn.tool.ToolDefLoader hereTools) { return tools; }
             @Override String editorCommand() { return "isx-test-no-such-editor"; }
             @Override boolean build(List<String> templates, Set<String> built) {
                 builds.add(List.copyOf(templates));
@@ -919,6 +920,27 @@ class WorkshopReviewTest {
         var said = WRAPPED.matcher(run.text()).replaceAll(" ");
         assertTrue(said.contains("template tpl-base") && said.contains("tool maven"), run.text());
         assertFalse(said.contains("template tpl-web"), run.text());
+    }
+
+    /** The tools were loaded before the review wrote a new one, as when the workshop entered its instance. */
+    @Test
+    void aToolRequiredByAToolJustWrittenThatTheProjectDefinesStopsTheBuild() throws Exception {
+        var shared = dev.incusspawn.RuntimeServices.toolDefLoader();
+        shared.reload();
+        var stamped = new dev.incusspawn.tool.ToolDef();
+        stamped.setName("known-from-a-stamp");
+        shared.addFallbacks(Map.of("known-from-a-stamp", stamped));
+        stageTool("ripgrep", RIPGREP + "requires: [claude]\n", "");
+        stageCreate("tpl-rg", "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+        tools = Set.of("claude");
+
+        var run = run("31b-new-tool-requires-shadowed", "a");
+
+        assertTrue(builds.isEmpty());
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(WRAPPED.matcher(run.text()).replaceAll(" ").contains("its own tool claude"), run.text());
+        // The TUI resolves tools in the shared loader meanwhile, those of built templates' stamps too
+        assertNotNull(shared.find("known-from-a-stamp"));
     }
 
     @Test

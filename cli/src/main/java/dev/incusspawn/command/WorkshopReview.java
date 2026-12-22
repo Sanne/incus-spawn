@@ -1,6 +1,5 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
@@ -183,14 +182,14 @@ class WorkshopReview {
     }
 
     /** The tools {@code isx build} here would take from the working directory's {@code .incus-spawn/tools/}. */
-    Set<String> projectTools() {
-        return RuntimeServices.toolDefLoader().projectToolNames();
+    Set<String> projectTools(ToolDefLoader hereTools) {
+        return hereTools.projectToolNames();
     }
 
-    /** {@code name} and every tool it requires, through the tools {@code isx build} here reads. */
-    Set<String> withRequires(String name) {
+    /** {@code name} and every tool it requires, through {@code hereTools}, the tools {@code isx build} here reads. */
+    private Set<String> withRequires(String name, ToolDefLoader hereTools) {
         return withRequires(name, wanted -> {
-            ToolSetup tool = RuntimeServices.toolDefLoader().find(wanted);
+            ToolSetup tool = hereTools.find(wanted);
             if (tool == null) {
                 for (var java : cdiTools()) if (java.name().equals(wanted)) tool = java;
             }
@@ -218,9 +217,13 @@ class WorkshopReview {
      * {@code .incus-spawn/} copy, and a tool of those chains, or one it requires, that the project defines.
      */
     List<String> shadowedHere(List<String> names) {
-        var trusted = liveDefs(config());
+        var config = config();
+        // Read afresh, as the build does: what isx loaded before this apply lacks the tools it wrote. The shared
+        // loader is not reloaded, since the TUI's save runs this beside event handlers that resolve tools in it
+        var hereTools = new ToolDefLoader(config.getSearchPaths()).withoutReportingWarnings();
+        var trusted = liveDefs(config);
         var here = buildDefs();
-        var tools = projectTools();
+        var tools = projectTools(hereTools);
         var shadowed = new LinkedHashSet<String>();
         for (var name : names) {
             var built = here.get(name);
@@ -236,7 +239,7 @@ class WorkshopReview {
                 if (def.getTools() == null) continue;
                 for (var tool : def.getTools()) {
                     if (tool == null || tool.getName() == null) continue;
-                    for (var used : withRequires(tool.getName())) {
+                    for (var used : withRequires(tool.getName(), hereTools)) {
                         if (tools.contains(used)) shadowed.add("tool " + used);
                     }
                 }
