@@ -89,6 +89,26 @@ class JjqForeignJsonTest {
         assertTrue(e.getStackTrace()[0].getClassName().startsWith("io.hyperfoil.tools.jjq"), "where jjq refused");
     }
 
+    /** jjq copies a raw control character in a string through, so a message would span two lines. */
+    @Test
+    void aJsonLineHoldsNoRawControlCharacter() {
+        for (char c = 0; c < 0x20; c++) {
+            var json = "{\"é\":[\"a" + c + "é\"],\"k" + c + "\":\"\\n" + c + "\"}";
+            var line = new String(Jjq.toJsonLine(Jjq.parseForeign(json, "x.json")), StandardCharsets.UTF_8);
+            assertTrue(line.chars().allMatch(b -> b >= 0x20), "U+00" + Integer.toHexString(c) + ": " + line);
+            var read = JqValues.parseStrict(line);
+            assertEquals("a" + c + "é", read.path("é").asList().getFirst().asText());
+            assertEquals("\n" + c, read.path("k" + c).asText());
+        }
+    }
+
+    /** Most of a large message may be such characters, and its reader bounds the line's length. */
+    @Test
+    void aJsonLineUsesTheShortEscapes() {
+        assertEquals("\"\\b\\t\\n\\f\\r\\u0001\"",
+                new String(Jjq.toJsonLine(JqValues.parseStrict("\"\b\t\n\f\r\u0001\"")), StandardCharsets.UTF_8));
+    }
+
     private static void assertRefused(String json, String why) {
         var e = assertThrows(IllegalArgumentException.class, () -> Jjq.parseForeign(json, "x.json"), json);
         assertEquals("x.json is not valid JSON: " + why, e.getMessage(), json);

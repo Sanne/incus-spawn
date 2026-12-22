@@ -73,6 +73,7 @@ class McpBridgeTest {
      * the held one first; its id is appended to {@code <pids>.ignored} too.
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
+     * "lines" writes how many lines it has read to {@code <pids>.lines}.
      * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
      * a SIGTERM then takes half a second, after which its pid is appended to {@code <pids>.released}.
      */
@@ -82,13 +83,15 @@ class McpBridgeTest {
             method_re='.*"method":"([^"]*)"'
             request_id_re='.*"requestId":([0-9]+)'
             held=
+            lines=0
             while IFS= read -r line; do
-              id=; method=
+              id=; method=; lines=$((lines + 1))
               if [[ $line =~ $id_re ]]; then id=${BASH_REMATCH[1]}; fi
               if [[ $line =~ $method_re ]]; then method=${BASH_REMATCH[1]}; fi
               if [ "$method" = notify ]; then
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
+              if [ "$method" = lines ]; then echo "$lines" > "$2.lines"; fi
               if [ "$method" = slow ]; then sleep 0.5; fi
               if [ "$method" = linger ]; then trap 'sleep 0.5; echo $$ >> "$2.released"; exit 0' TERM; fi
               if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
@@ -910,6 +913,25 @@ class McpBridgeTest {
         assertEquals(400, refused.status());
         assertTrue(refused.body().contains("the MCP request is not valid JSON: Invalid escape '\\q' at line 1, column 36"),
                 refused.body());
+    }
+
+    /**
+     * A raw newline inside a string, which jjq's strict parse accepts: the text after it must not
+     * reach isx mcp as a message of its own, past the ids and bounds the bridge gives each one.
+     */
+    @Test
+    void aRawNewlineInAStringNeverStartsAnotherMessage() throws Exception {
+        var session = initialize();
+        for (var newline : List.of("\n", "\r", "\r\n")) {
+            var smuggled = newline + "{'id':77,'method':'ignore'}" + newline;
+            var request = post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"params\":[\"" + smuggled + "\"],\"method\":\"first\"}");
+            assertEquals("first", request.messages().getFirst().path("result").pathText("method", ""), request.body());
+            assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\",\"params\":[\""
+                    + smuggled + "\"]}").status());
+        }
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"lines\"}").status());
+        // initialize, a request and a notification for each newline, and "lines"
+        assertEquals(List.of("8"), Files.readAllLines(Path.of(pids + ".lines")));
     }
 
     @Test

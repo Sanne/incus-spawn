@@ -445,8 +445,8 @@ final class McpBridge {
             refuse(req, 400, "one JSON-RPC message per POST; batches are not accepted");
             return;
         }
-        // One line on the child's stdin: re-serialized, so it holds no newline whatever was sent.
-        var line = message.toJsonString();
+        // One line on the child's stdin, whatever newlines were sent
+        var line = Jjq.toJsonLine(message);
         var isRequest = !message.path("method").isNull() && message instanceof JqObject reqObj
                 && reqObj.keys().contains("id");
         if (isRequest && "initialize".equals(message.pathText("method", ""))) {
@@ -712,9 +712,10 @@ final class McpBridge {
                     while (true) {
                         var line = toChild.take();
                         in.write(line);
+                        in.write('\n');
                         in.flush();
                         synchronized (Session.this) {
-                            queuedBytes -= line.length;
+                            queuedBytes -= line.length + 1;
                         }
                     }
                 } catch (IOException | InterruptedException e) {
@@ -744,20 +745,20 @@ final class McpBridge {
          * A message larger than that bound by itself still goes once nothing waits before it.
          * A {@code reserved} one may pass them by {@link #RESERVED_QUEUED} and {@link #RESERVED_QUEUED_BYTES}.
          */
-        synchronized boolean write(String line, boolean reserved) {
-            var bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
+        synchronized boolean write(byte[] line, boolean reserved) {
             var count = MAX_QUEUED + (reserved ? RESERVED_QUEUED : 0);
             var bound = MAX_QUEUED_BYTES + (reserved ? RESERVED_QUEUED_BYTES : 0);
-            if (toChild.size() >= count || (queuedBytes > 0 && queuedBytes + bytes.length > bound)) {
+            if (toChild.size() >= count || (queuedBytes > 0 && queuedBytes + line.length + 1 > bound)) {
                 return false;
             }
-            enqueue(bytes);
+            enqueue(line);
             return true;
         }
 
-        private void enqueue(byte[] bytes) {
-            queuedBytes += bytes.length;
-            toChild.add(bytes);
+        /** Queue {@code line}, which the process is sent with a newline after it. */
+        private void enqueue(byte[] line) {
+            queuedBytes += line.length + 1;
+            toChild.add(line);
         }
 
         /**
@@ -769,12 +770,12 @@ final class McpBridge {
          * bounds is no more than isx mcp asked. A response to anything else is accepted and dropped:
          * isx mcp reads no response it did not ask for.
          */
-        synchronized boolean respond(JqValue id, String line) {
+        synchronized boolean respond(JqValue id, byte[] line) {
             var key = id.toJsonString();
             if (ended || !asked.remove(key)) return true;
             if (write(line, true)) return true;
-            enqueue((error(id, "the client's response was refused by the isx proxy: isx mcp had not yet read"
-                    + " the messages sent before it") + "\n").getBytes(StandardCharsets.UTF_8));
+            enqueue(error(id, "the client's response was refused by the isx proxy: isx mcp had not yet read"
+                    + " the messages sent before it"));
             ProxyLog.warn("The response of " + instance + "'s client to isx mcp's request " + shortId(key)
                     + " was refused: too many messages wait for isx mcp to read them; isx mcp was sent an error");
             return false;
@@ -803,7 +804,7 @@ final class McpBridge {
             if (pending.containsKey(key)) return ID_IN_USE;
             if (pending.size() >= MAX_PENDING) return WAITING;
             var bridgeId = lastBridgeId + 1;
-            if (!write(withField(message, "id", JqNumber.of(bridgeId)).toJsonString(), false)) return UNREAD;
+            if (!write(Jjq.toJsonLine(withField(message, "id", JqNumber.of(bridgeId))), false)) return UNREAD;
             lastBridgeId = bridgeId;
             beginEventStream(resp);
             var waiting = new Pending(id, key, bridgeId, resp);
@@ -850,8 +851,8 @@ final class McpBridge {
             if (waiting == null || !(params instanceof JqObject paramsObj)) return;
             forget(waiting);
             send(waiting.resp(), null, true);
-            if (!write(withField(message, "params",
-                    withField(paramsObj, "requestId", JqNumber.of(waiting.bridgeId()))).toJsonString(), true)) {
+            if (!write(Jjq.toJsonLine(withField(message, "params",
+                    withField(paramsObj, "requestId", JqNumber.of(waiting.bridgeId())))), true)) {
                 ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(waiting.key())
                         + " was cancelled: too many messages wait for it to read them");
             }
@@ -922,7 +923,7 @@ final class McpBridge {
             }
             if (answered != null) {
                 // Re-serialized outside the lock: a response may be megabytes and the event loop takes this lock too
-                answer(answered.resp(), withField((JqObject) message, "id", answered.id()).toJsonString());
+                answer(answered.resp(), Jjq.toJsonLine(withField((JqObject) message, "id", answered.id())));
             }
         }
 
@@ -933,8 +934,8 @@ final class McpBridge {
         private void dropOldest() {
             var dropped = buffered.poll();
             if (dropped.askId() != null && asked.remove(dropped.askId().toJsonString())) {
-                enqueue((error(dropped.askId(), "the isx proxy dropped this request: the client had not opened"
-                        + " its stream, and newer messages took its place") + "\n").getBytes(StandardCharsets.UTF_8));
+                enqueue(error(dropped.askId(), "the isx proxy dropped this request: the client had not opened"
+                        + " its stream, and newer messages took its place"));
             }
         }
 
@@ -970,25 +971,25 @@ final class McpBridge {
         }
 
         /** The {@code notifications/cancelled} a client sends for request {@code id}. */
-        private static String cancellation(long id) {
+        private static byte[] cancellation(long id) {
             var params = JqObject.builder(2).put("requestId", id)
                     .put("reason", "the client closed the connection it waited on").build();
-            return JqObject.builder(3).put("jsonrpc", "2.0").put("method", "notifications/cancelled")
-                    .put("params", params).build().toJsonString();
+            return Jjq.toJsonLine(JqObject.builder(3).put("jsonrpc", "2.0").put("method", "notifications/cancelled")
+                    .put("params", params).build());
         }
 
-        private static String error(JqValue id, String message) {
+        private static byte[] error(JqValue id, String message) {
             var error = JqObject.builder(2).put("code", (long) -32603).put("message", message).build();
-            return JqObject.builder(3).put("jsonrpc", "2.0").put("id", id).put("error", error).build().toJsonString();
+            return Jjq.toJsonLine(JqObject.builder(3).put("jsonrpc", "2.0").put("id", id).put("error", error).build());
         }
 
-        private static void answer(HttpServerResponse resp, String line) {
+        private static void answer(HttpServerResponse resp, byte[] line) {
             try {
                 if (!resp.ended() && !resp.closed()) beginEventStream(resp);
             } catch (IllegalStateException ignored) {
                 return;
             }
-            send(resp, event(line), true);
+            send(resp, event(new String(line, StandardCharsets.UTF_8)), true);
         }
     }
 }
