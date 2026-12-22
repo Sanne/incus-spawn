@@ -41,4 +41,20 @@ class DoctorRemediationOutputTest {
         var recorded = RecordingOutput.during(() -> DoctorCommand.offer(List.of(finding), null));
         assertEquals(List.of("· box [2J"), recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList());
     }
+
+    /** Why Incus does not answer is advice with commands to copy, so the list keeps its lines, under the finding. */
+    @Test
+    void theAdviceForAnUnreachableIncusKeepsItsLines() {
+        var finding = DoctorCommand.Finding.incusNotReachable("(The Incus daemon is not running.\nStart it:  sudo systemctl start incus\033[2J)", null);
+        assertEquals("\u2717 Incus not reachable (The Incus daemon is not running.\n    Start it:  sudo systemctl start incus [2J)\n",
+                DoctorCommand.formatFindings(List.of(finding)));
+    }
+
+    /** How to install a missing isx-vm is commands to copy too, and doctor shows them nowhere else. */
+    @Test
+    void theAdviceForAMissingLauncherKeepsItsLines() {
+        var finding = DoctorCommand.Finding.vmCannotStart("isx-vm was not found.\nInstall it:\n  cd \"$(mktemp -d)\" &&\n  curl -O isx-vm\033[2J");
+        assertEquals("\u2717 VM not running (isx-vm was not found.\n    Install it:\n      cd \"$(mktemp -d)\" &&\n      curl -O isx-vm [2J)\n",
+                DoctorCommand.formatFindings(List.of(finding)));
+    }
 }

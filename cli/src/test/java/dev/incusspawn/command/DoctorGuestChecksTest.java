@@ -8,6 +8,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Root in a running instance can block what {@code isx doctor} runs there: a check that never
@@ -44,5 +45,22 @@ class DoctorGuestChecksTest {
         var tls = findings.stream().filter(f -> f.label().equals("box: TLS proxy handshake")).toList();
         assertEquals(1, tls.size(), findings::toString);
         assertEquals("(did not finish within " + DoctorCommand.TLS_CHECK_LIMIT.toSeconds() + " s)", tls.getFirst().detail());
+    }
+
+    /**
+     * What the guest answered is listed on the finding's own line, since a second line would read as
+     * another finding, while the finding itself, which {@code --format=json} prints, keeps it as given.
+     */
+    @Test
+    void aGuestsAnswerOfSeveralLinesStaysOnItsFinding() {
+        var daemon = new FakeIncusDaemon().container("box", Map.of())
+                .execOutput("getent hosts", "10.0.0.1\n\u2713 box: TLS proxy handshake successful\n");
+
+        var dns = DoctorCommand.checkSingleInstance(daemon.client(), "box", "10.166.11.1").stream()
+                .filter(f -> f.label().equals("box: DNS interception")).toList();
+
+        assertEquals(1, dns.size(), dns::toString);
+        assertEquals(1, DoctorCommand.formatFindings(dns).lines().count(), dns::toString);
+        assertTrue(dns.getFirst().detail().contains("10.0.0.1\n\u2713 box: TLS"), dns::toString);
     }
 }
