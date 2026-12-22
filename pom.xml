@@ -47,7 +47,7 @@
         <surefire-plugin.version>3.7.0</surefire-plugin.version>
         <tamboui.version>0.7.0</tamboui.version>
         <aesh.version>3.19.4</aesh.version>
-        <jjq.version>0.2.4</jjq.version>
+        <jjq.version>0.3.1</jjq.version>
         <!--
           Keeps AESCrypt.makeSessionKey out of the test JVM's JIT: GraalVM 25's JIT sometimes
           gets an AES-256 key schedule wrong, and TLS tests fail with bad_record_mac (#940,
