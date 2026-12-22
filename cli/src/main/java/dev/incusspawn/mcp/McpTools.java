@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * The tools {@code isx mcp} offers. Every tool naming an instance checks that this session holds
  * it first; none can build, define or reconfigure templates, change {@code config.yaml} or
@@ -370,9 +373,9 @@ final class McpTools {
         for (var t : tools) builtInNames.add(t.name());
         java.util.Map<String, dev.incusspawn.config.McpConfig.HostTool> hostTools;
         try {
-            hostTools = session.config().hostTools(msg -> BuildOutput.warn(msg));
+            hostTools = session.config().hostTools(msg -> BuildOutput.warn(lines(msg)));
         } catch (RuntimeException e) {
-            BuildOutput.warn("isx mcp: could not load host-tools from mcp.yaml: " + e.getMessage());
+            BuildOutput.warn(format("isx mcp: could not load host-tools from mcp.yaml: %s", lines(e.getMessage())));
             return;
         }
         // Every host tool is listed, a coordinator's too: whether it may run is decided per call,
