@@ -265,7 +265,7 @@ public final class BtrfsUsage {
     }
 
     /** How long {@link #rescan} waits for a delete holding the pool before leaving the rescan to its settle. */
-    static final java.time.Duration RESCAN_LOCK_WAIT = java.time.Duration.ofSeconds(3);
+    static volatile java.time.Duration rescanLockWait = java.time.Duration.ofSeconds(3);
 
     /**
      * Start a {@code btrfs quota rescan} on the pool, unthrottled (for {@code isx doctor}'s explicit
@@ -278,7 +278,7 @@ public final class BtrfsUsage {
         // A delete is between its threshold and its settle: its drops would cancel this rescan, and
         // its settle starts one, so none is scheduled here (#2435)
         // Waits a few seconds first, so doctor is told a rescan started when the holder is brief
-        var lock = PoolQgroupLock.acquire(poolName, RESCAN_LOCK_WAIT, false);
+        var lock = PoolQgroupLock.acquire(poolName, rescanLockWait, false);
         if (lock.isEmpty()) return true;
         try {
             return rescanNow(poolName);

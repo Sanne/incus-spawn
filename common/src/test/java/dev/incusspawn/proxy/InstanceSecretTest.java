@@ -164,7 +164,8 @@ class InstanceSecretTest {
     void nothingIsWrittenBeforeRunIsMounted(@TempDir Path root) throws Exception {
         // Written then, the secret would land on the rootfs under the tmpfs, and travel in copies
         var script = guestScriptUnder(root, "/dev/sda1 / ext4 rw 0 0\n");
-        var run = run(script + "\necho ready", InstanceSecret.generate());
+        // The same number of looks at the mounts, without their pauses
+        var run = run(script.replace("sleep 0.05", "sleep 0") + "\necho ready", InstanceSecret.generate());
         assertEquals("ready", new String(run.getInputStream().readAllBytes()).strip());
         assertFalse(Files.exists(root.resolve("run/isx")));
         assertFalse(Files.exists(root.resolve("etc/profile.d/isx-instance-secret.sh")));

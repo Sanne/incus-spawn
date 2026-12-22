@@ -123,14 +123,15 @@ class RootFileTest {
     }
 
     /**
-     * A write stopped by its time limit removes the copy beside the target, under each shell this
+     * A write stopped by a signal, as its time limit sends, removes the copy beside the target, under each shell this
      * host has: dash, Debian's and Ubuntu's {@code /bin/sh}, skips the EXIT trap on a fatal signal
-     * unless the signal is trapped too. A stub {@code sync} holds the write after the copy is made.
+     * unless the signal is trapped too. A stub {@code sync} sends it once the copy is made.
      */
     @Test
     void aWriteStoppedMidwayLeavesNoCopy() throws Exception {
         var sync = bin.resolve("sync");
-        Files.writeString(sync, "#!/bin/sh\nexec sleep 60\n");
+        var copied = tmp.resolve("copied");
+        Files.writeString(sync, "#!/bin/sh\n[ ! -s \"$2\" ] || : > '" + copied + "'\nkill -TERM $PPID\n");
         Files.setPosixFilePermissions(sync, PosixFilePermissions.fromString("rwxr-xr-x"));
         var target = etc.resolve("stopped.conf");
         var shells = new java.util.ArrayList<String>();
@@ -147,9 +148,11 @@ class RootFileTest {
                 var full = List.of(staged.replace(target.toString(), "0644"));
                 var command = new java.util.ArrayList<>(full.subList(1, full.size()));
                 command.set(0, shell);
-                var outcome = Subprocess.command(command).timeout(Duration.ofSeconds(2)).noInput()
+                var outcome = Subprocess.command(command).timeout(Duration.ofSeconds(30)).noInput()
                         .merged(64 * 1024).env("PATH", bin + ":" + System.getenv("PATH")).run();
-                assertFalse(outcome instanceof Subprocess.Outcome.Exited, shell + ": the stub sync should hold it: " + outcome);
+                assertTrue(Files.deleteIfExists(copied), shell + ": the signal should come once the copy is made: " + outcome);
+                assertNotEquals(0, outcome.orThrow(IllegalStateException::new).code(), shell + " went on after the signal");
+                assertFalse(Files.exists(target), shell + " put the file in place after the signal");
             }
             assertEquals(List.of(), leftovers(), shell + " left the copy beside the target");
         }

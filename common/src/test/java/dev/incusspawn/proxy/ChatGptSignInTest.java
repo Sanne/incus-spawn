@@ -183,11 +183,17 @@ class ChatGptSignInTest {
         assertThrows(ChatGptSignIn.DeviceCodeUnavailable.class, () -> signIn.requestDeviceCode());
     }
 
+    /** The code the server gave, polled again at once: isx itself never polls more than once a second. */
+    private ChatGptSignIn.DeviceCode polledAtOnce() throws Exception {
+        var code = signIn.requestDeviceCode();
+        return new ChatGptSignIn.DeviceCode(code.deviceAuthId(), code.userCode(), 0, code.verificationUrl());
+    }
+
     @Test
     void thePollWaitsForThePersonAndExchangesTheCodeAsCodexDoes() throws Exception {
         pollsUntilGranted = 2;
 
-        var tokens = signIn.awaitAuthorization(signIn.requestDeviceCode(), null);
+        var tokens = signIn.awaitAuthorization(polledAtOnce(), null);
 
         assertEquals("at-real", tokens.accessToken());
         assertEquals("rt-real", tokens.refreshToken());
@@ -210,7 +216,7 @@ class ChatGptSignInTest {
     void aRefusedExchangeFailsTheSignIn() throws Exception {
         refuseExchange = true;
 
-        var device = signIn.requestDeviceCode();
+        var device = polledAtOnce();
         assertThrows(IOException.class, () -> signIn.awaitAuthorization(device, null));
     }
 
@@ -218,7 +224,7 @@ class ChatGptSignInTest {
     void theGrantIsHandedOutOnceAndReadFromThePollThatEarnedIt() throws Exception {
         // pollsUntilGranted stays 1: the first poll is refused, the second grants, and a third
         // ask -- what reading the code from a second request would do -- is refused in turn
-        var tokens = signIn.awaitAuthorization(signIn.requestDeviceCode(), null);
+        var tokens = signIn.awaitAuthorization(polledAtOnce(), null);
 
         assertEquals("at-real", tokens.accessToken());
         assertEquals("rt-real", tokens.refreshToken());

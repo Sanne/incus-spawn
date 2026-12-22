@@ -10,6 +10,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import static dev.incusspawn.util.BuildOutput.BOLD;
@@ -58,6 +59,8 @@ public final class TerminalOutput implements Output {
 
     private final Supplier<PrintStream> out;
     private final Supplier<PrintStream> err;
+    /** What a step's elapsed time is read from; a test moves it on (#3425). */
+    private final LongSupplier nanoClock;
 
     private volatile int depth;
     /** Set when a closing group printed a blank line, so the next block does not add a second. */
@@ -69,8 +72,13 @@ public final class TerminalOutput implements Output {
     }
 
     private TerminalOutput(Supplier<PrintStream> out, Supplier<PrintStream> err) {
+        this(out, err, System::nanoTime);
+    }
+
+    private TerminalOutput(Supplier<PrintStream> out, Supplier<PrintStream> err, LongSupplier nanoClock) {
         this.out = out;
         this.err = err;
+        this.nanoClock = nanoClock;
     }
 
     /**
@@ -79,6 +87,11 @@ public final class TerminalOutput implements Output {
      */
     public static TerminalOutput to(PrintStream out, PrintStream err) {
         return new TerminalOutput(() -> out, () -> err);
+    }
+
+    /** {@link #to(PrintStream, PrintStream)}, its steps timed by {@code nanoClock}. */
+    static TerminalOutput to(PrintStream out, PrintStream err, LongSupplier nanoClock) {
+        return new TerminalOutput(() -> out, () -> err, nanoClock);
     }
 
     /** Everything on stderr: for {@code isx mcp}, whose stdout is the protocol. */
@@ -274,7 +287,8 @@ public final class TerminalOutput implements Output {
     private static final class LiveStep {
         final String label;
         final String indent;
-        final long startNanos = System.nanoTime();
+        final LongSupplier nanoClock;
+        final long startNanos;
         final boolean ansi;
         final PrintStream raw;
         final PrintStream previousOut;
@@ -289,7 +303,9 @@ public final class TerminalOutput implements Output {
         boolean onLine = true;
         int frame;
 
-        LiveStep(String msg, String indent, boolean ansi, PrintStream raw) {
+        LiveStep(String msg, String indent, boolean ansi, PrintStream raw, LongSupplier nanoClock) {
+            this.nanoClock = nanoClock;
+            this.startNanos = nanoClock.getAsLong();
             this.label = msg;
             this.indent = indent;
             this.ansi = ansi;
@@ -312,7 +328,7 @@ public final class TerminalOutput implements Output {
         }
 
         long elapsedMillis() {
-            return (System.nanoTime() - startNanos) / 1_000_000;
+            return (nanoClock.getAsLong() - startNanos) / 1_000_000;
         }
     }
 
@@ -332,7 +348,7 @@ public final class TerminalOutput implements Output {
             if (live != null) supersedeLocked(live);
             blankLineEnded = false;
             var ansi = BuildOutput.ansi();
-            var step = new LiveStep(msg, indent(), ansi, out.get());
+            var step = new LiveStep(msg, indent(), ansi, out.get(), nanoClock);
             if (!ansi) {
                 step.raw.print(step.plainLine());
                 step.raw.flush();

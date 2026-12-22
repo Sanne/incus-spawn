@@ -988,13 +988,13 @@ class TaskScriptsTest {
         var head = work.resolve(".git/HEAD");
         Files.delete(head);
         sh("mkfifo " + head, "");
-        var pb = new ProcessBuilder("bash", "-c", TaskScripts.diff("t51-abc", null, 100_000, false, 2)).directory(home.toFile());
+        var pb = new ProcessBuilder("bash", "-c", TaskScripts.diff("t51-abc", null, 100_000, false, 1)).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         var p = pb.start();
         try {
             assertTrue(p.waitFor(20, TimeUnit.SECONDS), "the diff waited on a FIFO");
             assertTrue(p.exitValue() != 0, "a diff that did not finish is no diff");
-            assertTrue(new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).contains("did not finish within 2 s"));
+            assertTrue(new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).contains("did not finish within 1 s"));
         } finally {
             p.descendants().forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();
