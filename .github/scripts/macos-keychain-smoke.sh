@@ -78,7 +78,8 @@ doctor() {
 
 echo "isx doctor before either CA is in the keychain"
 before=$(doctor)
-if echo "$before" | grep -q "$trusted"; then
+# No pipe into grep -q: under pipefail it stops at its match, and its writer's SIGPIPE makes that a miss
+if grep -q "$trusted" <<<"$before"; then
   echo "::error::isx trusted the smoke CA before it was added to the keychain"
   exit 1
 fi
@@ -91,12 +92,12 @@ start=$(date +%s)
 after=$(doctor)
 echo "doctor took $(( $(date +%s) - start ))s"
 echo "$after" | grep -A2 '"Keychain CAs trusted for TLS"' || true
-if ! echo "$after" | grep -q "$trusted"; then
+if ! grep -q "$trusted" <<<"$after"; then
   echo "::error::isx doctor does not list the CA an administrator trusts in the System keychain"
   echo "$after"
   exit 1
 fi
-if ! echo "$after" | grep -qF "1 denied (security dump-trust-settings"; then
+if ! grep -qF "1 denied (security dump-trust-settings" <<<"$after"; then
   echo "::error::isx doctor does not count the CA an administrator denied"
   echo "$after"
   exit 1
@@ -205,7 +206,7 @@ through_proxy() {
 
 echo "Trusting the older root; the chain through the crossed root's copy must be accepted"
 limit 60 sudo -n security add-trusted-cert -d -r trustRoot -k "$keychain" "$work/older.pem"
-if ! out=$(releases) || ! echo "$out" | grep -q "$tag"; then
+if ! out=$(releases) || ! grep -q "$tag" <<<"$out"; then
   echo "::error::native isx did not read the stand-in's release list through a trusted chain"
   cat "$work/releases.err" "$work/server.log"
   exit 1
