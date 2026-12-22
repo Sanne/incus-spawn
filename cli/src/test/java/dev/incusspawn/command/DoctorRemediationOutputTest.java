@@ -29,4 +29,16 @@ class DoctorRemediationOutputTest {
                 "Restart the proxy: isx offers to do this when you run 'isx doctor' in a terminal")), recorded.events());
         assertEquals(false, ran[0]);
     }
+
+    /** A finding can quote a guest, a path or a name: neither the list nor its offer lets that drive the terminal. */
+    @Test
+    void whatAFindingQuotesIsShownAsText() {
+        var finding = new DoctorCommand.Finding(DoctorCommand.Status.NOTE, "box\033[2J", "resolves to \033]0;owned\007",
+                new DoctorCommand.Remediation("Move '\033[1mbox'", false, () -> {}));
+        assertEquals("· box [2J resolves to  ]0;owned \n    Move ' [1mbox'\n",
+                DoctorCommand.formatFindings(List.of(finding), false));
+
+        var recorded = RecordingOutput.during(() -> DoctorCommand.offer(List.of(finding), null));
+        assertEquals(List.of("· box [2J"), recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList());
+    }
 }

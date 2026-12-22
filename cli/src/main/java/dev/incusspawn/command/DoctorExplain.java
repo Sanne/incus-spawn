@@ -5,6 +5,7 @@ import dev.incusspawn.ai.AiHelpClient;
 import dev.incusspawn.ai.HelpContext;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -12,6 +13,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * {@code isx doctor --explain}: a first-pass diagnosis of the support bundle by the AI Help
@@ -111,7 +117,7 @@ final class DoctorExplain {
             try {
                 target = AiHelpChoice.pinned(config, selection);
             } catch (AiHelpChoice.Refused e) {
-                BuildOutput.error(e.getMessage(), e.advice());
+                BuildOutput.error(lines(e.getMessage()), TerminalText.each(e.advice()));
                 return false;
             }
         } else {
@@ -191,8 +197,8 @@ final class DoctorExplain {
         if (bytes > LARGE_BYTES) {
             var prompts = terminal.get();
             if (prompts == null) {
-                BuildOutput.error("did not send " + what + " to " + account + ": there is no terminal to ask on",
-                        "Run 'isx doctor --explain' in a terminal to confirm sending it.");
+                BuildOutput.error(format("did not send %s to %s: there is no terminal to ask on", line(what), line(account)),
+                        literal("Run 'isx doctor --explain' in a terminal to confirm sending it."));
                 return false;
             }
             if (!BaseCommand.askYesNo(prompts, "Send " + what + " to " + account + ", which is billed for it?", false)) {
@@ -200,7 +206,7 @@ final class DoctorExplain {
                 return true;
             }
         } else {
-            BuildOutput.note("Sending " + what + " to " + account + ", which is billed for it.");
+            BuildOutput.note(format("Sending %s to %s, which is billed for it.", line(what), line(account)));
         }
         return null;
     }
@@ -210,7 +216,7 @@ final class DoctorExplain {
         var advice = AiHelpClient.advice(e);
         // Only the provider's refusal says this account failed; a network error fails any
         if (e instanceof AiHelpClient.ApiError) advice = AskCommand.joined(advice, others);
-        BuildOutput.error(message, advice);
+        BuildOutput.error(lines(message), TerminalText.each(advice));
     }
 
     /** One request's answer, streamed to its consumer. */
@@ -228,6 +234,6 @@ final class DoctorExplain {
             return end.note();
         });
         var summary = usage[0].summary();
-        if (summary != null) BuildOutput.note(summary);
+        if (summary != null) BuildOutput.note(line(summary));
     }
 }
