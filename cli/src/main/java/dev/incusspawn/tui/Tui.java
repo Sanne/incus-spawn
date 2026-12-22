@@ -89,6 +89,8 @@ import java.util.regex.Pattern;
 import static dev.incusspawn.tui.DiskUsageModel.hasDescendant;
 import static dev.incusspawn.tui.UsageFormat.bar;
 import static dev.incusspawn.tui.UsageFormat.diskCell;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.lines;
 
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.command.InstanceListing.TemplateInfo;
@@ -797,7 +799,7 @@ public class Tui {
             open();
             return true;
         } catch (Exception e) {
-            BuildOutput.error(BaseCommand.failure(e));
+            BuildOutput.error(lines(BaseCommand.failure(e)));
             return false;
         }
     }
@@ -806,7 +808,7 @@ public class Tui {
         // Before anything else, so no failure here can skip the pause, and before the
         // first reload, so a pause for the user does not leave the listing stale.
         if (preTui != null) {
-            preTui.handOver(warning -> Warnings.warn(drawing, warning), this::waitForUser);
+            preTui.handOver(warning -> Warnings.warn(drawing, lines(warning)), this::waitForUser);
             preTui = null;
         }
         try {
@@ -937,7 +939,7 @@ public class Tui {
     /** The TUI has closed: warnings nobody opened the dialog for must not vanish with it. */
     private void printUnreadWarnings() {
         for (var entry : warningLog.unreadEntries()) {
-            BuildOutput.warn(entry.message());
+            BuildOutput.warn(lines(entry.message()));
         }
     }
 
@@ -1000,7 +1002,7 @@ public class Tui {
                 drawUntilQuit(new LegacyKeyboardBackend());
             } catch (Exception e) {
                 // The runner is closed and the drawing binding with it: this reaches the terminal
-                BuildOutput.warn("TUI unavailable: " + BaseCommand.failure(e));
+                BuildOutput.warn(format("TUI unavailable: %s", lines(BaseCommand.failure(e))));
                 ListCommand.printTable(entries, BuildOutput.results());
                 return;
             } finally {
@@ -1109,7 +1111,7 @@ public class Tui {
                             }
                         } catch (Exception e) {
                             // Said where the offer was, and kept in the log, before the TUI draws over it
-                            BuildOutput.error("could not add an account for AI Help: " + BaseCommand.failure(e));
+                            BuildOutput.error(format("could not add an account for AI Help: %s", lines(BaseCommand.failure(e))));
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
                         }
                     }
@@ -1122,7 +1124,7 @@ public class Tui {
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
                             if (code != 0) statusMessage = "The workshop ended with an error";
                         } catch (Exception e) {
-                            BuildOutput.error("the workshop did not start: " + BaseCommand.failure(e));
+                            BuildOutput.error(format("the workshop did not start: %s", lines(BaseCommand.failure(e))));
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
                         }
                     }
@@ -3510,7 +3512,7 @@ public class Tui {
                         var change = InstanceLifecycle.changeAccounts(incus, instance, config, setups, changes,
                                 drawing);
                         // A program already running inside keeps what a re-derive rewrote (agy's mode)
-                        change.restarts().forEach(restart -> drawing.warn(restart));
+                        change.restarts().forEach(restart -> drawing.warn(lines(restart)));
                         setStatusMessage(instance + ": " + described);
                     } catch (RuntimeException e) {
                         setStatusMessage("Failed to change the accounts of " + instance + ": " + e.getMessage());
@@ -4728,7 +4730,7 @@ public class Tui {
             try {
                 var summary = dev.incusspawn.command.WorkshopDesk.waiting(store);
                 onUiThread.add(() -> {
-                    summary.unreadable().forEach(why -> Warnings.warn(drawing, why));
+                    summary.unreadable().forEach(why -> Warnings.warn(drawing, lines(why)));
                     if (!summary.equals(workshopSummary)) {
                         workshopSummary = summary;
                         needsRepaint.set(true);

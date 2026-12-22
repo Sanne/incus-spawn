@@ -21,6 +21,7 @@ import static dev.incusspawn.tui.DiskUsageModel.nearestStampedAncestorRfer;
 import static dev.incusspawn.tui.DiskUsageModel.referencedDelta;
 import static dev.incusspawn.tui.DiskUsageModel.restampFromLive;
 import static dev.incusspawn.tui.DiskUsageModel.sharedBaseBytes;
+import static dev.incusspawn.util.TerminalText.lines;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.command.InstanceListing.TemplateInfo;
 
@@ -196,7 +197,7 @@ final class ListingLoader {
         // Through Warnings rather than straight into the log: each reload finds the same
         // problems again, and Warnings reports a message once until the user presses 'r'.
         var drawing = tui.drawing;
-        var layers = dev.incusspawn.config.ImageDef.loadLayers(message -> Warnings.warn(drawing, message));
+        var layers = dev.incusspawn.config.ImageDef.loadLayers(message -> Warnings.warn(drawing, lines(message)));
 
         var pool = request.pool();
         boolean poolIsCow = request.poolIsCow();
@@ -256,7 +257,7 @@ final class ListingLoader {
         // Tool conflicts don't flow through image loadAll; surface them here too so
         // the TUI warns about duplicate tool names instead of only failing at build.
         for (var conflict : tui.toolDefLoader.conflicts()) {
-            Warnings.warn(conflict.shortMessage());
+            Warnings.warn(lines(conflict.shortMessage()));
         }
 
         usagePoolName = read.pool();
@@ -515,7 +516,7 @@ final class ListingLoader {
                 tui.proxyInfo = info;
                 // Once per reason in the warnings, as for any other configuration problem (#2848)
                 if (info != null && info.hasConfigUnreadable()) {
-                    Warnings.warn(tui.drawing, ProxyHealthCheck.configUnreadableWarning(info));
+                    Warnings.warn(tui.drawing, lines(ProxyHealthCheck.configUnreadableWarning(info)));
                 }
                 if (!java.util.Objects.equals(prev, info)) tui.needsRepaint.set(true);
             } catch (Exception e) {
