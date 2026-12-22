@@ -66,8 +66,6 @@ class WorkshopReview {
 
     /** How a review ended. */
     enum Outcome {
-        /** No session had anything waiting. */
-        NOTHING_TO_REVIEW,
         /** The review could not start: the session named is unknown or unreadable. */
         FAILED,
         /** The files were written and their templates built. */
@@ -331,11 +329,11 @@ class WorkshopReview {
         return out.toArray(TerminalText[]::new);
     }
 
-    // ── choosing the session ─────────────────────────────────────────────────
+    // ── the session ──────────────────────────────────────────────────────────
 
-    /** Reviews {@code requested}, or the session waiting for review when it is null. */
-    Outcome review(String requested) throws IOException {
-        var outcome = reviewRequested(requested);
+    /** Reviews {@code session}, by its whole id. */
+    Outcome review(String session) throws IOException {
+        var outcome = reviewNamed(session);
         if (!saysNextSteps) return outcome;
         if (outcome == Outcome.APPLIED || outcome == Outcome.SAVED) {
             sayNextSteps();
@@ -346,72 +344,23 @@ class WorkshopReview {
         return outcome;
     }
 
-    private Outcome reviewRequested(String requested) throws IOException {
-        String id;
-        if (requested != null) {
-            id = requested;
-            WorkshopManifest found = null;
-            try {
-                found = store.load(requested).orElse(null);
-            } catch (IllegalArgumentException invalid) {
-                // An ID that is not a session's is reported as an unknown session below
-            } catch (IOException | RuntimeException unreadable) {
-                BuildOutput.error(format("workshop session %s could not be read: %s", line(requested),
-                        TerminalText.lines(messageOf(unreadable))));
-                return Outcome.FAILED;
-            }
-            if (found == null) {
-                BuildOutput.error(format("there is no workshop session named '%s'.", line(requested)),
-                        literal("Run 'isx workshop review' to review the session waiting for review."));
-                return Outcome.FAILED;
-            }
-        } else {
-            var waiting = waitingSessions();
-            if (waiting.isEmpty()) {
-                BuildOutput.step("Nothing is waiting for review in any workshop session.");
-                return Outcome.NOTHING_TO_REVIEW;
-            }
-            if (waiting.size() == 1) {
-                id = waiting.getFirst().metadata().sessionId();
-            } else {
-                id = chooseSession(waiting);
-                // Without a terminal nothing was asked: the error named the sessions to choose from
-                if (id == null) return prompts == null ? Outcome.FAILED : Outcome.LEFT;
-            }
+    private Outcome reviewNamed(String session) throws IOException {
+        WorkshopManifest found = null;
+        try {
+            found = store.load(session).orElse(null);
+        } catch (IllegalArgumentException invalid) {
+            // An ID that is not a session's is reported as an unknown session below
+        } catch (IOException | RuntimeException unreadable) {
+            BuildOutput.error(format("workshop session %s could not be read: %s", line(session),
+                    TerminalText.lines(messageOf(unreadable))));
+            return Outcome.FAILED;
         }
-        return reviewSession(id);
-    }
-
-    /** The sessions holding proposals or read requests; one that cannot be read is warned of. */
-    List<WorkshopManifest> waitingSessions() throws IOException {
-        var waiting = new ArrayList<WorkshopManifest>();
-        for (var id : store.listSessions()) {
-            try {
-                store.load(id).filter(WorkshopManifest::hasPendingWork).ifPresent(waiting::add);
-            } catch (IOException | RuntimeException e) {
-                BuildOutput.warn(format("Workshop session %s could not be read: %s", line(id),
-                        TerminalText.lines(messageOf(e))));
-            }
+        if (found == null) {
+            BuildOutput.error(format("there is no workshop session named '%s'.", line(session)),
+                    literal("Run 'isx workshop review' to review the session waiting for review."));
+            return Outcome.FAILED;
         }
-        return waiting;
-    }
-
-    private String chooseSession(List<WorkshopManifest> waiting) {
-        if (prompts == null) {
-            var details = new ArrayList<TerminalText>();
-            details.add(literal("Name the one to review:"));
-            waiting.forEach(m -> details.add(format("isx workshop review %s", line(m.metadata().sessionId()))));
-            BuildOutput.error(literal("several workshop sessions are waiting for review."), details.toArray(TerminalText[]::new));
-            return null;
-        }
-        var options = waiting.stream().map(m -> describeSession(m).text()).toList();
-        while (true) {
-            var answer = prompts.choose("Which workshop session should be reviewed?", options, null, "leave them for later");
-            if (answer == null || answer.isBlank()) return null;
-            var picked = parseNumber(answer, options.size());
-            if (picked > 0) return waiting.get(picked - 1).metadata().sessionId();
-            prompts.say("Please answer a number from 1 to " + options.size() + ".");
-        }
+        return reviewSession(session);
     }
 
     /** {@code <id>: 2 proposals, 1 read request}, and the instance it came from when known. */
