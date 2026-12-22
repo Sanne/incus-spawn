@@ -148,9 +148,14 @@ public final class AutoRemoteService {
         }
     }
 
-    /** Adds the remotes, returning what to report rather than reporting it, so any thread may. */
+    /**
+     * Adds the remotes, returning what to report rather than reporting it, so any thread may.
+     * An {@code isx workshop} instance gets none, and no cleanup record: its template's repositories
+     * say nothing about its project (design/git.md "Auto-remote: none for a workshop instance").
+     */
     static List<Message> add(String instanceName, JqValue instance, SpawnConfig loadedConfig,
                              java.util.Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
+        if (Metadata.isWorkshopInstance(instance)) return List.of();
         var messages = new ArrayList<Message>();
         var targets = new ArrayList<Target>();
         var metadata = instance.path("config");

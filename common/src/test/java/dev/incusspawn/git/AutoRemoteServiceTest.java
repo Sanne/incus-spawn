@@ -451,4 +451,37 @@ class AutoRemoteServiceTest {
         assertThat(messages).anyMatch(m -> !m.warning() && m.text().toString().contains("Added git remote 'work'"));
     }
 
+    /**
+     * A workshop's template says nothing about its project, so no checkout gets its remote (#3519),
+     * whether it matches the template's {@code repos:} or is recorded as a host source.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void onlyAWorkshopInstanceGetsNoRemotes(boolean workshop) throws Exception {
+        var matching = tempDir.resolve("code/app");
+        Files.createDirectories(matching);
+        runGit(matching, "init");
+        runGit(matching, "remote", "add", "origin", "https://github.com/owner/app.git");
+        var hostSource = tempDir.resolve("private");
+        Files.createDirectories(hostSource);
+        runGit(hostSource, "init");
+        appTemplate("host-path: \"" + tempDir.resolve("code") + "\"");
+        var config = new java.util.HashMap<String, Object>(java.util.Map.of(
+                Metadata.PARENT, "tpl-app",
+                Metadata.HOST_REPOSITORIES, io.hyperfoil.tools.jjq.value.JqValues.serialize(
+                        io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(
+                                java.util.Map.of("/home/agentuser/private", hostSource.toString())))));
+        if (workshop) config.put(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession());
+        var instance = io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(java.util.Map.of("config", config));
+
+        var said = new RecordingOutput();
+        AutoRemoteService.addRemotes("work", instance, said);
+
+        for (var dir : List.of(matching, hostSource)) {
+            assertThat(runGit(dir, "remote").lines().toList().contains("work")).as("%s", dir).isEqualTo(!workshop);
+        }
+        assertThat(Files.exists(HostRepoSources.cleanupFile("work"))).isEqualTo(!workshop);
+        if (workshop) assertThat(said.events()).isEmpty();
+    }
+
 }

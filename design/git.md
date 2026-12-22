@@ -217,6 +217,7 @@ When the user configures `host-paths` (and optionally `repo-paths`) in `config.y
   When the same repo name appears in more than one location, the operation fails with an error instructing the user to add an explicit `repo-paths` entry.
   Verify that any of the host repo's remotes (not just `origin`) match the container repo's URL (protocol-lenient comparison).
   If a match is found, add a remote named after the instance.
+  An `isx workshop` instance gets none (see "Auto-remote: none for a workshop instance" below).
 - **On `isx destroy`**: scan candidate host repos for any remote with a URL matching `isx://<instance-name>/` and remove it.
 
 `AutoRemoteService` reports its warnings (an existing remote of that name, a failed add) to the `Output` its caller passes, since the TUI renames instances while it draws, and quotes the repository's path or URL through `OutputFormat.oneLine` (#1624).
@@ -252,6 +253,15 @@ Within configured `host-paths`, subdirectories are scanned recursively up to 4 l
 This handles the common case where repos are organized in category subfolders (e.g. `~/Code/java/`, `~/Code/go/`).
 Direct-child matches take priority over nested matches.
 If the same repo name appears in multiple locations, the operation fails with an error instructing the user to add an explicit `repo-paths` entry to disambiguate.
+
+## Auto-remote: none for a workshop instance
+An `isx workshop` instance gets no automatic remotes, neither in a checkout that matches its template's `repos:` nor in one a `host-source` repository came from (#3519).
+The template is only where the workshop finds its agent, so its repositories say nothing about the project the workshop is for, and their remotes landed in unrelated checkouts.
+What a workshop makes is template proposals, which reach the host through `isx workshop review`, never through Git.
+`AutoRemoteService` checks the `workshop-session` stamp itself, before it looks at any repository or writes a cleanup record, so a branch and a rename in the TUI behave the same.
+Removal does not check the stamp, so destroying a workshop made by an older isx still removes its remotes.
+What this gives up: someone who commits project changes inside a workshop and wants to fetch them from the host adds the remote by hand.
+No automatic remote ever pointed at the workshop's clone of the project in `~/workspace`, so that clone already needed one added by hand.
 
 ## Auto-remote: added while the branch starts
 A branch adds its `isx://` remotes on a thread of its own, while the instance starts (`AutoRemoteService.addRemotesInBackground`).

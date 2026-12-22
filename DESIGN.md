@@ -226,6 +226,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Git remote helper: bash + Java split
   - Auto-remote: stateless cleanup vs state tracking
   - Auto-remote: opt-in via configuration
+  - Auto-remote: none for a workshop instance
   - Auto-remote: added while the branch starts
 - [MCP and external orchestrators](design/mcp.md)
   - MCP server: delegating work to isx instances
