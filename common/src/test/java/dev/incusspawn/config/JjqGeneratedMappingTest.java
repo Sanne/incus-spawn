@@ -8,15 +8,19 @@ import io.hyperfoil.tools.jjq.mapper.JqMapper;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -66,21 +70,26 @@ class JjqGeneratedMappingTest {
     }
 
     /**
-     * The generated mapping counts every field a class declares itself as a known key, ignored or
-     * not, and a known key never reaches the {@code @JqAnySetter}: a key in the file named after
-     * an ignored field would be neither bound nor reported (#1889). So a DTO that collects its
-     * undeclared keys keeps such fields in a superclass, whose fields are not counted.
+     * The generated mapping counts a field with a public accessor as a known key, {@code @JqIgnore}
+     * or not and inherited or not, and a known key never reaches the {@code @JqAnySetter}: a key in
+     * the file named after an ignored field would be neither bound nor reported (#1889). It skips a
+     * {@code transient} field, so that is how such a DTO marks one it does not bind.
      */
     @Test
-    void noDtoThatCollectsUndeclaredKeysDeclaresAFieldItDoesNotBind() {
+    void aDtoThatCollectsUndeclaredKeysMarksAFieldItDoesNotBindTransient() {
         var shadowing = REACHABLE.stream()
                 .filter(JjqGeneratedMappingTest::collectsUndeclaredKeys)
-                .flatMap(type -> java.util.Arrays.stream(type.getDeclaredFields()))
-                .filter(field -> !Modifier.isStatic(field.getModifiers()))
-                .filter(field -> Modifier.isTransient(field.getModifiers()) || field.isAnnotationPresent(JqIgnore.class))
+                .flatMap(JjqGeneratedMappingTest::fieldsWithInherited)
+                .filter(field -> field.isAnnotationPresent(JqIgnore.class))
                 .map(field -> field.getDeclaringClass().getSimpleName() + "." + field.getName())
+                .distinct()
                 .toList();
         assertEquals(List.of(), shadowing, "fields whose name, as a key, would be silently dropped");
+    }
+
+    private static Stream<Field> fieldsWithInherited(Class<?> type) {
+        return Stream.<Class<?>>iterate(type, Objects::nonNull, Class::getSuperclass)
+                .flatMap(c -> Arrays.stream(c.getDeclaredFields()));
     }
 
     private static boolean collectsUndeclaredKeys(Class<?> type) {

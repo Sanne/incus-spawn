@@ -1,24 +1,19 @@
 package dev.incusspawn.config;
 
-import io.hyperfoil.tools.jjq.mapper.JqIgnore;
-
 import java.nio.file.Path;
 
 /**
  * Where an {@link ImageDef} came from, which isx sets as it loads one and never reads from YAML.
  *
- * <p>A superclass because the generated mapping counts every field the class itself declares as
- * a known key, {@code @JqIgnore} or not: declared in {@link ImageDef}, a key named {@code source}
- * or {@code projectRoot} in a template would be dropped without the unknown-key warning (#1889).
- * An inherited field is not counted.
+ * <p>{@code transient} for the reason {@link UndeclaredKeys}' map is: a key named {@code source} or
+ * {@code projectRoot} in a template gets the unknown-key warning (#1889).
  */
 abstract class DefinitionOrigin extends MappedDefinition {
 
     /** What a warning about a key isx sets itself ends with. */
     static final String SET_BY_ISX = ", a file's value is ignored (#765)";
 
-    @JqIgnore
-    private String source = "unknown";
+    private transient String source = "unknown";
 
     /**
      * The project directory of a project-local definition ({@code .incus-spawn/images/} in the
@@ -26,8 +21,7 @@ abstract class DefinitionOrigin extends MappedDefinition {
      * repository was cloned, so its host-resources are confined to this directory (#765).
      * Never read from YAML: a definition must not be able to vouch for itself.
      */
-    @JqIgnore
-    private Path projectRoot;
+    private transient Path projectRoot;
 
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
