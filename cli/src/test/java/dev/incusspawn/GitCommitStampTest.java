@@ -1,8 +1,7 @@
 package dev.incusspawn;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.w3c.dom.Element;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -15,9 +14,12 @@ import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,19 +33,20 @@ import static org.junit.jupiter.api.Assertions.fail;
  * <p>
  * Agents and the Mac runner build from worktrees and quote this commit in "Verified on" lines;
  * {@code git-commit-id-maven-plugin} stamped the main clone's HEAD there instead. The test runs
- * each module's stamping plugin, exactly as its pom declares it, in a throwaway pom inside a
+ * each module's stamping plugin, exactly as its pom declares it, in a throwaway pom of its own inside a
  * worktree whose HEAD differs from its main clone's.
  */
 class GitCommitStampTest {
 
     private static final String DESCRIBE_FORMAT = "%(describe:tags=true,match=v[0-9]*)";
+    private static final List<String> MODULES = List.of("cli", "proxy");
+    private static final String STAMP = "target/classes/git.properties";
 
     @TempDir
     Path tmp;
 
-    @ParameterizedTest
-    @ValueSource(strings = {"pom.xml", "../proxy/pom.xml"})
-    void stampsTheWorktreeHeadNotTheMainClones(String modulePom) throws Exception {
+    @Test
+    void stampsTheWorktreeHeadNotTheMainClones() throws Exception {
         var clone = Files.createDirectories(tmp.resolve("clone"));
         git(clone, "init", "-q");
         git(clone, "commit", "-q", "--allow-empty", "-m", "worktree's commit");
@@ -52,24 +55,22 @@ class GitCommitStampTest {
         var worktree = tmp.resolve("worktree");
         git(clone, "worktree", "add", "-q", worktree.toString(), worktreeHead);
 
-        assertEquals("0.0.0-SNAPSHOT", stamp(worktree, modulePom), "a checkout without tags still builds");
+        assertEquals("0.0.0-SNAPSHOT", stamp(worktree), "a checkout without tags still builds");
 
-        var props = new Properties();
-        try (var in = Files.newInputStream(worktree.resolve("target/classes/git.properties"))) {
-            props.load(in);
+        for (var module : MODULES) {
+            var props = stamped(worktree, module);
+            assertEquals(worktreeHead, props.getProperty("git.commit.id"),
+                    module + " stamps the worktree's HEAD, not the main clone's");
+            assertTrue(List.of("", DESCRIBE_FORMAT).contains(props.getProperty("git.commit.id.describe")),
+                    "no reachable tag yields an empty description, or an unexpanded placeholder on older Git");
         }
-        assertEquals(worktreeHead, props.getProperty("git.commit.id"),
-                modulePom + " stamps the worktree's HEAD, not the main clone's");
-        assertTrue(List.of("", DESCRIBE_FORMAT).contains(props.getProperty("git.commit.id.describe")),
-                "no reachable tag yields an empty description, or an unexpanded placeholder on older Git");
 
         git(worktree, "tag", "nightly");
-        assertEquals("0.0.0-SNAPSHOT", stamp(worktree, modulePom), "an unrelated tag is not a release version");
+        assertEquals("0.0.0-SNAPSHOT", stamp(worktree), "an unrelated tag is not a release version");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"pom.xml", "../proxy/pom.xml"})
-    void stampsTheWorktreesTagAndDistance(String modulePom) throws Exception {
+    @Test
+    void stampsTheWorktreesTagAndDistance() throws Exception {
         var clone = Files.createDirectories(tmp.resolve("clone"));
         git(clone, "init", "-q");
         Files.writeString(clone.resolve("tracked.txt"), "original\n");
@@ -90,41 +91,70 @@ class GitCommitStampTest {
         var supportsDescribe = !git(worktree, "log", "-1", "--format=" + DESCRIBE_FORMAT).equals(DESCRIBE_FORMAT);
         var atTag = supportsDescribe ? "1.2.3+0" : "0.0.0-SNAPSHOT";
         var afterTag = supportsDescribe ? "1.2.3+5" : "0.0.0-SNAPSHOT";
-        assertEquals(atTag, stamp(worktree, modulePom), "an exact tag retains a snapshot marker");
+        assertEquals(atTag, stamp(worktree), "an exact tag retains a snapshot marker");
         Files.writeString(worktree.resolve("tracked.txt"), "changed at the tag\n");
-        assertEquals(atTag, stamp(worktree, modulePom), "a dirty exact tag is still a snapshot build");
+        assertEquals(atTag, stamp(worktree), "a dirty exact tag is still a snapshot build");
         git(worktree, "restore", "--", "tracked.txt");
         git(worktree, "checkout", "-q", "--detach", worktreeHead);
-        assertEquals(afterTag, stamp(worktree, modulePom), "only tags reachable from the worktree count");
+        assertEquals(afterTag, stamp(worktree), "only tags reachable from the worktree count");
         Files.writeString(worktree.resolve("tracked.txt"), "changed\n");
-        assertEquals(afterTag, stamp(worktree, modulePom), "unstaged changes do not affect the committed version");
+        assertEquals(afterTag, stamp(worktree), "unstaged changes do not affect the committed version");
         git(worktree, "add", "tracked.txt");
-        assertEquals(afterTag, stamp(worktree, modulePom), "staged changes do not affect the committed version");
+        assertEquals(afterTag, stamp(worktree), "staged changes do not affect the committed version");
     }
 
-    private static String stamp(Path worktree, String modulePom) throws Exception {
-        Files.writeString(worktree.resolve("pom.xml"), stampingPom(Path.of(modulePom)));
+    /**
+     * Stamps {@code worktree} with every module's plugin and answers the version they all display.
+     * One Maven run for both, since starting Maven is most of this test's time (#3425).
+     */
+    private static String stamp(Path worktree) throws Exception {
+        Files.writeString(worktree.resolve("pom.xml"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>test</groupId>
+                  <artifactId>git-commit-stamp</artifactId>
+                  <version>1</version>
+                  <packaging>pom</packaging>
+                  <modules>%s</modules>
+                </project>
+                """.formatted(MODULES.stream().map(module -> "<module>" + module + "</module>").collect(Collectors.joining())));
+        for (var module : MODULES) {
+            // No stamp of an earlier run may stand in for this one's
+            Files.deleteIfExists(worktree.resolve(module).resolve(STAMP));
+            Files.writeString(Files.createDirectories(worktree.resolve(module)).resolve("pom.xml"), stampingPom(module));
+        }
         var mvn = new ArrayList<>(List.of(mvn(), "-o", "-q", "-B", "generate-resources"));
         // Offline, so the nested build must look where the outer one resolved the plugin.
         var localRepository = System.getProperty("isx.test.localRepository");
         if (localRepository != null && !localRepository.isBlank()) mvn.add("-Dmaven.repo.local=" + localRepository);
         run(worktree, mvn.toArray(String[]::new));
-        var props = new Properties();
-        try (var in = Files.newInputStream(worktree.resolve("target/classes/git.properties"))) {
-            props.load(in);
+        var versions = new LinkedHashMap<String, String>();
+        for (var module : MODULES) {
+            var props = stamped(worktree, module);
+            assertNotNull(props.getProperty("git.commit.id.describe"),
+                    module + "'s git.properties includes the description alongside the commit hash");
+            var buildProps = new Properties();
+            buildProps.setProperty("app.version", "0.0.0-SNAPSHOT");
+            var build = BuildInfo.createInstance(buildProps, props);
+            assertEquals("0.0.0-SNAPSHOT", build.version(), "Git descriptions do not change template stamps");
+            assertTrue(build.isDev(), "snapshot builds remain development builds, even at a tag with local edits");
+            versions.put(module, build.displayVersion());
         }
-        var description = props.getProperty("git.commit.id.describe");
-        assertNotNull(description, "git.properties includes the description alongside the commit hash");
-        var buildProps = new Properties();
-        buildProps.setProperty("app.version", "0.0.0-SNAPSHOT");
-        var build = BuildInfo.createInstance(buildProps, props);
-        assertEquals("0.0.0-SNAPSHOT", build.version(), "Git descriptions do not change template stamps");
-        assertTrue(build.isDev(), "snapshot builds remain development builds, even at a tag with local edits");
-        return build.displayVersion();
+        assertEquals(1, Set.copyOf(versions.values()).size(), "every module displays one version: " + versions);
+        return versions.get(MODULES.getFirst());
     }
 
-    /** A minimal pom holding only the plugins and executions of {@code modulePom} that stamp {@code git.commit.id}. */
-    private static String stampingPom(Path modulePom) throws Exception {
+    private static Properties stamped(Path worktree, String module) throws IOException {
+        var props = new Properties();
+        try (var in = Files.newInputStream(worktree.resolve(module).resolve(STAMP))) {
+            props.load(in);
+        }
+        return props;
+    }
+
+    /** A minimal pom holding only the plugins and executions of {@code module}'s pom that stamp {@code git.commit.id}. */
+    private static String stampingPom(String module) throws Exception {
+        var modulePom = Path.of("..", module, "pom.xml");
         var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(modulePom.toFile());
         var transformer = TransformerFactory.newInstance().newTransformer();
         transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
@@ -150,12 +180,12 @@ class GitCommitStampTest {
                 <project xmlns="http://maven.apache.org/POM/4.0.0">
                   <modelVersion>4.0.0</modelVersion>
                   <groupId>test</groupId>
-                  <artifactId>git-commit-stamp</artifactId>
+                  <artifactId>%s</artifactId>
                   <version>1</version>
                   <packaging>jar</packaging>
                   <build><plugins>%s</plugins></build>
                 </project>
-                """.formatted(plugins);
+                """.formatted(module, plugins);
     }
 
     private static String mvn() {
