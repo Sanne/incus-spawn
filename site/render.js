@@ -228,7 +228,7 @@ const frontMatter = md => {
 // Guide categories for the /guides index and sidebar reading order. Any new guide not listed here
 // falls into a trailing "More guides" group automatically so nothing is ever dropped.
 const GUIDE_GROUPS = [
-  { heading: 'Getting started', slugs: ['next', 'project-template', 'agent-commits'] },
+  { heading: 'Getting started', slugs: ['next', 'project-template', 'workshop', 'agent-commits'] },
   { heading: 'Coding agents', slugs: ['claude-code', 'codex-cli', 'ollama', 'delegate-over-mcp'] },
   { heading: 'Workflows and infrastructure', slugs: ['zmx', 'herdr', 'orca', 'reposilite', 'github-actions-runner'] },
   { heading: 'Contributing to projects', slugs: ['contribute-to-quarkus', 'contribute-to-hibernate-orm', 'openjdk'] },

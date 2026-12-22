@@ -899,6 +899,8 @@ Write or improve a template with your coding agent, which runs in an instance of
 The agent reads isx's documentation and definitions, tries packages and commands in the instance, and proposes template files.
 Nothing it proposes changes your templates until you review it on the host.
 
+[Let your agent write an isx template](guides/workshop.md) goes through a workshop step by step.
+
 ```shell
 isx workshop [<template>] [options]
 ```
