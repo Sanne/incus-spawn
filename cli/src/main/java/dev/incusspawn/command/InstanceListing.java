@@ -59,7 +59,7 @@ public final class InstanceListing {
             nodes = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(listingJson);
         } catch (RuntimeException e) {
             var detail = Jjq.brief(e);
-            throw new IncusException("Cannot read the instance listing from Incus: " + detail, e);
+            throw Jjq.tracedAs(e, new IncusException("Cannot read the instance listing from Incus: " + detail));
         }
         return collectEntries(nodes);
     }

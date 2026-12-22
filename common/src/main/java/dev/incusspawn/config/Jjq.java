@@ -229,14 +229,17 @@ public final class Jjq {
         return String.valueOf(refused.getMessage()).startsWith("Unpaired surrogate escape");
     }
 
-    /**
-     * Without {@code refused} as its cause, whose message quotes a piece of the document after the
-     * reason; its stack trace is kept, so a trace still shows where jjq refused.
-     */
     private static IllegalArgumentException notJson(String source, IllegalArgumentException refused) {
-        var e = new IllegalArgumentException(source + " is not valid JSON: " + brief(refused));
-        e.setStackTrace(refused.getStackTrace());
-        return e;
+        return tracedAs(refused, new IllegalArgumentException(source + " is not valid JSON: " + brief(refused)));
+    }
+
+    /**
+     * {@code reported}, thrown in place of jjq's {@code refused}: with its stack trace, so a trace
+     * still shows where jjq refused, and not with it as the cause, whose message quotes the document.
+     */
+    public static <E extends Exception> E tracedAs(Throwable refused, E reported) {
+        reported.setStackTrace(refused.getStackTrace());
+        return reported;
     }
 
     /**

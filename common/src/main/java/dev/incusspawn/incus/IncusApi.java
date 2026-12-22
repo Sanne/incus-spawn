@@ -1056,7 +1056,7 @@ class IncusApi {
         try {
             return JqValues.parseStrict(body);
         } catch (RuntimeException e) {
-            throw new IncusException("Incus REST response was not JSON: " + Jjq.brief(e), e);
+            throw Jjq.tracedAs(e, new IncusException("Incus REST response was not JSON: " + Jjq.brief(e)));
         }
     }
 

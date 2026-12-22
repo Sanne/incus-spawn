@@ -159,8 +159,7 @@ public abstract class SessionStore<T> {
         try {
             rootNode = JqValues.parseStrict(text);
         } catch (IllegalArgumentException e) {
-            // Not the cause: its message quotes the file, which holds the session's tokens
-            throw new IllegalStateException("Malformed session file: " + file + ": " + Jjq.brief(e));
+            throw Jjq.tracedAs(e, new IllegalStateException("Malformed session file: " + file + ": " + Jjq.brief(e)));
         }
         var sessionId = rootNode.pathText("session_id", "");
         var refreshing = rootNode.pathText("refreshing", "");

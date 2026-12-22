@@ -366,7 +366,7 @@ public record WorkshopManifest(
         try {
             root = JqValues.parseStrict(json);
         } catch (IllegalArgumentException e) {
-            throw new IOException("Workshop manifest is not valid JSON: " + Jjq.brief(e), e);
+            throw Jjq.tracedAs(e, new IOException("Workshop manifest is not valid JSON: " + Jjq.brief(e)));
         }
         if (!(root instanceof JqObject obj)) {
             throw new IOException("Workshop manifest root must be a JSON object");
