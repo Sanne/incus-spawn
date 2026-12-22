@@ -178,9 +178,11 @@ public final class AiHelpToolLoop {
         return new AiHelpClient.AiResponse(answer.toString(), end.usage(), end.note());
     }
 
+    /** Sends the turns of one question. */
     private static TurnSender sender(SpawnConfig config) {
+        var gcloud = new AiHelpClient.GcloudToken();
         return (history, blocks, tools, allowTools, target, effort, chunks) ->
-                AiHelpClient.sendTurn(history, blocks, tools, allowTools, config, target, effort, chunks);
+                AiHelpClient.sendTurn(history, blocks, tools, allowTools, config, target, gcloud, effort, chunks);
     }
 
     /** Runs the multi-turn tool loop at default effort ({@link AiHelpClient.Effort#MEDIUM}). */
