@@ -653,7 +653,7 @@ Jackson's semantics are the ones users' files were written against, so where jjq
   Stdio `isx mcp` and the AI providers' event streams read a line's bytes through `ByteLines`.
   Exec output reaches its readers already decoded, so readers of it, such as the agents' event tails, `ModelCheck.refusal`, `HerdrIntegration`, `GeminiSetup.selectApiKeyAuth` and `ClaudeSetup.parseClaudeJson`, still parse a `String`.
   The escapes are rewritten, length for length, only after the strict parse refused one, so a clean document costs nothing and a later error's position holds.
-  jjq offers the choice in its `ParseOptions` since 0.3.0 (`LoneSurrogatePolicy.REPLACE`), but in 0.3.1 it still refuses one in an object's key.
+  jjq offers the choice in its `ParseOptions` since 0.3.0 (`LoneSurrogatePolicy.REPLACE`), but in 0.3.1 it still refuses one in an object's key, by choice (Hyperfoil/jjq#337 asks to change that).
   The rewrite goes when that option covers keys.
 - An `Integer` field binds through `IntegerConverter`: jjq bound `.inf` and `.nan` as 0 before 0.2.4, which for `orphan-grace-hours` in `mcp.yaml` or `max-instances` would fail open, and refuses `""`, which Jackson left unset (a word, a boolean, a fraction or an out-of-range number it refuses itself since 0.2.3).
   Since 0.2.4 taking their decimal value throws, so `Jjq.exactInt` refuses a non-finite number before it does.
