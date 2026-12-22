@@ -1,7 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.ai.AiHelpClient;
-import dev.incusspawn.ai.HelpContext;
+import dev.incusspawn.ai.AiHelpToolLoop;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.RecordingOutput.Event;
 import dev.incusspawn.util.RecordingOutput.Kind;
@@ -50,7 +50,7 @@ class DoctorExplainTest {
                 () -> fail("a small bundle is sent without asking"), answering(sent))));
 
         assertEquals(1, sent.size());
-        assertEquals(HelpContext.systemBlocks(false), sent.getFirst().systemBlocks());
+        assertEquals(AiHelpToolLoop.systemBlocks(false), sent.getFirst().systemBlocks());
         var question = sent.getFirst().question();
         assertTrue(question.startsWith(DoctorExplain.BRIEF), question);
         assertTrue(question.contains("--- proxy.log ---\ninjecting <isx:redacted:github.token> for github.com\n"), question);
@@ -61,7 +61,7 @@ class DoctorExplainTest {
         // Which account is billed comes first, the answer is the result, the token split last
         var notes = recorded.events(Kind.NOTE).stream().map(Event::msg).toList();
         assertTrue(notes.getFirst().startsWith("Sending ") && notes.getFirst()
-                .endsWith(" of redacted findings, logs and configuration to work (Anthropic API key), which is billed for it."),
+                .endsWith(" of redacted findings, logs and configuration to work (Anthropic API key), in up to 4 requests that are each billed to it."),
                 notes.toString());
         assertEquals(List.of("The proxy is not running.", "Run isx proxy start."), recorded.resultLines());
         assertEquals("51.2k tokens in (51.2k from cache) · 300 out", notes.getLast());
@@ -92,7 +92,7 @@ class DoctorExplainTest {
         assertEquals(List.of(), sent, "declined, so nothing left the machine");
         var question = declining.questions().getFirst();
         assertTrue(question.startsWith("Send 10") && question.contains(" KB of redacted findings")
-                && question.contains("to work (Vertex AI), which is billed for it?"), question);
+                && question.contains("to work (Vertex AI), in up to 4 requests that are each billed to it?"), question);
         assertEquals(List.of(new Event(Kind.NOTE, "Nothing was sent.")), recorded.events(Kind.NOTE));
 
         RecordingOutput.during(() -> assertTrue(DoctorExplain.run(bundle(log), "work (Vertex AI)",

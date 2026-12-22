@@ -90,6 +90,16 @@ public class AiHelpClient {
     public record Usage(long inputTokens, long cacheReadTokens, long cacheWriteTokens, long outputTokens) {
         public static final Usage NONE = new Usage(0, 0, 0, 0);
 
+        /** Sums token counts across multiple turns of a tool-calling loop. */
+        public Usage plus(Usage other) {
+            if (other == null) return this;
+            return new Usage(
+                    inputTokens + other.inputTokens,
+                    cacheReadTokens + other.cacheReadTokens,
+                    cacheWriteTokens + other.cacheWriteTokens,
+                    outputTokens + other.outputTokens);
+        }
+
         public long totalInputTokens() {
             return inputTokens + cacheReadTokens + cacheWriteTokens;
         }
@@ -119,8 +129,63 @@ public class AiHelpClient {
     public static final String VERTEX_MODEL = ModelIds.get("ai-help-vertex");
     public static final String OPENAI_MODEL = ModelIds.get("ai-help-openai");
     public static final String GEMINI_MODEL = ModelIds.get("ai-help-gemini");
+    /** Reasoning effort requested from a provider. */
+    public enum Effort {
+        LOW("low", "LOW"),
+        MEDIUM("medium", "MEDIUM"),
+        HIGH("high", "HIGH");
+
+        private final String lower;
+        private final String upper;
+
+        Effort(String lower, String upper) {
+            this.lower = lower;
+            this.upper = upper;
+        }
+
+        public String claudeValue() { return lower; }
+        public String openaiValue() { return lower; }
+        public String geminiValue() { return upper; }
+    }
+
+    /** A read-only tool offered to the model during a multi-turn help loop. */
+    public record ToolSpec(String name, String description, JqObject inputSchema) {}
+
+    /** A tool call emitted by the model; {@code thoughtSignature} is echoed back to Gemini when present. */
+    public record ToolCall(String id, String name, JqValue arguments, String thoughtSignature) {
+        public ToolCall(String id, String name, JqValue arguments) {
+            this(id, name, arguments, null);
+        }
+    }
+
+    /** Result of executing one {@link ToolCall}. */
+    public record ToolResult(String callId, String name, String content) {}
+
+    /** One message in a multi-turn help conversation. */
+    public sealed interface Message {
+        record UserText(String text) implements Message {}
+        /**
+         * An assistant turn recorded in multi-turn history. {@code contentBlocks} is
+         * {@link Turn#contentBlocks}, which a Claude request replays in place of the other two.
+         */
+        record AssistantTurn(String text, List<ToolCall> toolCalls, List<JqObject> contentBlocks) implements Message {}
+        record ToolResults(List<ToolResult> results) implements Message {}
+    }
+
+    /**
+     * Outcome of one streamed turn: emitted text, any requested tool calls, token usage, and stop
+     * note. {@code contentBlocks}, from Claude alone, holds the turn's text, tool calls and signed
+     * thinking in the order they streamed: Anthropic wants a turn that called tools back unchanged.
+     */
+    public record Turn(String text, List<ToolCall> toolCalls, List<JqObject> contentBlocks, Usage usage, String note) {
+        public Turn(String text, List<ToolCall> toolCalls, Usage usage, String note) {
+            this(text, toolCalls, List.of(), usage, note);
+        }
+        public StreamEnd streamEnd() { return new StreamEnd(usage, note); }
+    }
+
     /** How hard each model thinks before answering (see {@link #messagesBody}, {@link #openAiBody}, {@link #geminiBody}). */
-    static final String EFFORT = "medium";
+    static final String EFFORT = Effort.MEDIUM.claudeValue();
     /** The Messages API version a Vertex request names in its body. */
     static final String VERTEX_VERSION = "vertex-2023-10-16";
     /**
@@ -315,24 +380,62 @@ public class AiHelpClient {
     /** Like {@link #ask}, handing the answer to {@code onChunk} as it arrives. */
     public static StreamEnd askStreaming(String question, List<String> systemBlocks, SpawnConfig config,
                                      Target target, Consumer<String> onChunk) throws IOException {
+        return askStreaming(question, systemBlocks, config, target, Effort.MEDIUM, onChunk);
+    }
+
+    /** Like {@link #askStreaming}, with an explicit reasoning {@code effort}. */
+    public static StreamEnd askStreaming(String question, List<String> systemBlocks, SpawnConfig config,
+                                     Target target, Effort effort, Consumer<String> onChunk) throws IOException {
         try {
-            return send(question, systemBlocks, config, target, onChunk);
+            var limits = effort == null || effort == Effort.MEDIUM
+                    ? HELP : new Limits(HELP.timeout(), null, effort.claudeValue());
+            return send(question, systemBlocks, config, target, limits, onChunk);
+        } catch (ApiError e) {
+            throw e.withAdvice(rejectedKeyAdvice(target, e.status(), e.keyInvalid));
+        }
+    }
+
+    /**
+     * Sends one turn of a multi-turn conversation to {@code target}, streaming any text deltas to
+     * {@code onChunk} and collecting any tool calls returned in the stream. When {@code allowToolCalls}
+     * is false, {@code tools} are still sent (required by Anthropic whenever history holds
+     * {@code tool_use}/{@code tool_result} blocks, and preserves the prompt-cache prefix) with
+     * tool calling disabled via the provider's {@code none} mode.
+     */
+    public static Turn sendTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                                boolean allowToolCalls, SpawnConfig config, Target target, Effort effort,
+                                Consumer<String> onChunk) throws IOException {
+        try {
+            var limits = effort == null || effort == Effort.MEDIUM
+                    ? HELP : new Limits(HELP.timeout(), null, effort.claudeValue());
+            var toolList = tools == null ? List.<ToolSpec>of() : tools;
+            return switch (target.provider()) {
+                case ANTHROPIC -> streamAnthropicTurn(history, systemBlocks, toolList, allowToolCalls, target.model(),
+                        claudeAccount(config, target), limits, onChunk);
+                case VERTEX -> streamVertexTurn(history, systemBlocks, toolList, allowToolCalls, target.model(),
+                        claudeAccount(config, target), limits, onChunk);
+                case OPENAI -> streamOpenAiTurn(history,
+                        systemBlocks.size() == 1 ? systemBlocks.getFirst() : String.join("", systemBlocks),
+                        toolList, allowToolCalls, target.model(), targetKey(config, target), limits, onChunk);
+                case GEMINI -> streamGeminiTurn(history, systemBlocks, toolList, allowToolCalls, target.model(),
+                        targetKey(config, target), limits, onChunk);
+            };
         } catch (ApiError e) {
             throw e.withAdvice(rejectedKeyAdvice(target, e.status(), e.keyInvalid));
         }
     }
 
     private static StreamEnd send(String question, List<String> systemBlocks, SpawnConfig config,
-                                  Target target, Consumer<String> onChunk) throws IOException {
+                                  Target target, Limits limits, Consumer<String> onChunk) throws IOException {
         return switch (target.provider()) {
             case ANTHROPIC -> streamAnthropic(question, systemBlocks, target.model(),
-                    claudeAccount(config, target), onChunk);
+                    claudeAccount(config, target), limits, onChunk);
             case VERTEX -> streamVertex(question, systemBlocks, target.model(),
-                    claudeAccount(config, target), onChunk);
+                    claudeAccount(config, target), limits, onChunk);
             case OPENAI -> streamOpenAI(question,
                     systemBlocks.size() == 1 ? systemBlocks.getFirst() : String.join("", systemBlocks),
-                    target.model(), targetKey(config, target), HELP, onChunk);
-            case GEMINI -> streamGemini(question, systemBlocks, target.model(), targetKey(config, target), HELP, onChunk);
+                    target.model(), targetKey(config, target), limits, onChunk);
+            case GEMINI -> streamGemini(question, systemBlocks, target.model(), targetKey(config, target), limits, onChunk);
         };
     }
 
@@ -360,7 +463,7 @@ public class AiHelpClient {
     public static void checkKey(SpawnConfig config, Target target) throws IOException {
         Consumer<String> ignored = chunk -> { };
         switch (target.provider()) {
-            case OPENAI -> streamOpenAI(openAiKeyCheckBody(target.model()), targetKey(config, target), KEY_CHECK.timeout(), ignored);
+            case OPENAI -> streamOpenAiResponses(openAiKeyCheckBody(target.model()), targetKey(config, target), KEY_CHECK.timeout(), ignored);
             case GEMINI -> streamGemini(geminiKeyCheckBody(), target.model(), targetKey(config, target), KEY_CHECK.timeout(), ignored);
             case ANTHROPIC, VERTEX -> throw new IllegalArgumentException("only an OpenAI or Gemini key is checked this way");
         }
@@ -463,16 +566,84 @@ public class AiHelpClient {
      * Sonnet 5.5 thinks before every answer (design/accounts.md "AI help credentials" has the measurement).
      */
     static JqObject messagesBody(String versionKey, String version, String question, List<String> systemBlocks) {
-        return JqObject.builder(6)
+        return messagesBody(versionKey, version, List.of(new Message.UserText(question)), systemBlocks, List.of(), true, HELP);
+    }
+
+    static JqObject messagesBody(String versionKey, String version, List<Message> history,
+                                 List<String> systemBlocks, List<ToolSpec> tools, boolean allowToolCalls, Effort effort) {
+        var limits = effort == null || effort == Effort.MEDIUM
+                ? HELP : new Limits(HELP.timeout(), null, effort.claudeValue());
+        return messagesBody(versionKey, version, history, systemBlocks, tools, allowToolCalls, limits);
+    }
+
+    private static JqObject messagesBody(String versionKey, String version, List<Message> history,
+                                         List<String> systemBlocks, List<ToolSpec> tools,
+                                         boolean allowToolCalls, Limits limits) {
+        boolean offersTools = tools != null && !tools.isEmpty();
+        var messages = JqArray.arrayBuilder();
+        for (int idx = 0; idx < history.size(); idx++) {
+            var msg = history.get(idx);
+            // Cached only for a next round to read: a turn without tool calls is the last, and its
+            // changed tool_choice already loses the messages' cache
+            boolean cached = idx == history.size() - 1 && offersTools && allowToolCalls;
+            switch (msg) {
+                case Message.UserText u -> {
+                    var message = JqObject.builder(2).put("role", "user");
+                    if (cached) {
+                        // A tool round sends the question again, and isx doctor --explain's holds a whole bundle
+                        message.put("content", JqArray.arrayBuilder().add(JqObject.builder(3)
+                                .put("type", "text").put("text", u.text())
+                                .put("cache_control", JqObject.builder(1).put("type", "ephemeral").build())
+                                .build()).build());
+                    } else {
+                        message.put("content", u.text());
+                    }
+                    messages.add(message.build());
+                }
+                case Message.AssistantTurn a -> {
+                    var content = JqArray.arrayBuilder();
+                    a.contentBlocks().forEach(content::add);
+                    messages.add(JqObject.builder(2).put("role", "assistant").put("content", content.build()).build());
+                }
+                case Message.ToolResults tr -> {
+                    var content = JqArray.arrayBuilder();
+                    for (int rIdx = 0; rIdx < tr.results().size(); rIdx++) {
+                        var r = tr.results().get(rIdx);
+                        var item = JqObject.builder(4)
+                                .put("type", "tool_result")
+                                .put("tool_use_id", r.callId())
+                                .put("content", r.content());
+                        if (cached && rIdx == tr.results().size() - 1) {
+                            item.put("cache_control", JqObject.builder(1).put("type", "ephemeral").build());
+                        }
+                        content.add(item.build());
+                    }
+                    messages.add(JqObject.builder(2).put("role", "user").put("content", content.build()).build());
+                }
+            }
+        }
+        var builder = JqObject.builder(8)
                 .put(versionKey, version)
                 .put("max_tokens", 4096L)
                 .put("stream", true)
-                .put("output_config", JqObject.builder(1).put("effort", EFFORT).build())
+                .put("output_config", JqObject.builder(1).put("effort", limits.effort()).build())
                 .put("system", cachedSystem(systemBlocks))
-                .put("messages", JqArray.arrayBuilder()
-                        .add(JqObject.builder(2).put("role", "user").put("content", question).build())
-                        .build())
-                .build();
+                .put("messages", messages.build());
+        if (offersTools) {
+            var arr = JqArray.arrayBuilder();
+            for (var t : tools) {
+                arr.add(JqObject.builder(3)
+                        .put("name", t.name())
+                        .put("description", t.description())
+                        .put("input_schema", t.inputSchema())
+                        .build());
+            }
+            builder.put("tools", arr.build());
+            if (!allowToolCalls) {
+                builder.put("tool_choice", JqObject.builder(1).put("type", "none").build());
+            }
+        }
+        return builder.build();
     }
 
     private static SpawnConfig.ClaudeAccount claudeAccount(SpawnConfig config, Target target) throws IOException {
@@ -496,28 +667,42 @@ public class AiHelpClient {
     }
 
     private static StreamEnd streamAnthropic(String question, List<String> systemBlocks, String model,
-                                         SpawnConfig.ClaudeAccount account,
+                                         SpawnConfig.ClaudeAccount account, Limits limits,
                                          Consumer<String> onChunk) throws IOException {
-        var body = messagesBody("model", model, question, systemBlocks);
+        return streamAnthropicTurn(List.of(new Message.UserText(question)), systemBlocks, List.of(), true,
+                model, account, limits, onChunk).streamEnd();
+    }
+
+    private static Turn streamAnthropicTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                                            boolean allowToolCalls, String model, SpawnConfig.ClaudeAccount account,
+                                            Limits limits, Consumer<String> onChunk) throws IOException {
+        var body = messagesBody("model", model, history, systemBlocks, tools, allowToolCalls, limits);
 
         var builder = HttpRequest.newBuilder()
                 .uri(URI.create("https://api.anthropic.com/v1/messages"))
                 .header("Content-Type", "application/json")
                 .header("anthropic-version", "2023-06-01")
-                .timeout(Duration.ofSeconds(120))
+                .timeout(limits.timeout())
                 .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
 
         builder.header("x-api-key", account.getApiKey());
 
-        return processStream(sendStream(builder.build()), onChunk);
+        return processTurn(sendStream(builder.build()), onChunk);
     }
 
     private static StreamEnd streamVertex(String question, List<String> systemBlocks, String model,
-                                      SpawnConfig.ClaudeAccount account,
+                                      SpawnConfig.ClaudeAccount account, Limits limits,
                                       Consumer<String> onChunk) throws IOException {
+        return streamVertexTurn(List.of(new Message.UserText(question)), systemBlocks, List.of(), true,
+                model, account, limits, onChunk).streamEnd();
+    }
+
+    private static Turn streamVertexTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                                         boolean allowToolCalls, String model, SpawnConfig.ClaudeAccount account,
+                                         Limits limits, Consumer<String> onChunk) throws IOException {
         var gcpToken = getGcloudAccessToken();
 
-        var body = messagesBody("anthropic_version", VERTEX_VERSION, question, systemBlocks);
+        var body = messagesBody("anthropic_version", VERTEX_VERSION, history, systemBlocks, tools, allowToolCalls, limits);
 
         var region = account.getCloudMlRegion();
         var project = account.getVertexProjectId();
@@ -530,17 +715,103 @@ public class AiHelpClient {
                 .uri(URI.create(uri))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + gcpToken)
-                .timeout(Duration.ofSeconds(120))
+                .timeout(limits.timeout())
                 .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
                 .build();
 
-        return processStream(sendStream(request), onChunk);
+        return processTurn(sendStream(request), onChunk);
     }
 
     private static StreamEnd streamOpenAI(String question, String systemPrompt, String model,
                                       String apiKey, Limits limits,
                                       Consumer<String> onChunk) throws IOException {
         return streamOpenAI(openAiBody(question, systemPrompt, model, limits), apiKey, limits.timeout(), onChunk);
+    }
+
+    private static Turn streamOpenAiTurn(List<Message> history, String systemPrompt, List<ToolSpec> tools,
+                                         boolean allowToolCalls, String model, String apiKey, Limits limits,
+                                         Consumer<String> onChunk) throws IOException {
+        // GPT-6 models reject reasoning_effort + tools on /v1/chat/completions and support both on /v1/responses
+        return streamOpenAiResponses(openAiResponsesBody(history, systemPrompt, tools, allowToolCalls, model, limits),
+                apiKey, limits.timeout(), onChunk);
+    }
+
+    private static Turn streamOpenAiResponses(JqObject body, String apiKey, Duration timeout,
+                                              Consumer<String> onChunk) throws IOException {
+        var request = HttpRequest.newBuilder()
+                .uri(URI.create("https://api.openai.com/v1/responses"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .timeout(timeout)
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
+                .build();
+        return processOpenAiResponsesTurn(sendStream(request), onChunk);
+    }
+
+    /** An OpenAI Responses API request for a multi-turn tool-calling conversation (with reasoning enabled). */
+    static JqObject openAiResponsesBody(List<Message> history, String systemPrompt, List<ToolSpec> tools,
+                                        boolean allowToolCalls, String model, Effort effort) {
+        var limits = effort == null || effort == Effort.MEDIUM
+                ? HELP : new Limits(HELP.timeout(), null, effort.openaiValue());
+        return openAiResponsesBody(history, systemPrompt, tools, allowToolCalls, model, limits);
+    }
+
+    private static JqObject openAiResponsesBody(List<Message> history, String systemPrompt, List<ToolSpec> tools,
+                                                boolean allowToolCalls, String model, Limits limits) {
+        var input = JqArray.arrayBuilder();
+        for (var msg : history) {
+            switch (msg) {
+                case Message.UserText u -> input.add(JqObject.builder(2)
+                        .put("role", "user").put("content", u.text()).build());
+                case Message.AssistantTurn a -> {
+                    if (a.text() != null && !a.text().isEmpty()) {
+                        input.add(JqObject.builder(2).put("role", "assistant").put("content", a.text()).build());
+                    }
+                    for (var call : a.toolCalls()) {
+                        input.add(JqObject.builder(4)
+                                .put("type", "function_call")
+                                .put("call_id", call.id())
+                                .put("name", call.name())
+                                .put("arguments", call.arguments().toJsonString())
+                                .build());
+                    }
+                }
+                case Message.ToolResults tr -> {
+                    for (var r : tr.results()) {
+                        input.add(JqObject.builder(3)
+                                .put("type", "function_call_output")
+                                .put("call_id", r.callId())
+                                .put("output", r.content())
+                                .build());
+                    }
+                }
+            }
+        }
+        var builder = JqObject.builder(9)
+                .put("model", model)
+                .put("stream", true)
+                .put("store", false)
+                .put("reasoning", JqObject.builder(1).put("effort", limits.effort()).build())
+                .put("instructions", systemPrompt)
+                .put("input", input.build());
+        if (tools != null && !tools.isEmpty()) {
+            var arr = JqArray.arrayBuilder();
+            for (var t : tools) {
+                arr.add(JqObject.builder(5)
+                        .put("type", "function")
+                        .put("name", t.name())
+                        .put("description", t.description())
+                        .put("parameters", t.inputSchema())
+                        .put("strict", false)
+                        .build());
+            }
+            builder.put("tools", arr.build());
+            if (!allowToolCalls) {
+                builder.put("tool_choice", "none");
+            }
+        }
+        if (limits.maxOutputTokens() != null) builder.put("max_output_tokens", limits.maxOutputTokens());
+        return builder.build();
     }
 
     private static StreamEnd streamOpenAI(JqObject body, String apiKey, Duration timeout,
@@ -561,9 +832,13 @@ public class AiHelpClient {
         return openAiBody(question, systemPrompt, model, HELP);
     }
 
-    /** The OpenAI request {@link #checkKey} sends: low reasoning effort and a 256-token cap (#2606). */
+    /**
+     * The OpenAI request {@link #checkKey} sends: low reasoning effort and a 256-token cap (#2606). It
+     * goes to the Responses API, which AI Help asks, since a restricted key may allow only the other one.
+     */
     static JqObject openAiKeyCheckBody(String model) {
-        return openAiBody(KEY_CHECK_QUESTION, KEY_CHECK_SYSTEM, model, KEY_CHECK);
+        return openAiResponsesBody(List.of(new Message.UserText(KEY_CHECK_QUESTION)), KEY_CHECK_SYSTEM,
+                List.of(), true, model, KEY_CHECK);
     }
 
     private static JqObject openAiBody(String question, String systemPrompt, String model, Limits limits) {
@@ -593,6 +868,21 @@ public class AiHelpClient {
         return streamGemini(geminiBody(question, systemBlocks, limits), model, apiKey, limits.timeout(), onChunk);
     }
 
+    private static Turn streamGeminiTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                                         boolean allowToolCalls, String model, String apiKey, Limits limits,
+                                         Consumer<String> onChunk) throws IOException {
+        var body = geminiBody(history, systemBlocks, tools, allowToolCalls, limits);
+        var request = HttpRequest.newBuilder()
+                .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model
+                        + ":streamGenerateContent?alt=sse"))
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", apiKey)
+                .timeout(limits.timeout())
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
+                .build();
+        return processGeminiTurn(sendStream(request), onChunk);
+    }
+
     private static StreamEnd streamGemini(JqObject body, String model, String apiKey, Duration timeout,
                                           Consumer<String> onChunk) throws IOException {
         var request = HttpRequest.newBuilder()
@@ -611,37 +901,111 @@ public class AiHelpClient {
         return geminiBody(question, systemBlocks, HELP);
     }
 
+    /** A {@code generateContent} request for a multi-turn tool-calling conversation. */
+    static JqObject geminiBody(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                               boolean allowToolCalls, Effort effort) {
+        var limits = effort == null || effort == Effort.MEDIUM
+                ? HELP : new Limits(HELP.timeout(), null, effort.claudeValue());
+        return geminiBody(history, systemBlocks, tools, allowToolCalls, limits);
+    }
+
     /** The Gemini request {@link #checkKey} sends: LOW thinking and a 256-token cap (#2606). */
     static JqObject geminiKeyCheckBody() {
         return geminiBody(KEY_CHECK_QUESTION, List.of(KEY_CHECK_SYSTEM), KEY_CHECK);
     }
 
     private static JqObject geminiBody(String question, List<String> systemBlocks, Limits limits) {
+        return geminiBody(List.of(new Message.UserText(question)), systemBlocks, List.of(), true, limits);
+    }
+
+    private static JqObject geminiBody(List<Message> history, List<String> systemBlocks,
+                                       List<ToolSpec> tools, boolean allowToolCalls, Limits limits) {
         long maxOutputTokens = limits.maxOutputTokens() != null ? limits.maxOutputTokens() : GEMINI_MAX_OUTPUT;
         var system = JqArray.arrayBuilder();
         for (var text : systemBlocks) system.add(JqObject.builder(1).put("text", text).build());
-        return JqObject.builder(3)
+        var contents = JqArray.arrayBuilder();
+        for (var msg : history) {
+            switch (msg) {
+                case Message.UserText u -> contents.add(JqObject.builder(2)
+                        .put("role", "user")
+                        .put("parts", JqArray.arrayBuilder()
+                                .add(JqObject.builder(1).put("text", u.text()).build()).build())
+                        .build());
+                case Message.AssistantTurn a -> {
+                    var parts = JqArray.arrayBuilder();
+                    if (a.text() != null && !a.text().isEmpty()) {
+                        parts.add(JqObject.builder(1).put("text", a.text()).build());
+                    }
+                    for (var call : a.toolCalls()) {
+                        var fn = JqObject.builder(3)
+                                .put("name", call.name())
+                                .put("args", call.arguments().isObject() ? call.arguments() : JqObject.builder(0).build());
+                        if (call.id() != null && !call.id().isEmpty()) {
+                            fn.put("id", call.id());
+                        }
+                        var part = JqObject.builder(2).put("functionCall", fn.build());
+                        if (call.thoughtSignature() != null && !call.thoughtSignature().isEmpty()) {
+                            part.put("thoughtSignature", call.thoughtSignature());
+                        }
+                        parts.add(part.build());
+                    }
+                    contents.add(JqObject.builder(2).put("role", "model").put("parts", parts.build()).build());
+                }
+                case Message.ToolResults tr -> {
+                    var parts = JqArray.arrayBuilder();
+                    for (var r : tr.results()) {
+                        var fnResp = JqObject.builder(3)
+                                .put("name", r.name())
+                                .put("response", JqObject.builder(1).put("content", r.content()).build());
+                        if (r.callId() != null && !r.callId().isEmpty()) {
+                            fnResp.put("id", r.callId());
+                        }
+                        parts.add(JqObject.builder(1).put("functionResponse", fnResp.build()).build());
+                    }
+                    contents.add(JqObject.builder(2).put("role", "user").put("parts", parts.build()).build());
+                }
+            }
+        }
+        var builder = JqObject.builder(5)
                 .put("systemInstruction", JqObject.builder(1).put("parts", system.build()).build())
-                .put("contents", JqArray.arrayBuilder()
-                        .add(JqObject.builder(2)
-                                .put("role", "user")
-                                .put("parts", JqArray.arrayBuilder()
-                                        .add(JqObject.builder(1).put("text", question).build()).build())
-                                .build())
-                        .build())
+                .put("contents", contents.build())
                 .put("generationConfig", JqObject.builder(2)
                         // Gemini counts its thinking against this, so it leaves room beyond Claude's 4096
                         .put("maxOutputTokens", maxOutputTokens)
                         .put("thinkingConfig", JqObject.builder(1)
                                 .put("thinkingLevel", limits.effort().toUpperCase(java.util.Locale.ROOT)).build())
-                        .build())
-                .build();
+                        .build());
+        if (tools != null && !tools.isEmpty()) {
+            var decls = JqArray.arrayBuilder();
+            for (var t : tools) {
+                decls.add(JqObject.builder(3)
+                        .put("name", t.name())
+                        .put("description", t.description())
+                        .put("parameters", t.inputSchema())
+                        .build());
+            }
+            builder.put("tools", JqArray.arrayBuilder()
+                    .add(JqObject.builder(1).put("functionDeclarations", decls.build()).build())
+                    .build());
+            if (!allowToolCalls) {
+                builder.put("toolConfig", JqObject.builder(1)
+                        .put("functionCallingConfig", JqObject.builder(1).put("mode", "NONE").build())
+                        .build());
+            }
+        }
+        return builder.build();
     }
 
     static StreamEnd processGeminiStream(InputStream is, Consumer<String> onChunk) throws IOException {
+        return processGeminiTurn(is, onChunk).streamEnd();
+    }
+
+    static Turn processGeminiTurn(InputStream is, Consumer<String> onChunk) throws IOException {
         var usage = Usage.NONE;
         String finish = "";
         boolean blocked = false;
+        var textBuf = new StringBuilder();
+        var toolCalls = new ArrayList<ToolCall>();
         try (var lines = new ByteLines(is)) {
             byte[] line;
             while ((line = lines.next()) != null) {
@@ -660,8 +1024,21 @@ public class AiHelpClient {
                     for (var part : parts) {
                         // A thought is the model's reasoning, not its answer
                         if (part.pathBoolean("thought", false)) continue;
+                        var fnCall = part.getField("functionCall");
+                        if (fnCall.isObject()) {
+                            var callId = fnCall.pathText("id", "");
+                            var name = fnCall.pathText("name", "");
+                            var args = fnCall.getField("args");
+                            var sig = part.pathText("thoughtSignature", null);
+                            toolCalls.add(new ToolCall(callId, name,
+                                    args.isObject() ? args : JqObject.builder(0).build(), sig));
+                            continue;
+                        }
                         var text = part.pathText("text", null);
-                        if (text != null) onChunk.accept(text);
+                        if (text != null) {
+                            textBuf.append(text);
+                            onChunk.accept(text);
+                        }
                     }
                 }
                 finish = candidate.pathText("finishReason", finish);
@@ -674,15 +1051,20 @@ public class AiHelpClient {
                 }
             }
         }
-        if (blocked) return new StreamEnd(usage, REFUSAL_NOTE);
-        return new StreamEnd(usage, switch (finish) {
-            case "", "STOP", "FINISH_REASON_UNSPECIFIED" -> null;
-            case "MAX_TOKENS" -> TRUNCATED_NOTE;
-            // What Gemini's safety and policy filters give: the answer was withheld
-            case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII" -> REFUSAL_NOTE;
-            // Any other reason, such as OTHER, is no refusal: it is named as Gemini gave it
-            default -> "The answer ended early, for the reason Gemini gives as " + OutputFormat.oneLine(finish) + ".";
-        });
+        String note;
+        if (blocked) {
+            note = REFUSAL_NOTE;
+        } else {
+            note = switch (finish) {
+                case "", "STOP", "FINISH_REASON_UNSPECIFIED" -> null;
+                case "MAX_TOKENS" -> TRUNCATED_NOTE;
+                // What Gemini's safety and policy filters give: the answer was withheld
+                case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII" -> REFUSAL_NOTE;
+                // Any other reason, such as OTHER, is no refusal: it is named as Gemini gave it
+                default -> "The answer ended early, for the reason Gemini gives as " + OutputFormat.oneLine(finish) + ".";
+            };
+        }
+        return new Turn(textBuf.toString(), List.copyOf(toolCalls), usage, note);
     }
 
     private static final byte[] SSE_DATA = "data: ".getBytes(StandardCharsets.US_ASCII);
@@ -704,8 +1086,75 @@ public class AiHelpClient {
         return Arrays.copyOfRange(line, from, to);
     }
 
+    static Turn processOpenAiResponsesTurn(InputStream is, Consumer<String> onChunk) throws IOException {
+        var usage = Usage.NONE;
+        String note = null;
+        var textBuf = new StringBuilder();
+        var toolCalls = new ArrayList<ToolCall>();
+        try (var lines = new ByteLines(is)) {
+            byte[] line;
+            while ((line = lines.next()) != null) {
+                var data = sseData(line);
+                if (data == null || data.length == 0) continue;
+                if (Arrays.equals(data, SSE_DONE)) break;
+                var node = Jjq.parseForeign(data, "the AI provider's stream event");
+                var type = node.pathText("type", "");
+                switch (type) {
+                    case "response.output_text.delta" -> {
+                        var delta = node.pathText("delta", null);
+                        if (delta != null) {
+                            textBuf.append(delta);
+                            onChunk.accept(delta);
+                        }
+                    }
+                    case "response.output_item.done" -> {
+                        var item = node.getField("item");
+                        if ("function_call".equals(item.pathText("type", ""))) {
+                            var callId = item.pathText("call_id", item.pathText("id", ""));
+                            var name = item.pathText("name", "");
+                            var rawArgs = item.pathText("arguments", "").strip();
+                            var parsed = rawArgs.isEmpty() ? JqObject.builder(0).build() : parseToolArgs(rawArgs);
+                            toolCalls.add(new ToolCall(callId, name, parsed));
+                        }
+                    }
+                    case "response.refusal.done" -> note = REFUSAL_NOTE;
+                    case "response.completed", "response.incomplete" -> {
+                        var resp = node.getField("response");
+                        var reported = resp.getField("usage");
+                        if (reported.isObject()) {
+                            long cached = Jjq.longOr(reported.getField("input_tokens_details").getField("cached_tokens"), 0);
+                            usage = new Usage(Jjq.longOr(reported.getField("input_tokens"), 0) - cached, cached, 0,
+                                    Jjq.longOr(reported.getField("output_tokens"), 0));
+                        }
+                        if ("response.incomplete".equals(type)) {
+                            var reason = resp.getField("incomplete_details").pathText("reason", "");
+                            note = "content_filter".equals(reason) ? REFUSAL_NOTE : TRUNCATED_NOTE;
+                        }
+                    }
+                    case "response.failed", "error" -> {
+                        // An "error" event is the error itself; "response.failed" holds it in its response
+                        var err = "error".equals(type) ? node : node.getField("response").getField("error");
+                        if (node.getField("error").isObject()) err = node.getField("error");
+                        var code = err.pathText("code", "");
+                        var message = err.pathText("message", "Unknown error");
+                        var described = "API stream error: "
+                                + OutputFormat.oneLine(code.isEmpty() ? message : message + " (" + code + ")");
+                        // The account's failure, sent after a 200: the status it has as an HTTP answer offers another account
+                        throw switch (code) {
+                            case "rate_limit_exceeded", "insufficient_quota" -> new ApiError(429, described, false);
+                            case "invalid_api_key" -> new ApiError(401, described, false);
+                            default -> new IOException(described);
+                        };
+                    }
+                }
+            }
+        }
+        return new Turn(textBuf.toString(), List.copyOf(toolCalls), usage, note);
+    }
+
     static StreamEnd processOpenAiStream(InputStream is, Consumer<String> onChunk) throws IOException {
         var usage = Usage.NONE;
+        String finish = "";
         try (var lines = new ByteLines(is)) {
             byte[] line;
             while ((line = lines.next()) != null) {
@@ -713,8 +1162,11 @@ public class AiHelpClient {
                 if (data == null) continue;
                 if (Arrays.equals(data, SSE_DONE)) break;
                 var node = Jjq.parseForeign(data, "the AI provider's stream event");
-                var text = node.getField("choices").getElement(0).getField("delta").pathText("content", null);
+                var choice = node.getField("choices").getElement(0);
+                var text = choice.getField("delta").pathText("content", null);
                 if (text != null) onChunk.accept(text);
+                var fr = choice.pathText("finish_reason", null);
+                if (fr != null && !fr.isEmpty()) finish = fr;
                 var reported = node.getField("usage");
                 if (reported.isObject()) {
                     long cached = Jjq.longOr(reported.getField("prompt_tokens_details").getField("cached_tokens"), 0);
@@ -723,11 +1175,32 @@ public class AiHelpClient {
                 }
             }
         }
-        return new StreamEnd(usage);
+        var note = switch (finish) {
+            case "length" -> TRUNCATED_NOTE;
+            case "content_filter" -> REFUSAL_NOTE;
+            default -> null;
+        };
+        return new StreamEnd(usage, note);
     }
 
     static StreamEnd processStream(InputStream is, Consumer<String> onChunk) throws IOException {
+        return processTurn(is, onChunk).streamEnd();
+    }
+
+    static Turn processTurn(InputStream is, Consumer<String> onChunk) throws IOException {
         boolean inTextBlock = false;
+        boolean inToolBlock = false;
+        boolean inThinkingBlock = false;
+        String toolId = "";
+        String toolName = "";
+        JqValue toolInitialInput = null;
+        var toolArgs = new StringBuilder();
+        var thinkingText = new StringBuilder();
+        var thinkingSignature = new StringBuilder();
+        var textBuf = new StringBuilder();
+        var toolCalls = new ArrayList<ToolCall>();
+        var blockText = new StringBuilder();
+        var contentBlocks = new ArrayList<JqObject>();
         String stopReason = "";
         var usage = Usage.NONE;
         try (var lines = new ByteLines(is)) {
@@ -749,16 +1222,75 @@ public class AiHelpClient {
                         stopReason = node.getField("delta").pathText("stop_reason", stopReason);
                         break;
                     case "content_block_start":
-                        inTextBlock = "text".equals(
-                                node.getField("content_block").pathText("type", ""));
+                        var block = node.getField("content_block");
+                        var blockType = block.pathText("type", "");
+                        inTextBlock = "text".equals(blockType);
+                        inToolBlock = "tool_use".equals(blockType);
+                        inThinkingBlock = "thinking".equals(blockType);
+                        if (inTextBlock) {
+                            blockText.setLength(0);
+                        } else if (inToolBlock) {
+                            toolId = block.pathText("id", "");
+                            toolName = block.pathText("name", "");
+                            toolInitialInput = block.getField("input");
+                            toolArgs.setLength(0);
+                        } else if (inThinkingBlock) {
+                            thinkingText.setLength(0);
+                            thinkingSignature.setLength(0);
+                            var initialThinking = block.pathText("thinking", null);
+                            if (initialThinking != null) thinkingText.append(initialThinking);
+                            var initialSig = block.pathText("signature", null);
+                            if (initialSig != null) thinkingSignature.append(initialSig);
+                        } else if ("redacted_thinking".equals(blockType) && block instanceof JqObject obj) {
+                            contentBlocks.add(obj);
+                        }
                         break;
                     case "content_block_delta":
+                        var delta = node.getField("delta");
                         if (inTextBlock) {
-                            var text = node.getField("delta").pathText("text", null);
-                            if (text != null) onChunk.accept(text);
+                            var text = delta.pathText("text", null);
+                            if (text != null) {
+                                blockText.append(text);
+                                textBuf.append(text);
+                                onChunk.accept(text);
+                            }
+                        } else if (inToolBlock) {
+                            var partial = delta.pathText("partial_json", null);
+                            if (partial != null) toolArgs.append(partial);
+                        } else if (inThinkingBlock) {
+                            var thought = delta.pathText("thinking", null);
+                            if (thought != null) thinkingText.append(thought);
+                            var sig = delta.pathText("signature", null);
+                            if (sig != null) thinkingSignature.append(sig);
                         }
                         break;
                     case "content_block_stop":
+                        if (inTextBlock) {
+                            // Anthropic refuses a request that holds a blank text block
+                            if (!blockText.toString().isBlank()) {
+                                contentBlocks.add(JqObject.builder(2)
+                                        .put("type", "text").put("text", blockText.toString()).build());
+                            }
+                        } else if (inToolBlock) {
+                            var raw = toolArgs.toString().strip();
+                            JqValue parsed = !raw.isEmpty() ? parseToolArgs(raw)
+                                    : (toolInitialInput != null && toolInitialInput.isObject()
+                                            ? toolInitialInput : JqObject.builder(0).build());
+                            toolCalls.add(new ToolCall(toolId, toolName, parsed));
+                            contentBlocks.add(JqObject.builder(4).put("type", "tool_use")
+                                    .put("id", toolId).put("name", toolName).put("input", parsed).build());
+                            inToolBlock = false;
+                            toolInitialInput = null;
+                        } else if (inThinkingBlock) {
+                            var tb = JqObject.builder(3)
+                                    .put("type", "thinking")
+                                    .put("thinking", thinkingText.toString());
+                            if (!thinkingSignature.isEmpty()) {
+                                tb.put("signature", thinkingSignature.toString());
+                            }
+                            contentBlocks.add(tb.build());
+                            inThinkingBlock = false;
+                        }
                         inTextBlock = false;
                         break;
                     case "error":
@@ -767,11 +1299,21 @@ public class AiHelpClient {
                 }
             }
         }
-        return new StreamEnd(usage, switch (stopReason) {
+        var note = switch (stopReason) {
             case "refusal" -> REFUSAL_NOTE;
             case "max_tokens", "model_context_window_exceeded" -> TRUNCATED_NOTE;
             default -> null;
-        });
+        };
+        return new Turn(textBuf.toString(), List.copyOf(toolCalls), List.copyOf(contentBlocks), usage, note);
+    }
+
+    private static JqValue parseToolArgs(String raw) {
+        try {
+            var parsed = Jjq.parseForeign(raw.getBytes(StandardCharsets.UTF_8), "the AI model's tool arguments");
+            return parsed.isObject() ? parsed : JqObject.builder(0).build();
+        } catch (IllegalArgumentException e) {
+            return JqObject.builder(0).build();
+        }
     }
 
     /**

@@ -2,7 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.ai.AiHelpChoice;
 import dev.incusspawn.ai.AiHelpClient;
-import dev.incusspawn.ai.HelpContext;
+import dev.incusspawn.ai.AiHelpToolLoop;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalLink;
@@ -63,7 +63,7 @@ public class AskCommand extends BaseCommand {
             if (config == null) return CommandResult.valueOf(1);
             target = AiHelpChoice.preferred(AiHelpClient.targets(config)).orElseThrow();
         }
-        var systemBlocks = HelpContext.systemBlocks(withTemplates);
+        var systemBlocks = AiHelpToolLoop.systemBlocks(withTemplates);
         // Every account that failed before it answered, so none is offered twice (#2605)
         var tried = new java.util.ArrayList<AiHelpClient.Target>();
         while (true) {
@@ -104,7 +104,7 @@ public class AskCommand extends BaseCommand {
     /** Sends the question; overridden by tests. */
     AiHelpClient.StreamEnd send(String question, List<String> systemBlocks, SpawnConfig config,
                                 AiHelpClient.Target target, Consumer<String> chunks) throws Exception {
-        return AiHelpClient.askStreaming(question, systemBlocks, config, target, chunks);
+        return AiHelpToolLoop.askStreaming(question, systemBlocks, config, target, chunks).end();
     }
 
     static String[] joined(String[] first, String[] then) {

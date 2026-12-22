@@ -2,7 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.ai.AiHelpChoice;
 import dev.incusspawn.ai.AiHelpClient;
-import dev.incusspawn.ai.HelpContext;
+import dev.incusspawn.ai.AiHelpToolLoop;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
@@ -25,8 +25,8 @@ import static dev.incusspawn.util.TerminalText.literal;
  *
  * <p>The material is the bundle's own files, as {@link SupportBundle#add} scrubbed them, so
  * nothing reaches the model that could not reach an issue attachment. It goes in the user
- * message, after the last cache breakpoint of {@link HelpContext#systemBlocks}, so the cached
- * documentation prefix stays byte-identical to the one {@code isx ask} and the TUI send.
+ * message, after the last cache breakpoint of {@link AiHelpToolLoop#systemBlocks}, so the cached
+ * documentation index stays byte-identical to the one {@code isx ask} and the TUI send.
  */
 final class DoctorExplain {
 
@@ -104,7 +104,9 @@ final class DoctorExplain {
      * {@code config} that last answered (#2607); false once a failure is reported.
      */
     static boolean run(SupportBundle bundle, SpawnConfig config, String selection, Supplier<Prompts> terminal) throws Exception {
-        return run(bundle, config, selection, terminal, AiHelpClient::askStreaming, CredentialSetup::new);
+        return run(bundle, config, selection, terminal,
+                (q, blocks, cfg, target, chunks) -> AiHelpToolLoop.askStreaming(q, blocks, cfg, target, chunks).end(),
+                CredentialSetup::new);
     }
 
     /** As above, sending through {@code sender}, with {@code credentials} adding an account when the one asked failed. */
@@ -129,7 +131,7 @@ final class DoctorExplain {
         var question = question(material(bundle.files()));
         var sending = confirmed(question, target.label(), terminal);
         if (sending != null) return sending;
-        var systemBlocks = HelpContext.systemBlocks(false);
+        var systemBlocks = AiHelpToolLoop.systemBlocks(false);
         // Every account that failed before it answered, so none is offered twice (#2605)
         var tried = new java.util.ArrayList<AiHelpClient.Target>();
         while (true) {
@@ -176,7 +178,7 @@ final class DoctorExplain {
         var question = question(material(bundle.files()));
         var sending = confirmed(question, account, terminal);
         if (sending != null) return sending;
-        var systemBlocks = HelpContext.systemBlocks(false);
+        var systemBlocks = AiHelpToolLoop.systemBlocks(false);
         try {
             explain(account, chunks -> sender.send(question, systemBlocks, chunks));
         } catch (Exception e) {
@@ -194,6 +196,8 @@ final class DoctorExplain {
     private static Boolean confirmed(String question, String account, Supplier<Prompts> terminal) {
         long bytes = question.getBytes(StandardCharsets.UTF_8).length;
         var what = size(bytes) + " of redacted findings, logs and configuration";
+        // Each documentation lookup sends the whole question again
+        var requests = "in up to " + AiHelpToolLoop.MAX_REQUESTS + " requests that are each billed to it";
         if (bytes > LARGE_BYTES) {
             var prompts = terminal.get();
             if (prompts == null) {
@@ -201,12 +205,12 @@ final class DoctorExplain {
                         literal("Run 'isx doctor --explain' in a terminal to confirm sending it."));
                 return false;
             }
-            if (!BaseCommand.askYesNo(prompts, "Send " + what + " to " + account + ", which is billed for it?", false)) {
+            if (!BaseCommand.askYesNo(prompts, "Send " + what + " to " + account + ", " + requests + "?", false)) {
                 BuildOutput.note("Nothing was sent.");
                 return true;
             }
         } else {
-            BuildOutput.note(format("Sending %s to %s, which is billed for it.", line(what), line(account)));
+            BuildOutput.note(format("Sending %s to %s, %s.", line(what), line(account), line(requests)));
         }
         return null;
     }

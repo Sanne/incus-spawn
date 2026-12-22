@@ -777,20 +777,33 @@ The word itself says they leave the machine with the question, which matters bec
 User and search-path tool YAML comes from `ToolDefLoader.userAndSearchPathToolDirs()`, the loader's own list of its layers, so the attachment lists the same directories the loader reads (#1173).
 That list leaves out a project's `.incus-spawn/tools/` because the flag is named `--with-templates`; it may later be widened to project tools.
 A project's templates' names, descriptions and tool lists do go in, through `ImageDef.loadAll`: the flag asks for templates, all of them (#1454).
-Both lines follow from what the flag names, not from how far a layer is trusted: the help assistant has no tools, so a project's text in its prompt cannot act; it can shape an answer, commands and links included, which the user still reads before acting on it.
+Both lines follow from what the flag names, not from how far a layer is trusted.
+AI Help's only tools (`search_docs` and `read_doc`) read bundled resources inside the binary, so project text in the prompt cannot act on the host; it can only shape the answer the user reads.
 `HelpContext.definitions()` is built once per opening of the dialog, so the size shown is exactly what gets sent.
-**Prompt caching:** every question carries the whole README, the `docs/` pages, DESIGN.md and its `design/` pages (kept because answers are markedly less complete without the design rationale, and a fixed two-step retriever missed sections and reported them absent).
-So `HelpContext.systemBlocks()` returns the prompt as two blocks -- the fixed documentation, then the attached definitions -- and `AiHelpClient.cachedSystem()` puts a 5-minute `cache_control` breakpoint on each for Anthropic and Vertex.
-A follow-up question within five minutes then reads the documentation from the cache at 0.05x the input price (the first question pays 1.25x to write it; OpenAI caches the same stable prefix without being asked).
+**Bundled-doc retrieval and prompt caching:** `isx ask`, the TUI's AI Help and `isx doctor --explain` run a multi-turn tool loop (`AiHelpToolLoop`) instead of pasting the full 2.2 MB documentation bundle into every request.
+The first system block carries only the instructions and a compact table of contents from `BundledDocs`, which shares its parser over `help/documentation.txt.gz` and the editor schemas with the workshop server's `WorkshopDocs`.
+The model searches and reads bundled pages, schemas and built-in tool or template YAMLs through `search_docs` and `read_doc` for up to `AiHelpToolLoop.MAX_TOOL_ROUNDS` rounds and `MAX_TOTAL_TOOL_CHARS` of output before a final turn with tools disabled.
+Sections in `design/*.md` with more than `BundledDocs.BOLD_LEAD_THRESHOLD_CHARS` before a child heading are subdivided on bold lead-ins so a read pulls one decision rather than a whole monolith, while returning the enclosing Markdown headings for citations.
+A page may repeat a heading, as `docs/AGENTS.md` does with each agent's `### Parameters`, so `read_doc` answers such a heading with the names to choose from, such as `Gemini CLI > Parameters`, and never with the first match.
+A model may write a sentence before it calls a tool, and that sentence is not part of the answer.
+So the loop holds back the first `AiHelpToolLoop.HELD_CHARS` characters of each turn that may still call a tool, and drops them when it does: `isx ask` keeps them off stdout, and a later 429 still offers another account.
+Holding the whole turn would be exact, but most answers come in a turn that could still have called a tool, so they would no longer stream.
+What the limit gives up is that text longer than it, followed by a tool call, is still printed before the answer; that a longer answer starts to show only once it passes the limit; and that a stream failing before the limit shows none of its text.
+An earlier fixed two-step retriever was dropped because a Step-1 miss could not be recovered and caused answers to claim documented facts did not exist.
+The tool loop keeps the design rationale reachable, stays far clear of the 1M-token context window as docs grow, and cuts input tokens about 12x at matching blind accuracy and lower latency (docs/dev/PERFORMANCE-NOTES.md "AI Help multi-turn tool loop").
+What it gives up is 1 to 3 extra provider round-trips per question and maintaining tool-call wire formats across Anthropic/Vertex Messages, OpenAI Responses (`/v1/responses` with `store: false` and `strict: false`, since GPT-6 rejects `tools` with `reasoning_effort` on Chat Completions) and Gemini (echoing `thoughtSignature` on model tool calls).
+`AiHelpToolLoop.systemBlocks()` keeps the index and the optional `--with-templates` definitions in separate blocks so `AiHelpClient.cachedSystem()` puts a 5-minute `cache_control` breakpoint on each for Anthropic and Vertex, and another on the last message of each round that may still call a tool, the question or the last `tool_result`.
+The forced final turn has none on its messages: its `tool_choice` differs, which invalidates Claude's cache of the messages, and no later round would read what it wrote.
+A follow-up turn or follow-up question within five minutes then reads the shared index from cache at 0.05x input price (OpenAI and Gemini cache the same stable prefix implicitly).
 Both Claude targets pin `claude-sonnet-5-5`, whose cache reads cost half Sonnet 5's at the same input and output prices (#1675).
 The Claude API and Vertex name it alike, but each has its own constant because the two have diverged before.
-Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning_effort` (on `gpt-6-sol` in place of `gpt-6-luna`), and Gemini's `thinkingLevel`.
+Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning.effort` (or `reasoning_effort` on single-turn calls, on `gpt-6-sol` in place of `gpt-6-luna`), and Gemini's `thinkingLevel`.
 When the bundled docs were half their current size on #1675, `low` kept Sonnet 5.5 fast without losing accuracy.
 Once the bundle passed 2 MB, raising effort to `medium` and moving OpenAI to `gpt-6-sol` traded a bit of thinking time and token cost for fewer omissions and broken citations (docs/dev/PERFORMANCE-NOTES.md "AI Help models and effort on the ~2.1 MB bundle").
-Opus and Carbon were left out because a cold one-shot write over the full bundle would cost several times as much per question.
+Opus and Carbon were left out because their per-token prices remain several times higher than the workhorse models.
 Caches are scoped per model, so a change of pin pays one fresh write.
-The attachment has its own breakpoint so ticking it still reuses the cached documentation, and its content is sorted so it is byte-identical between questions.
+The attachment has its own breakpoint so ticking it still reuses the cached documentation index, and its content is sorted so it is byte-identical between questions.
 Anything that varies per request must never enter the first block: a single changed byte turns every question back into a full-price write, and nothing fails -- the bill just rises.
-The AI Help answer view shows the provider-reported token split (`51.2k tokens in (51.2k from cache) · 312 out`) as the visible check that caching still works.
+The AI Help answer view shows the provider-reported token split summed across turns (`51.2k tokens in (51.2k from cache) · 312 out`) as the visible check that caching still works.
 The answer is wrapped by the terminal cells it takes (`SegmentWrap`, #1412): a CJK ideograph or an emoji takes two, and a break never splits a grapheme cluster, so wide text is neither clipped nor split into lone surrogates.
 It lives in `cli` rather than beside `TerminalLink` in `common`, since only the TUI wraps and only the CLI depends on TamboUI's `CharWidth`.

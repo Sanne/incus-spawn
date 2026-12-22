@@ -3089,9 +3089,9 @@ public class Tui {
         var chat = new HelpChatModal(modal, theme, targets, initial,
                 AiHelpClient.subscriptionAccounts(config),
                 (target, question, attach) -> {
-                    var response = AiHelpClient.ask(question, attach
-                            ? List.of(HelpContext.documentation(), definitions.join())
-                            : List.of(HelpContext.documentation()), config, target);
+                    var response = dev.incusspawn.ai.AiHelpToolLoop.ask(question, attach
+                            ? dev.incusspawn.ai.AiHelpToolLoop.systemBlocks(definitions.join())
+                            : dev.incusspawn.ai.AiHelpToolLoop.systemBlocks(false), config, target);
                     // Only an answer with text makes this the account asked first next time
                     if (!response.content().isBlank()) dev.incusspawn.ai.AiHelpChoice.answered(target);
                     return response;

@@ -3214,6 +3214,22 @@ Measured through Claude Code 2.1.353 (`--system-prompt-file`, `--tools ''`, `--s
 At `medium`, Sonnet 5.5 thought only on the five trap or multi-page design questions (`q18`, `q19`, `q21`, `q22`, `q23`) and stayed near 2.9 s TTFT on the rest.
 No answer reached half of the 4,096-token cap, so `messagesBody` kept `max_tokens` at 4096.
 
+## AI Help multi-turn tool loop
+
+Measured 2026-12-21 on the 2.11 MB bundled documentation (~511k OpenAI tokens one-shot vs ~36.9 KB system prompt with `BundledDocs.toc()`) across the same 12 questions, called directly through `AiHelpClient` against OpenAI (`/v1/responses` for tool calls, `/v1/chat/completions` for one-shot) and blind-graded (1 to 5) against repository docs and code.
+
+| Variant | Med rounds | Med read | Med TTFT | Med total | Med in tokens (cached) | Blind corr / compl | Perfect (5/5) | Bad URLs / design cites |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| One-shot `gpt-6-sol` (`medium`) | 1.0 | 2,115 KB | 4.8 s | 6.8 s | 511.4k (511.4k) | 5.00 / 4.58 | 7 / 12 | 0 / 0 |
+| Tool loop `gpt-6-sol` (`medium`) | 3.0 | 18.8 KB | 3.9 s | 5.8 s | 41.1k (32.4k) | 5.00 / 4.50 | 7 / 12 | 0 / 0 |
+| Tool loop `gpt-6-sol` (`high`) | 3.5 | 35.9 KB | 5.6 s | 7.8 s | 49.1k (34.8k) | 5.00 / 4.42 | 6 / 12 | 0 / 0 |
+| Tool loop `gpt-6-luna` (`medium`) | 4.0 | 12.1 KB | 4.3 s | 5.4 s | 44.5k (39.5k) | 4.75 / 3.33 | 0 / 12 | 3 / 0 |
+
+Cold one-shot on `gpt-6-sol` took 11.4 s TTFT and 14.1 s total.
+At `medium` effort on `gpt-6-sol`, the tool loop matched one-shot's 5.00 correctness, 7/12 perfect 5/5 scores, and zero fabricated URLs or design citations while cutting median total input tokens by 12.4x (and cold uncached input by ~59x) and lowering median TTFT from 4.8 s to 3.9 s.
+These TTFT figures predate `AiHelpToolLoop.HELD_CHARS`: the loop now holds back the start of a turn that may still call a tool, so its first text shows later than measured here.
+`gpt-6-luna` stayed noticeably weaker even with tools (3.33 completeness, 0/12 perfect, 3 bad URLs), confirming that keeping `gpt-6-sol` at `medium` is needed.
+
 ## The cache sweep for names kept case apart (issue #3225)
 
 Measured 2026-12-20 on a Linux box (NVMe, btrfs, warm page cache), with a synthetic Maven cache of 160,000 files in 40,000 version directories, 15,000 of them `*.Final`.

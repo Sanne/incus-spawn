@@ -94,6 +94,15 @@ class WorkshopToolsTest {
                 ```
                 ## Packages
                 Fedora packages.
+
+                --- docs/AGENTS.md ---
+                # Agents
+                ## Claude Code
+                ### Parameters
+                One.
+                ## Gemini CLI
+                ### Parameters
+                Two.
                 """, Map.of("schema/template.json", "{\"title\":\"template\"}"));
         var tools = WorkshopTools.bound(new WorkshopTools(binding, backend, store, () -> docs).all(), binding);
         results = new StructuredResults(tools);
@@ -493,6 +502,15 @@ class WorkshopToolsTest {
     }
 
     @Test
+    void aRepeatedHeadingIsRefusedWithTheNamesToChooseFrom() throws Exception {
+        var refused = call("read_doc", "{\"doc\":\"docs/AGENTS.md\",\"heading\":\"Parameters\"}");
+        assertTrue(failed(refused, "invalid_argument"), refused.toString());
+        assertTrue(text(refused).contains("'Gemini CLI > Parameters'"), text(refused));
+        var read = call("read_doc", "{\"doc\":\"docs/AGENTS.md\",\"heading\":\"Gemini CLI > Parameters\"}");
+        assertEquals("Gemini CLI > Parameters", read.path("structuredContent").path("heading").asText());
+    }
+
+    @Test
     void stagingAMultiFileRefactoringChecksItAsOneChange() throws Exception {
         store.setReadTier(session, ReadTier.FULL);
         // A child moved onto a parent that is not staged yet is refused, and says why
@@ -583,7 +601,7 @@ class WorkshopToolsTest {
         assertFalse(section.path("text").asText().contains("Fedora packages"));
         assertEquals("{\"title\":\"template\"}", call("read_doc", "{\"doc\":\"schema/template.json\"}")
                 .path("structuredContent").path("text").asText());
-        assertEquals(2, call("read_doc", "{}").path("structuredContent").path("pages").size());
+        assertEquals(3, call("read_doc", "{}").path("structuredContent").path("pages").size());
     }
 
     @Test

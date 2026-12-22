@@ -302,8 +302,8 @@ class AiHelpClientTest {
     @Test
     void keyChecksKeepLowEffortAndSmallOutputCap() {
         var openAi = AiHelpClient.openAiKeyCheckBody(AiHelpClient.OPENAI_MODEL);
-        assertEquals("low", openAi.pathText("reasoning_effort", null));
-        assertEquals(256L, Jjq.longOr(openAi.getField("max_completion_tokens"), 0));
+        assertEquals("low", openAi.getField("reasoning").pathText("effort", null));
+        assertEquals(256L, Jjq.longOr(openAi.getField("max_output_tokens"), 0));
 
         var gemini = AiHelpClient.geminiKeyCheckBody();
         var genConfig = gemini.getField("generationConfig");
