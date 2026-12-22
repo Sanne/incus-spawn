@@ -917,6 +917,7 @@ Without `--read`, isx asks, when you have templates or tools of your own.
 
 With `full`, isx names each file that holds text that looks like a credential, and the agent reads a marker in its place.
 The agent can ask to read more as it works, and you answer in the review.
+From another terminal, `isx workshop review` answers while the agent stays open, and an agent waiting for the answer goes on by itself.
 
 Without `--repo`, in a Git checkout, isx offers its remote, which the instance clones, or a copy of its commits.
 The copy holds commits only: uncommitted changes, untracked files and ignored files stay on the host.

@@ -15,6 +15,7 @@ import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Report;
 import dev.incusspawn.workshop.DestinationPolicy;
 import dev.incusspawn.workshop.OverlayValidator;
 import dev.incusspawn.workshop.StagingStore;
@@ -34,8 +35,10 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -44,7 +47,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * The tools of the workshop server (#3338): what an agent in an {@code isx workshop} instance may
@@ -68,13 +74,19 @@ final class WorkshopTools {
     static final int MAX_READ_BYTES = StagingStore.DEFAULT_MAX_ENTRY_BYTES;
     private static final int MAX_REASON_CHARS = 1000;
 
+    /** The longest {@code wait_for_read_answer}, within the deadline isx gives this server in Codex and Antigravity CLI ({@code McpClientRegistration.CALL_TIMEOUT_SECONDS}). */
+    static final Duration READ_ANSWER_LIMIT = Duration.ofMinutes(10);
+    /** How often that wait reads the session, and reports progress, which starts Pi's deadline again. */
+    private static final long READ_ANSWER_POLL_MS = 1000;
+
     private static final String HOW_TO_APPROVE = "Tell the user what you want to read and why: they can allow it "
-            + "in isx workshop review, which also runs when the workshop ends. Ask before you rely on it.";
+            + "with isx workshop review in another terminal, or in the review that opens when they exit you.";
 
     private final WorkshopBinding binding;
     private final InstanceBackend backend;
     private final StagingStore store;
     private final Supplier<WorkshopDocs> docs;
+    private final Duration readAnswerLimit;
     /**
      * The read requests this server refused and recorded that the user has not answered as far
      * as the agent knows, by kind and name (#3484): the next result after an answer says it.
@@ -82,13 +94,37 @@ final class WorkshopTools {
     private final Map<String, Waiting> waiting = new LinkedHashMap<>();
 
     /** A read request the agent waits on: the file the host recorded for it. */
-    private record Waiting(DefinitionKind kind, String name, Path path) {}
+    private record Waiting(DefinitionKind kind, String name, Path path) {
+        String what() {
+            return "the " + kind.wireName() + " '" + name + "'";
+        }
+
+        JqObject.Builder json() {
+            return JqObject.builder(3).put("kind", kind.wireName()).put("name", name);
+        }
+    }
+
+    /** What the user answered to one read request. */
+    private record Answer(Waiting request, boolean allowed) {
+        String line() {
+            return allowed
+                    ? "The user allowed your read of " + request.what() + ": read_" + request.kind().wireName() + " reads it now."
+                    : "The user declined your read of " + request.what() + ": carry on without it, or ask the user why.";
+        }
+    }
 
     WorkshopTools(WorkshopBinding binding, InstanceBackend backend, StagingStore store, Supplier<WorkshopDocs> docs) {
+        this(binding, backend, store, docs, READ_ANSWER_LIMIT);
+    }
+
+    /** {@code readAnswerLimit} is shorter than {@link #READ_ANSWER_LIMIT} only in a test. */
+    WorkshopTools(WorkshopBinding binding, InstanceBackend backend, StagingStore store, Supplier<WorkshopDocs> docs,
+                  Duration readAnswerLimit) {
         this.binding = binding;
         this.backend = backend;
         this.store = store;
         this.docs = docs;
+        this.readAnswerLimit = readAnswerLimit;
     }
 
     /** What one call reads of the host, at most once: config, live definitions, tools, the session. */
@@ -148,9 +184,13 @@ final class WorkshopTools {
     }
 
     List<McpTool> all() {
-        return List.of(searchDocs(), readDoc(), listTemplates(), readTemplate(), listTools(), readTool(),
+        var tools = new ArrayList<McpTool>();
+        List.of(searchDocs(), readDoc(), listTemplates(), readTemplate(), listTools(), readTool(),
                 listAccounts(), validateTemplate(), stageTemplate(), stageDeleteTemplate(), validateTool(), stageTool(),
-                stageDeleteTool(), listStaged(), unstage()).stream().map(this::tellingAnswers).toList();
+                stageDeleteTool(), listStaged(), unstage()).forEach(t -> tools.add(tellingAnswers(t)));
+        // It reports the answers itself: one told after its own result would contradict its structured content
+        tools.add(waitForReadAnswer());
+        return List.copyOf(tools);
     }
 
     /**
@@ -164,27 +204,23 @@ final class WorkshopTools {
                     try {
                         result = tool.handler().call(args, ctx);
                     } catch (ToolError e) {
-                        var answers = answers();
+                        var answers = answers(ctx);
                         if (answers.isEmpty()) throw e;
                         throw new ToolError(e.code, e.getMessage() + "\n\n" + answers, e);
                     }
-                    var answers = answers();
+                    var answers = answers(ctx);
                     return answers.isEmpty() ? result
                             : new ToolResult(result.text() + "\n\n" + answers, result.structured(), result.error());
                 });
     }
 
     /**
-     * One line for each read request the user answered since the agent last heard of it: allowed
-     * when the session may now read the file whole, declined when the request is gone without
-     * that. "" when there is none, and without reading the session when nothing waits.
+     * One line for each read request the user answered since the agent last heard of it. "" when
+     * there is none, and without reading the session when nothing waits.
      */
-    private String answers() {
-        List<Waiting> asked;
-        synchronized (waiting) {
-            if (waiting.isEmpty()) return "";
-            asked = List.copyOf(waiting.values());
-        }
+    private String answers(ToolContext ctx) {
+        var asked = waiting();
+        if (asked.isEmpty()) return "";
         WorkshopManifest manifest;
         try {
             manifest = store.loadRequired(binding.sessionId());
@@ -192,22 +228,54 @@ final class WorkshopTools {
             // The call's own result says what is wrong with the session
             return "";
         }
-        var lines = new ArrayList<String>();
+        return lines(answersIn(manifest, asked).stream().filter(a -> tell(a, ctx)).toList());
+    }
+
+    private static String lines(List<Answer> answers) {
+        return answers.stream().map(Answer::line).collect(Collectors.joining("\n"));
+    }
+
+    private List<Waiting> waiting() {
+        synchronized (waiting) {
+            return List.copyOf(waiting.values());
+        }
+    }
+
+    /**
+     * The answers {@code manifest} holds to the requests in {@code asked}: allowed when the session
+     * may now read the file whole, declined when the request is gone without that. {@code asked} is
+     * {@link #waiting()} from before {@code manifest} was read: a request another call recorded
+     * since is missing from it, and would read as declined.
+     */
+    private static List<Answer> answersIn(WorkshopManifest manifest, Collection<Waiting> asked) {
+        var answers = new ArrayList<Answer>();
         for (var w : asked) {
-            var what = "the " + w.kind().wireName() + " '" + w.name() + "'";
-            String line;
-            if (grant(manifest, w.kind(), w.name(), w.path()) == Grant.FULL) {
-                line = "The user allowed your read of " + what + ": read_" + w.kind().wireName() + " reads it now.";
-            } else if (manifest.pendingReadRequests().stream().noneMatch(p -> p.kind() == w.kind() && p.name().equals(w.name()))) {
-                line = "The user declined your read of " + what + ": carry on without it, or ask the user why.";
-            } else {
-                continue;
-            }
-            synchronized (waiting) {
-                if (waiting.remove(key(w.kind(), w.name()), w)) lines.add(line);
+            var allowed = grant(manifest, w.kind(), w.name(), w.path()) == Grant.FULL;
+            if (allowed || manifest.pendingReadRequests().stream()
+                    .noneMatch(p -> p.kind() == w.kind() && p.name().equals(w.name()))) {
+                answers.add(new Answer(w, allowed));
             }
         }
-        return String.join("\n", lines);
+        return answers;
+    }
+
+    /**
+     * Marks {@code answer} told by the result of the call {@code ctx} is of. Whether it was untold
+     * until now. A cancelled call's result reaches nobody, so its answer is untold again, whether
+     * the cancel came before this or comes after it.
+     */
+    private boolean tell(Answer answer, ToolContext ctx) {
+        var request = answer.request();
+        var key = key(request.kind(), request.name());
+        synchronized (waiting) {
+            if (!waiting.remove(key, request)) return false;
+        }
+        ctx.onCancel(() -> {
+            synchronized (waiting) {
+                waiting.putIfAbsent(key, request);
+            }
+        });
+        return true;
     }
 
     private static String key(DefinitionKind kind, String name) {
@@ -1140,6 +1208,76 @@ final class WorkshopTools {
                 });
     }
 
+    // ---- Read requests ----
+
+    private McpTool waitForReadAnswer() {
+        var answer = Schema.object()
+                .choice("kind", null, true, "template", "tool")
+                .string("name", null, true)
+                .choice("answer", null, true, "allowed", "declined");
+        var open = Schema.object()
+                .choice("kind", null, true, "template", "tool")
+                .string("name", null, true);
+        return new McpTool("wait_for_read_answer",
+                "Wait until the user answers a read request of this session, for at most "
+                        + READ_ANSWER_LIMIT.toMinutes() + " minutes, and return the answer. Before you call it, tell the "
+                        + "user what you asked to read and why, and that isx workshop review in another terminal answers it.",
+                Schema.object().build(),
+                Schema.object()
+                        .list("answers", "What the user answered; empty when the wait ended without an answer", true, answer)
+                        .list("waiting", "The requests the user has not answered yet", true, open)
+                        .build(),
+                McpTool.annotations(true, false, true),
+                (args, ctx) -> awaitReadAnswer(ctx));
+    }
+
+    private ToolResult awaitReadAnswer(ToolContext ctx) throws InterruptedException {
+        var deadline = System.nanoTime() + readAnswerLimit.toNanos();
+        var cancelled = new CountDownLatch(1);
+        ctx.onCancel(cancelled::countDown);
+        var pending = loadManifest().pendingReadRequests();
+        // A server that started after the request was made, as when the agent's session restarted, takes it over
+        synchronized (waiting) {
+            for (var r : pending) {
+                if (r.path() == null) continue;
+                waiting.putIfAbsent(key(r.kind(), r.name()), new Waiting(r.kind(), r.name(), Path.of(r.path())));
+            }
+        }
+        // Kept for the whole wait, so an answer another call tells meanwhile still ends it. By kind and name,
+        // as the session keeps them: a request made again for another file replaces the one before it
+        var asked = new LinkedHashMap<String, Waiting>();
+        while (true) {
+            waiting().forEach(w -> asked.put(key(w.kind(), w.name()), w));
+            var answers = answersIn(loadManifest(), asked.values());
+            answers.forEach(a -> tell(a, ctx));
+            var open = asked.values().stream().filter(w -> answers.stream().noneMatch(a -> a.request().equals(w))).toList();
+            var leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (!answers.isEmpty() || open.isEmpty() || leftMs <= 0) return waited(answers, open);
+            ctx.progress("Waiting for the user to answer " + Report.count(open.size(), "read request"));
+            if (cancelled.await(Math.min(READ_ANSWER_POLL_MS, leftMs), TimeUnit.MILLISECONDS)) return waited(answers, open);
+        }
+    }
+
+    private static ToolResult waited(List<Answer> answers, List<Waiting> open) {
+        var answered = JqArray.arrayBuilder();
+        for (var a : answers) {
+            answered.add(a.request().json().put("answer", a.allowed() ? "allowed" : "declined").build());
+        }
+        var left = JqArray.arrayBuilder();
+        open.forEach(w -> left.add(w.json().build()));
+        String text;
+        if (!answers.isEmpty()) {
+            text = lines(answers);
+        } else if (open.isEmpty()) {
+            text = "No read request waits for an answer. If you made one before this conversation was reopened, "
+                    + "read the definition again: you get it when the user allowed it.";
+        } else {
+            text = "The user has not answered yet about " + open.stream().map(Waiting::what).collect(Collectors.joining(", "))
+                    + ". Call wait_for_read_answer again to go on waiting, or carry on with what you may read.";
+        }
+        return ToolResult.text(text, JqObject.builder(2).put("answers", answered.build()).put("waiting", left.build()).build());
+    }
+
     // ---- Helpers: staging ----
 
     /** Where a staged change of {@code name} lands, decided by the host's policy from the name alone. */
@@ -1474,7 +1612,8 @@ final class WorkshopTools {
             synchronized (waiting) {
                 waiting.put(key(kind, name), new Waiting(kind, name, path));
             }
-            recorded = "A read request is recorded. When the user answers it, the result of your next call here says so. ";
+            recorded = "A read request is recorded. When the user answers it, the result of your next call here says so, "
+                    + "and wait_for_read_answer waits for it. ";
         } catch (StagingStore.StagingLimitException e) {
             recorded = "Too many read requests are waiting already, so this one was not recorded. ";
         } catch (IOException | RuntimeException e) {

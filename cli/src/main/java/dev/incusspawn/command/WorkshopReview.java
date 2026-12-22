@@ -543,11 +543,14 @@ class WorkshopReview {
         return prompts != null;
     }
 
-    /** After a grant: the agent is not told of it, so the person tells it where it runs (#3484). */
+    /**
+     * After a grant: what the person does next (#3484). An agent they exited reads the grant only in
+     * its next turn, which they start; an open one goes on by itself only while it waits for the answer.
+     */
     private void tellTheAgent() {
         stepWrapped(literal(offerReturn
                 ? "Tell the agent to continue once you return to the workshop."
-                : "Tell the agent to continue in the workshop's terminal."));
+                : "The agent goes on by itself if it is waiting for this answer. If it is not, tell it to continue in the workshop's terminal."));
     }
 
     /**
