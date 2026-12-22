@@ -7,7 +7,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -183,7 +182,7 @@ public final class HerdrIntegration implements HostIntegration {
             if (id == null || disabled(lines) || !usesStartAlias(name, lines) || !host.onPath(TOOL)) return;
             var disabled = host.run(QUICK, List.of(TOOL, "machine", "disable", id));
             if (!disabled.ok()) {
-                out.warn(format("Could not disable %s in herdr: %s", shown, line(lastLine(disabled.output()))),
+                out.warn(format("Could not disable %s in herdr: %s", shown, disabled.lastLine()),
                         format("An open herdr may start it again; disable it yourself: herdr machine disable %s", line(id)));
                 return;
             }
@@ -224,7 +223,7 @@ public final class HerdrIntegration implements HostIntegration {
         try {
             var enabled = host.run(QUICK, List.of(TOOL, "machine", "enable", id));
             if (!enabled.ok()) {
-                out.warn(format("Could not enable %s in herdr: %s", shown, line(lastLine(enabled.output()))),
+                out.warn(format("Could not enable %s in herdr: %s", shown, enabled.lastLine()),
                         format("Enable it yourself: herdr machine enable %s", line(id)));
             }
         } catch (RuntimeException e) {
@@ -292,11 +291,11 @@ public final class HerdrIntegration implements HostIntegration {
                 if (id == null) {
                     if (!retrying) {
                         // Once more on the next start: the guest's sshd may not have been up yet
-                        out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, line(lastLine(added.output()))));
+                        out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, added.lastLine()));
                         record(name, RETRY);
                         return;
                     }
-                    out.warn(format("Could not add %s to herdr: %s", shown, line(lastLine(added.output()))),
+                    out.warn(format("Could not add %s to herdr: %s", shown, added.lastLine()),
                             format("Add it yourself: herdr machine add %s --label %s", line(target), shown));
                     record(name, NOT_ADDED);
                     return;
@@ -317,7 +316,7 @@ public final class HerdrIntegration implements HostIntegration {
     private boolean removed(String id, TerminalText shown, Output out) {
         var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
         if (removed.ok()) return true;
-        out.warn(format("Could not replace %s in herdr: %s", shown, line(lastLine(removed.output()))),
+        out.warn(format("Could not replace %s in herdr: %s", shown, removed.lastLine()),
                 format("While it is stopped, herdr cannot reach it: start it with isx start %s", shown));
         return false;
     }
@@ -355,7 +354,7 @@ public final class HerdrIntegration implements HostIntegration {
             if (HERDR_ID_PATTERN.matcher(id).matches() && listed(id)) {
                 var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
                 if (!removed.ok()) {
-                    out.warn(format("Could not remove %s from herdr: %s", shown, line(lastLine(removed.output()))),
+                    out.warn(format("Could not remove %s from herdr: %s", shown, removed.lastLine()),
                             format("Remove it yourself: herdr machine remove %s", line(id)));
                     return false;
                 }
@@ -409,7 +408,7 @@ public final class HerdrIntegration implements HostIntegration {
     /** Whether the host's herdr still has machine {@code id}: the user may have removed it by hand. */
     private boolean listed(String id) {
         var listed = host.run(QUICK, List.of(TOOL, "machine", "list", "--json"));
-        if (!listed.ok()) throw new IllegalStateException("herdr machine list: " + lastLine(listed.output()));
+        if (!listed.ok()) throw new IllegalStateException("herdr machine list: " + listed.lastLine());
         return Jjq.parseForeign(listed.output(), "herdr machine list --json").asList().stream()
                 .anyMatch(machine -> id.equals(machine.pathText("id", "")));
     }
@@ -424,10 +423,5 @@ public final class HerdrIntegration implements HostIntegration {
 
     private void record(String name, String value) throws IOException {
         IntegrationRecord.write(record(name), value + "\n");
-    }
-
-    private static String lastLine(String output) {
-        var lines = output.strip().lines().toList();
-        return lines.isEmpty() ? "(no output)" : OutputFormat.oneLine(lines.getLast());
     }
 }
