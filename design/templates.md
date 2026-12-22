@@ -1399,7 +1399,7 @@ So when the project there defines a template of a written file's chain, parents 
 An edit the session refuses, because the agent staged that file again meanwhile, is kept beside the staging directory in `workshop-edits/`, so the person's text is not lost.
 A file written in a `searchPaths` checkout ends with a pointer to `git diff` and `git commit` there, since that checkout is the person's own work.
 Picking files asks, for each file the picked ones need that the session holds, whether to pick it too, where Enter agrees and a no writes nothing.
-After a read grant the review says to tell the agent to continue, since nothing tells the agent of it.
+After a read grant the review says that an agent waiting for the answer goes on by itself, and to tell it to continue otherwise, since the review cannot see whether the agent waits.
 The review ends with the next step of each result: the `isx branch` that tries a template, after the `isx build` that a saved one still needs, and a tool that no template lists is named as one no build installs yet (#3487).
 A review the launcher opened leaves them to the launcher (`WorkshopNextSteps`), which says them last, once the instance is destroyed or kept, for everything the workshop's reviews wrote.
 `isx build` stops at the first parent that is up to date, so when a parent further up holds a change that is not built, the command names each template from there down.
@@ -1516,7 +1516,15 @@ A read past the grant is refused, and the refusal records a request with the hos
 Rewriting or deleting one of the person's definitions needs the same grant as reading it whole.
 The server remembers each request it recorded, and the result of the agent's next call after the person answers it, a refusal's included, ends with that answer: allowed, or declined (#3484).
 So the agent learns of a grant without the person relaying it, at the cost of one read of the session per call while a request waits.
-The memory is the server process's, so an answer that comes after the agent's session restarts is not told; the agent can ask again.
+An agent with nothing left to do without the answer calls `wait_for_read_answer`, which blocks until the person answers one of its requests, for at most `WorkshopTools.READ_ANSWER_LIMIT`.
+Without it the note alone would reach an agent that ended its turn only once the person typed something.
+The wait reads the session once a second, and the answer in the result of a call the agent cancels counts as untold, so the next call tells it.
+Two calls in parallel may both tell an answer when one of them is the wait, since the agent that waits may be another than the one that made the other call.
+Its limit is longer than Codex's default deadline for one call, which bounds `wait_any`, and than Antigravity CLI's, which is three minutes.
+isx writes every entry of this server itself, and raises the deadline in both of theirs (`McpClientRegistration.CALL_TIMEOUT_SECONDS`).
+The memory is the server process's.
+A wait takes over the requests a restarted server finds unanswered, but an answer given while no server ran, as when the person exits the agent to review, is not told; the agent can read again.
+What this gives up: while it waits, the agent does nothing else, and a person who wants to talk to it interrupts the wait first.
 
 Every file a read returns is scrubbed first, at every tier: the host's own credential values from `config.yaml`, the values the definition gives its credential variables (`ToolDefValidator.credentialValues`), and every credential shape `SecretRedactor.scrubText` knows become markers.
 Each redaction, each read allowed or refused, and each stage or withdrawal is a line of the MCP audit log under the session's id.

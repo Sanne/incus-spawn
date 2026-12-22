@@ -60,7 +60,8 @@ isx workshop review
 ```
 
 You allow that file, allow every template and tool file of yours, or deny the request.
-Then go back to the agent and tell it to continue.
+An agent that is waiting for your answer goes on by itself.
+If it has stopped instead, tell it to continue.
 
 You can also exit the agent and answer in the same terminal.
 When nothing else waits for you, isx then takes you back to the conversation.

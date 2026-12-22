@@ -692,7 +692,7 @@ class WorkshopReviewTest {
         assertEquals(ReadTier.METADATA, manifest.readTier());
         // #3484: a grant says what happens next, once
         assertTrue(text.contains("The agent can read tpl-one now"), text);
-        assertEquals(1, text.split("Tell the agent to continue in the workshop's terminal.", -1).length - 1, text);
+        assertEquals(1, text.split("The agent goes on by itself", -1).length - 1, text);
     }
 
     @Test
@@ -708,7 +708,7 @@ class WorkshopReviewTest {
         // Only the request shown is recorded with its path; the tier covers tpl-two, never shown
         assertEquals(List.of("tpl-one"), manifest.readAllowlist().stream().map(a -> a.name()).toList());
         assertFalse(run.text().contains("tpl-two"), run.text());
-        assertTrue(run.text().contains("Tell the agent to continue in the workshop's terminal."), run.text());
+        assertTrue(run.text().contains("The agent goes on by itself"), run.text());
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
     }
 

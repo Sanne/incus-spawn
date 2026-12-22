@@ -6,6 +6,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.util.Eventually;
 import dev.incusspawn.workshop.StagingStore;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
@@ -17,11 +18,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,6 +51,7 @@ class WorkshopToolsTest {
     private FakeBackend backend;
     private StagingStore store;
     private String session;
+    private WorkshopTools workshop;
     private McpServer server;
     private StructuredResults results;
     private Path userImages;
@@ -77,6 +81,10 @@ class WorkshopToolsTest {
     }
 
     private void serve() {
+        serve(WorkshopTools.READ_ANSWER_LIMIT);
+    }
+
+    private void serve(Duration readAnswerLimit) {
         WorkshopBinding binding;
         try {
             binding = WorkshopBinding.bind(backend::metadata, INSTANCE, store);
@@ -104,7 +112,8 @@ class WorkshopToolsTest {
                 ### Parameters
                 Two.
                 """, Map.of("schema/template.json", "{\"title\":\"template\"}"));
-        var tools = WorkshopTools.bound(new WorkshopTools(binding, backend, store, () -> docs).all(), binding);
+        workshop = new WorkshopTools(binding, backend, store, () -> docs, readAnswerLimit);
+        var tools = WorkshopTools.bound(workshop.all(), binding);
         results = new StructuredResults(tools);
         server = new McpServer(out, tools, McpPrompt.WORKSHOP, "1", WorkshopMain.INSTRUCTIONS, null, Map.of());
     }
@@ -192,6 +201,115 @@ class WorkshopToolsTest {
         var after = call("read_tool", "{\"name\":\"no-such-tool\"}");
         assertTrue(failed(after, "not_found"), after.toString());
         assertTrue(text(after).contains("The user declined your read of the template 'tpl-other'"), text(after));
+    }
+
+    /** Starts {@code wait_for_read_answer} and returns its id once it reports that it waits. */
+    private int startWaiting() throws Exception {
+        int id = ids.incrementAndGet();
+        server.handle("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":"
+                + "\"wait_for_read_answer\",\"arguments\":{},\"_meta\":{\"progressToken\":\"w" + id + "\"}}}");
+        Eventually.await("the wait reports progress", () -> out.sent.stream()
+                .anyMatch(m -> ("w" + id).equals(m.path("params").path("progressToken").asText())));
+        return id;
+    }
+
+    @Test
+    void aWaitingAgentGetsTheAnswerWhenTheUserGivesIt() throws Exception {
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        // The agent's session restarted while the request waits: the new server takes it over
+        serve();
+        int id = startWaiting();
+
+        store.approveRead(session, DefinitionKind.TEMPLATE, "tpl-app",
+                userImages.resolve("tpl-app.yaml").toAbsolutePath().normalize().toString());
+        server.awaitIdle();
+
+        var result = results.check("wait_for_read_answer", out.byId(id).path("result"));
+        assertTrue(text(result).contains("The user allowed your read of the template 'tpl-app'"), text(result));
+        assertEquals("{\"kind\":\"template\",\"name\":\"tpl-app\",\"answer\":\"allowed\"}",
+                result.path("structuredContent").path("answers").getElement(0).toJsonString());
+        // Said once, and with nothing left to wait for the next wait ends at once
+        var again = call("wait_for_read_answer", "{}");
+        assertTrue(text(again).startsWith("No read request waits"), text(again));
+        assertFalse(text(again).contains("tpl-app"), text(again));
+    }
+
+    @Test
+    void aWaitTheAgentCancelsLeavesTheAnswerForTheNextCall() throws Exception {
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        int id = startWaiting();
+        server.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + id + "}}");
+        server.awaitIdle();
+
+        store.denyRead(session, DefinitionKind.TEMPLATE, "tpl-app");
+        var next = text(call("list_tools", "{}"));
+        assertTrue(next.contains("The user declined your read of the template 'tpl-app'"), next);
+    }
+
+    /** The server sends nothing for a call cancelled while it ends, so the answer in it was not told. */
+    @Test
+    void anAnswerInAResultThatIsNeverSentIsToldAgain() throws Exception {
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        store.denyRead(session, DefinitionKind.TEMPLATE, "tpl-app");
+        for (var tool : List.of("wait_for_read_answer", "list_tools")) {
+            var ctx = new ToolContext(null);
+            var unsent = workshop.byName().get(tool).handler().call(new McpTool.Args(JsonRpc.emptyObject()), ctx);
+            assertTrue(unsent.text().contains("declined your read"), unsent.text());
+            ctx.cancel();
+        }
+
+        assertTrue(text(call("list_tools", "{}")).contains("declined your read"));
+        assertFalse(text(call("list_tools", "{}")).contains("declined your read"));
+    }
+
+    @Test
+    void aWaitReturnsTheAnswerAnotherCallToldFirst() throws Exception {
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        var other = new AtomicReference<ToolResult>();
+        // Between two reads of the session by the wait: the user answers, and another call tells it
+        var ctx = new ToolContext(message -> {
+            try {
+                store.denyRead(session, DefinitionKind.TEMPLATE, "tpl-app");
+                other.set(workshop.byName().get("list_tools").handler().call(new McpTool.Args(JsonRpc.emptyObject()), new ToolContext(null)));
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        var waited = workshop.byName().get("wait_for_read_answer").handler().call(new McpTool.Args(JsonRpc.emptyObject()), ctx);
+
+        assertTrue(other.get().text().contains("declined your read"), other.get().text());
+        assertTrue(waited.text().contains("declined your read of the template 'tpl-app'"), waited.text());
+    }
+
+    @Test
+    void aRequestMadeAgainForAnotherFileDuringAWaitHasOneAnswer() throws Exception {
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        // While it waits, a searchPaths file takes the name over, and another call asks to read that one
+        var moved = searchPathImages().resolve("tpl-app.yaml");
+        var ctx = new ToolContext(message -> {
+            try {
+                Files.move(userImages.resolve("tpl-app.yaml"), moved);
+                call("read_template", "{\"name\":\"tpl-app\"}");
+                store.approveRead(session, DefinitionKind.TEMPLATE, "tpl-app",
+                        moved.toAbsolutePath().normalize().toString());
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        var waited = workshop.byName().get("wait_for_read_answer").handler().call(new McpTool.Args(JsonRpc.emptyObject()), ctx);
+
+        assertTrue(waited.text().contains("The user allowed your read of the template 'tpl-app'"), waited.text());
+        assertFalse(waited.text().contains("declined"), waited.text());
+    }
+
+    @Test
+    void aWaitNobodyAnswersEndsAndSaysWhatStillWaits() throws Exception {
+        serve(Duration.ZERO);
+        call("read_template", "{\"name\":\"tpl-app\"}");
+        var ended = call("wait_for_read_answer", "{}");
+        assertFalse(ended.path("isError").asBoolean(false), ended.toString());
+        assertTrue(text(ended).startsWith("The user has not answered yet about the template 'tpl-app'."), text(ended));
+        assertEquals(List.of("tpl-app"), names(ended.path("structuredContent").path("waiting")));
     }
 
     @Test
@@ -724,6 +842,7 @@ class WorkshopToolsTest {
         call("stage_delete_tool", "{\"name\":\"mine\"}");
         call("list_templates", "{}");
         call("read_template", "{\"name\":\"tpl-app\"}");
+        call("wait_for_read_answer", "{}");
         assertEquals(results.toolNames(), results.succeeded);
     }
 

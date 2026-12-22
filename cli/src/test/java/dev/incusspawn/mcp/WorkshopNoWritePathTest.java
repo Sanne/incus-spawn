@@ -111,6 +111,6 @@ class WorkshopNoWritePathTest {
         var names = new WorkshopTools(null, new FakeBackend(), null, null).all().stream().map(McpTool::name).toList();
         assertEquals(List.of("search_docs", "read_doc", "list_templates", "read_template", "list_tools", "read_tool",
                 "list_accounts", "validate_template", "stage_template", "stage_delete_template", "validate_tool", "stage_tool",
-                "stage_delete_tool", "list_staged", "unstage"), names);
+                "stage_delete_tool", "list_staged", "unstage", "wait_for_read_answer"), names);
     }
 }
