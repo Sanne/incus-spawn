@@ -210,7 +210,7 @@ class WorkshopReviewTest {
     }
 
     Run run(String name, String... answers) throws Exception {
-        return run(name, ScriptedPrompts.lines(answers), Map.of(), false, null);
+        return run(name, ScriptedPrompts.lines(answers), Map.of(), false, "s1");
     }
 
     // ── the flows ────────────────────────────────────────────────────────────
@@ -561,7 +561,7 @@ class WorkshopReviewTest {
             }
         };
 
-        var run = run("06e-tool-staged-since", ScriptedPrompts.lines("s", ""), Map.of(1, stagesTheTool), false, null);
+        var run = run("06e-tool-staged-since", ScriptedPrompts.lines("s", ""), Map.of(1, stagesTheTool), false, "s1");
 
         var text = WRAPPED.matcher(run.text()).replaceAll(" ");
         assertTrue(text.contains("tpl-rg uses the tool ripgrep, which the session now stages and this apply leaves out"), run.text());
@@ -635,7 +635,7 @@ class WorkshopReviewTest {
             }
         };
 
-        var run = run("09-restaged", ScriptedPrompts.lines("a", ""), Map.of(1, restage), false, null);
+        var run = run("09-restaged", ScriptedPrompts.lines("a", ""), Map.of(1, restage), false, "s1");
 
         assertTrue(run.text().contains("tpl-web: The agent changed this proposal after it was shown"), run.text());
         assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
@@ -725,7 +725,7 @@ class WorkshopReviewTest {
     void withoutATerminalTheReviewIsShownAndNothingIsAsked() throws Exception {
         stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
 
-        var run = run("14-no-terminal", null, Map.of(), false, null);
+        var run = run("14-no-terminal", null, Map.of(), false, "s1");
 
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
         assertTrue(run.text().contains("Run 'isx workshop review s1' at a terminal to apply or discard them."), run.text());
@@ -733,25 +733,8 @@ class WorkshopReviewTest {
     }
 
     @Test
-    void severalWaitingSessionsAreChosenFrom() throws Exception {
-        store.createSession("s2", ReadTier.BUILTIN, null, null, null);
-        store.createSession("s3", ReadTier.BUILTIN, null, null, null);
-        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
-        store.stageCreate("s2", DefinitionKind.TEMPLATE, "tpl-two",
-                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-two", null, live()),
-                "name: tpl-two\nparent: tpl-minimal\n", "");
-
-        var run = run("15-several-sessions", "2", "s");
-
-        assertTrue(run.text().contains("1. s1: 1 proposal, from ws-one"), run.text());
-        assertFalse(run.text().contains("s3:"), run.text());
-        assertTrue(Files.exists(userImages.resolve("tpl-two.yaml")));
-        assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
-    }
-
-    @Test
-    void nothingWaitingAndAnUnknownSessionAreSaidSo() throws Exception {
-        assertEquals(WorkshopReview.Outcome.NOTHING_TO_REVIEW, run("16-nothing").outcome());
+    void nothingStagedAndAnUnknownSessionAreSaidSo() throws Exception {
+        assertEquals(WorkshopReview.Outcome.LEFT, run("16-nothing").outcome());
         var unknown = run("17-unknown", ScriptedPrompts.lines(), Map.of(), false, "nope");
         assertEquals(WorkshopReview.Outcome.FAILED, unknown.outcome());
         assertTrue(unknown.text().contains("there is no workshop session named 'nope'."), unknown.text());
@@ -763,7 +746,7 @@ class WorkshopReviewTest {
     void aCallerThatHoldsAWorkshopIsOfferedTheWayBack() throws Exception {
         stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
 
-        var run = run("19-return", ScriptedPrompts.lines("r"), Map.of(), true, null);
+        var run = run("19-return", ScriptedPrompts.lines("r"), Map.of(), true, "s1");
 
         assertEquals(WorkshopReview.Outcome.RETURN, run.outcome());
         assertTrue(run.text().contains("r  Return to the workshop"), run.text());
@@ -971,7 +954,7 @@ class WorkshopReviewTest {
             }
         };
 
-        var run = run("26-apply-read-failed", ScriptedPrompts.lines("a"), Map.of(1, unreadable), false, null);
+        var run = run("26-apply-read-failed", ScriptedPrompts.lines("a"), Map.of(1, unreadable), false, "s1");
 
         assertTrue(run.text().contains("the files were not written:"), run.text());
         assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
@@ -995,7 +978,7 @@ class WorkshopReviewTest {
             }
         };
 
-        var run = run("27-apply-refused", ScriptedPrompts.lines("a", ""), Map.of(1, dangling), false, null);
+        var run = run("27-apply-refused", ScriptedPrompts.lines("a", ""), Map.of(1, dangling), false, "s1");
 
         assertTrue(run.text().contains("the files were not written:"), run.text());
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
@@ -1026,20 +1009,6 @@ class WorkshopReviewTest {
     }
 
     @Test
-    void severalWaitingSessionsWithoutATerminalFail() throws Exception {
-        store.createSession("s2", ReadTier.BUILTIN, null, null, null);
-        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
-        store.stageCreate("s2", DefinitionKind.TEMPLATE, "tpl-two",
-                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-two", null, live()),
-                "name: tpl-two\nparent: tpl-minimal\n", "");
-
-        var run = run("21-several-no-terminal", null, Map.of(), false, null);
-
-        assertEquals(WorkshopReview.Outcome.FAILED, run.outcome());
-        assertTrue(run.text().contains("isx workshop review s2"), run.text());
-    }
-
-    @Test
     void aReadRequestWhosePathIsNotAPathIsShownAsText() throws Exception {
         store.recordPendingRead("s1", new PendingReadRequest(DefinitionKind.TEMPLATE, "tpl-odd", "user",
                 "a\u0000b", "", Instant.now()));
@@ -1062,7 +1031,7 @@ class WorkshopReviewTest {
             }
         };
 
-        var run = run("23-discard-restaged", ScriptedPrompts.lines("d", "y"), Map.of(2, restage), false, null);
+        var run = run("23-discard-restaged", ScriptedPrompts.lines("d", "y"), Map.of(2, restage), false, "s1");
 
         assertEquals(List.of("tpl-web"), store.loadRequired("s1").stagedEntries().stream().map(e -> e.name()).toList());
         assertTrue(run.text().contains("The agent staged these again after they were shown, so they\n      stay: tpl-web"), run.text());
