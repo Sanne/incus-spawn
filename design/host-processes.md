@@ -125,6 +125,13 @@ There is no constructor, so a new `Container` names one of the two.
 `EXEMPT` is empty, and no caller may be added to it.
 `IncusClient.execProbe` takes its limit already, and the gate does not count it.
 
+**A second gate keeps awk out of guest commands** (#3473).
+The Fedora base image has no `awk`, and a command that uses one fails quietly: a check warns falsely, or a figure goes missing.
+That was fixed twice, each time after a user met it (#3396, #3445), since no unit test runs a guest's shell.
+`GuestAwkGateTest` fails any string literal or resource of the three modules that names `awk`, `gawk`, `mawk` or `nawk`, rather than follow each exec call to its script, which is often a constant in another file.
+So a script that runs on the host fails it too, and its file goes in the test's `EXEMPT` with why, as does a tool that installs awk itself.
+An exempt file is not read at all, so a guest command added to one is not caught.
+
 **What it gives up.**
 A `Container` has one limit for every command, not one per command: a re-derive whose step must wait longer than the others raises the limit of them all.
 A limit bounds how long isx waits, not what the guest keeps running: a command the guest's root moved out of the exec's reach outlives the kill.
