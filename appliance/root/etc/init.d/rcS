@@ -88,7 +88,10 @@ if [ -b /dev/vdc ]; then
     fi
 fi
 
-#-- Disable IPv6 (QEMU user-mode NAT is IPv4-only) --#
+#-- Disable IPv6 --#
+# The appliance's own network is IPv4 only: udhcpc below takes an IPv4 lease, and incus-spawn-vm-init
+# creates incusbr0 with ipv6.address=none. The kernel still has IPv6 (isx.config), since programs in
+# containers open IPv6 sockets even on an IPv4-only network.
 sysctl -w net.ipv6.conf.all.disable_ipv6=1 2>/dev/null
 
 #-- Networking --#
