@@ -9,6 +9,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.proxy.InstanceRegistry;
@@ -861,20 +862,21 @@ public class AccountCommand extends BaseCommand {
             if (!incus.exists(instance)) {
                 return noInstance(instance);
             }
+            var box = InstanceName.of(instance);
 
             var config = SpawnConfig.load();
             Map<String, String> requested;
             List<String> restarts;
             try {
                 requested = AccountSelection.parse(args.subList(1, args.size()));
-                restarts = change(incus, instance, config, requested);
+                restarts = change(incus, box, config, requested);
             } catch (AccountSelection.InvalidSelectionException
                      | AccountResolver.UnknownAccountException e) {
                 BuildOutput.error(TerminalText.lines(failure(e)));
                 return CommandResult.valueOf(1);
             }
 
-            BuildOutput.step(format("%s now uses %s.", line(instance), line(AccountSelection.describe(requested))));
+            BuildOutput.step(format("%s now uses %s.", box, line(AccountSelection.describe(requested))));
             // Pinning the current default is a choice to stop following it, and looks exactly
             // like following it until the default changes -- so say which one this was.
             requested.forEach((namespace, account) -> {
@@ -882,7 +884,7 @@ public class AccountCommand extends BaseCommand {
                     BuildOutput.step(format("'%s' is also the %s default; the"
                             + " instance now keeps it even if the default changes"
                             + " ('isx account unset %s %s' follows the default instead).",
-                            line(account), line(namespace), line(instance), line(namespace)));
+                            line(account), line(namespace), box, line(namespace)));
                 }
             });
             whenItTakesEffect(restarts);
@@ -914,6 +916,7 @@ public class AccountCommand extends BaseCommand {
             if (!incus.exists(instance)) {
                 return noInstance(instance);
             }
+            var box = InstanceName.of(instance);
             var namespaces = new LinkedHashSet<String>();
             for (var arg : args.subList(1, args.size())) {
                 for (var ns : arg.split(",")) {
@@ -921,7 +924,7 @@ public class AccountCommand extends BaseCommand {
                     if (ns.contains("=")) {
                         BuildOutput.error(format("'%s' names an account; 'unset' takes only the"
                                 + " namespace, e.g. 'isx account unset %s %s'.",
-                                line(ns), line(instance), line(ns.substring(0, ns.indexOf('=')).strip())));
+                                line(ns), box, line(ns.substring(0, ns.indexOf('=')).strip())));
                         return CommandResult.valueOf(1);
                     }
                     if (!ns.isEmpty()) namespaces.add(ns);
@@ -935,7 +938,7 @@ public class AccountCommand extends BaseCommand {
                     changes.put(ns, null);
                 } else {
                     BuildOutput.step(format("%s does not pin a %s account; it already follows the default.",
-                            line(instance), line(ns)));
+                            box, line(ns)));
                 }
             }
             if (changes.isEmpty()) return CommandResult.SUCCESS;
@@ -943,7 +946,7 @@ public class AccountCommand extends BaseCommand {
             var config = SpawnConfig.load();
             List<String> restarts;
             try {
-                restarts = change(incus, instance, config, changes);
+                restarts = change(incus, box, config, changes);
             } catch (AccountSelection.InvalidSelectionException
                      | AccountResolver.UnknownAccountException e) {
                 BuildOutput.error(TerminalText.lines(failure(e)));
@@ -953,8 +956,8 @@ public class AccountCommand extends BaseCommand {
             for (var ns : changes.keySet()) {
                 var account = AccountResolver.effectiveAccount(config, ns, null);
                 BuildOutput.step(account.isEmpty()
-                        ? format("%s now follows the %s default (none is configured).", line(instance), line(ns))
-                        : format("%s now follows the %s default (currently '%s').", line(instance), line(ns), line(account)));
+                        ? format("%s now follows the %s default (none is configured).", box, line(ns))
+                        : format("%s now follows the %s default (currently '%s').", box, line(ns), line(account)));
             }
             whenItTakesEffect(restarts);
             return CommandResult.SUCCESS;
@@ -962,7 +965,7 @@ public class AccountCommand extends BaseCommand {
     }
 
     /** @return what a person has to restart inside the instance, as the tools that re-derived said it */
-    private static List<String> change(IncusClient incus, String instance, SpawnConfig config,
+    private static List<String> change(IncusClient incus, InstanceName instance, SpawnConfig config,
                                        Map<String, String> changes) {
         return InstanceLifecycle.changeAccounts(incus, instance, config,
                 AccountSelection.namespaceSetups(config), changes, dev.incusspawn.util.BuildOutput.bound()).restarts();

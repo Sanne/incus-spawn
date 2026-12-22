@@ -5,6 +5,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.ssh.HostKeys;
@@ -131,7 +132,7 @@ class BranchSetupWarningsTest {
         doReturn("10.166.11.250").when(incus).getContainerIpv4("dev-1");
         var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", "", null, null);
 
-        RuntimeSetup.setupRuntime(incus, "dev-1", NetworkMode.FULL, prefetched, null, false, false, List.of(),
+        RuntimeSetup.setupRuntime(incus, InstanceName.of("dev-1"), NetworkMode.FULL, prefetched, null, false, false, List.of(),
                 RecordingOutput.QUIET).finish(RecordingOutput.QUIET);
 
         assertEquals(List.of("dev-1,10.166.11.9 ssh-ed25519 " + key.blob() + " isx:dev-1"),
@@ -156,7 +157,7 @@ class BranchSetupWarningsTest {
         var out = new RecordingOutput();
 
         try (var ignored = BuildOutput.bind(meanwhile)) {
-            var entry = RuntimeSetup.configureSshHostEntry("dev-1", true, "10.166.11.9",
+            var entry = RuntimeSetup.configureSshHostEntry(InstanceName.of("dev-1"), true, "10.166.11.9",
                     List.of(TestHostKeys.key("ssh-ed25519", 9)));
             entry.await();
             assertEquals(List.of(), meanwhile.warnings(), "nothing said while the start goes on");
@@ -183,7 +184,7 @@ class BranchSetupWarningsTest {
             RuntimeSetup.SshHostEntry entry;
             try (var held = dev.incusspawn.util.HostLock.acquire(Environment.lockDir().resolve("ssh-config.lock"),
                     "testing", line -> {})) {
-                entry = RuntimeSetup.configureSshHostEntry("dev-1", true, "10.166.11.9",
+                entry = RuntimeSetup.configureSshHostEntry(InstanceName.of("dev-1"), true, "10.166.11.9",
                         List.of(TestHostKeys.key("ssh-ed25519", 9)));
                 dev.incusspawn.util.Eventually.await("the wait said while it lasts",
                         () -> meanwhile.warnings().stream().anyMatch(w -> w.contains("waiting")));
@@ -216,7 +217,7 @@ class BranchSetupWarningsTest {
         var warnings = new ArrayList<String>();
 
         try (var ignored = BuildOutput.bind(Output.copying(RecordingOutput.QUIET, Output.diagnosticsTo(warnings::add)))) {
-            InstanceLifecycle.configureBranch(daemon.client(), "dev-1", new InstanceLifecycle.BranchSettings(
+            InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of("dev-1"), new InstanceLifecycle.BranchSettings(
                     null, "8GiB", "20GiB", NetworkMode.FULL, "tpl-dev", Map.of(), false));
         }
 

@@ -7,6 +7,7 @@ import dev.incusspawn.git.HostRepoRefresh;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BuildAccounts;
 import dev.incusspawn.lifecycle.HostSideStart;
@@ -102,7 +103,7 @@ public class UpdateAllCommand extends BaseCommand {
             var failedSteps = new LinkedHashSet<String>();
             for (var entry : resolved.entrySet()) {
                 try (var ignored = BuildOutput.header(format("Updating %s", line(entry.getKey())))) {
-                    var result = updateImage(incus, entry.getKey(), entry.getValue(), defs);
+                    var result = updateImage(incus, InstanceName.of(entry.getKey()), entry.getValue(), defs);
                     primesSkipped |= result.primesSkipped();
                     refused |= result.refused();
                     failedSteps.addAll(result.failedSteps());
@@ -152,12 +153,12 @@ public class UpdateAllCommand extends BaseCommand {
      * Updates {@code name} in a copy that replaces it only once every step succeeded (#1760): one
      * that fails leaves the template as it was ({@link TemplateUpdate}).
      */
-    private UpdateResult updateImage(IncusClient incus, String name, ImageDef imageDef, Map<String, ImageDef> defs) {
-        var read = incus.readInstance(name);
+    private UpdateResult updateImage(IncusClient incus, InstanceName name, ImageDef imageDef, Map<String, ImageDef> defs) {
+        var read = incus.readInstance(name.value());
         var failedSteps = new LinkedHashSet<String>();
         var primesSkipped = new boolean[1];
         var result = TemplateUpdate.run(incus, name, read, copy -> {
-            boolean stopped = runSteps(incus, copy, imageDef, defs, failedSteps, primesSkipped);
+            boolean stopped = runSteps(incus, InstanceName.of(copy), imageDef, defs, failedSteps, primesSkipped);
             if (!stopped) failedSteps.add("stops");
             return failedSteps.isEmpty();
         });
@@ -173,32 +174,32 @@ public class UpdateAllCommand extends BaseCommand {
      *
      * @return whether {@code copy} is stopped
      */
-    private boolean runSteps(IncusClient incus, String copy, ImageDef imageDef, Map<String, ImageDef> defs,
+    private boolean runSteps(IncusClient incus, InstanceName copy, ImageDef imageDef, Map<String, ImageDef> defs,
                              Set<String> failedSteps, boolean[] primesSkipped) {
-        var read = incus.readInstance(copy);
+        var read = incus.readInstance(copy.value());
         var machineType = IncusClient.machineType(read.metadata());
         // Stopped however the update ends, even when its start failed: only a stopped copy is swapped in
         boolean stopped;
         boolean answered = false;
-        var flushes = GuestUpdate.flushes(incus, copy, machineType);
+        var flushes = GuestUpdate.flushes(incus, copy.value(), machineType);
         try {
             // Pinned, filtered and granted its accounts as a build is, since it runs the same prime commands (#1743)
             var started = InstanceLifecycle.startTemplate(incus, copy, read, BuildOutput.bound());
-            HostSideStart.retryOnce(incus, copy, BuildOutput.bound(), () -> incus.waitForReady(copy, machineType,
+            HostSideStart.retryOnce(incus, copy, BuildOutput.bound(), () -> incus.waitForReady(copy.value(), machineType,
                     InstanceSecret.GUEST_SCRIPT, started.guestEnv()));
             answered = true;
 
             // Every step below needs the network: without one, each would only fail the same way
-            if (!holdsItsAddress(incus, copy, started.address())) {
+            if (!holdsItsAddress(incus, copy.value(), started.address())) {
                 failedSteps.add("address checks");
-            } else if (!GuestUpdate.network(incus, copy, machineType)) {
+            } else if (!GuestUpdate.network(incus, copy.value(), machineType)) {
                 failedSteps.add("network waits");
             } else {
-                if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system updates");
+                if (!GuestUpdate.system(incus, copy.value(), flushes)) failedSteps.add("system updates");
                 // Update globally installed npm packages (coding tools, etc.)
-                if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm updates");
+                if (!NpmUpdate.run(incus, copy.value())) failedSteps.add("npm updates");
                 // Fetch every clone; move each on only when its prime re-runs too, so sources and what it built agree (#3285)
-                if (!GuestUpdate.gitRepos(incus, copy, prime)) failedSteps.add(prime ? "git updates" : "git fetches");
+                if (!GuestUpdate.gitRepos(incus, copy.value(), prime)) failedSteps.add(prime ? "git updates" : "git fetches");
                 var primeResult = handlePrimeCommands(incus, copy, chainPrimes(imageDef, defs));
                 if (primeResult.failed) failedSteps.add("prime commands");
                 primesSkipped[0] = primeResult.skipped;
@@ -224,21 +225,21 @@ public class UpdateAllCommand extends BaseCommand {
      *
      * @return the failed steps, each warned about here
      */
-    private static Set<String> revokeGrant(IncusClient incus, String name, boolean answered) {
+    private static Set<String> revokeGrant(IncusClient incus, InstanceName name, boolean answered) {
         var failed = new LinkedHashSet<String>();
         try {
-            BuildAccounts.revoke(incus, name);
+            BuildAccounts.revoke(incus, name.value());
             ProxyService.signalAccountRefresh();
         } catch (RuntimeException e) {
-            BuildOutput.warn(format("Could not revoke %s's update credentials: %s", line(name), lines(e.getMessage())),
+            BuildOutput.warn(format("Could not revoke %s's update credentials: %s", name, lines(e.getMessage())),
                     TerminalText.literal("The update is discarded, and its copy with them."));
             failed.add("credential revocations");
         }
         if (!answered) return failed;
         try {
-            BuildAccounts.clearGuestProofs(incus, name);
+            BuildAccounts.clearGuestProofs(incus, name.value());
         } catch (RuntimeException e) {
-            BuildOutput.warn(format("Could not clear %s's update credentials from the guest: %s", line(name), lines(e.getMessage())),
+            BuildOutput.warn(format("Could not clear %s's update credentials from the guest: %s", name, lines(e.getMessage())),
                     TerminalText.literal("The update is discarded, so no branch copies them."));
             failed.add("proof cache cleanups");
         }
@@ -266,18 +267,18 @@ public class UpdateAllCommand extends BaseCommand {
      *
      * @return whether the copy is stopped
      */
-    private static boolean stop(IncusClient incus, String name) {
+    private static boolean stop(IncusClient incus, InstanceName name) {
         try {
-            incus.stop(name);
+            incus.stop(name.value());
             return true;
         } catch (RuntimeException e) {
-            if (isStoppedOrGone(incus, name)) return true;
+            if (isStoppedOrGone(incus, name.value())) return true;
             try {
-                incus.forceStop(name);
-                BuildOutput.warn(format("Force-stopped %s: it did not shut down when asked.", line(name)));
+                incus.forceStop(name.value());
+                BuildOutput.warn(format("Force-stopped %s: it did not shut down when asked.", name));
                 return true;
             } catch (RuntimeException forced) {
-                BuildOutput.warn(format("Could not stop %s: %s; forcing it: %s", line(name), lines(e.getMessage()),
+                BuildOutput.warn(format("Could not stop %s: %s; forcing it: %s", name, lines(e.getMessage()),
                                 lines(forced.getMessage())),
                         TerminalText.literal("The update is discarded; a running copy cannot replace the template."));
                 return false;
@@ -318,7 +319,7 @@ public class UpdateAllCommand extends BaseCommand {
         return primes;
     }
 
-    private PrimeResult handlePrimeCommands(IncusClient incus, String name, List<ImageDef.RepoEntry> primes) {
+    private PrimeResult handlePrimeCommands(IncusClient incus, InstanceName name, List<ImageDef.RepoEntry> primes) {
         if (primes.isEmpty()) return PrimeResult.NONE;
 
         boolean skipped = false;
@@ -326,7 +327,7 @@ public class UpdateAllCommand extends BaseCommand {
         for (var repo : primes) {
             if (prime) {
                 BuildOutput.stepStart(format("Priming %s", line(repo.getPath())));
-                var run = RepoCloner.runPrime(Container.forBuildSteps(incus, name), repo,
+                var run = RepoCloner.runPrime(Container.forBuildSteps(incus, name.value()), repo,
                         () -> BuildOutput.stepProgress("binding new runtimes to the isx CA, priming again"));
                 if (run.success()) {
                     BuildOutput.stepDone();
@@ -357,10 +358,10 @@ public class UpdateAllCommand extends BaseCommand {
      * a bind that fails otherwise warns rather than failing primes that passed. A runtime the
      * helper left unbound is named as such: the build may have left it, not the primes (#3097).
      */
-    private static void bindDownloadedRuntimes(IncusClient incus, String name) {
+    private static void bindDownloadedRuntimes(IncusClient incus, InstanceName name) {
         TerminalText why;
         try {
-            var runs = GuestProvisioning.runTrustHelper(Container.forBuildSteps(incus, name));
+            var runs = GuestProvisioning.runTrustHelper(Container.forBuildSteps(incus, name.value()));
             var unbound = runs.stream().filter(r -> r.exitCode() == GuestProvisioning.TRUST_LEFT_UNBOUND)
                     .flatMap(r -> GuestProvisioning.leftUnbound(r).stream()).toList();
             if (!unbound.isEmpty()) GuestProvisioning.warnLeftUnbound("in " + name, unbound,
@@ -374,7 +375,7 @@ public class UpdateAllCommand extends BaseCommand {
             why = lines(e.getMessage());
         }
         if (why != null) {
-            BuildOutput.warn(format("Could not bind the runtimes the primes downloaded in %s: %s", line(name), why),
+            BuildOutput.warn(format("Could not bind the runtimes the primes downloaded in %s: %s", name, why),
                     TerminalText.literal("A JDK they downloaded may not trust the isx CA in later branches; run isx-trust in one."));
         }
     }

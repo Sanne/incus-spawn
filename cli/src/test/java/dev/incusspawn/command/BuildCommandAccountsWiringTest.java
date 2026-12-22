@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BuildAccounts;
 import dev.incusspawn.proxy.ProxyService;
@@ -66,7 +67,7 @@ class BuildCommandAccountsWiringTest {
         child.setName("tpl-child");
         child.setParent("tpl-parent");
         child.setAccounts(Map.of("claude", "work"));
-        return cmd.startBuild(BUILD, child, Map.of("tpl-parent", parent, "tpl-child", child));
+        return cmd.startBuild(InstanceName.of(BUILD), child, Map.of("tpl-parent", parent, "tpl-child", child));
     }
 
     private static boolean isInstanceWrite(String request) {
@@ -103,7 +104,7 @@ class BuildCommandAccountsWiringTest {
         var started = startPinned();
         daemon.clearRequests();
 
-        cmd.stopBuild(BUILD, started);
+        cmd.stopBuild(InstanceName.of(BUILD), started);
 
         assertEquals(List.of(BUILD + " start", BUILD + " stop"), daemon.stateActions());
         var instance = daemon.instance(BUILD);
@@ -131,7 +132,7 @@ class BuildCommandAccountsWiringTest {
         }).when(cmd.incus).shellExecWithin(org.mockito.ArgumentMatchers.eq(BUILD), org.mockito.ArgumentMatchers.any(java.time.Duration.class),
                 org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(String[].class));
 
-        cmd.stopBuild(BUILD, started);
+        cmd.stopBuild(InstanceName.of(BUILD), started);
 
         assertTrue(scripts.stream().anyMatch(s -> s.contains(": > /etc/machine-id")), scripts.toString());
     }
@@ -140,11 +141,11 @@ class BuildCommandAccountsWiringTest {
     void aBuildUsingDefaultsRegistersProofsAndRevokesThemBeforePublication() {
         var root = new ImageDef();
         root.setName("tpl-child");
-        var started = cmd.startBuild(BUILD, root, Map.of("tpl-child", root));
+        var started = cmd.startBuild(InstanceName.of(BUILD), root, Map.of("tpl-child", root));
         assertNotNull(started.address());
         assertFalse(daemon.instance(BUILD).path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText("").isEmpty());
         cmd.requireBuildAddress(BUILD, started);
-        cmd.stopBuild(BUILD, started);
+        cmd.stopBuild(InstanceName.of(BUILD), started);
         assertEquals(2, seenByTheProxy.size(), "register, then revoke");
         assertEquals(List.of(BUILD + " start", BUILD + " stop"), daemon.stateActions());
         assertEquals("", daemon.instance(BUILD).path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText(""));

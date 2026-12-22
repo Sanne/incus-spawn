@@ -4,6 +4,7 @@ import dev.incusspawn.util.Output;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.GhSetup;
@@ -49,7 +50,7 @@ class InstancePrepTest {
         var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of()).servesExecs();
         var warnings = new ArrayList<String>();
 
-        InstancePrep.readyForUse(daemon.client(), NAME, daemon.instance(NAME),
+        InstancePrep.readyForUse(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME),
                 MachineType.CONTAINER, Output.diagnosticsTo(warnings::add));
 
         assertEquals(List.of(), warnings);
@@ -70,7 +71,7 @@ class InstancePrepTest {
         // FakeIncusDaemon serves no exec, so the readiness wait after the start can only time
         // out; what matters here is what reached Incus before it.
         assertThrows(IncusException.class, () -> InstancePrep.repairBeforeUse(daemon.clientWithShortReadyWait(),
-                NAME, MachineType.CONTAINER, notices(RecordingOutput.FAIL_ON_WARN)));
+                InstanceName.of(NAME), MachineType.CONTAINER, notices(RecordingOutput.FAIL_ON_WARN)));
 
         assertEquals("true", filtering(daemon));
         var requests = daemon.requests();
@@ -99,20 +100,20 @@ class InstancePrepTest {
              var lifecycle = org.mockito.Mockito.mockStatic(dev.incusspawn.lifecycle.InstanceLifecycle.class,
                      org.mockito.Mockito.CALLS_REAL_METHODS)) {
             network.when(() -> dev.incusspawn.lifecycle.InstanceNetwork.fixStaticIpIfNeeded(
-                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(InstanceName.of(NAME)),
                     org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(moves);
             lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
-                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(InstanceName.of(NAME)),
                     org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
                     .thenThrow(new IllegalStateException("re-read"));
             lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
-                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(InstanceName.of(NAME)),
                     org.mockito.ArgumentMatchers.any(io.hyperfoil.tools.jjq.value.JqValue.class),
                     org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
                     .thenThrow(new IllegalStateException("reused"));
             return assertThrows(IllegalStateException.class, () -> InstancePrep.repairBeforeUse(daemon.client(),
-                    NAME, MachineType.CONTAINER, notices(RecordingOutput.QUIET))).getMessage();
+                    InstanceName.of(NAME), MachineType.CONTAINER, notices(RecordingOutput.QUIET))).getMessage();
         }
     }
 
@@ -124,7 +125,7 @@ class InstancePrepTest {
         var warnings = new ArrayList<String>();
 
         assertThrows(IncusException.class, () -> InstancePrep.repairBeforeUse(daemon.clientWithShortReadyWait(),
-                NAME, MachineType.CONTAINER, notices(RecordingOutput.into(warnings))));
+                InstanceName.of(NAME), MachineType.CONTAINER, notices(RecordingOutput.into(warnings))));
 
         assertEquals("false", filtering(daemon));
         assertTrue(String.join("\n", warnings).contains("pose as one another and use one another's credential accounts"),
@@ -147,8 +148,8 @@ class InstancePrepTest {
                 .ipFiltering(NAME, "true");
         var incus = daemon.client();
 
-        InstancePrep.repairBeforeUse(incus, NAME, MachineType.CONTAINER, notices(RecordingOutput.FAIL_ON_WARN));
-        InstancePrep.readyForUse(incus, NAME, daemon.instance(NAME),
+        InstancePrep.repairBeforeUse(incus, InstanceName.of(NAME), MachineType.CONTAINER, notices(RecordingOutput.FAIL_ON_WARN));
+        InstancePrep.readyForUse(incus, InstanceName.of(NAME), daemon.instance(NAME),
                 MachineType.CONTAINER, RecordingOutput.FAIL_ON_WARN);
 
         var requests = daemon.requests();
@@ -176,9 +177,9 @@ class InstancePrepTest {
                 .device(NAME, "eth0", Map.of("type", "none"));
         var incus = daemon.client();
 
-        var prepared = InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.FAIL_ON_WARN);
+        var prepared = InstancePrep.prepareWithInstance(incus, InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN);
         assertEquals("dev-template", prepared.templateName());
-        dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(prepared.instance(), NAME, RecordingOutput.FAIL_ON_WARN);
+        dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(prepared.instance(), InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN);
         var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(incus, prepared.instance());
         assertEquals("dev-template", prep.templateName());
 
@@ -233,7 +234,7 @@ class InstancePrepTest {
             health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any(),
                             org.mockito.ArgumentMatchers.any()))
                     .thenReturn(true);
-            InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
+            InstancePrep.prepareWithInstance(incus, InstanceName.of(NAME), RecordingOutput.QUIET);
         }
 
         var requests = daemon.requests();
@@ -320,7 +321,7 @@ class InstancePrepTest {
             health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any(),
                             org.mockito.ArgumentMatchers.any()))
                     .thenReturn(true);
-            InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
+            InstancePrep.prepareWithInstance(incus, InstanceName.of(NAME), RecordingOutput.QUIET);
         }
         return new ShellStart(daemon, guestScripts);
     }
@@ -342,7 +343,7 @@ class InstancePrepTest {
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"))
                 .execOutput("resolv.conf", "nameserver 127.0.0.1\n");
         try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
-            InstancePrep.prepareWithInstance(daemon.client(), NAME, RecordingOutput.QUIET);
+            InstancePrep.prepareWithInstance(daemon.client(), InstanceName.of(NAME), RecordingOutput.QUIET);
             assertEquals(1, health.asked(), "the drift check judges the health check's own answer");
         }
 
@@ -380,7 +381,7 @@ class InstancePrepTest {
                         return false; // refuses the shell, which ends its preparation here
                     });
             assertThrows(InstancePrep.Refused.class,
-                    () -> InstancePrep.prepareWithInstance(daemon.client(), NAME, RecordingOutput.QUIET));
+                    () -> InstancePrep.prepareWithInstance(daemon.client(), InstanceName.of(NAME), RecordingOutput.QUIET));
         }
         assertEquals(List.of("host checks started", "health check"), order);
     }

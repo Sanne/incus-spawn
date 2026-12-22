@@ -137,7 +137,7 @@ class GuestFlushesTest {
             int start = src.indexOf(method);
             assertTrue(start >= 0, method);
             var body = src.substring(start, src.indexOf("\n    }\n", start));
-            int clean = body.indexOf("cleanCaches(buildName)");
+            int clean = body.indexOf("cleanCaches(buildName.value())");
             int restore = body.indexOf("flushes.restore(");
             int tag = body.indexOf("tagTemplateMetadata(");
             assertTrue(clean >= 0 && restore > clean, method + ": flushes.restore must follow cleanCaches");

@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.incus.GuestExec;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -119,8 +120,8 @@ public class SshProxyCommand extends BaseCommand {
             // Running but held: a start delivering its proofs, or a stop. Waiting out a stop must not
             // undo it, so an instance that was up when this connection came and is down once it may
             // act is refused, never started again.
-            InstanceStart.start(incus, locks, instance, BuildOutput.bound(), !running ? preparer : (i, n, out) -> {
-                if (!"Running".equalsIgnoreCase(i.getInstanceStatus(n))) {
+            InstanceStart.start(incus, locks, InstanceName.of(instance), BuildOutput.bound(), !running ? preparer : (i, n, out) -> {
+                if (!"Running".equalsIgnoreCase(i.getInstanceStatus(n.value()))) {
                     throw new InstancePrep.Refused("'" + n + "' was stopped while this connection waited for it.", false);
                 }
                 preparer.prepare(i, n, out);
@@ -139,8 +140,8 @@ public class SshProxyCommand extends BaseCommand {
      * After waiting for another connection's start: whether it left the instance up with this
      * boot's secret, as the first read asks, so this connection does not prepare it again.
      */
-    private static boolean readyForThisBoot(IncusClient incus, String name) {
-        var read = incus.instanceMetadataOrThrow(name);
+    private static boolean readyForThisBoot(IncusClient incus, InstanceName name) {
+        var read = incus.instanceMetadataOrThrow(name.value());
         return read != null && "Running".equalsIgnoreCase(read.path("status").asText(""))
                 && InstanceLifecycle.readyForThisBoot(read);
     }
@@ -219,10 +220,11 @@ public class SshProxyCommand extends BaseCommand {
             // (no parent stamp, which isx shell refuses) is never written isx's secret
             if (read.path("config").pathText(Metadata.PARENT, "").isEmpty()) return true;
             var out = secretOutput();
+            var box = InstanceName.of(instance);
             try {
-                InstanceLifecycle.giveSecretIfMissing(incus, instance, read, out);
+                InstanceLifecycle.giveSecretIfMissing(incus, box, read, out);
             } catch (RuntimeException e) {
-                out.warn(InstanceLifecycle.secretNotGiven(instance, failure(e)), InstanceLifecycle.secretNotGivenAdvice(instance));
+                out.warn(InstanceLifecycle.secretNotGiven(box, failure(e)), InstanceLifecycle.secretNotGivenAdvice(box));
             }
             return true;
         } catch (Exception e) {

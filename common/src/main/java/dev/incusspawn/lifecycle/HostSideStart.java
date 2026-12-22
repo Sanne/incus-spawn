@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.HostSideStartFailure;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.util.Output;
 
@@ -54,11 +55,11 @@ public final class HostSideStart {
      * {@code start}, the caller's own start with whatever handling of its failures that has, and
      * wait once more.
      */
-    public static <T> T retryOnce(IncusClient incus, String name, Output out, Runnable start, Supplier<T> ready) {
+    public static <T> T retryOnce(IncusClient incus, InstanceName name, Output out, Runnable start, Supplier<T> ready) {
         try {
             return ready.get();
         } catch (HostSideStartFailure e) {
-            out.warn(format("Incus stopped VM %s while it was starting, so isx is starting it again.", line(name)),
+            out.warn(format("Incus stopped VM %s while it was starting, so isx is starting it again.", name),
                     literal("Incus sometimes does this to a healthy VM on a busy host."));
             try {
                 awaitTeardown(incus, name, out);
@@ -72,8 +73,8 @@ public final class HostSideStart {
         }
     }
 
-    /** {@link #retryOnce(IncusClient, String, Output, Runnable, Supplier)}, starting it again as a build or branch starts it. */
-    public static <T> T retryOnce(IncusClient incus, String name, Output out, Supplier<T> ready) {
+    /** {@link #retryOnce(IncusClient, InstanceName, Output, Runnable, Supplier)}, starting it again as a build or branch starts it. */
+    public static <T> T retryOnce(IncusClient incus, InstanceName name, Output out, Supplier<T> ready) {
         return retryOnce(incus, name, out, () -> InstanceLifecycle.startInstance(incus, name, out), ready);
     }
 
@@ -83,30 +84,30 @@ public final class HostSideStart {
      * shows: the start that follows then fails on it, if it fails. A status Incus does not give
      * counts as not stopped.
      */
-    static void awaitTeardown(IncusClient incus, String name, Output out) {
+    static void awaitTeardown(IncusClient incus, InstanceName name, Output out) {
         long deadline = System.nanoTime() + settleLimitMs * 1_000_000;
         while (true) {
             boolean stopped;
             try {
-                var meta = incus.instanceMetadataOrThrow(name);
+                var meta = incus.instanceMetadataOrThrow(name.value());
                 var status = meta == null ? "" : meta.pathText("status", "");
                 stopped = status.isEmpty() || "Stopped".equals(status);
             } catch (RuntimeException cannotTell) {
                 stopped = false;
             }
             var shown = host.get();
-            var pids = shown.qemus().getOrDefault(name, List.of());
-            var mounts = shown.mounts().getOrDefault(name, List.of());
+            var pids = shown.qemus().getOrDefault(name.value(), List.of());
+            var mounts = shown.mounts().getOrDefault(name.value(), List.of());
             if (stopped && pids.isEmpty() && mounts.isEmpty()) return;
             if (System.nanoTime() > deadline) {
                 if (!pids.isEmpty()) {
                     var listed = String.join(" ", pids.stream().map(String::valueOf).toList());
                     out.warn(format("QEMU process %s of VM %s is still running after Incus stopped the VM, so its start again may fail.",
-                                    line(listed), line(name)),
+                                    line(listed), name),
                             format("If it fails, end that process with 'sudo kill %s', which needs root, and try again.", line(listed)));
                 } else if (!mounts.isEmpty()) {
                     out.warn(format("%s is still mounted after Incus stopped VM %s, so its start again may fail.",
-                            line(mounts.getFirst()), line(name)));
+                            line(mounts.getFirst()), name));
                 }
                 return;
             }

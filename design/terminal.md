@@ -646,7 +646,7 @@ Every output implements the typed methods, so the type reaches the terminal, the
 `Warnings.warn` makes a `String` safe with `lines` before it reports it.
 **What it gives up:** the gate, not the compiler, refuses a run-time `String`, so a mistake is found by the tests rather than while compiling.
 `list` takes `TerminalText` items alone, so there the compiler refuses a `String`.
-A validated identifier (an instance name) is still wrapped in `line` at each use.
+A credential namespace is still wrapped in `line` at each use.
 
 **`guest` takes only scrubbed output** (#3163).
 The saved copies of what a guest printed were scrubbed, while the warning on the screen showed the same output as it came, and each caller kept the order "scrub, then show" by hand.
@@ -658,6 +658,16 @@ What a host command printed (`sudo`, a package manager, the proxy's journal) goe
 **Why not:** each caller would decide again whether its output can hold a secret, which is the judgement the type removes.
 **What it gives up:** a password a tool prints on purpose is redacted on the screen as well, and a person who needs it runs the command in the instance.
 Nothing stops a caller from handing a guest's output to `line` or `lines`, which take any `String`; that stays a rule.
+
+**A checked instance name is a type `format` accepts** (#3163).
+`InstanceName` (`common`) is the name of an instance or a template, and it cannot be made from a name Incus would refuse, so it holds nothing a terminal acts on.
+`format` and `concat` take it as it is (`ShowsAsText`), so such a name needs no `line`.
+A name still held as a `String` keeps its `line`, checked or not, since `format` takes no `String`.
+Code that works on an instance takes an `InstanceName`; a name a person or an agent typed stays a `String` until it is checked or Incus has an instance of that name.
+A name that fails the check is answered as a missing instance (`InstancePrep.named`) or refused with the rule before anything is created (`BranchFlow.preflight`, `isx project create`), and before `isx branch` offers to build a template that is not built.
+**Alternative:** leave names as `String` and wrap each use in `line`.
+**Why not:** the wraps hid which calls protected anything.
+**What it gives up:** `InstanceName.of` throws on a name nobody checked, so a missed check ends a command with an error of isx's own, and requests to Incus, which take a `String`, ask for `value()`.
 
 **Tests record, they do not capture** (#1703).
 Tests used to swap `System.out` and `System.err` and search the bytes, which asserted on how a terminal draws a message rather than on what was said or of which kind.

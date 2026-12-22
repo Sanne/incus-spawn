@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
@@ -277,34 +278,34 @@ public final class GuiPassthrough {
      * Warn at shell entry if a GUI-enabled container can't reach the host
      * Wayland compositor.
      */
-    public static void checkGuiHealth(IncusClient incus, String name, Output out) {
+    public static void checkGuiHealth(IncusClient incus, InstanceName name, Output out) {
         checkGuiHealth(incus, name, System.getenv(), out);
     }
 
     /** As above, reading {@link Metadata#GUI_ENABLED} from an already-fetched instance. */
-    public static void checkGuiHealth(JqValue instance, String name, Output out) {
+    public static void checkGuiHealth(JqValue instance, InstanceName name, Output out) {
         var guiEnabled = instance == null ? "" : instance.path("config").path(Metadata.GUI_ENABLED).asText("");
         checkGuiHealthFlag(guiEnabled, name, System.getenv(), out);
     }
 
     /** As above, from a session with {@code env}: a warning with its advice, to {@code out}. */
-    static void checkGuiHealth(IncusClient incus, String name, Map<String, String> env, Output out) {
-        checkGuiHealthFlag(incus.configGet(name, Metadata.GUI_ENABLED), name, env, out);
+    static void checkGuiHealth(IncusClient incus, InstanceName name, Map<String, String> env, Output out) {
+        checkGuiHealthFlag(incus.configGet(name.value(), Metadata.GUI_ENABLED), name, env, out);
     }
 
-    private static void checkGuiHealthFlag(String guiEnabled, String name, Map<String, String> env, Output out) {
+    private static void checkGuiHealthFlag(String guiEnabled, InstanceName name, Map<String, String> env, Output out) {
         if (!"true".equals(guiEnabled)) return;
         var waylandDisplay = env.get("WAYLAND_DISPLAY");
         var xdgRuntimeDir = env.get("XDG_RUNTIME_DIR");
         if (waylandDisplay == null || xdgRuntimeDir == null) {
-            out.warn(format("%s shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.", line(name)),
+            out.warn(format("%s shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.", name),
                     literal("Its graphical applications cannot open windows from this session."));
             return;
         }
         var socket = xdgRuntimeDir + "/" + waylandDisplay;
         if (!Files.exists(Path.of(socket))) {
             out.warn(format("%s shows its windows on the host's Wayland desktop, but the desktop's socket %s is not there.",
-                    line(name), line(socket)),
+                    name, line(socket)),
                     literal("Its graphical applications may not open windows. A new branch made with --gui finds the current socket."));
         }
     }

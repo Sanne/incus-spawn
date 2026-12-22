@@ -5,6 +5,7 @@ import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusEventStream;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.LinuxBranching;
@@ -116,7 +117,7 @@ class TuiBranchRequestBudgetTest {
         assertEquals(Tui.PendingAction.BRANCH, tui.pendingAction(), tui.statusMessage);
         var name = tui.pendingActionTarget().name();
         doReturn(null).when(incus).interactiveShell(eq(name), eq("agentuser"), any(IncusClient.ShellPrep.class), any(ShellMenu.class));
-        new ShellLaunch(tui).createBranchFromModal(name);
+        new ShellLaunch(tui).createBranchFromModal(InstanceName.of(name));
         return name;
     }
 

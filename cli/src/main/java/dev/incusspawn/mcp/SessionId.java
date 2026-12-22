@@ -51,7 +51,7 @@ record SessionId(long pid, long start, String instance, String grant) {
      * later has another grant, so another session.
      */
     static SessionId ofInstance(String name, String grant) {
-        if (!dev.incusspawn.incus.InstanceNames.isValid(name)) {
+        if (!dev.incusspawn.incus.InstanceName.isValid(name)) {
             throw new IllegalArgumentException("not an instance name: " + name);
         }
         if (!dev.incusspawn.incus.Metadata.isMcpCallerGrant(grant)) {

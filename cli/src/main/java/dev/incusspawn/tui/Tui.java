@@ -32,6 +32,7 @@ import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -1033,7 +1034,7 @@ public class Tui {
                     }
                     case BRANCH -> {
                         try {
-                            shellLaunch.createBranchFromModal(pendingActionTarget.name());
+                            shellLaunch.createBranchFromModal(InstanceName.of(pendingActionTarget.name()));
                             statusMessage = "Created branch " + pendingActionTarget.name();
                         } catch (Exception e) {
                             statusMessage = "Failed to create branch " + pendingActionTarget.name() + ": " + e.getMessage();
@@ -1882,7 +1883,7 @@ public class Tui {
                 instance.name(),
                 "Stopped " + instance.name(),
                 Metadata.OP_STOPPING,
-                () -> HostIntegration.stopAll(incus, instance.name(), drawing, () -> {
+                () -> HostIntegration.stopAll(incus, InstanceName.of(instance.name()), drawing, () -> {
                     var incarnation = dev.incusspawn.command.OverviewCommand.incarnation(instance);
                     var kept = overviewKept.get();
                     kept.beforeStop(incus, instance.name(), incarnation, lastUsedAt(instance));
@@ -1913,7 +1914,7 @@ public class Tui {
                 "Restarted " + instance.name(),
                 Metadata.OP_RESTARTING,
                 // Its warnings (a dropped inbox, spoofing protection the host refused) to the log
-                () -> InstanceLifecycle.restartForUse(incus, instance.name(), instance.machineType(),
+                () -> InstanceLifecycle.restartForUse(incus, InstanceName.of(instance.name()), instance.machineType(),
                         instance.mcpCaller(), instance.metadata(), drawing));
     }
 
@@ -2398,7 +2399,7 @@ public class Tui {
         if (stopFirst) {
             try {
                 // As any stop isx makes: an open herdr must not start it again before the rename (#2041)
-                HostIntegration.stopAll(incus, source, drawing, () -> {
+                HostIntegration.stopAll(incus, InstanceName.of(source), drawing, () -> {
                     overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
                     incus.stop(source);
                 });
@@ -2485,7 +2486,7 @@ public class Tui {
         // Its kept reading follows it, or it would show none until it runs again (#2752)
         overviewKept.get().renamed(source, newName, instance.pathText("created_at", "").strip());
         try {
-            InstanceLifecycle.removeHostIntegration(source, drawing);
+            InstanceLifecycle.removeHostIntegration(InstanceName.of(source), drawing);
             var config = instance.path("config");
             var buildSource = config.pathText(Metadata.BUILD_SOURCE, "");
             // First, so a failure below cannot leave the instance without the block
@@ -2496,10 +2497,10 @@ public class Tui {
                 // Gateway resolves Hostname before it runs the ProxyCommand (#211, #1612).
                 SshKeyManager.addHostEntry(newName, config.pathText(Metadata.STATIC_IP, ""));
             }
-            AutoRemoteService.addRemotes(newName, instance, drawing);
+            AutoRemoteService.addRemotes(InstanceName.of(newName), instance, drawing);
             // The zmx device still points at the old name's directory,
             // which removeHostIntegration just deleted — re-point it.
-            ZmxSocketForward.configureIfShared(incus, newName, IncusClient.machineType(instance),
+            ZmxSocketForward.configureIfShared(incus, InstanceName.of(newName), IncusClient.machineType(instance),
                     buildSource, drawing);
         } catch (Exception ignore) {
             // best-effort: instance is renamed, host integration may partially fail
@@ -2541,7 +2542,7 @@ public class Tui {
                 () -> {
                     before.run();
                     incus.delete(target, true);
-                    InstanceLifecycle.removeHostIntegration(target, drawing);
+                    InstanceLifecycle.removeHostIntegration(InstanceName.of(target), drawing);
                     InstanceDestroyer.refreshProxy();
                     after.run();
                 }, ended);
@@ -2586,7 +2587,7 @@ public class Tui {
                             refreshAfterBackground();
                             try {
                                 incus.delete(name, true);
-                                InstanceLifecycle.removeHostIntegration(name, drawing);
+                                InstanceLifecycle.removeHostIntegration(InstanceName.of(name), drawing);
                                 destroyed++;
                             } catch (Exception e) {
                                 failure = "Failed to destroy " + name + ": " + e.getMessage();
@@ -3546,7 +3547,7 @@ public class Tui {
         backgroundTasks.submit("Switching accounts of " + instance, "Switched accounts of " + instance,
                 instance, () -> {
                     try {
-                        var change = InstanceLifecycle.changeAccounts(incus, instance, config, setups, changes,
+                        var change = InstanceLifecycle.changeAccounts(incus, InstanceName.of(instance), config, setups, changes,
                                 drawing);
                         // A program already running inside keeps what a re-derive rewrote (agy's mode)
                         change.restarts().forEach(restart -> drawing.warn(lines(restart)));
@@ -5802,7 +5803,7 @@ public class Tui {
         try {
             // As isx shell warns, but into the log: the TUI still owns the terminal here
             warnIfFirewallStopped((title, diagnostic) -> warningLog.add(title + "\n" + diagnostic));
-            shellLaunch.repairBeforeUse(target.name(), target.machineType());
+            shellLaunch.repairBeforeUse(InstanceName.of(target.name()), target.machineType());
             showSubnetWarning();
             return ShellReadiness.READY;
         } catch (IncusException e) {

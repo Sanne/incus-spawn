@@ -5,6 +5,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.config.McpScope;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.proxy.McpClientCheck;
@@ -59,15 +60,15 @@ public final class McpClientGrant {
      * Asks from inside the started branch {@code name} the way its Claude Code will ask, while the
      * user is here to see it, and reports what it found through {@link BuildOutput}.
      */
-    public static void check(IncusClient incus, String name) {
-        BuildOutput.stepStart(format("Checking isx mcp from %s", line(name)));
-        var reached = McpClientCheck.run(incus, name);
+    public static void check(IncusClient incus, InstanceName name) {
+        BuildOutput.stepStart(format("Checking isx mcp from %s", name));
+        var reached = McpClientCheck.run(incus, name.value());
         if (reached.ok()) BuildOutput.stepDone(format("isx %s, %s tools", line(reached.version()), TerminalText.number(reached.tools())));
         else {
             // A warning, not a failed step: the branch is made either way, and the TUI keeps a
             // warning in its log, where the shell that follows cannot draw over it
             BuildOutput.stepBreak();
-            BuildOutput.stepWarn(lines(reached.describe(name)));
+            BuildOutput.stepWarn(lines(reached.describe(name.value())));
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.util.BuildOutput;
@@ -84,7 +85,7 @@ class HerdrIntegrationTest {
 
     private static RecordingOutput started(HerdrIntegration herdr, FakeIncusDaemon daemon, String name) {
         return RecordingOutput.during(() ->
-                herdr.started(daemon.client(), name, daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
+                herdr.started(daemon.client(), InstanceName.of(name), daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
     }
 
     private String recorded(String name) throws Exception {
@@ -106,7 +107,7 @@ class HerdrIntegrationTest {
         assertFalse(herdr.done("ws-2"), "a copy, another name, adds itself");
 
         host.ran.clear();
-        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), "ws",
+        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), InstanceName.of("ws"),
                 daemon.client().instanceMetadataOrThrow("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "a recorded instance runs nothing");
         assertEquals(List.of("GET /1.0/instances/ws"), daemon.requests().subList(daemon.requests().size() - 1,
@@ -279,7 +280,7 @@ class HerdrIntegrationTest {
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertTrue(herdr.done("ws"));
         host.ran.clear();
-        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), "ws",
+        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), InstanceName.of("ws"),
                 daemon.client().instanceMetadataOrThrow("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "once");
     }
@@ -340,7 +341,7 @@ class HerdrIntegrationTest {
         var host = hostThatTogglesMachines();
         var herdr = herdr(host);
 
-        var stopping = RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
+        var stopping = RecordingOutput.during(() -> herdr.stopping(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("herdr machine disable " + ID), host.ran);
         assertEquals(ID + "\n" + TARGET + "\n" + HerdrIntegration.DISABLED, recorded("ws"));
         assertEquals(List.of(), stopping.events(), "nothing to say on a stop that worked");
@@ -349,7 +350,7 @@ class HerdrIntegrationTest {
         assertTrue(herdr.usesStartAlias("ws"));
 
         host.ran.clear();
-        RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr.stopping(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "a machine already disabled is not asked for again");
 
         started(herdr, daemon, "ws");
@@ -366,14 +367,14 @@ class HerdrIntegrationTest {
         var host = hostThatTogglesMachines();
         var herdr = herdr(host);
         var recorded = RecordingOutput.during(() -> {
-            for (var name : List.of("none", "old", "n", "r")) herdr.stopping(name, BuildOutput.bound());
+            for (var name : List.of("none", "old", "n", "r")) herdr.stopping(InstanceName.of(name), BuildOutput.bound());
         });
         assertEquals(List.of(), host.ran, "an older isx's machine never starts the instance, so it is left enabled");
         assertEquals(List.of(), recorded.events());
         assertFalse(Files.exists(records.resolve("none")));
 
         Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n");
-        RecordingOutput.during(() -> herdr(new FakeHost(false)).stopping("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).stopping(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(ID + "\n" + TARGET, recorded("ws"), "nothing without herdr on the host");
     }
 
@@ -382,13 +383,13 @@ class HerdrIntegrationTest {
         Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n");
         var host = hostThatTogglesMachines();
         var herdr = herdr(host);
-        RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
-        RecordingOutput.during(() -> herdr.stopFailed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr.stopping(InstanceName.of("ws"), BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr.stopFailed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("herdr machine disable " + ID, "herdr machine enable " + ID), host.ran);
         assertEquals(ID + "\n" + TARGET, recorded("ws"));
 
         host.ran.clear();
-        RecordingOutput.during(() -> herdr.stopFailed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr.stopFailed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "nothing to undo when isx disabled nothing");
     }
 
@@ -400,7 +401,7 @@ class HerdrIntegrationTest {
         host.answers.put("herdr machine disable", new HostCommands.Result(1, "machine profile " + ID + " was not found"));
         var herdr = herdr(host);
 
-        var stopping = RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
+        var stopping = RecordingOutput.during(() -> herdr.stopping(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(1, stopping.events(RecordingOutput.Kind.WARN).size());
         assertTrue(stopping.events(RecordingOutput.Kind.WARN).getFirst().msg().contains("was not found"));
         assertEquals(ID + "\n" + TARGET, recorded("ws"), "not recorded as disabled");
@@ -434,7 +435,7 @@ class HerdrIntegrationTest {
         assertFalse(herdr.registered("r"));
         assertFalse(herdr.registered("n"));
 
-        herdr.destroyed("ws", BuildOutput.bound());
+        herdr.destroyed(InstanceName.of("ws"), BuildOutput.bound());
         assertFalse(herdr.registered("ws"));
     }
 
@@ -443,7 +444,7 @@ class HerdrIntegrationTest {
         var host = new FakeHost(true);
         Files.writeString(records.resolve("ws"), ID + "\n");
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("herdr machine list --json", "herdr machine remove " + ID), host.ran);
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertTrue(removed[0], "the destroy reports that it removed the machine, for isx destroy to say so");
@@ -468,7 +469,7 @@ class HerdrIntegrationTest {
             }
         };
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertTrue(removed[0], "herdr no longer lists it, so the destroy says it removed it");
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), warnings.toString());
@@ -483,7 +484,7 @@ class HerdrIntegrationTest {
         host.answers.put("herdr machine list --json", new HostCommands.Result(0, "[]"));
         Files.writeString(records.resolve("ws"), ID + "\n");
         var removed = new boolean[] {true};
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("herdr machine list --json"), host.ran);
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertFalse(removed[0], "nothing was removed, so nothing is said");
@@ -498,7 +499,7 @@ class HerdrIntegrationTest {
     void aDestroyOfAnInstanceIsxNeverAddedRunsNothing() {
         var host = new FakeHost(true);
         host.answers.put("herdr machine list --json", new HostCommands.Result(0, "[{\"id\":\"" + USERS + "\",\"target\":\"dev\"}]"));
-        herdr(host).destroyed("dev", BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("dev"), BuildOutput.bound());
         assertEquals(List.of(), host.ran);
     }
 
@@ -507,7 +508,7 @@ class HerdrIntegrationTest {
     void aDestroyWithoutHerdrKeepsTheMachineIdAndSaysHowToRemoveIt() throws Exception {
         var host = new FakeHost(false);
         Files.writeString(records.resolve("ws"), ID + "\n");
-        var recorded = RecordingOutput.during(() -> herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran);
         assertTrue(Files.exists(records.resolve(".orphaned").resolve(ID)), "kept, by its machine id");
         assertFalse(herdr(host).done("ws"), "not under the name: a new ws is added (review of #1823)");
@@ -523,8 +524,8 @@ class HerdrIntegrationTest {
         host.answers.put("herdr machine list --json", new HostCommands.Result(0, "[]"));
         Files.writeString(records.resolve("ws"), ID + "\n");
         Files.writeString(records.resolve("ws2"), HerdrIntegration.NOT_ADDED + "\n");
-        herdr(host).destroyed("ws", BuildOutput.bound());
-        herdr(host).destroyed("ws2", BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("ws2"), BuildOutput.bound());
         assertEquals(List.of("herdr machine list --json"), host.ran);
         assertFalse(Files.exists(records.resolve("ws")));
         assertFalse(Files.exists(records.resolve("ws2")));
@@ -550,7 +551,7 @@ class HerdrIntegrationTest {
     @Test
     void aMachineLeftByADestroyWithoutHerdrIsRemovedLaterAndANewInstanceOfTheNameIsAdded() throws Exception {
         Files.writeString(records.resolve("ws"), ID + "\n");
-        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
 
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
         var host = new FakeHost(true);
@@ -574,7 +575,7 @@ class HerdrIntegrationTest {
         assertTrue(dev.incusspawn.ssh.SshKeyManager.addHostEntry("ws", "10.0.0.5"));
         assertFalse(HerdrIntegration.SshAlias.MANAGED.resolves("ws", "10.0.0.5"), "no key a strict client finds");
 
-        dev.incusspawn.ssh.SshKeyManager.pinHostKeys("ws", "10.0.0.5",
+        dev.incusspawn.ssh.SshKeyManager.pinHostKeys(InstanceName.of("ws"), "10.0.0.5",
                 List.of(dev.incusspawn.ssh.TestHostKeys.key("ssh-ed25519", 5)));
 
         assertTrue(HerdrIntegration.SshAlias.MANAGED.resolves("ws", "10.0.0.5"));
@@ -594,21 +595,19 @@ class HerdrIntegrationTest {
         var herdr = new HerdrIntegration(throwingHost, () -> records, (name, ip) -> true);
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
 
-        // Invalid names must not throw from done() or destroyed().
+        // An invalid name must not throw from done(); destroyed() takes a checked name alone.
         assertTrue(herdr.done("../escape"));
-        var badDestroy = RecordingOutput.during(() -> assertFalse(herdr.destroyed("../escape", BuildOutput.bound())));
-        assertEquals(1, badDestroy.events(RecordingOutput.Kind.WARN).size());
 
         // Runtime failures from host.run must warn instead of throwing in started, stopping, and stopFailed.
         var startedEvents = started(herdr, daemon, "ws");
         assertEquals(1, startedEvents.events(RecordingOutput.Kind.WARN).size());
 
         Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n");
-        var stoppingEvents = RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
+        var stoppingEvents = RecordingOutput.during(() -> herdr.stopping(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(1, stoppingEvents.events(RecordingOutput.Kind.WARN).size());
 
         Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n" + HerdrIntegration.DISABLED + "\n");
-        var stopFailedEvents = RecordingOutput.during(() -> herdr.stopFailed("ws", BuildOutput.bound()));
+        var stopFailedEvents = RecordingOutput.during(() -> herdr.stopFailed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(1, stopFailedEvents.events(RecordingOutput.Kind.WARN).size());
     }
 }

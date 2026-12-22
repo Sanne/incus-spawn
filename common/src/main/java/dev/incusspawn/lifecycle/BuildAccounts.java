@@ -6,6 +6,7 @@ import dev.incusspawn.config.AccountSelection;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.MachineType;
@@ -56,9 +57,9 @@ public final class BuildAccounts {
      * @param template  the definition's name, which the pins' origin names: a rebuild runs in a
      *                  temporary container
      */
-    public static Started start(IncusClient incus, String buildName, Map<String, String> selection,
+    public static Started start(IncusClient incus, InstanceName buildName, Map<String, String> selection,
                                 String template, Runnable proxyRefresh) {
-        var read = incus.readInstance(buildName);
+        var read = incus.readInstance(buildName.value());
         var config = read.metadata().path("config");
         var placeholders = dev.incusspawn.proxy.ProofToken.declared();
         var updates = startConfig(config, selection, template);
@@ -192,11 +193,12 @@ public final class BuildAccounts {
             updates.put(Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT);
             var secret = grantInto(updates, placeholders);
             grantAttempted = true;
-            address = InstanceNetwork.assignBuildAddress(incus, name, read, updates);
+            var box = InstanceName.of(name);
+            address = InstanceNetwork.assignBuildAddress(incus, box, read, updates);
             ProxyService.signalAccountRefresh();
             startAttempted = true;
-            InstanceLifecycle.startInstance(incus, name);
-            HostSideStart.retryOnce(incus, name, BuildOutput.bound(),
+            InstanceLifecycle.startInstance(incus, box);
+            HostSideStart.retryOnce(incus, box, BuildOutput.bound(),
                     () -> incus.waitForReady(name, machineType, InstanceSecret.GUEST_SCRIPT,
                             InstanceSecret.guestEnv(secret, false, placeholders)));
             InstanceNetwork.requireBuildAddress(incus, name, address);

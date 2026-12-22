@@ -6,6 +6,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
 
 import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.config.HostResourceSetup;
@@ -75,7 +76,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void startCostsOneStateChangeAndItsWait() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.startInstance(daemon.client(), NAME);
+        InstanceLifecycle.startInstance(daemon.client(), InstanceName.of(NAME));
         assertBudget(2, daemon, "startInstance");
     }
 
@@ -85,7 +86,7 @@ class InstanceLifecycleRequestBudgetTest {
         // rides in the readiness probe, which costs nothing it did not cost before.
         var daemon = new FakeIncusDaemon().container(NAME, stableProofConfig()).ipFiltering(NAME, "true");
         assertThrows(IncusException.class, () -> InstanceLifecycle.startForUse(
-                daemon.clientWithShortReadyWait(), NAME, dev.incusspawn.incus.MachineType.CONTAINER, RecordingOutput.QUIET));
+                daemon.clientWithShortReadyWait(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER, RecordingOutput.QUIET));
         var requests = daemon.requests();
         var beforeProbe = requests.subList(0, requests.indexOf("POST /1.0/instances/" + NAME + "/exec"));
         assertEquals(List.of("GET /1.0/instances/" + NAME, "PATCH /1.0/instances/" + NAME,
@@ -104,7 +105,7 @@ class InstanceLifecycleRequestBudgetTest {
                 Map.of("security.secureboot", "false"));
         for (var daemon : List.of(before, after)) {
             assertThrows(IncusException.class, () -> InstanceLifecycle.startForUse(
-                    daemon.clientWithShortReadyWait(), NAME, dev.incusspawn.incus.MachineType.VM, RecordingOutput.QUIET));
+                    daemon.clientWithShortReadyWait(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.VM, RecordingOutput.QUIET));
         }
         var probe = "POST /1.0/instances/" + NAME + "/exec";
         var beforeRequests = before.requests().subList(0, before.requests().indexOf(probe));
@@ -118,7 +119,7 @@ class InstanceLifecycleRequestBudgetTest {
         // container's ceiling or give it swap; docs/dev/MIGRATIONS.md moves one by hand
         var daemon = new FakeIncusDaemon().container(NAME, Map.of("limits.memory", "9GB"));
         assertThrows(IncusException.class, () -> InstanceLifecycle.startForUse(
-                daemon.clientWithShortReadyWait(), NAME, MachineType.CONTAINER, RecordingOutput.QUIET));
+                daemon.clientWithShortReadyWait(), InstanceName.of(NAME), MachineType.CONTAINER, RecordingOutput.QUIET));
         var config = daemon.instance(NAME).path("config");
         assertEquals("9GB", config.path("limits.memory").asText());
         assertFalse(config.has(ResourceLimits.SWAP_KEY));
@@ -131,7 +132,7 @@ class InstanceLifecycleRequestBudgetTest {
         // A fork of a container that has a swap size must not keep it there either
         var branched = new FakeIncusDaemon().apiExtensions("network_bridge_acl_devices")
                 .container(NAME, Map.of(ResourceLimits.SWAP_KEY, "16GiB"));
-        InstanceLifecycle.configureBranch(branched.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(branched.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals("8GiB", branched.instance(NAME).path("config").path("limits.memory").asText());
         assertFalse(branched.instance(NAME).path("config").has(ResourceLimits.SWAP_KEY));
 
@@ -144,7 +145,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, stableProofConfig()).ipFiltering(NAME, "true");
         var instance = daemon.instance(NAME);
         assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(daemon.clientWithShortReadyWait(),
-                NAME, instance, dev.incusspawn.incus.MachineType.CONTAINER, RecordingOutput.QUIET));
+                InstanceName.of(NAME), instance, dev.incusspawn.incus.MachineType.CONTAINER, RecordingOutput.QUIET));
         var requests = daemon.requests();
         var beforeProbe = requests.subList(0, requests.indexOf("POST /1.0/instances/" + NAME + "/exec"));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME, "PUT /1.0/instances/" + NAME + "/state"),
@@ -160,7 +161,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, stableProofConfig()).ipFiltering(NAME, "true");
         var incus = spy(daemon.client());
         doReturn("").when(incus).waitForReady(eq(NAME), any(), any(), anyMap());
-        var started = InstanceLifecycle.startForUse(incus, NAME, MachineType.CONTAINER, RecordingOutput.QUIET);
+        var started = InstanceLifecycle.startForUse(incus, InstanceName.of(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
         CertificateAuthority.fixContainerCaIfNeeded(incus, NAME, started, msg -> {});
         var requests = daemon.requests();
         assertEquals(List.of("GET /1.0/instances/" + NAME, "PATCH /1.0/instances/" + NAME),
@@ -177,9 +178,9 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, stableProofConfig()).ipFiltering(NAME, "true");
         var incus = spy(daemon.client());
         doReturn("").when(incus).waitForReady(eq(NAME), any(), any(), anyMap());
-        var started = InstanceLifecycle.startForUse(incus, NAME, MachineType.CONTAINER, RecordingOutput.QUIET);
+        var started = InstanceLifecycle.startForUse(incus, InstanceName.of(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
         var beforeReady = daemon.requests().size();
-        InstanceLifecycle.ensureReady(incus, NAME, started, MachineType.CONTAINER, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(incus, InstanceName.of(NAME), started, MachineType.CONTAINER, RecordingOutput.QUIET);
         var requests = daemon.requests();
         assertEquals(List.of(), requests.subList(beforeReady, requests.size()),
                 () -> "ensureReady after startForUse must ask Incus nothing:\n" + String.join("\n", requests));
@@ -199,7 +200,7 @@ class InstanceLifecycleRequestBudgetTest {
             var daemon = new FakeIncusDaemon().container(NAME, config).ipFiltering(NAME, "true");
             var incus = spy(daemon.client());
             doReturn("").when(incus).waitForReady(eq(NAME), any(), any(), anyMap());
-            InstanceLifecycle.startForUse(incus, NAME, MachineType.CONTAINER, RecordingOutput.QUIET);
+            InstanceLifecycle.startForUse(incus, InstanceName.of(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
             requests.add(daemon.requests());
         }
         assertEquals(requests.get(0), requests.get(1));
@@ -212,7 +213,7 @@ class InstanceLifecycleRequestBudgetTest {
         var listed = daemon.instance(NAME);
         var incus = spy(daemon.client());
         doReturn("").when(incus).waitForReady(eq(NAME), any(), any(), anyMap());
-        InstanceLifecycle.restartForUse(incus, NAME, MachineType.CONTAINER, false, listed, RecordingOutput.QUIET);
+        InstanceLifecycle.restartForUse(incus, InstanceName.of(NAME), MachineType.CONTAINER, false, listed, RecordingOutput.QUIET);
         assertEquals("PATCH /1.0/instances/" + NAME, daemon.requests().getFirst());
         assertBudget(5, daemon, "TUI restart with its listing and guest answering");
     }
@@ -430,7 +431,7 @@ class InstanceLifecycleRequestBudgetTest {
         // Filtering already on, as on every instance branched since #905's check: re-arming it
         // must cost nothing then.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of()).ipFiltering(NAME, "true");
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME));
         assertBudget(1, daemon, "prepareForStart");
     }
 
@@ -442,7 +443,7 @@ class InstanceLifecycleRequestBudgetTest {
                 dir.resolve("gone").toString(), "/home/agentuser/gone", "readonly")));
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.HOST_RESOURCES, resources))
                 .ipFiltering(NAME, "true");
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(new java.util.ArrayList<>()));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(new java.util.ArrayList<>()));
         assertBudget(1, daemon, "prepareForStart (a gone host resource whose device is already removed)");
     }
 
@@ -457,13 +458,13 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME,
                         Map.of(Metadata.HOST_RESOURCES, HostResourceSetup.serialize(resources)))
                 .ipFiltering(NAME, "true");
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(false, new BranchDevices(true, null, path -> false, null)));
         Files.delete(first);
         Files.delete(second);
         daemon.clearRequests();
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(new java.util.ArrayList<>()));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(new java.util.ArrayList<>()));
         // The start's read, then the removal's own read and its write
         assertBudget(3, daemon, "prepareForStart (two gone host resources)");
         assertFalse(daemon.client().instanceMetadata(NAME).path("devices").toString().contains("hr-"),
@@ -473,7 +474,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void checkingAHealthyStaticIpBeforeStart() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.STATIC_IP, "10.166.11.20"));
-        InstanceNetwork.fixStaticIpIfNeeded(daemon.client(), NAME);
+        InstanceNetwork.fixStaticIpIfNeeded(daemon.client(), InstanceName.of(NAME));
         assertBudget(2, daemon, "fixStaticIpIfNeeded (IP already on the bridge subnet)");
     }
 
@@ -512,7 +513,7 @@ class InstanceLifecycleRequestBudgetTest {
                 Metadata.accountKey("claude"), "work"));
         var warnings = new java.util.ArrayList<String>();
 
-        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), NAME, config, setups,
+        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), InstanceName.of(NAME), config, setups,
                 Output.diagnosticsTo(warnings::add));
 
         assertBudget(1, daemon, "reconcileAccountIdentities, nothing stale");
@@ -530,7 +531,7 @@ class InstanceLifecycleRequestBudgetTest {
                 Metadata.ACCOUNT_IDENTITY_VERIFIED, "true"));
         var instance = daemon.instance(NAME);
 
-        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), NAME, instance, config, null,
+        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), InstanceName.of(NAME), instance, config, null,
                 RecordingOutput.QUIET);
 
         assertBudget(0, daemon, "reconcileAccountIdentities from the caller's read");
@@ -539,7 +540,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void anInstanceWithNoStampsIsReadOnce() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), NAME,
+        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), InstanceName.of(NAME),
                 new dev.incusspawn.config.SpawnConfig(),
                 Map.of("github", new dev.incusspawn.tool.GhSetup()), RecordingOutput.QUIET);
         assertBudget(1, daemon, "reconcileAccountIdentities, no stamps");
@@ -560,7 +561,7 @@ class InstanceLifecycleRequestBudgetTest {
                 Metadata.ACCOUNT_IDENTITY_VERIFIED, "true"));
         var warnings = new java.util.ArrayList<String>();
 
-        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), NAME, config,
+        InstanceLifecycle.reconcileAccountIdentities(daemon.client(), InstanceName.of(NAME), config,
                 Map.of("github", gh), Output.diagnosticsTo(warnings::add));
 
         assertBudget(1, daemon, "reconcileAccountIdentities, verified and current");
@@ -602,7 +603,7 @@ class InstanceLifecycleRequestBudgetTest {
         var stillReading = new java.util.concurrent.CompletableFuture<String>();
         // Bounded: a start that waited for the read would never return, since nothing completes it
         var prefetched = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> RuntimeSetup.prefetchAndStart(
-                daemon.client(), NAME, dev.incusspawn.incus.MachineType.CONTAINER, null, true, stillReading),
+                daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER, null, true, stillReading),
                 "the start waited for the host's terminfo");
         assertEquals("PUT /1.0/instances/" + NAME + "/state", daemon.requests().get(daemon.requests().size() - 2));
 
@@ -617,7 +618,7 @@ class InstanceLifecycleRequestBudgetTest {
         // Incus stops its forkfile file server on start, and one still finishing a push makes
         // the start wait a full second. The config read, the bridge lookup, then the start.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        RuntimeSetup.prefetchAndStart(daemon.client(), NAME, dev.incusspawn.incus.MachineType.CONTAINER);
+        RuntimeSetup.prefetchAndStart(daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER);
         assertBudget(3 + BRIDGE_LOOKUP, daemon, "prefetchAndStart");
 
         var requests = daemon.requests();
@@ -670,7 +671,7 @@ class InstanceLifecycleRequestBudgetTest {
         // PATCH: the instance read, one bridge read (gateway, subnet and prefix length together),
         // the listing that finds free addresses, and the push of the static network config.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of("limits.cpu", "4"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertBudget(5, daemon, "configureBranch");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
@@ -705,7 +706,7 @@ class InstanceLifecycleRequestBudgetTest {
         var resources = HostResourceSetup.serialize(List.of(
                 new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly")));
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.HOST_RESOURCES, resources));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(false, new BranchDevices(true, null, path -> false, null)));
         assertBudget(5, daemon, "configureBranch (host resources)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
@@ -728,7 +729,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.BUILD_SOURCE, "{\"tools\":{\"zmx\":{}}}"));
         var dirs = new ZmxSocketForward.HostDirs(dir.resolve("instances"), dir.resolve("zmx"),
                 dev.incusspawn.OwnDirectory::processUid);
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(false, new BranchDevices(true, null, path -> false, dirs)));
         assertBudget(5, daemon, "configureBranch (zmx)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
@@ -739,7 +740,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aBranchGetsItsInboxInItsOneWrite(@TempDir Path inbox) {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(false, new BranchDevices(false, inbox, path -> false, null)));
         assertBudget(5, daemon, "configureBranch (inbox)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
@@ -752,7 +753,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aBranchGetsKvmInItsOneWrite() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(true, new BranchDevices(false, null, path -> true, null)));
         assertBudget(5, daemon, "configureBranch (KVM)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
@@ -772,7 +773,7 @@ class InstanceLifecycleRequestBudgetTest {
                 Metadata.BUILD_SOURCE, "{\"tools\":{\"zmx\":{}}}"));
         var dirs = new ZmxSocketForward.HostDirs(dir.resolve("instances"), dir.resolve("zmx"),
                 dev.incusspawn.OwnDirectory::processUid);
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(true, new BranchDevices(true, inbox, path -> true, dirs)));
         assertBudget(5, daemon, "configureBranch (host resources, zmx, inbox and KVM)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
@@ -791,7 +792,7 @@ class InstanceLifecycleRequestBudgetTest {
         // A VM gets no static network config pushed before start: one request fewer than a
         // container.
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertBudget(4, daemon, "configureBranch (VM)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
         assertEquals(InstanceLifecycle.FREE_PAGE_REPORTING_CONF, daemon.instance(NAME)
@@ -803,7 +804,7 @@ class InstanceLifecycleRequestBudgetTest {
         // A template built before #1238 still has Secure Boot on; its branches must not pay the
         // SMM firmware's boot time, and must not pay a request for it either
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertBudget(4, daemon, "configureBranch (VM)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
         assertEquals("false", daemon.instance(NAME).path("config").path("security.secureboot").asText());
@@ -813,7 +814,7 @@ class InstanceLifecycleRequestBudgetTest {
     void aVmBranchGetsNoSwapKey() {
         // A VM's limits.memory is its RAM size; Incus reads limits.memory.swap only for a container
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertFalse(daemon.instance(NAME).path("config").has(ResourceLimits.SWAP_KEY));
     }
 
@@ -854,7 +855,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aContainerBranchGetsNoSecureBootKey() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertFalse(daemon.instance(NAME).path("config").has("security.secureboot"));
     }
 
@@ -863,7 +864,7 @@ class InstanceLifecycleRequestBudgetTest {
         var custom = "[machine]\nfoo = \"bar\"\n";
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped",
                 Map.of(InstanceLifecycle.RAW_QEMU_CONF, custom));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(custom, daemon.instance(NAME)
                 .path("config").path(InstanceLifecycle.RAW_QEMU_CONF).asText());
     }
@@ -871,7 +872,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aContainerBranchGetsNoRawQemuConf() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertFalse(daemon.instance(NAME).path("config").has(InstanceLifecycle.RAW_QEMU_CONF));
     }
 
@@ -886,7 +887,7 @@ class InstanceLifecycleRequestBudgetTest {
                 .device(NAME, "kvm", Map.of("type", "unix-char", "source", "/dev/kvm"));
         // What BranchFlow.preflight writes before the copy
         ProxyOnlyAcl.write(daemon.client(), "10.166.11.1");
-        InstanceLifecycle.configureBranch(daemon.client(), NAME,
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
                 branch(NetworkMode.PROXY_ONLY, Map.of("github", "oss")));
         assertEquals(List.of("PUT /1.0/instances/" + NAME), writes(daemon));
 
@@ -938,7 +939,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void extraConfigRidesInTheBranchsOneWrite() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, new InstanceLifecycle.BranchSettings(
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), new InstanceLifecycle.BranchSettings(
                 null, "8GiB", "20GiB", NetworkMode.FULL, "tpl-java", Map.of(), Map.of(), false,
                 Map.of(OWNER, "someone", Metadata.PREFIX + "note", "x"), true));
         assertBudget(5, daemon, "configureBranch with extra config");
@@ -955,7 +956,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(
                 Metadata.MCP_SESSION, "4242-1700000000000", Metadata.MCP_OWNER, "alice",
                 Metadata.MCP_KEPT, "2026-09-27"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
         var config = daemon.instance(NAME).path("config");
         assertFalse(config.has(Metadata.MCP_SESSION));
@@ -968,7 +969,7 @@ class InstanceLifecycleRequestBudgetTest {
         // #915: only `isx branch --mcp-client` grants it, on the branch it makes; a copy of a
         // coordinator, an agent's fork included, is an ordinary instance.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.MCP_CALLER, "2026-10-05T10:00:00"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
         assertFalse(daemon.instance(NAME).path("config").has(Metadata.MCP_CALLER));
     }
@@ -979,7 +980,7 @@ class InstanceLifecycleRequestBudgetTest {
         // taint is carried: no host route admits it on the parent's template stamps
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(
                 Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_FAILED_BUILD, Metadata.PROFILE, "tpl-isx-agent"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(Metadata.TYPE_FAILED_BUILD,
                 daemon.instance(NAME).path("config").path(Metadata.UNTRUSTED_LINEAGE).asText());
     }
@@ -988,7 +989,7 @@ class InstanceLifecycleRequestBudgetTest {
     void anEmptyAccountSelectionKeepsTheCopiedPins() {
         // A caller passing no selection must not wipe what the copy carried.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.accountKey("github"), "work"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals("work", daemon.instance(NAME).path("config")
                 .path(Metadata.accountKey("github")).asText());
     }
@@ -1020,7 +1021,7 @@ class InstanceLifecycleRequestBudgetTest {
         // #813: override-then-remove only dropped the override, and the default profile's eth0
         // came back. A type: none device of the same name is what masks it.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
         assertBudget(2, daemon, "configureBranch (airgap)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
@@ -1042,7 +1043,7 @@ class InstanceLifecycleRequestBudgetTest {
     void anAirgappedBranchKeepsNoInfinibandDevice() {
         // #1507: an InfiniBand device reaches a network without any NIC, so airgap masks it too
         var daemon = withProfileInfiniband(new FakeIncusDaemon()).container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
         assertEquals(List.of(), attachedNics(daemon));
@@ -1074,7 +1075,7 @@ class InstanceLifecycleRequestBudgetTest {
     void anAirgappedBranchMasksAProxyThatBindsInTheInstance() {
         // #1518: it listens in the guest and connects from the host, past every NIC
         var daemon = withProfileProxy(new FakeIncusDaemon(), "instance").container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
         assertEquals("none", expandedType(daemon, "fwd"));
@@ -1085,7 +1086,7 @@ class InstanceLifecycleRequestBudgetTest {
     void anAirgappedBranchKeepsAProxyThatBindsOnTheHost() {
         // Only inbound: the host listens and connects into the instance
         var daemon = withProfileProxy(new FakeIncusDaemon(), "host").container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
 
         assertEquals("proxy", expandedType(daemon, "fwd"));
         assertEquals("eth0", sortedStamp(daemon.instance(NAME)));
@@ -1099,7 +1100,7 @@ class InstanceLifecycleRequestBudgetTest {
                 "x11", Map.of("type", "proxy", "bind", "instance",
                         "listen", "unix:@/tmp/.X11-unix/X0", "connect", "unix:@/tmp/.X11-unix/X0"),
                 "root", Map.of("type", "disk", "path", "/", "pool", "default"))).container(NAME, Map.of());
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
 
         assertEquals("proxy", expandedType(daemon, "x11"));
     }
@@ -1111,7 +1112,7 @@ class InstanceLifecycleRequestBudgetTest {
                         Metadata.AIRGAP_MASKED, "eth0,fwd"))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "fwd", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
 
         var fwd = daemon.instance(NAME).path("expanded_devices").path("fwd");
         assertEquals("proxy", fwd.path("type").asText());
@@ -1126,7 +1127,7 @@ class InstanceLifecycleRequestBudgetTest {
                         Metadata.AIRGAP_MASKED, "eth0,ib0"))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "ib0", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
         assertBudget(2, daemon, "configureBranch (airgap, from an airgapped instance)");
         assertEquals("eth0,ib0", sortedStamp(daemon.instance(NAME)));
     }
@@ -1139,7 +1140,7 @@ class InstanceLifecycleRequestBudgetTest {
                         Metadata.AIRGAP_MASKED, "eth0"))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "ib0", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
 
         assertEquals(List.of("eth0"), attachedNics(daemon));
         var after = daemon.instance(NAME);
@@ -1154,7 +1155,7 @@ class InstanceLifecycleRequestBudgetTest {
                 .container(NAME, Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "ib0", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
 
         assertEquals(List.of("eth0"), attachedNics(daemon));
         assertEquals("none", daemon.instance(NAME).path("devices").path("ib0").path("type").asText());
@@ -1164,7 +1165,7 @@ class InstanceLifecycleRequestBudgetTest {
     void anAirgappedBranchMasksAnInfinibandDeviceOfItsOwn() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of())
                 .device(NAME, "ib0", Map.of("type", "infiniband", "nictype", "physical", "parent", "ibp1s0"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
 
         assertEquals(List.of(), attachedNics(daemon));
     }
@@ -1176,7 +1177,7 @@ class InstanceLifecycleRequestBudgetTest {
                         Metadata.AIRGAP_MASKED, "eth0,ib0"))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "ib0", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
         assertEquals(List.of("eth0", "ib0"), attachedNics(daemon));
@@ -1198,7 +1199,7 @@ class InstanceLifecycleRequestBudgetTest {
                 .device(NAME, "eth0", Map.of("type", "nic", "network", "incusbr0", "name", "eth0",
                         "ipv4.address", "10.166.11.7", "security.ipv4_filtering", "true"))
                 .device(NAME, "eth1", Map.of("type", "nic", "nictype", "macvlan", "parent", "enp1s0"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.AIRGAP, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.AIRGAP, Map.of()));
 
         assertEquals(List.of(), attachedNics(daemon));
         var config = daemon.instance(NAME).path("config");
@@ -1216,7 +1217,7 @@ class InstanceLifecycleRequestBudgetTest {
                 .container(NAME, Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()))
                 .device(NAME, "eth0", Map.of("type", "none"))
                 .device(NAME, "cache", Map.of("type", "none"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertBudget(6, daemon, "configureBranch (full, from an airgapped instance)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
 
@@ -1234,7 +1235,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(
                 Metadata.NETWORK_MODE, NetworkMode.PROXY_ONLY.name(),
                 Metadata.PROXY_GATEWAY, "10.166.11.1"));
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         var config = daemon.instance(NAME).path("config");
         assertFalse(config.has(Metadata.NETWORK_MODE));
         assertFalse(config.has(Metadata.PROXY_GATEWAY));
@@ -1244,7 +1245,7 @@ class InstanceLifecycleRequestBudgetTest {
     void refusedIpFilteringStillPinsTheAddress() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of())
                 .refuseWritesContaining("security.ipv4_filtering");
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         assertEquals(3, writes(daemon).size(),
                 "the refused write, one without filtering, then filtering alone, refused again");
 
@@ -1260,7 +1261,7 @@ class InstanceLifecycleRequestBudgetTest {
         // A first write refused for a reason unrelated to filtering must not leave the branch
         // without spoofing protection: the proxy identifies callers by source address.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of()).refuseNextWrite();
-        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of()));
         var nic = daemon.instance(NAME).path("devices").path("eth0");
         assertEquals("10.166.11.2", nic.path("ipv4.address").asText());
         assertEquals("true", nic.path("security.ipv4_filtering").asText());
@@ -1271,7 +1272,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of())
                 .refuseWritesContaining("limits.memory");
         assertThrows(IncusException.class, () -> InstanceLifecycle.configureBranch(
-                daemon.client(), NAME, branch(NetworkMode.FULL, Map.of())));
+                daemon.client(), InstanceName.of(NAME), branch(NetworkMode.FULL, Map.of())));
         assertFalse(daemon.instance(NAME).path("config").has(Metadata.STATIC_IP));
     }
 
@@ -1322,7 +1323,7 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aRunningVmsAgentProbeIsOneExec() {
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running", stableProofConfig()).servesExecs();
-        InstanceLifecycle.ensureReady(daemon.client(), NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.FAIL_ON_WARN);
+        InstanceLifecycle.ensureReady(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.FAIL_ON_WARN);
         assertOneExec(daemon.requests(), "the agent probe");
         assertBudget(6, daemon, "ensureReady (running VM holding its secret)");
     }
@@ -1334,7 +1335,7 @@ class InstanceLifecycleRequestBudgetTest {
         config.put(Metadata.INSTANCE_SECRET_BOOT, InstanceLifecycle.secretBootStamp("2026-10-01T09:00:00Z"));
         var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", config)
                 .lastUsedAt(NAME, "2026-10-05T07:30:00Z").servesExecs();
-        InstanceLifecycle.ensureReady(daemon.client(), NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.FAIL_ON_WARN);
+        InstanceLifecycle.ensureReady(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.FAIL_ON_WARN);
         var requests = daemon.requests();
         var delivery = requests.subList(requests.lastIndexOf("POST /1.0/instances/" + NAME + "/exec"), requests.size());
         assertOneExec(delivery, "the delivery");

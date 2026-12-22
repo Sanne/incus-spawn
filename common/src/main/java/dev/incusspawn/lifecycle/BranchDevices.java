@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
@@ -47,7 +48,7 @@ public record BranchDevices(boolean fromBuild, Path inbox, Predicate<String> hos
      * @param kvm whether KVM passthrough is asked for
      * @return what to report and link once the write is made, in order
      */
-    List<Runnable> plan(String name, JqValue instance, boolean kvm, InstanceUpdate update) {
+    List<Runnable> plan(InstanceName name, JqValue instance, boolean kvm, InstanceUpdate update) {
         var after = new ArrayList<Runnable>();
         var machineType = IncusClient.machineType(instance);
         if (fromBuild) {

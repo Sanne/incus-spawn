@@ -5,7 +5,7 @@ import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.lines;
 
 import dev.incusspawn.Warnings;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolRefListConverter;
@@ -1426,9 +1426,9 @@ public class ImageDef extends DefinitionOrigin {
      * this also keeps a cloned repository's name from reaching the terminal raw wherever isx shows it.
      */
     public static String notAnInstanceName(String what, String name) {
-        if (InstanceNames.isValid(name)) return null;
+        if (InstanceName.isValid(name)) return null;
         return what + " '" + OutputFormat.oneLine(String.valueOf(name)) + "' is not a valid Incus instance name ("
-                + InstanceNames.RULE + ")";
+                + InstanceName.RULE + ")";
     }
 
     /**

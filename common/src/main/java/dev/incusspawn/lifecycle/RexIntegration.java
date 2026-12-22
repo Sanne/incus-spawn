@@ -4,6 +4,7 @@ import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tailscale.RexBridgeState;
 import dev.incusspawn.util.HostLock;
@@ -209,27 +210,27 @@ public final class RexIntegration implements HostIntegration {
     }
 
     @Override
-    public void started(IncusClient incus, String name, JqValue instance, Output out) {
+    public void started(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         var state = currentState();
         var url = tailscaleUrl(instance.path("config"), state);
         // Recorded as not settled until Rex is in step: a start that stops before then, killed
         // while rex runs, leaves the next start to try again
         showUrl(name, url, bridgeKey(state), out);
-        var wanted = endpoints(name, url);
+        var wanted = endpoints(name.value(), url);
         withRex(name, instance, url, wanted, out);
         // Settled once no host isx added holds other endpoints than the bridge now serves, or when
         // the rex on the PATH is not Superlogical's, which isx never asks to edit anything. Not
         // while rex is off the PATH: a later start with it brings the host in step
-        var settled = recordedId(name) == null || recordedEndpoints(name).equals(wanted)
+        var settled = recordedId(name.value()) == null || recordedEndpoints(name.value()).equals(wanted)
                 || host.onPath(TOOL) && Boolean.FALSE.equals(superlogical());
         recordSeen(name, url, settled ? bridgeKey(state) : UNSETTLED, out);
     }
 
     /** Add the instance to the host's Rex, or keep isx's own host there in step with {@code wanted}. */
-    private void withRex(String name, JqValue instance, Optional<String> url, List<String> wanted, Output out) {
-        var shown = line(name);
+    private void withRex(InstanceName name, JqValue instance, Optional<String> url, List<String> wanted, Output out) {
+        var shown = name.shown();
         if (!host.onPath(TOOL)) return;
-        var first = firstLine(name);
+        var first = firstLine(name.value());
         if (first != null && !RETRY.equals(first)) {
             // Added before, or decided against: only a host isx added is kept in step
             if (HOST_ID.matcher(first).matches()) reconcile(name, first, wanted, out);
@@ -238,11 +239,11 @@ public final class RexIntegration implements HostIntegration {
         // Decided before any rex runs, so a start that adds nothing yet costs no host command
         if (!HostIntegration.trusted(instance)) {
             out.step(format("Not adding %s to Rex: its template is project-local or untrusted.", shown));
-            recordQuietly(name, NOT_ADDED, shown, out);
+            recordQuietly(name.value(), NOT_ADDED, shown, out);
             return;
         }
         // Nothing recorded, so a later start, once the Host block is in place, adds it
-        if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
+        if (!reachable.test(name.value(), instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
             out.step(format("Not adding %s to Rex yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
             return;
         }
@@ -255,53 +256,53 @@ public final class RexIntegration implements HostIntegration {
         if (!rex) {
             // Another program of that name, such as the Perl deployment tool: never asked anything again
             out.step(format("Not adding %s to Rex: the rex on the PATH is not Superlogical's Rex.", shown));
-            recordQuietly(name, NOT_ADDED, shown, out);
+            recordQuietly(name.value(), NOT_ADDED, shown, out);
             return;
         }
         removeOrphans(out);
         // One first start at a time: a branch and an orchestrator's start must not both add it
         try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to Rex", waiting -> out.step(line(waiting)))) {
-            var now = firstLine(name);
+            var now = firstLine(name.value());
             if (now != null && !RETRY.equals(now)) return;
             var retrying = RETRY.equals(now);
-            var add = new ArrayList<>(List.of("hosts", "add", "--", name));
+            var add = new ArrayList<>(List.of("hosts", "add", "--", name.value()));
             add.addAll(wanted);
             var added = rex(add.toArray(String[]::new));
             if (!added.ok()) {
                 if (added.output().contains("already exists")) {
                     // A first add that timed out after Rex saved the host: isx's own, at its endpoint
-                    var earlier = retrying ? earlierAdd(name) : null;
+                    var earlier = retrying ? earlierAdd(name.value()) : null;
                     if (earlier != null) {
                         // Saved with the endpoints of its own attempt: the next start brings them in step
-                        record(name, earlier.id(), earlier.endpoints());
+                        record(name.value(), earlier.id(), earlier.endpoints());
                         out.step(format("Added %s to Rex.", shown));
                         return;
                     }
                     // The user's own host of that label, which isx never replaces or removes
                     out.step(format("Not adding %s to Rex: it already has a host of that name.", shown));
-                    record(name, NOT_ADDED);
+                    record(name.value(), NOT_ADDED);
                     return;
                 }
                 if (!retrying) {
                     out.step(format("Could not add %s to Rex yet (%s); isx tries again on its next start.", shown, added.lastLine()));
-                    record(name, RETRY);
+                    record(name.value(), RETRY);
                     return;
                 }
                 out.warn(format("Could not add %s to Rex: %s", shown, added.lastLine()),
                         format("Add it yourself: rex hosts add -- %s %s", shown, line(String.join(" ", wanted))));
-                record(name, NOT_ADDED);
+                record(name.value(), NOT_ADDED);
                 return;
             }
             // Rex added it: a list that fails now must not leave it unrecorded, or the next
             // start's add would find the label taken and take isx's own host for the user's
-            var id = listedIdOrNull(name, wanted);
+            var id = listedIdOrNull(name.value(), wanted);
             if (id == null) {
                 out.warn(format("Added %s to Rex, but could not read the id Rex gave it.", shown),
                         format("isx does not remove it when the instance is destroyed: rex hosts remove %s", shown));
-                record(name, NOT_ADDED);
+                record(name.value(), NOT_ADDED);
                 return;
             }
-            record(name, id, wanted);
+            record(name.value(), id, wanted);
             out.step(format("Added %s to Rex.", shown));
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to Rex", shown));
@@ -313,10 +314,10 @@ public final class RexIntegration implements HostIntegration {
      * finds it moved, with the command that adds it to Rex on another device; and record what this
      * start saw, so {@link #done} can tell when nothing changed.
      */
-    private void showUrl(String name, Optional<String> url, String bridge, Output out) {
+    private void showUrl(InstanceName name, Optional<String> url, String bridge, Output out) {
         Path file;
         try {
-            file = tailscaleRecord(name);
+            file = tailscaleRecord(name.value());
         } catch (IllegalArgumentException e) {
             return;
         }
@@ -327,7 +328,7 @@ public final class RexIntegration implements HostIntegration {
         var nowShown = url.orElse(NONE);
         // Nothing new, or a change still unsettled from an earlier start: the record already says so
         if (shownBefore.equals(nowShown) && (bridgeBefore.equals(bridge) || bridgeBefore.equals(UNSETTLED))) return;
-        var shown = line(name);
+        var shown = name.shown();
         if (url.isPresent() && !shownBefore.equals(nowShown)) {
             out.step(format("Your other Tailscale devices reach %s's Rex at %s", shown, link(url.get())));
             out.stepNote(format("To add it to Rex on one of them: rex hosts add -- %s %s", shown, line(url.get())));
@@ -345,10 +346,10 @@ public final class RexIntegration implements HostIntegration {
      * step with it or {@link #UNSETTLED}, so {@link #done} is false until a start settles it.
      * Written only when it changed, so a start with nothing new writes nothing.
      */
-    private void recordSeen(String name, Optional<String> url, String bridge, Output out) {
+    private void recordSeen(InstanceName name, Optional<String> url, String bridge, Output out) {
         Path file;
         try {
-            file = tailscaleRecord(name);
+            file = tailscaleRecord(name.value());
         } catch (IllegalArgumentException e) {
             return;
         }
@@ -361,7 +362,7 @@ public final class RexIntegration implements HostIntegration {
             IntegrationRecord.write(file, nowShown + "\n" + bridge + "\n");
         } catch (IOException e) {
             // The record is a shortcut: a start that cannot write it settles nothing, and the next asks again
-            IntegrationRecord.warn(out, e, format("Could not record the Tailscale URL shown for %s", line(name)));
+            IntegrationRecord.warn(out, e, format("Could not record the Tailscale URL shown for %s", name));
         }
     }
 
@@ -397,22 +398,22 @@ public final class RexIntegration implements HostIntegration {
      * place, or the user's removal of it, makes the instance recorded as not added, and isx leaves
      * Rex alone from then on.
      */
-    private void reconcile(String name, String id, List<String> wanted, Output out) {
-        if (recordedEndpoints(name).equals(wanted)) return;
-        var shown = line(name);
+    private void reconcile(InstanceName name, String id, List<String> wanted, Output out) {
+        if (recordedEndpoints(name.value()).equals(wanted)) return;
+        var shown = name.shown();
         var rex = superlogical();
         // No answer: the next start tries again. Another rex: never asked anything
         if (!Boolean.TRUE.equals(rex)) return;
         try (var lock = HostLock.acquire(records.get().resolve(".lock"), "updating " + shown + " in Rex", waiting -> out.step(line(waiting)))) {
-            if (!id.equals(firstLine(name)) || recordedEndpoints(name).equals(wanted)) return;
+            if (!id.equals(firstLine(name.value())) || recordedEndpoints(name.value()).equals(wanted)) return;
             var hosts = listed();
-            var labelled = hosts.stream().filter(h -> name.equalsIgnoreCase(h.pathText("label", ""))).findFirst();
+            var labelled = hosts.stream().filter(h -> name.value().equalsIgnoreCase(h.pathText("label", ""))).findFirst();
             if (labelled.isEmpty() || !id.equals(labelled.get().pathText("id", ""))) {
                 out.step(format("Not updating %s in Rex: the host of that name there is not the one isx added.", shown));
-                record(name, NOT_ADDED);
+                record(name.value(), NOT_ADDED);
                 return;
             }
-            var label = labelled.get().pathText("label", name);
+            var label = labelled.get().pathText("label", name.value());
             var edit = new ArrayList<String>(List.of("hosts", "edit"));
             // --endpoint replaces all of them, so the whole list goes every time
             for (var endpoint : wanted) {
@@ -428,7 +429,7 @@ public final class RexIntegration implements HostIntegration {
                                 line(String.join(" ", wanted.stream().map(e -> "--endpoint " + e).toList())), line(label)));
                 return;
             }
-            record(name, id, wanted);
+            record(name.value(), id, wanted);
             out.step(format("Updated how Rex reaches %s.", shown));
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not update %s in Rex", shown));
@@ -447,23 +448,23 @@ public final class RexIntegration implements HostIntegration {
     }
 
     @Override
-    public boolean destroyed(String name, Output out) {
+    public boolean destroyed(InstanceName name, Output out) {
         Path record;
         try {
-            record = record(name);
+            record = record(name.value());
         } catch (IllegalArgumentException e) {
             return false;
         }
         try {
-            HostFile.delete(tailscaleRecord(name)).under(records.get()).ifPresent();
+            HostFile.delete(tailscaleRecord(name.value())).under(records.get()).ifPresent();
         } catch (IOException | IllegalArgumentException e) {
             // Only what was shown: a new instance of the name shows its URL again or not at all
         }
         if (!Files.exists(record)) return false;
-        var shown = line(name);
+        var shown = name.shown();
         var removedHost = false;
         try {
-            var id = recordedId(name);
+            var id = recordedId(name.value());
             var rex = Boolean.TRUE.equals(superlogical());
             if (id != null && !rex) {
                 // Kept so a later isx with Rex removes it, but not under the name: a new instance

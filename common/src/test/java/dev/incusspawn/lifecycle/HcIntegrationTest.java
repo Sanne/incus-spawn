@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.util.BuildOutput;
@@ -102,7 +103,7 @@ class HcIntegrationTest {
 
     private static RecordingOutput started(HcIntegration herdr, FakeIncusDaemon daemon, String name) {
         return RecordingOutput.during(() ->
-                herdr.started(daemon.client(), name, daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
+                herdr.started(daemon.client(), InstanceName.of(name), daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
     }
 
     private static List<String> steps(RecordingOutput recorded) {
@@ -127,7 +128,7 @@ class HcIntegrationTest {
         assertFalse(herdr.done("ws-2"), "a copy, another name, adds itself");
 
         host.ran.clear();
-        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), "ws",
+        RecordingOutput.during(() -> HostIntegration.startedAll(daemon.client(), InstanceName.of("ws"),
                 daemon.client().instanceMetadataOrThrow("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "a recorded instance runs nothing");
         assertEquals(List.of("GET /1.0/instances/ws"), daemon.requests().subList(daemon.requests().size() - 1,
@@ -336,7 +337,7 @@ class HcIntegrationTest {
         assertFalse(herdr.registered("r"));
         assertFalse(herdr.registered("n"));
 
-        RecordingOutput.during(() -> herdr.destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertFalse(herdr.registered("ws"));
     }
 
@@ -345,7 +346,7 @@ class HcIntegrationTest {
         var host = new FakeHost(true);
         Files.writeString(records.resolve("ws"), ID + "\n");
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("hc machine ls --json", "hc machine rm ws --json"), host.ran);
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertTrue(removed[0], "the destroy reports that it removed the machine, for isx destroy to say so");
@@ -365,7 +366,7 @@ class HcIntegrationTest {
                 machine(USERS, "ws-real", "ws"),
                 machine(ID, "renamed", "ws")));
         Files.writeString(records.resolve("ws"), ID + "\n");
-        RecordingOutput.during(() -> herdr(host).destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("hc machine ls --json", "hc machine rm renamed --json"), host.ran);
     }
 
@@ -387,7 +388,7 @@ class HcIntegrationTest {
             }
         };
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertTrue(removed[0], "hc no longer lists it, so the destroy says it removed it");
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), warnings.toString());
@@ -401,7 +402,7 @@ class HcIntegrationTest {
         var host = new FakeHost(true);
         host.answers.put("hc machine rm", error(1, "internal", "the core is busy"));
         Files.writeString(records.resolve("ws"), ID + "\n");
-        var recorded = RecordingOutput.during(() -> assertFalse(herdr(host).destroyed("ws", BuildOutput.bound())));
+        var recorded = RecordingOutput.during(() -> assertFalse(herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound())));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
                 "Could not remove ws from hc: the core is busy", "Remove it yourself: hc machine rm ws")),
                 recorded.events(RecordingOutput.Kind.WARN));
@@ -414,7 +415,7 @@ class HcIntegrationTest {
         host.answers.put("hc machine ls --json", listing());
         Files.writeString(records.resolve("ws"), ID + "\n");
         var removed = new boolean[] {true};
-        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of("hc machine ls --json"), host.ran);
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertFalse(removed[0], "nothing was removed, so nothing is said");
@@ -429,7 +430,7 @@ class HcIntegrationTest {
     void aDestroyOfAnInstanceIsxNeverAddedRunsNothing() {
         var host = new FakeHost(true);
         host.answers.put("hc machine ls --json", listing(machine(USERS, "dev", "dev")));
-        herdr(host).destroyed("dev", BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("dev"), BuildOutput.bound());
         assertEquals(List.of(), host.ran);
     }
 
@@ -438,7 +439,7 @@ class HcIntegrationTest {
     void aDestroyWithoutHcKeepsTheMachineIdAndSaysHowToRemoveIt() throws Exception {
         var host = new FakeHost(false);
         Files.writeString(records.resolve("ws"), ID + "\n");
-        var recorded = RecordingOutput.during(() -> herdr(host).destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran);
         assertTrue(Files.exists(records.resolve(".orphaned").resolve(ID + ".ws")), "kept, by its machine id and name");
         assertFalse(herdr(host).done("ws"), "not under the name: a new ws is added (review of #1823)");
@@ -453,8 +454,8 @@ class HcIntegrationTest {
         var host = new FakeHost(true);
         Files.writeString(records.resolve("ws"), HcIntegration.NOT_ADDED + "\n");
         Files.writeString(records.resolve("ws2"), HcIntegration.RETRY + "\n");
-        herdr(host).destroyed("ws", BuildOutput.bound());
-        herdr(host).destroyed("ws2", BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound());
+        herdr(host).destroyed(InstanceName.of("ws2"), BuildOutput.bound());
         assertEquals(List.of(), host.ran);
         assertFalse(Files.exists(records.resolve("ws")));
         assertFalse(Files.exists(records.resolve("ws2")));
@@ -531,14 +532,14 @@ class HcIntegrationTest {
     void copiesDestroyedWithoutHcAreEachRemovedLater() throws Exception {
         Files.writeString(records.resolve("ws"), ID + "\n");
         Files.writeString(records.resolve("ws-2"), ID + "\n");
-        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws", BuildOutput.bound()));
-        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws-2", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed(InstanceName.of("ws-2"), BuildOutput.bound()));
 
         var host = new FakeHost(true);
         host.answers.put("hc machine ls --json", listing(machine(ID, "ws", "ws"), machine(ID, "ws-2", "ws-2")));
         // Any later destroy with hc removes them; its own record holds no machine
         Files.writeString(records.resolve("other"), HcIntegration.NOT_ADDED + "\n");
-        RecordingOutput.during(() -> herdr(host).destroyed("other", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(host).destroyed(InstanceName.of("other"), BuildOutput.bound()));
 
         assertEquals(java.util.Set.of("hc machine rm ws --json", "hc machine rm ws-2 --json"),
                 java.util.Set.copyOf(host.ran.stream().filter(l -> l.startsWith("hc machine rm")).toList()));
@@ -568,7 +569,7 @@ class HcIntegrationTest {
     @Test
     void aMachineLeftByADestroyWithoutHcIsRemovedLaterAndANewInstanceOfTheNameIsAdded() throws Exception {
         Files.writeString(records.resolve("ws"), ID + "\n");
-        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
 
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
         var host = new FakeHost(true);
@@ -610,15 +611,14 @@ class HcIntegrationTest {
         var herdr = new HcIntegration(throwingHost, () -> records, (name, ip) -> true);
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
 
-        // Invalid names must not throw from done(), registered() or destroyed().
+        // An invalid name must not throw from done() or registered(); destroyed() takes a checked name alone.
         assertFalse(herdr.done("../escape"));
         assertFalse(herdr.registered("../escape"));
-        assertFalse(herdr.destroyed("../escape", BuildOutput.bound()));
         var unsafe = started(herdr, daemon, "ws");
         assertEquals(1, unsafe.events(RecordingOutput.Kind.WARN).size(), "a failing hc is one warning");
 
         Files.writeString(records.resolve("ws"), ID + "\n");
-        var destroyed = RecordingOutput.during(() -> assertFalse(herdr.destroyed("ws", BuildOutput.bound())));
+        var destroyed = RecordingOutput.during(() -> assertFalse(herdr.destroyed(InstanceName.of("ws"), BuildOutput.bound())));
         assertEquals(1, destroyed.events(RecordingOutput.Kind.WARN).size());
     }
 }

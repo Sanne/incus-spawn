@@ -19,7 +19,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.MacKeychainTrust;
@@ -800,7 +800,7 @@ public class CertificateAuthority {
      * @throws HostLock.HostLockException if another process holds it past the timeout
      */
     public static TrustLock lockTrust(String container) {
-        if (!InstanceNames.isValid(container)) return () -> {};
+        if (!InstanceName.isValid(container)) return () -> {};
         return HostLock.acquireOrDegrade(trustLockFile(container), "updating the trusted CAs in " + container,
                 ClientLog::debug, degraded -> Warnings.warn(lines(degraded)), TRUST_LOCK_WAIT)::close;
     }

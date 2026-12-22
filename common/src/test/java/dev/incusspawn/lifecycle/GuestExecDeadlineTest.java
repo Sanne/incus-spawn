@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.TerminalText;
 
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
@@ -58,7 +59,7 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
-                NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.into(said)));
+                InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.into(said)));
 
         assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
         assertEquals(1, said.size(), said::toString);
@@ -79,11 +80,11 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
-                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+                InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, daemon.killedExecs());
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(InstanceName.of(NAME), TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows into a guest that did not answer");
         assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
@@ -98,11 +99,11 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
-                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+                InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, daemon.killedExecs());
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(InstanceName.of(NAME), TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
     }
@@ -116,10 +117,10 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.client(),
-                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+                InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.literal("printed more than isx reads from it")).text()),
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(InstanceName.of(NAME), TerminalText.literal("printed more than isx reads from it")).text()),
                 said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
@@ -135,10 +136,10 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.client(),
-                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+                InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.literal("exited 1")).text()), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(InstanceName.of(NAME), TerminalText.literal("exited 1")).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would be the guest's root choosing it");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
         assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
@@ -152,11 +153,11 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         var holds = assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.giveSecretIfMissing(
-                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, daemon.instance(NAME), RecordingOutput.into(said)));
+                daemon.clientWithBoundedExecsCappedAt(CAP), InstanceName.of(NAME), daemon.instance(NAME), RecordingOutput.into(said)));
 
         assertEquals(InstanceLifecycle.BootSecret.UNREAD, holds);
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(InstanceName.of(NAME), TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions());
     }
 
@@ -185,7 +186,7 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         assertTimeoutPreemptively(HELD, () -> InstanceNetwork.pushDeferredNetworkConfig(
-                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, daemon.instance(NAME), 24, RecordingOutput.into(said)));
+                daemon.clientWithBoundedExecsCappedAt(CAP), InstanceName.of(NAME), daemon.instance(NAME), 24, RecordingOutput.into(said)));
 
         assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
         assertEquals(List.of("Could not apply the new network settings in " + NAME + ".\n"
@@ -208,7 +209,7 @@ class GuestExecDeadlineTest {
         var said = new ArrayList<String>();
 
         var restarts = assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.reconcileAccountIdentities(
-                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, config,
+                daemon.clientWithBoundedExecsCappedAt(CAP), InstanceName.of(NAME), config,
                 Map.of("github", new dev.incusspawn.tool.GhSetup()), RecordingOutput.into(said)));
 
         assertEquals(List.of(), restarts);

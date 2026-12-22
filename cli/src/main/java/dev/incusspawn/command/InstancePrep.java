@@ -6,10 +6,12 @@ import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.HostNetworkChecks;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.GuiPassthrough;
@@ -85,9 +87,11 @@ public class InstancePrep {
         return prepareWithMetadata(incus, name, true);
     }
 
-    private static Prepared prepareWithMetadata(IncusClient incus, String name, boolean holdIntegrations) {
+    private static Prepared prepareWithMetadata(IncusClient incus, String typed, boolean holdIntegrations) {
+        InstanceName name;
         Prepared prepared;
         try {
+            name = named(typed);
             prepared = prepareWithInstance(incus, name, BuildOutput.bound(), holdIntegrations);
         } catch (Refused e) {
             if (!e.reported()) reportRefusal(e.getMessage());
@@ -95,6 +99,17 @@ public class InstancePrep {
         }
         GuiPassthrough.checkGuiHealth(prepared.instance(), name, BuildOutput.bound());
         return prepared;
+    }
+
+    /** The instance name a person typed; one Incus would never accept is {@link Refused} as an instance that is not there. */
+    static InstanceName named(String typed) {
+        if (!InstanceName.isValid(typed)) throw noInstance(typed);
+        return InstanceName.of(typed);
+    }
+
+    private static Refused noInstance(String name) {
+        return new Refused("no instance named '" + OutputFormat.oneLine(name) + "' found.\n"
+                + "Run 'isx list' to see available instances.", false, true);
     }
 
     /** A refusal's first line as the error, and the lines under it as its advice. */
@@ -143,20 +158,19 @@ public class InstancePrep {
      *
      * @return the leaf template the instance descends from
      */
-    public static String prepare(IncusClient incus, String name, Output out) {
+    public static String prepare(IncusClient incus, InstanceName name, Output out) {
         return prepareWithInstance(incus, name, out).templateName();
     }
 
     /** {@link #prepare}, returning the leaf template and the instance metadata read once along the way. */
-    public static Prepared prepareWithInstance(IncusClient incus, String name, Output out) {
+    public static Prepared prepareWithInstance(IncusClient incus, InstanceName name, Output out) {
         return prepareWithInstance(incus, name, out, false);
     }
 
-    private static Prepared prepareWithInstance(IncusClient incus, String name, Output out, boolean holdIntegrations) {
-        var instance = incus.instanceMetadataOrThrow(name);
+    private static Prepared prepareWithInstance(IncusClient incus, InstanceName name, Output out, boolean holdIntegrations) {
+        var instance = incus.instanceMetadataOrThrow(name.value());
         if (Jjq.isMissing(instance)) {
-            throw new Refused("no instance named '" + name + "' found.\n"
-                    + "Run 'isx list' to see available instances.", false, true);
+            throw noInstance(name.value());
         }
 
         // Validate parent template before any side effects
@@ -198,7 +212,7 @@ public class InstancePrep {
             } else if (wasStopped) {
                 // A VM's start reads nothing once it answers (recordSecretBoot never stamps a VM), nor
                 // does a container's whose read failed: read it again for its Running status
-                instance = incus.instanceMetadata(name);
+                instance = incus.instanceMetadata(name.value());
             }
         } catch (RuntimeException | Error e) {
             ready.integrations().finish(out);
@@ -221,7 +235,7 @@ public class InstancePrep {
      * @param out      the start's and the reconcile's progress and warnings
      * @return the instance read after starting a stopped container, or null if none was read
      */
-    public static JqValue readyForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
+    public static JqValue readyForUse(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
         var ready = readyForShell(incus, name, instance, machineType, out);
         ready.integrations().finish(out);
@@ -239,7 +253,7 @@ public class InstancePrep {
      * they run beside it, and the caller {@linkplain HostIntegration.Pending#finish finishes} them
      * on every path, after the shell.
      */
-    public static Ready readyForShell(IncusClient incus, String name, JqValue instance, MachineType machineType,
+    public static Ready readyForShell(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
         var started = InstanceLifecycle.ensureReady(incus, name, instance, machineType, out);
         // The host halves of its tools (#1720), beside the reconcile and the shell: nothing to
@@ -271,23 +285,23 @@ public class InstancePrep {
      * gateway there, as a container's does. The TUI runs this while it still owns the terminal, so
      * it passes {@link Notices} that print nothing.
      */
-    public static void repairBeforeUse(IncusClient incus, String name, MachineType machineType, Notices out) {
-        var instance = incus.instanceMetadata(name);
+    public static void repairBeforeUse(IncusClient incus, InstanceName name, MachineType machineType, Notices out) {
+        var instance = incus.instanceMetadata(name.value());
         if (Jjq.isMissing(instance)) return;
         repairBeforeUse(incus, name, instance, machineType, out);
     }
 
     /**
-     * {@link #repairBeforeUse(IncusClient, String, MachineType, Notices)} from an already-read
+     * {@link #repairBeforeUse(IncusClient, InstanceName, MachineType, Notices)} from an already-read
      * instance, returning the freshest metadata after any start or static-IP reassignment.
      */
-    public static JqValue repairBeforeUse(IncusClient incus, String name, JqValue instance,
+    public static JqValue repairBeforeUse(IncusClient incus, InstanceName name, JqValue instance,
                                           MachineType machineType, Notices out) {
         return repairBeforeUse(incus, name, instance, machineType, out, BridgeRead.of(incus));
     }
 
     /** @param bridge the flow's one read of the bridge, for resolv.conf's nameserver */
-    static JqValue repairBeforeUse(IncusClient incus, String name, JqValue instance,
+    static JqValue repairBeforeUse(IncusClient incus, InstanceName name, JqValue instance,
                                    MachineType machineType, Notices out, BridgeRead bridge) {
         boolean stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         boolean mutated = false;
@@ -307,7 +321,7 @@ public class InstancePrep {
         if (!stopped && !resolvConfSet) {
             fixResolvConfMismatch(incus, name, bridge, out);
         }
-        return mutated ? incus.instanceMetadata(name) : instance;
+        return mutated ? incus.instanceMetadata(name.value()) : instance;
     }
 
     /** Whether {@code gateway} is the bridge's, from the flow's one read of it; false for null. */
@@ -320,7 +334,7 @@ public class InstancePrep {
         }
     }
 
-    private static boolean fixStaticIpMismatch(IncusClient incus, String name, JqValue instance,
+    private static boolean fixStaticIpMismatch(IncusClient incus, InstanceName name, JqValue instance,
                                                MachineType machineType, Notices out, BridgeRead bridge) {
         var storedIp = instance.path("config").path(Metadata.STATIC_IP).asText("");
         if (storedIp.isEmpty()) return false;
@@ -328,56 +342,56 @@ public class InstancePrep {
             // The listing's own STATIC_IP: no second read of the instance, nor of the bridge
             if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, storedIp, bridge, out.output(), machineType)) {
                 out.repaired().accept(TerminalText.literal("Network address moved"),
-                        TerminalText.format("%s has an address on the bridge's current subnet now.", TerminalText.line(name)));
+                        TerminalText.format("%s has an address on the bridge's current subnet now.", name));
                 return true;
             }
         } catch (Exception e) {
             out.output().warn(TerminalText.format("Could not move %s to the bridge's current subnet: %s",
-                            TerminalText.line(name), TerminalText.lines(e.getMessage())),
+                            name, TerminalText.lines(e.getMessage())),
                     TerminalText.format("It may not reach the network until it is moved. The next 'isx shell %s' tries again.",
-                            TerminalText.line(name)));
+                            name));
             // The move may have rewritten the NIC before it failed: the caller's read is stale
             return true;
         }
         return false;
     }
 
-    private static void fixResolvConfMismatch(IncusClient incus, String name, BridgeRead bridge, Notices out) {
+    private static void fixResolvConfMismatch(IncusClient incus, InstanceName name, BridgeRead bridge, Notices out) {
         try {
             // The nameserver is the gateway of the flow's one bridge read
-            if (ProxyConfig.fixResolvConfIfNeeded(incus, name, ProxyConfig.resolveGatewayIp(bridge))) {
+            if (ProxyConfig.fixResolvConfIfNeeded(incus, name.value(), ProxyConfig.resolveGatewayIp(bridge))) {
                 out.repaired().accept(TerminalText.literal("DNS settings updated"),
-                        TerminalText.format("/etc/resolv.conf in %s names the bridge's DNS server now.", TerminalText.line(name)));
+                        TerminalText.format("/etc/resolv.conf in %s names the bridge's DNS server now.", name));
             }
         } catch (Exception ignored) {
         }
     }
 
     /** @param moved whether {@link #fixStaticIpMismatch} rewrote, or may have rewritten, the instance since {@code instance} was read */
-    private static InstanceLifecycle.UseStart fixCaMismatch(IncusClient incus, String container, JqValue instance,
+    private static InstanceLifecycle.UseStart fixCaMismatch(IncusClient incus, InstanceName container, JqValue instance,
                                                             boolean stopped, boolean moved, MachineType machineType,
                                                             Notices out) {
         // Ensure the container is running so we can push the cert
         InstanceLifecycle.UseStart started = null;
         if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
-            try (var ignored = out.output().header(TerminalText.format("Starting %s", TerminalText.line(container)), null)) {
+            try (var ignored = out.output().header(TerminalText.format("Starting %s", container), null)) {
                 // A moved instance is started from a fresh read: the old one names the old address,
                 // which the readiness wait would pin SSH to
                 started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
                         : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, out.output());
                 if (started.instance() == null) {
-                    started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container), started.nameserver());
+                    started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container.value()), started.nameserver());
                 }
             }
         }
 
         // The start's own read of the instance, or the caller's read when already running
         var current = started != null ? started.instance() : instance;
-        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, current,
+        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container.value(), current,
                 warning -> out.output().warn(TerminalText.lines(warning)))) {
             out.repaired().accept(TerminalText.literal("Proxy certificate updated"),
-                    TerminalText.format("%s trusts the proxy's current certificate now.", TerminalText.line(container)));
+                    TerminalText.format("%s trusts the proxy's current certificate now.", container));
         }
         return started;
     }

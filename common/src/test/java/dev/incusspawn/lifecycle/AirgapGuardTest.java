@@ -5,6 +5,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
@@ -148,7 +149,7 @@ class AirgapGuardTest {
         var said = new ArrayList<String>();
 
         // FakeIncusDaemon serves no exec, so the readiness wait after the start can only time out
-        assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(daemon.clientWithShortReadyWait(), "box",
+        assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(daemon.clientWithShortReadyWait(), InstanceName.of("box"),
                 daemon.instance("box"), MachineType.CONTAINER, RecordingOutput.into(said)));
 
         assertEquals("none", expandedType(daemon, "ib1"));
@@ -164,7 +165,7 @@ class AirgapGuardTest {
     void aRunningAirgappedInstanceThatGainedAProxyIsMaskedBeforeAShellOpensInIt() {
         var daemon = airgappedWithAProxy("Running");
 
-        InstanceLifecycle.ensureReady(daemon.client(), "box", daemon.instance("box"),
+        InstanceLifecycle.ensureReady(daemon.client(), InstanceName.of("box"), daemon.instance("box"),
                 MachineType.CONTAINER, RecordingOutput.QUIET);
 
         assertEquals("none", expandedType(daemon, "fwd"));
@@ -177,7 +178,7 @@ class AirgapGuardTest {
         daemon.device("box", "dongle", Map.of("type", "usb", "vendorid", "0bda", "productid", "8153"));
 
         var e = assertThrows(AirgapGuard.NotIsolatedException.class, () -> InstanceLifecycle.ensureReady(
-                daemon.client(), "box", daemon.instance("box"), MachineType.CONTAINER, RecordingOutput.QUIET));
+                daemon.client(), InstanceName.of("box"), daemon.instance("box"), MachineType.CONTAINER, RecordingOutput.QUIET));
 
         assertTrue(e.getMessage().contains("dongle"), e::getMessage);
         assertEquals(List.of(), daemon.stateActions());
@@ -189,7 +190,7 @@ class AirgapGuardTest {
         var daemon = airgapped("Stopped");
         int before = daemon.requests().size();
 
-        InstanceLifecycle.prepareForStart(daemon.client(), "box",
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of("box"),
                 daemon.instance("box"), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(List.of(), daemon.requests().subList(before, daemon.requests().size()));
@@ -203,7 +204,7 @@ class AirgapGuardTest {
                 "root", Map.of("type", "disk", "path", "/", "pool", "default"))), "Stopped");
         var out = new RecordingOutput();
 
-        InstanceLifecycle.prepareForStart(daemon.client(), "box", daemon.instance("box"), out);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of("box"), daemon.instance("box"), out);
 
         assertEquals("none", expandedType(daemon, "eth1"));
         // A warning, which the TUI's log keeps: a step would go unsaid there
@@ -222,7 +223,7 @@ class AirgapGuardTest {
         var daemon = airgappedWithAProxy("Running").refuseWritesContaining(Metadata.AIRGAP_MASKED);
 
         var e = assertThrows(AirgapGuard.NotIsolatedException.class, () -> InstanceLifecycle.ensureReady(
-                daemon.client(), "box", daemon.instance("box"), MachineType.CONTAINER, RecordingOutput.QUIET));
+                daemon.client(), InstanceName.of("box"), daemon.instance("box"), MachineType.CONTAINER, RecordingOutput.QUIET));
 
         assertTrue(e.getMessage().contains("stop it"), e::getMessage);
     }
@@ -231,7 +232,7 @@ class AirgapGuardTest {
     void aStoppedInstanceWhoseMaskIsRefusedGetsIncusErrorNotAdviceToStopIt() {
         var daemon = airgappedWithAProxy("Stopped").refuseWritesContaining(Metadata.AIRGAP_MASKED);
 
-        var e = assertThrows(IncusException.class, () -> InstanceLifecycle.prepareForStart(daemon.client(), "box",
+        var e = assertThrows(IncusException.class, () -> InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of("box"),
                 daemon.instance("box"), RecordingOutput.QUIET));
 
         assertFalse(e instanceof AirgapGuard.NotIsolatedException, e::getMessage);
@@ -254,7 +255,7 @@ class AirgapGuardTest {
         doReturn("").when(incus).waitForReady(eq("box"), any(), any(), anyMap());
         var out = new RecordingOutput();
 
-        InstanceLifecycle.restartForUse(incus, "box", MachineType.CONTAINER, false, listed, out);
+        InstanceLifecycle.restartForUse(incus, InstanceName.of("box"), MachineType.CONTAINER, false, listed, out);
 
         assertEquals(1, out.warnings().size(), out.lines().toString());
         assertTrue(out.warnings().getFirst().startsWith("The inbox " + tmp.resolve("deleted") + " is no longer on the host"),
@@ -271,7 +272,7 @@ class AirgapGuardTest {
         var incus = spy(daemon.client());
         doReturn("").when(incus).waitForReady(eq("box"), any(), any(), anyMap());
 
-        InstanceLifecycle.restartForUse(incus, "box", MachineType.CONTAINER, false, listed, RecordingOutput.QUIET);
+        InstanceLifecycle.restartForUse(incus, InstanceName.of("box"), MachineType.CONTAINER, false, listed, RecordingOutput.QUIET);
 
         assertEquals(List.of("box stop", "box start"), daemon.stateActions());
         assertEquals("none", expandedType(daemon, "fwd"));

@@ -1,5 +1,6 @@
 package dev.incusspawn.config;
 
+import dev.incusspawn.incus.InstanceName;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -286,7 +287,7 @@ class HostResourceSetupTest {
         var incus = daemon.client();
         var read = incus.readInstance(name);
         var update = new dev.incusspawn.incus.InstanceUpdate();
-        var reports = HostResourceSetup.planForInstance(name, resources,
+        var reports = HostResourceSetup.planForInstance(InstanceName.of(name), resources,
                 dev.incusspawn.incus.MachineType.CONTAINER, read.metadata(), update);
         incus.update(name, read, update);
         reports.forEach(Runnable::run);
@@ -301,7 +302,7 @@ class HostResourceSetupTest {
     void planForInstanceRefusesASystemMountBeforePlanningAnything() {
         var update = new dev.incusspawn.incus.InstanceUpdate();
         assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
-                () -> HostResourceSetup.planForInstance("b", List.of(
+                () -> HostResourceSetup.planForInstance(InstanceName.of("b"), List.of(
                         new ImageDef.HostResource(System.getProperty("java.io.tmpdir"), "/opt/ok", "readonly"),
                         new ImageDef.HostResource("~/src", "/etc/x", "overlay")),
                         dev.incusspawn.incus.MachineType.CONTAINER, JqValues.parseStrict("{}"), update));
@@ -369,12 +370,12 @@ class HostResourceSetupTest {
 
         var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
         var out = new dev.incusspawn.util.RecordingOutput();
-        HostResourceSetup.removeStaleDevices(incus, "i", held, out);
+        HostResourceSetup.removeStaleDevices(incus, InstanceName.of("i"), held, out);
         org.mockito.Mockito.verify(incus).devicesRemoveAll("i", List.of(device));
 
         // An earlier start removed it: removing it again would read and write the instance for nothing
         var again = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
-        HostResourceSetup.removeStaleDevices(again, "i", removed, out);
+        HostResourceSetup.removeStaleDevices(again, InstanceName.of("i"), removed, out);
         org.mockito.Mockito.verifyNoInteractions(again);
         assertEquals(2, out.warnings().size(), out.warnings()::toString);
     }

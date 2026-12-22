@@ -4,6 +4,7 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.ExecScript;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
@@ -111,10 +112,11 @@ public class ExecCommand extends BaseCommand {
             // One isx did not make (no parent stamp, which isx shell refuses) is never written isx's
             // secret, and a delivery that fails is warned, never refusing the command, as a plain ssh does.
             if (!instance.path("config").pathText(Metadata.PARENT, "").isEmpty()) {
+                var box = InstanceName.of(name);
                 try {
-                    withStdoutOnStderr(() -> InstanceLifecycle.giveSecretIfMissing(incus, name, instance, BuildOutput.bound()));
+                    withStdoutOnStderr(() -> InstanceLifecycle.giveSecretIfMissing(incus, box, instance, BuildOutput.bound()));
                 } catch (RuntimeException e) {
-                    BuildOutput.warn(InstanceLifecycle.secretNotGiven(name, failure(e)), InstanceLifecycle.secretNotGivenAdvice(name));
+                    BuildOutput.warn(InstanceLifecycle.secretNotGiven(box, failure(e)), InstanceLifecycle.secretNotGivenAdvice(box));
                 }
             }
             var workdir = instance.path("config").path(Metadata.WORKDIR).asText("");
@@ -127,7 +129,7 @@ public class ExecCommand extends BaseCommand {
             return CommandResult.valueOf(ISX_FAILED);
         }
 
-        Runnable killRun = () -> kill(incus, name, runId);
+        Runnable killRun = () -> kill(incus, InstanceName.of(name), runId);
         // Nobody reads the output any more (`isx exec box -- yes | head -1`): end the command now,
         // rather than when it ends by itself or the exec's wait gives up.
         var closed = new AtomicReference<Thread>();
@@ -186,13 +188,13 @@ public class ExecCommand extends BaseCommand {
     }
 
     /** End the run's process tree in the guest; harmless once it has ended, and never throwing. */
-    private static void kill(IncusClient incus, String name, String runId) {
+    private static void kill(IncusClient incus, InstanceName name, String runId) {
         try {
             // Bounded: it runs in the shutdown hook too, which a guest that holds it must not keep from exiting
-            var ended = GuestExec.in(incus, name).within(KILL_LIMIT)
+            var ended = GuestExec.in(incus, name.value()).within(KILL_LIMIT)
                     .loginShell("agentuser", ExecScript.kill(runId)).capture(KILL_OUTPUT_BYTES);
             if (ended instanceof GuestExec.Outcome.TimedOut) {
-                var shown = line(name);
+                var shown = name.shown();
                 BuildOutput.warn(format("The command in %s may still be running: isx could not end it within %s s.",
                                 shown, TerminalText.number(KILL_LIMIT.toSeconds())),
                         format("Restart the instance to end it: 'isx stop %s', then 'isx start %s'.", shown, shown));

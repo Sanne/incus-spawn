@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.util.BuildOutput;
@@ -167,7 +168,7 @@ class RexIntegrationTest {
 
     private static RecordingOutput started(RexIntegration rex, FakeIncusDaemon daemon, String name) {
         return RecordingOutput.during(() ->
-                rex.started(daemon.client(), name, daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
+                rex.started(daemon.client(), InstanceName.of(name), daemon.client().instanceMetadataOrThrow(name), BuildOutput.bound()));
     }
 
     private static List<String> steps(RecordingOutput recorded) {
@@ -275,7 +276,7 @@ class RexIntegrationTest {
         assertFalse(rex.registered("ws"));
 
         host.ran.clear();
-        RecordingOutput.during(() -> rex.destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "the user's host is never asked about");
         assertEquals("ssh://me@ws.example.com", host.hosts.get("ws")[1]);
         assertFalse(Files.exists(records.resolve("ws")));
@@ -289,7 +290,7 @@ class RexIntegrationTest {
         started(rex, daemon, "ws");
 
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = rex.destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
         assertTrue(removed[0], "the destroy reports that it removed the host, for isx destroy to say so");
         assertFalse(host.hosts.containsKey("ws"));
@@ -299,13 +300,13 @@ class RexIntegrationTest {
         started(rex, daemon, "ws");
         host.hosts.remove("ws");
         host.add("ws", "ssh://me@elsewhere");
-        RecordingOutput.during(() -> removed[0] = rex.destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> removed[0] = rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertFalse(removed[0], "nothing was removed, so nothing is said");
         assertEquals("ssh://me@elsewhere", host.hosts.get("ws")[1]);
         assertFalse(Files.exists(records.resolve("ws")));
 
         host.ran.clear();
-        RecordingOutput.during(() -> rex.destroyed("other", BuildOutput.bound()));
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("other"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran, "a destroy with no record runs nothing");
     }
 
@@ -331,7 +332,7 @@ class RexIntegrationTest {
         };
 
         var removed = new boolean[1];
-        var recorded = RecordingOutput.during(() -> removed[0] = rex.destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> removed[0] = rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertTrue(removed[0], "Rex no longer lists it, so the destroy says it removed it");
         assertFalse(host.hosts.containsKey("ws"));
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
@@ -350,7 +351,7 @@ class RexIntegrationTest {
         started(rex, daemon, "ws");
 
         host.onPath = false;
-        var recorded = RecordingOutput.during(() -> rex.destroyed("ws", BuildOutput.bound()));
+        var recorded = RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
                 "Could not remove ws from Rex: Superlogical's rex is not on the PATH.", "Remove it yourself: rex hosts remove ws")),
                 recorded.events(RecordingOutput.Kind.WARN));
@@ -409,7 +410,7 @@ class RexIntegrationTest {
 
         // An earlier record of a host isx added, destroyed while another rex is first on the PATH
         Files.writeString(records.resolve("ws2"), "host:01a218e9-f7cd-7ec7-b9e3-5dd08f6481aa\n");
-        RecordingOutput.during(() -> rex.destroyed("ws2", BuildOutput.bound()));
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws2"), BuildOutput.bound()));
         assertEquals(List.of(), host.ran);
         assertTrue(Files.exists(records.resolve(".orphaned/01a218e9-f7cd-7ec7-b9e3-5dd08f6481aa")), "kept for a later isx with Rex");
     }
@@ -424,7 +425,7 @@ class RexIntegrationTest {
         var host = new FakeRex();
         var rex = rex(host);
         started(rex, daemon, "ws");
-        RecordingOutput.during(() -> rex.destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertFalse(host.directories.isEmpty());
         var working = records.resolve(RexIntegration.WORKING_DIRECTORY);
         assertTrue(host.directories.stream().allMatch(working::equals), host.directories.toString());
@@ -445,7 +446,7 @@ class RexIntegrationTest {
         assertEquals(List.of("Added ws to Rex."), steps(second));
         assertEquals(host.hosts.get("ws")[0], recorded("ws"));
 
-        RecordingOutput.during(() -> rex.destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
         assertFalse(host.hosts.containsKey("ws"), "isx's own host is removed with the instance");
     }
 
@@ -589,7 +590,7 @@ class RexIntegrationTest {
         assertEquals(RexIntegration.NOT_ADDED, recorded("ws"));
 
         // Nor removed on destroy, since isx recorded it as not its own
-        rex.destroyed("ws", BuildOutput.bound());
+        rex.destroyed(InstanceName.of("ws"), BuildOutput.bound());
         assertEquals(List.of("ssh://my-own-ws"), host.endpointsOf("ws"));
     }
 
@@ -621,7 +622,7 @@ class RexIntegrationTest {
         started(rex, daemon, "ws");
         assertTrue(Files.exists(records.resolve(RexIntegration.TAILSCALE).resolve("ws")));
 
-        rex.destroyed("ws", BuildOutput.bound());
+        rex.destroyed(InstanceName.of("ws"), BuildOutput.bound());
         assertFalse(Files.exists(records.resolve(RexIntegration.TAILSCALE).resolve("ws")));
         assertNull(host.endpointsOf("ws"));
     }
@@ -642,7 +643,7 @@ class RexIntegrationTest {
 
         bridgeServes();
         host.killDuringEdit = new Killed();
-        assertThrows(Killed.class, () -> rex.started(daemon.client(), "ws",
+        assertThrows(Killed.class, () -> rex.started(daemon.client(), InstanceName.of("ws"),
                 daemon.client().instanceMetadataOrThrow("ws"), BuildOutput.bound()));
         assertEquals(List.of("ssh://ws"), host.endpointsOf("ws"));
         assertFalse(rex.done("ws"), "the bridge's change is not settled while Rex has the old endpoints");

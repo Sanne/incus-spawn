@@ -6,6 +6,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.tui.InstanceLockManager;
@@ -137,7 +138,7 @@ public class DestroyCommand extends BaseCommand {
             var judged = new boolean[1];
             Optional<List<String>> deleted;
             try {
-                deleted = InstanceDestroyer.deleteHeldIf(incus, target, current -> {
+                deleted = InstanceDestroyer.deleteHeldIf(incus, InstanceName.of(target), current -> {
                     judged[0] = true;
                     return ownedByTheTool(current);
                 });
@@ -218,7 +219,7 @@ public class DestroyCommand extends BaseCommand {
             }
 
             BuildOutput.stepStart(isTemplate ? "Deleting template" : "Deleting instance");
-            var removedFrom = InstanceDestroyer.deleteHeld(incus, target);
+            var removedFrom = InstanceDestroyer.deleteHeld(incus, InstanceName.of(target));
             InstanceDestroyer.refreshProxy();
             BuildOutput.stepDone();
             InstanceDestroyer.saidRemoved(removedFrom, BuildOutput.bound());
@@ -439,7 +440,7 @@ public class DestroyCommand extends BaseCommand {
                 try (var lock = acquired) {
                     BuildOutput.stepStart(format("Destroying %s", line(n)));
                     try {
-                        var removedFrom = InstanceDestroyer.deleteHeld(incus, n);
+                        var removedFrom = InstanceDestroyer.deleteHeld(incus, InstanceName.of(n));
                         BuildOutput.stepDone();
                         InstanceDestroyer.saidRemovedUnderStep(removedFrom, BuildOutput.bound());
                         destroyed++;

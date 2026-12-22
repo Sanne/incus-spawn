@@ -3,6 +3,7 @@ package dev.incusspawn.config;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.RecordingOutput;
@@ -225,7 +226,7 @@ class HostResourceBuildDevicesTest {
                 .put("devices", JqObject.builder(1).put(device, JqObject.builder(1).put("source", source).build()).build())
                 .build();
         var incus = mock(IncusClient.class);
-        HostResourceSetup.removeStaleDevices(incus, "i", instance, new RecordingOutput());
+        HostResourceSetup.removeStaleDevices(incus, InstanceName.of("i"), instance, new RecordingOutput());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.Collection<String>> lists = ArgumentCaptor.forClass(java.util.Collection.class);
         // None when the instance holds none of the names: removing one reads and writes it

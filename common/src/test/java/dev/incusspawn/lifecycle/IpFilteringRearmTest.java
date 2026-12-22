@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,7 +50,7 @@ class IpFilteringRearmTest {
         // FakeIncusDaemon serves no exec, so the readiness wait after the start can only time
         // out; what matters here is what reached Incus before it.
         assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(
-                daemon.clientWithShortReadyWait(), NAME, daemon.instance(NAME),
+                daemon.clientWithShortReadyWait(), InstanceName.of(NAME), daemon.instance(NAME),
                 MachineType.CONTAINER, RecordingOutput.into(said)));
 
         assertEquals("true", filtering(daemon));
@@ -66,7 +67,7 @@ class IpFilteringRearmTest {
         // No override at all: only the profile's NIC, as an instance from before isx set it.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.FAIL_ON_WARN);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals("true", filtering(daemon));
     }
@@ -75,7 +76,7 @@ class IpFilteringRearmTest {
     void anArmedInstanceCostsNoRequestBeyondTheReadTheRepairsShare() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of()).ipFiltering(NAME, "true");
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.FAIL_ON_WARN);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(List.of("GET /1.0/instances/" + NAME), daemon.requests());
     }
@@ -86,7 +87,7 @@ class IpFilteringRearmTest {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of())
                 .device(NAME, "eth0", Map.of("type", "none"));
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.FAIL_ON_WARN);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(List.of("GET /1.0/instances/" + NAME), daemon.requests());
     }
@@ -98,7 +99,7 @@ class IpFilteringRearmTest {
         var warnings = new ArrayList<String>();
 
         // The TUI passes its warning log: stderr would be drawn over while it owns the terminal.
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(warnings));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(warnings));
 
         assertEquals("false", filtering(daemon));
         assertFalse(warnings.isEmpty());

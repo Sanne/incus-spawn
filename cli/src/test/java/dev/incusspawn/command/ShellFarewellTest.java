@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.TerminalText;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.ShellStatusBar;
 import org.junit.jupiter.api.Test;
 
@@ -18,8 +19,6 @@ class ShellFarewellTest {
                 "Return: isx shell my-first. Stop it: isx stop my-first."), texts("my-first"));
         // With the note's indent, within 80 columns for a name of ordinary length
         for (var line : texts("my-first-agent")) assertTrue(line.length() <= 76, line);
-        var hostile = String.join("|", texts("a\u001b[2Jb\nc"));
-        assertFalse(hostile.contains("\u001b") || hostile.contains("\n"), hostile);
     }
 
     /** A session left through the bar's menu is named by the entry chosen, in the same one block. */
@@ -39,13 +38,13 @@ class ShellFarewellTest {
     /** A task's conversation left through the menu: returning is joining the task, never a plain shell. */
     @Test
     void leavingATasksConversationNamesTheCommandThatJoinsItAgain() {
-        var lines = ShellFarewell.leftTask("my-first-agent", "t12-abcd", ShellStatusBar.Leave.DISCONNECT)
+        var lines = ShellFarewell.leftTask(InstanceName.of("my-first-agent"), "t12-abcd", ShellStatusBar.Leave.DISCONNECT)
                 .stream().map(TerminalText::text).toList();
         assertEquals(List.of("Disconnected from my-first-agent, which isx leaves running.",
                 "Return to the task: isx shell my-first-agent --task t12-abcd.",
                 "Stop it: isx stop my-first-agent."), lines);
         for (var line : lines) assertTrue(line.length() <= 76, line);
-        var hostile = String.join("|", ShellFarewell.leftTask("box", "t1\u001b[2J\n", ShellStatusBar.Leave.DISCONNECT)
+        var hostile = String.join("|", ShellFarewell.leftTask(InstanceName.of("box"), "t1\u001b[2J\n", ShellStatusBar.Leave.DISCONNECT)
                 .stream().map(TerminalText::text).toList());
         assertFalse(hostile.contains("\u001b") || hostile.contains("\n"), hostile);
     }
@@ -55,6 +54,6 @@ class ShellFarewellTest {
     }
 
     private static List<String> texts(String name, ShellStatusBar.Leave through) {
-        return ShellFarewell.left(name, through).stream().map(TerminalText::text).toList();
+        return ShellFarewell.left(InstanceName.of(name), through).stream().map(TerminalText::text).toList();
     }
 }

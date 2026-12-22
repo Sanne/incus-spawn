@@ -39,7 +39,7 @@ public class StartCommand extends BaseCommand {
         var header = TerminalText.format("Starting %s", shown);
         try (var block = BuildOutput.header(header)) {
             try {
-                InstanceStart.start(incus, locks, name, Output.underHeader(BuildOutput.bound(), header),
+                InstanceStart.start(incus, locks, InstancePrep.named(name), Output.underHeader(BuildOutput.bound(), header),
                         preparer, InstanceStart.WAIT);
             } catch (InstancePrep.Refused e) {
                 if (!e.reported()) InstancePrep.reportRefusal(e.getMessage());

@@ -19,6 +19,7 @@ import dev.incusspawn.incus.ExecOutputTooLargeException;
 import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.ResourceLimits;
@@ -121,19 +122,19 @@ public final class InstanceLifecycle {
      * <p>When another process changes the instance between the read and a write that removes a
      * device, the instance is read and the update built again ({@link IncusClient#retryWhileChanged}).
      */
-    public static void configureBranch(IncusClient incus, String name, BranchSettings settings) {
+    public static void configureBranch(IncusClient incus, InstanceName name, BranchSettings settings) {
         configureBranch(incus, name, settings, BridgeRead.of(incus));
     }
 
     /**
-     * {@link #configureBranch(IncusClient, String, BranchSettings)} with the branch's one read of
+     * {@link #configureBranch(IncusClient, InstanceName, BranchSettings)} with the branch's one read of
      * the bridge, which its preflight has usually made already for the proxy's health check.
      *
      * @return the instance as its one read found it, with the {@link Metadata#PARENT} and
      *         {@link BranchSettings#extraConfig} the write set: what the host checkouts' git
      *         remotes read from it is none of what the write changes otherwise
      */
-    public static JqValue configureBranch(IncusClient incus, String name, BranchSettings settings, BridgeRead bridgeRead) {
+    public static JqValue configureBranch(IncusClient incus, InstanceName name, BranchSettings settings, BridgeRead bridgeRead) {
         var mode = settings.networkMode();
         if (mode == NetworkMode.AIRGAP) BuildOutput.step("Enabling network airgap.");
         if (mode == NetworkMode.PROXY_ONLY) BuildOutput.step("Configuring proxy-only network.");
@@ -168,10 +169,10 @@ public final class InstanceLifecycle {
         return swap != null && incus.takesSwapSize() ? swap : null;
     }
 
-    private static JqValue configureBranchOnce(IncusClient incus, String name, BranchSettings settings,
+    private static JqValue configureBranchOnce(IncusClient incus, InstanceName name, BranchSettings settings,
                                                BridgeAddress bridge, List<Runnable> after) {
         var mode = settings.networkMode();
-        var read = incus.readInstance(name);
+        var read = incus.readInstance(name.value());
         var instance = read.metadata();
         if (instance.isMissingNode()) throw new IncusException("Failed to read instance " + name);
         var update = new InstanceUpdate();
@@ -253,7 +254,7 @@ public final class InstanceLifecycle {
             update.config(SECURE_BOOT, "false");
         }
 
-        if (nicDevice == null) incus.update(name, read, update);
+        if (nicDevice == null) incus.update(name.value(), read, update);
         else InstanceNetwork.claimAndWrite(incus, name, read, update, nicDevice, bridge, Set.of(), true);
         return instance;
     }
@@ -348,7 +349,7 @@ public final class InstanceLifecycle {
      * printed from a background thread would be drawn over and lost, or a branch's, which the
      * TUI keeps in its warning log (#1646).
      */
-    public static List<String> reconcileAccountIdentities(IncusClient incus, String name,
+    public static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name,
                                                           Output out) {
         return reconcileAccountIdentities(incus, name, null, SpawnConfig.load(), null, out);
     }
@@ -357,12 +358,12 @@ public final class InstanceLifecycle {
      * As above, from the instance as the caller already read it -- the shell path's, which would
      * otherwise read it again. Its account pins, stamps and network mode are all this looks at.
      */
-    public static List<String> reconcileAccountIdentities(IncusClient incus, String name, JqValue instance,
+    public static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, JqValue instance,
                                                           Output out) {
         return reconcileAccountIdentities(incus, name, instance, SpawnConfig.load(), null, out);
     }
 
-    static List<String> reconcileAccountIdentities(IncusClient incus, String name, SpawnConfig config,
+    static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, SpawnConfig config,
                                                    Map<String, dev.incusspawn.tool.ToolSetup> knownSetups,
                                                    Output out) {
         return reconcileAccountIdentities(incus, name, null, config, knownSetups, out);
@@ -377,7 +378,7 @@ public final class InstanceLifecycle {
      *         a program already running there ({@link dev.incusspawn.tool.ToolSetup#rebakeForAccount}),
      *         empty when nothing does
      */
-    static List<String> reconcileAccountIdentities(IncusClient incus, String name, JqValue instance, SpawnConfig config,
+    static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, JqValue instance, SpawnConfig config,
                                                    Map<String, dev.incusspawn.tool.ToolSetup> knownSetups,
                                                    Output out) {
         // Whether this method has a step live: a failure before one started leaves the caller's alone
@@ -386,10 +387,10 @@ public final class InstanceLifecycle {
         try {
             var plan = instance != null
                     ? AccountSelection.identityReconcile(config, instance, knownSetups)
-                    : AccountSelection.identityReconcile(config, incus, name, knownSetups);
+                    : AccountSelection.identityReconcile(config, incus, name.value(), knownSetups);
             if (plan.isEmpty()) return restarts;
 
-            var container = Container.within(incus, name, out, IDENTITY_STEP_LIMIT);
+            var container = Container.within(incus, name.value(), out, IDENTITY_STEP_LIMIT);
             var setups = knownSetups != null ? knownSetups : AccountSelection.rederivableSetups();
             var stale = new LinkedHashMap<>(plan.stale());
             var updates = new LinkedHashMap<String, String>();
@@ -413,7 +414,7 @@ public final class InstanceLifecycle {
             // an address yet. Only paid for when something is actually stale, and returns as
             // soon as the address is up -- which for an instance that has been running a while
             // is the first poll.
-            if (!stale.isEmpty() && !incus.pollUntilReady(name, 30, "sh", "-c",
+            if (!stale.isEmpty() && !incus.pollUntilReady(name.value(), 30, "sh", "-c",
                     "ip -4 -o addr show scope global | grep -q inet")) {
                 throw new IncusException(name + " has no IPv4 address");
             }
@@ -430,14 +431,14 @@ public final class InstanceLifecycle {
                 live[0] = false;
                 updates.put(Metadata.accountIdentityKey(namespace), setup.bakedAccountIdentity(config, account));
             });
-            if (!updates.isEmpty()) incus.configSetAll(name, updates);
+            if (!updates.isEmpty()) incus.configSetAll(name.value(), updates);
         } catch (Exception e) {
             // Best effort: a stale identity is a wrong commit author, not a broken instance,
             // and the next use tries again because the stamp is only updated on success.
             if (live[0]) out.abandonStep();
-            out.warn(format("Could not update %s for the accounts it now uses: %s", line(name), lines(e.getMessage())),
+            out.warn(format("Could not update %s for the accounts it now uses: %s", name, lines(e.getMessage())),
                     literal("Its tools may still act as the earlier accounts, such as committing as their Git author."),
-                    format("The next 'isx shell %s' tries again.", line(name)));
+                    format("The next 'isx shell %s' tries again.", name));
         }
         return restarts;
     }
@@ -520,14 +521,14 @@ public final class InstanceLifecycle {
      * @throws dev.incusspawn.config.AccountResolver.UnknownAccountException  for an unknown or
      *         incomplete account
      */
-    public static AccountChange changeAccounts(IncusClient incus, String instance, SpawnConfig config,
+    public static AccountChange changeAccounts(IncusClient incus, InstanceName instance, SpawnConfig config,
                                                Map<String, dev.incusspawn.tool.ToolSetup> setups,
                                                Map<String, String> changes,
                                                Output out) {
-        var instanceMeta = readForAccountChange(incus, instance);
+        var instanceMeta = readForAccountChange(incus, instance.value());
         var instanceConfig = instanceMeta.path("config");
         var current = AccountSelection.fromConfig(instanceConfig);
-        var merged = checkAccountChange(instance, instanceMeta, config, setups, changes, current);
+        var merged = checkAccountChange(instance.value(), instanceMeta, config, setups, changes, current);
 
         // Untouched pins keep who chose them; every pin made here is an explicit choice --
         // including re-choosing the account a template pinned, which from now on is the user's
@@ -538,11 +539,11 @@ public final class InstanceLifecycle {
             if (account == null) origins.remove(ns); else origins.put(ns, dev.incusspawn.config.AccountOrigin.EXPLICIT);
         });
         if (merged.equals(current) && origins.equals(currentOrigins)) return new AccountChange(merged, List.of());
-        AccountSelection.stamp(incus, instance, merged, origins, current);
+        AccountSelection.stamp(incus, instance.value(), merged, origins, current);
         // Only who chose it changed: nothing to re-derive
         if (merged.equals(current)) return new AccountChange(merged, List.of());
         dev.incusspawn.proxy.ProxyService.signalAccountRefresh();
-        warnOfAccounts(instanceMeta, instance, config, merged, movedNamespaces(config, changes.keySet(), current, merged), out);
+        warnOfAccounts(instanceMeta, instance.value(), config, merged, movedNamespaces(config, changes.keySet(), current, merged), out);
 
         // The token swaps live, but anything the build *baked* from the old account -- the
         // git identity -- would still be the old one, so the instance would push with one
@@ -550,7 +551,7 @@ public final class InstanceLifecycle {
         // A stopped one is reconciled by its next start, before anything in it runs again
         // Asked after the stamp, not taken from the read before it: a start in between read the
         // old pins, so the instance is reconciled whenever it may be running now
-        if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(instance))) {
+        if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(instance.value()))) {
             return new AccountChange(merged, reconcileAccountIdentities(incus, instance, config, setups, out));
         }
         return new AccountChange(merged, List.of());
@@ -623,7 +624,7 @@ public final class InstanceLifecycle {
      *
      * @param instance the instance as read, for its status and the pending mark
      */
-    public static JqValue ensureReady(IncusClient incus, String name, JqValue instance,
+    public static JqValue ensureReady(IncusClient incus, InstanceName name, JqValue instance,
                                       MachineType machineType, Output out) {
         var stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         // A running instance too: one branched before #1137 and restarted outside isx runs unrestricted
@@ -631,7 +632,7 @@ public final class InstanceLifecycle {
         JqValue started = null;
         if (stopped) {
             // A header, as every multi-step operation has: the start's own steps go under it
-            try (var ignored = out.header(format("Starting %s", line(name)), null)) {
+            try (var ignored = out.header(format("Starting %s", name), null)) {
                 started = startForUse(incus, name, instance, machineType, out);
             }
         } else if (machineType == MachineType.VM) {
@@ -671,13 +672,13 @@ public final class InstanceLifecycle {
      * @return the instance as read once it answered ({@link #recordSecretBoot}), for the caller
      *         to reuse rather than read again; null when there is none
      */
-    public static JqValue startForUse(IncusClient incus, String name, MachineType machineType,
+    public static JqValue startForUse(IncusClient incus, InstanceName name, MachineType machineType,
                                        Output out) {
         return startForUseReporting(incus, name, machineType, out).instance();
     }
 
-    /** {@link #startForUse(IncusClient, String, MachineType, Output)}, with the stopped instance already read. */
-    public static JqValue startForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
+    /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)}, with the stopped instance already read. */
+    public static JqValue startForUse(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
         return startForUseReporting(incus, name, instance, machineType, out).instance();
     }
@@ -692,25 +693,25 @@ public final class InstanceLifecycle {
      */
     public record UseStart(JqValue instance, String nameserver) {}
 
-    /** {@link #startForUse(IncusClient, String, MachineType, Output)}, saying what the start did. */
-    public static UseStart startForUseReporting(IncusClient incus, String name, MachineType machineType,
+    /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)}, saying what the start did. */
+    public static UseStart startForUseReporting(IncusClient incus, InstanceName name, MachineType machineType,
                                                 Output out) {
-        try (var ignored = secretLock(incus, name, machineType, "starting " + name, out)) {
+        try (var ignored = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
             // Read under the lock, so a start another isx made while this one waited is seen
-            var instance = incus.instanceMetadata(name);
+            var instance = incus.instanceMetadata(name.value());
             return isRunning(instance) ? alreadyRunning(incus, name, instance, machineType, out)
                     : startHeld(incus, name, instance, machineType, out);
         }
     }
 
-    /** {@link #startForUse(IncusClient, String, JqValue, MachineType, Output)}, saying what the start did. */
-    public static UseStart startForUseReporting(IncusClient incus, String name, JqValue instance,
+    /** {@link #startForUse(IncusClient, InstanceName, JqValue, MachineType, Output)}, saying what the start did. */
+    public static UseStart startForUseReporting(IncusClient incus, InstanceName name, JqValue instance,
                                                 MachineType machineType, Output out) {
-        try (var lock = secretLock(incus, name, machineType, "starting " + name, out)) {
+        try (var lock = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
             // The read predates the wait: the holder may have started it, and a second start
             // would replace the secret it just delivered, then fail on a running instance
             if (lock.waited()) {
-                instance = incus.instanceMetadata(name);
+                instance = incus.instanceMetadata(name.value());
                 if (isRunning(instance)) return alreadyRunning(incus, name, instance, machineType, out);
             }
             return startHeld(incus, name, instance, machineType, out);
@@ -724,7 +725,7 @@ public final class InstanceLifecycle {
      *
      * @return {@code instance}, for the caller to reuse, with no readiness exec run
      */
-    private static UseStart alreadyRunning(IncusClient incus, String name, JqValue instance, MachineType machineType,
+    private static UseStart alreadyRunning(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                            Output out) {
         giveSecretIfStillNeeded(incus, name, instance, machineType, out);
         return new UseStart(instance, null);
@@ -740,7 +741,7 @@ public final class InstanceLifecycle {
      * @return what isx can tell of this boot's secret: {@link BootSecret#UNREAD} for a command
      *         that ran in the guest and could not be read (warned), and otherwise whether it holds it
      */
-    public static BootSecret giveSecretIfMissing(IncusClient incus, String name, JqValue instance, Output out) {
+    public static BootSecret giveSecretIfMissing(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         if (!isRunning(instance)) return BootSecret.NOT_HELD;
         var machineType = IncusClient.machineType(instance);
         if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return BootSecret.HELD;
@@ -783,11 +784,11 @@ public final class InstanceLifecycle {
      *
      * @return what isx can tell of the boot's secret now
      */
-    private static BootSecret giveSecretToThisBoot(IncusClient incus, String name, JqValue instance,
+    private static BootSecret giveSecretToThisBoot(IncusClient incus, InstanceName name, JqValue instance,
                                                 MachineType machineType, Output out) {
-        try (var lock = secretLock(incus, name, machineType, "giving " + name + " a new secret", out)) {
+        try (var lock = secretLock(incus, name.value(), machineType, "giving " + name + " a new secret", out)) {
             if (lock.waited()) {
-                return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name), machineType, out);
+                return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name.value()), machineType, out);
             }
             return deliver(incus, name, instance, machineType == MachineType.VM ? null : bootOf(instance),
                     Metadata.isMcpCaller(instance), out);
@@ -807,7 +808,7 @@ public final class InstanceLifecycle {
      *         running or a VM whose agent does not answer, {@link BootSecret#UNREAD} for a command
      *         that ran in the guest and could not be read (warned)
      */
-    private static BootSecret giveSecretIfStillNeeded(IncusClient incus, String name, JqValue instance,
+    private static BootSecret giveSecretIfStillNeeded(IncusClient incus, InstanceName name, JqValue instance,
                                                       MachineType machineType, Output out) {
         if (!isRunning(instance)) return BootSecret.NOT_HELD;
         if (machineType == MachineType.VM) {
@@ -879,20 +880,20 @@ public final class InstanceLifecycle {
     private static final java.time.Duration START_AGAIN = java.time.Duration.ofSeconds(30);
 
     /** {@link #startForUse}, with its {@link #secretLock} held. */
-    private static UseStart startHeld(IncusClient incus, String name, JqValue instance, MachineType machineType,
+    private static UseStart startHeld(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
         var declared = ProofToken.declaredInBackground();
-        var secret = ProxyOnlyAcl.explaining(incus, name, instance, () -> {
+        var secret = ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
             prepareForStart(incus, name, instance, out);
             // A VM branched or built before #1238 still has Secure Boot on: it goes in the write the
             // secret makes anyway
-            var delivery = rotateInstanceSecret(incus, name, instance, machineType == MachineType.VM
+            var delivery = rotateInstanceSecret(incus, name.value(), instance, machineType == MachineType.VM
                     && !"false".equals(instance.path("config").path(SECURE_BOOT).asText())
                     ? Map.of(SECURE_BOOT, "false") : Map.of(), declared.join());
             try {
                 startInstance(incus, name, out);
             } catch (RuntimeException e) {
-                if (!runsAnyway(incus, name, e)) throw e;
+                if (!runsAnyway(incus, name.value(), e)) throw e;
             }
             return delivery;
         });
@@ -905,12 +906,12 @@ public final class InstanceLifecycle {
      * Start {@code name} as {@link #startHeld} does once its secret is given: a refused
      * proxy-only ACL explained, and a start whose answer was lost taken for what it did.
      */
-    private static void startExplained(IncusClient incus, String name, JqValue instance, Output out) {
-        ProxyOnlyAcl.explaining(incus, name, instance, () -> {
+    private static void startExplained(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
             try {
                 startInstance(incus, name, out);
             } catch (RuntimeException e) {
-                if (!runsAnyway(incus, name, e)) throw e;
+                if (!runsAnyway(incus, name.value(), e)) throw e;
             }
             return null;
         });
@@ -926,7 +927,7 @@ public final class InstanceLifecycle {
      * @return {@link #recordSecretBoot}'s read of the booted instance (null for a VM), and the
      *         nameserver the readiness exec wrote into resolv.conf, as written (null for none)
      */
-    private static UseStart awaitReady(IncusClient incus, String name, MachineType machineType, JqValue instance,
+    private static UseStart awaitReady(IncusClient incus, InstanceName name, MachineType machineType, JqValue instance,
                                       InstanceSecret.Delivery secret, boolean mcpCaller,
                                       CompletableFuture<ProofToken.Declared> declared,
                                       Runnable startAgain, Output out) {
@@ -945,14 +946,14 @@ public final class InstanceLifecycle {
                 ? RuntimeSetup.resolvConfFix(gateway) : null;
         var guestScript = addressScript
                 + (resolvConf != null ? resolvConf + "\n" : "")
-                + GuestHostname.afterSecret(name, instance)
+                + GuestHostname.afterSecret(name.value(), instance)
                 + (ssh ? RuntimeSetup.sshStartScript() : "");
         var answer = new String[1];
-        var booted = withCurrentProofs(incus, name, secret, current -> {
-            answer[0] = HostSideStart.retryOnce(incus, name, out, startAgain, () -> incus.waitForReady(name, machineType,
+        var booted = withCurrentProofs(incus, name.value(), secret, current -> {
+            answer[0] = HostSideStart.retryOnce(incus, name, out, startAgain, () -> incus.waitForReady(name.value(), machineType,
                     guestScript, InstanceSecret.guestEnv(current, mcpCaller, Metadata.isWorkshopInstance(instance),
                             declared.join().placeholders())));
-            return recordSecretBoot(incus, name, machineType, current.proofGeneration());
+            return recordSecretBoot(incus, name.value(), machineType, current.proofGeneration());
         });
         if (ssh) {
             try {
@@ -991,8 +992,8 @@ public final class InstanceLifecycle {
      * @param read the template as read; anything else is refused, since an instance starts
      *             through {@link #startForUse}
      */
-    public static StartedTemplate startTemplate(IncusClient incus, String name, IncusClient.InstanceRead read, Output out) {
-        requireStoppedTemplate(name, read);
+    public static StartedTemplate startTemplate(IncusClient incus, InstanceName name, IncusClient.InstanceRead read, Output out) {
+        requireStoppedTemplate(name.value(), read);
         var grant = BuildAccounts.templateUpdate();
         var address = InstanceNetwork.assignBuildAddress(incus, name, read, grant.updates());
         // As a build does: the proxy knows the address and its proofs before anything inside asks
@@ -1025,35 +1026,35 @@ public final class InstanceLifecycle {
      * @param mcpCaller whether the instance holds the {@code mcp-caller} grant, as the caller's
      *                  listing says ({@link InstanceSecret#guestEnv})
      */
-    public static void restartForUse(IncusClient incus, String name, MachineType machineType,
+    public static void restartForUse(IncusClient incus, InstanceName name, MachineType machineType,
                                      boolean mcpCaller, Output out) {
-        restartForUse(incus, name, machineType, mcpCaller, incus.instanceMetadataOrThrow(name), out);
+        restartForUse(incus, name, machineType, mcpCaller, incus.instanceMetadataOrThrow(name.value()), out);
     }
 
     /** Reuses the TUI's listing, including its proof generation and verifiers. */
-    public static void restartForUse(IncusClient incus, String name, MachineType machineType,
+    public static void restartForUse(IncusClient incus, InstanceName name, MachineType machineType,
                                      boolean mcpCaller, JqValue instance, Output out) {
         // A restart is asked for: no re-check after a wait, just not in the middle of another's delivery
-        try (var lock = secretLock(incus, name, machineType, "restarting " + name, out)) {
+        try (var lock = secretLock(incus, name.value(), machineType, "restarting " + name, out)) {
             // Still restarted, but from what the holder left rather than the listing from before it
             if (lock.waited()) {
-                instance = incus.instanceMetadataOrThrow(name);
+                instance = incus.instanceMetadataOrThrow(name.value());
                 mcpCaller = Metadata.isMcpCaller(instance);
             }
             restartHeld(incus, name, machineType, mcpCaller, instance, out);
         }
     }
 
-    private static void restartHeld(IncusClient incus, String name, MachineType machineType,
+    private static void restartHeld(IncusClient incus, InstanceName name, MachineType machineType,
                                     boolean mcpCaller, JqValue instance, Output out) {
         if (NetworkMode.isAirgapped(instance)) {
             // Stopped and started as any start for use, from a read after the stop rather than the
             // listing: a network device a profile gained is masked while the instance is down, which
             // Incus may refuse to do to a running one (#1518). It has no proxy, so the speed of
             // one restart buys little here.
-            AirgapGuard.refusePassthrough(name, instance);
-            ZmxSocketForward.aroundStop(name, () -> incus.stop(name));
-            startHeld(incus, name, incus.instanceMetadata(name), machineType, out);
+            AirgapGuard.refusePassthrough(name.value(), instance);
+            ZmxSocketForward.aroundStop(name, () -> incus.stop(name.value()));
+            startHeld(incus, name, incus.instanceMetadata(name.value()), machineType, out);
             return;
         }
         // Before, not after: once the restart returns the guest is booting, when Incus API calls
@@ -1061,10 +1062,10 @@ public final class InstanceLifecycle {
         // matches, which is refused -- the safe way for it to go wrong.
         var declared = ProofToken.declaredInBackground();
         // To the caller's output: the TUI's log, since it owns the terminal here; a refusal throws, which it reports
-        var secret = ProxyOnlyAcl.explaining(incus, name, instance, () -> {
+        var secret = ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
             enforceNetworkMode(incus, name, instance, out);
-            var delivery = rotateInstanceSecret(incus, name, instance, Map.of(), declared.join());
-            ZmxSocketForward.aroundStop(name, () -> incus.restart(name));
+            var delivery = rotateInstanceSecret(incus, name.value(), instance, Map.of(), declared.join());
+            ZmxSocketForward.aroundStop(name, () -> incus.restart(name.value()));
             return delivery;
         });
         // As on a start, from the listing: no request of its own, and the pin stays current (#1640, #1863)
@@ -1250,13 +1251,13 @@ public final class InstanceLifecycle {
      * ({@link ZmxSocketForward#remountAfterForeignBoot}). Never throws: the shell must still open,
      * and a failure leaves the device for the next start through isx.
      */
-    private static void remountZmx(IncusClient incus, String name, JqValue instance, Output out) {
+    private static void remountZmx(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         try {
             ZmxSocketForward.remountAfterForeignBoot(incus, name, instance, out);
         } catch (RuntimeException e) {
             out.warn(format("A shell in %s can hang: its zmx sessions directory could not be mounted again: %s",
-                            line(name), lines(e.getMessage())),
-                    format("Stop it with 'isx stop %s', and 'isx shell %s' starts it repaired.", line(name), line(name)));
+                            name, lines(e.getMessage())),
+                    format("Stop it with 'isx stop %s', and 'isx shell %s' starts it repaired.", name, name));
         }
     }
 
@@ -1265,7 +1266,7 @@ public final class InstanceLifecycle {
      *
      * @return whether the guest kept the secret; on false, why was warned
      */
-    static boolean giveSecretHeld(IncusClient incus, String name, JqValue instance, String bootedAt,
+    static boolean giveSecretHeld(IncusClient incus, InstanceName name, JqValue instance, String bootedAt,
                                   boolean mcpCaller, Output out) {
         return deliver(incus, name, instance, bootedAt, mcpCaller, out) == BootSecret.HELD;
     }
@@ -1275,7 +1276,7 @@ public final class InstanceLifecycle {
      * leave the guest holding its secret, killed at its limit included, so {@code isx mcp} does not
      * wait that out again on its next call.
      */
-    private static BootSecret deliver(IncusClient incus, String name, JqValue instance, String bootedAt,
+    private static BootSecret deliver(IncusClient incus, InstanceName name, JqValue instance, String bootedAt,
                                       boolean mcpCaller, Output out) {
         // The same boot isx did not make may hold its zmx mount over a directory the host lost (#2915)
         if (bootedAt != null && bootedWithoutIsx(instance, bootedAt)) remountZmx(incus, name, instance, out);
@@ -1283,7 +1284,7 @@ public final class InstanceLifecycle {
         var found = BootSecret.NOT_HELD;
         try {
             var declared = ProofToken.declaredInBackground();
-            var secret = rotateInstanceSecret(incus, name, instance,
+            var secret = rotateInstanceSecret(incus, name.value(), instance,
                     bootedAt == null ? Map.of() : Map.of(Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt)),
                     declared.join());
             // GUEST_SCRIPT never fails, so the same exec asks whether the secret is now there:
@@ -1291,14 +1292,14 @@ public final class InstanceLifecycle {
             // An airgapped one drops its copied static file here too, as on every start, since a
             // boot isx did not make, such as Incus restoring it after a host reboot, ran no drop
             var drop = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "";
-            var delivery = withCurrentProofs(incus, name, secret, current -> {
-                var result = GuestExec.in(incus, name).within(DELIVERY_LIMIT)
+            var delivery = withCurrentProofs(incus, name.value(), secret, current -> {
+                var result = GuestExec.in(incus, name.value()).within(DELIVERY_LIMIT)
                         .root(InstanceSecret.guestEnv(current, mcpCaller, Metadata.isWorkshopInstance(instance),
                                 declared.join().placeholders()), "sh", "-c",
-                                drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK)
+                                drop + GuestHostname.afterSecret(name.value(), instance) + InstanceSecret.GUEST_CHECK)
                         .capture(GUEST_OUTPUT_BYTES).orThrow();
                 if (bootedAt != null && !secret.proofGeneration().equals(current.proofGeneration())) {
-                    incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt, current.proofGeneration()));
+                    incus.configSet(name.value(), Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt, current.proofGeneration()));
                 }
                 return result;
             });
@@ -1323,7 +1324,7 @@ public final class InstanceLifecycle {
         // path, which costs the one that works nothing.
         if (bootedAt != null) {
             try {
-                incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, "");
+                incus.configSet(name.value(), Metadata.INSTANCE_SECRET_BOOT, "");
             } catch (RuntimeException ignored) {
                 // Then the box stays without a secret until isx starts it: refused, which is safe
             }
@@ -1336,21 +1337,21 @@ public final class InstanceLifecycle {
      * The warning for a start whose instance did not get its secret and proofs: what the person
      * loses is the use of the host's accounts (and {@code isx mcp} and host routes with them).
      */
-    public static TerminalText secretNotGiven(String name, String why) {
-        return format("Could not connect %s to the host's accounts for this start: %s", line(name), line(why));
+    public static TerminalText secretNotGiven(InstanceName name, String why) {
+        return format("Could not connect %s to the host's accounts for this start: %s", name, line(why));
     }
 
-    public static TerminalText secretNotGivenAdvice(String name) {
-        return format("Until it is, its tools cannot use them. The next 'isx shell %s' tries again.", line(name));
+    public static TerminalText secretNotGivenAdvice(InstanceName name) {
+        return format("Until it is, its tools cannot use them. The next 'isx shell %s' tries again.", name);
     }
 
     /** The warning for an instance started without its {@code ssh <name>} entry: isx shell still reaches it. */
-    public static TerminalText sshEntryNotWritten(String name, String why) {
-        return format("Could not add %s to isx's SSH config: %s", line(name), line(why));
+    public static TerminalText sshEntryNotWritten(InstanceName name, String why) {
+        return format("Could not add %s to isx's SSH config: %s", name, line(why));
     }
 
-    public static TerminalText sshEntryNotWrittenAdvice(String name) {
-        return format("'ssh %s' does not reach it; 'isx shell %s' does.", line(name), line(name));
+    public static TerminalText sshEntryNotWrittenAdvice(InstanceName name) {
+        return format("'ssh %s' does not reach it; 'isx shell %s' does.", name, name);
     }
 
     /**
@@ -1405,10 +1406,10 @@ public final class InstanceLifecycle {
      * whatever the guest is doing because of one command its root controls. Only an exec that
      * could not run (an exit code of -1, or a thrown {@link IncusException}) is the agent down.
      */
-    static AgentProbe probeAgent(IncusClient incus, String name, JqValue instance, Output out) {
+    static AgentProbe probeAgent(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         var generation = instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "");
         try {
-            var result = GuestExec.in(incus, name).within(PROBE_LIMIT)
+            var result = GuestExec.in(incus, name.value()).within(PROBE_LIMIT)
                     .root("sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation))
                     .capture(GUEST_OUTPUT_BYTES).orThrow();
             if (result.exitCode() < 0) return AgentProbe.DOWN;
@@ -1432,14 +1433,14 @@ public final class InstanceLifecycle {
     }
 
     /** The warning for a probe whose answer could not be read: {@code what} the command did. */
-    static TerminalText probeInconclusive(String name, TerminalText what) {
+    static TerminalText probeInconclusive(InstanceName name, TerminalText what) {
         return format("Could not check that %s is connected to the host's accounts: a command isx ran in it %s",
-                line(name), what);
+                name, what);
     }
 
-    static TerminalText probeInconclusiveAdvice(String name) {
+    static TerminalText probeInconclusiveAdvice(InstanceName name) {
         return format("If its tools cannot use them, stop it with 'isx stop %s', and 'isx shell %s' starts it connected.",
-                line(name), line(name));
+                name, name);
     }
 
     /**
@@ -1461,7 +1462,7 @@ public final class InstanceLifecycle {
      * The other public paths here that start one ({@code RuntimeSetup.prefetchAndStart},
      * {@code BuildAccounts.start}) start an instance just created, which has it set already.
      */
-    static void startInstance(IncusClient incus, String name) {
+    static void startInstance(IncusClient incus, InstanceName name) {
         startInstance(incus, name, BuildOutput.bound());
     }
 
@@ -1469,18 +1470,18 @@ public final class InstanceLifecycle {
      * As above, reporting the loss of protection to {@code out} rather than stderr: the output its
      * caller was given, which is the TUI's warning log when the TUI starts while it owns the terminal.
      */
-    static void startInstance(IncusClient incus, String name, Output out) {
+    static void startInstance(IncusClient incus, InstanceName name, Output out) {
         // Each fallback is taken at most once, so a start that fails on the DNF cache and then on
         // IP filtering, or the other way round, still gets both
         boolean droppedCache = false, droppedFiltering = false;
         while (true) {
             try {
-                incus.start(name);
+                incus.start(name.value());
                 return;
             } catch (RuntimeException e) {
                 // The shared DNF cache only saves downloads: a start Incus failed on it goes on without it (#2817)
                 if (!droppedCache && DnfCacheDevice.failedStart(e)) {
-                    if (!DnfCacheDevice.dropAfterFailedStart(incus, name, e, out)) throw e;
+                    if (!DnfCacheDevice.dropAfterFailedStart(incus, name.value(), e, out)) throw e;
                     droppedCache = true;
                 } else if (!droppedFiltering && InstanceNetwork.looksLikeIpFilteringFailure(e)) {
                     if (!InstanceNetwork.disableIpFiltering(incus, name, out)) throw e;
@@ -1505,8 +1506,8 @@ public final class InstanceLifecycle {
      * always was, under the caller's live step. Returns the host tools the instance was removed
      * from ({@link HostIntegration#destroyedAll}), which a caller may say once its step has ended.
      */
-    public static List<String> removeHostIntegration(String name, Output out) {
-        AutoRemoteService.removeRemotes(name, Output.diagnosticsTo(text -> out.warn(lines(text))));
+    public static List<String> removeHostIntegration(InstanceName name, Output out) {
+        AutoRemoteService.removeRemotes(name.value(), Output.diagnosticsTo(text -> out.warn(lines(text))));
         SshKeyManager.cleanupInstance(name);
         ZmxSocketForward.cleanup(name, out);
         return HostIntegration.destroyedAll(name, out);
@@ -1529,7 +1530,7 @@ public final class InstanceLifecycle {
      *       is masked, and passthrough hardware refuses the start.</li>
      * </ul>
      */
-    static void prepareForStart(IncusClient incus, String name) {
+    static void prepareForStart(IncusClient incus, InstanceName name) {
         prepareForStart(incus, name, BuildOutput.bound());
     }
 
@@ -1537,18 +1538,18 @@ public final class InstanceLifecycle {
      * As above, reporting each device it removes to {@code out}. The TUI starts instances while it
      * owns the terminal, where stderr would be drawn over and lost, so it passes its warning log.
      */
-    static void prepareForStart(IncusClient incus, String name, Output out) {
+    static void prepareForStart(IncusClient incus, InstanceName name, Output out) {
         // All repairs read the same instance, so fetch it once: start has to
         // stay as cheap as it was before the repairs existed.
-        prepareForStart(incus, name, incus.instanceMetadata(name), out);
+        prepareForStart(incus, name, incus.instanceMetadata(name.value()), out);
     }
 
-    /** {@link #prepareForStart(IncusClient, String, Output)} with the instance already read. */
-    static void prepareForStart(IncusClient incus, String name, JqValue instance,
+    /** {@link #prepareForStart(IncusClient, InstanceName, Output)} with the instance already read. */
+    static void prepareForStart(IncusClient incus, InstanceName name, JqValue instance,
                                                   Output out) {
         HostResourceSetup.removeStaleDevices(incus, name, instance, out);
         removeStaleInbox(incus, name, instance, out);
-        restoreInbox(incus, name, instance, out);
+        restoreInbox(incus, name.value(), instance, out);
         ZmxSocketForward.ensureHostDirForStart(incus, name, instance, out);
         InstanceNetwork.rearmIpFiltering(incus, name, instance, out);
         enforceNetworkMode(incus, name, instance, out);
@@ -1559,7 +1560,7 @@ public final class InstanceLifecycle {
      * ({@link ProxyOnlyAcl#enforce}) or the airgap masks ({@link AirgapGuard#enforce}). Every path
      * that starts or uses an instance calls this, never one of them alone.
      */
-    private static void enforceNetworkMode(IncusClient incus, String name, JqValue instance, Output out) {
+    private static void enforceNetworkMode(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         ProxyOnlyAcl.enforce(incus, name, instance, out);
         AirgapGuard.enforce(incus, name, instance, out);
     }
@@ -1572,14 +1573,14 @@ public final class InstanceLifecycle {
      * announced; the first start that finds the directory back mounts it again. isx does that
      * step itself: the macOS host has no {@code incus} CLI to re-add a device with (#1139).
      */
-    static void removeStaleInbox(IncusClient incus, String name, JqValue instance, Output out) {
+    static void removeStaleInbox(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         var source = IncusClient.deviceSource(instance, INBOX_DEVICE);
         if (source.isEmpty()) return;
         var hostPath = HostResourceSetup.hostPathOfDeviceSource(source);
         if (hostPath == null || Files.isDirectory(hostPath)) return;
-        incus.updateFresh(name, new InstanceUpdate().removeDevice(INBOX_DEVICE).config(Metadata.INBOX_SOURCE, source));
-        out.warn(format("The inbox %s is no longer on the host, so %s starts without ~/inbox.", line(hostPath), line(name)),
-                format("When the directory is back, the next start of %s mounts it again.", line(name)));
+        incus.updateFresh(name.value(), new InstanceUpdate().removeDevice(INBOX_DEVICE).config(Metadata.INBOX_SOURCE, source));
+        out.warn(format("The inbox %s is no longer on the host, so %s starts without ~/inbox.", line(hostPath), name),
+                format("When the directory is back, the next start of %s mounts it again.", name));
     }
 
     /**

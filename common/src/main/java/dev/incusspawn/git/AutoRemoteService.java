@@ -6,6 +6,7 @@ import static dev.incusspawn.util.TerminalText.line;
 
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
@@ -46,8 +47,8 @@ public final class AutoRemoteService {
     /** One remote to add: the host checkout and the path of its clone in the instance. */
     record Target(Path hostPath, String containerPath) {}
 
-    public static void addRemotes(IncusClient incus, String instanceName, Output out) {
-        addRemotes(instanceName, incus.instanceMetadataOrThrow(instanceName), out);
+    public static void addRemotes(IncusClient incus, InstanceName instanceName, Output out) {
+        addRemotes(instanceName, incus.instanceMetadataOrThrow(instanceName.value()), out);
     }
 
     /**
@@ -55,15 +56,15 @@ public final class AutoRemoteService {
      * {@code out} gets each remote added as a step and each one that could not be as a warning:
      * the TUI reaches this too, so it never prints to the terminal itself.
      */
-    public static void addRemotes(String instanceName, JqValue instance, Output out) {
+    public static void addRemotes(InstanceName instanceName, JqValue instance, Output out) {
         addRemotes(instanceName, instance, null, null, out);
     }
 
     /**
-     * As {@link #addRemotes(String, JqValue, Output)}, reusing an already-loaded {@code config}
+     * As {@link #addRemotes(InstanceName, JqValue, Output)}, reusing an already-loaded {@code config}
      * and {@code defs} to avoid re-reading config.yaml and template definitions on {@code isx branch}.
      */
-    public static void addRemotes(String instanceName, JqValue instance,
+    public static void addRemotes(InstanceName instanceName, JqValue instance,
                                   SpawnConfig loadedConfig,
                                   java.util.Map<String, dev.incusspawn.config.ImageDef> loadedDefs,
                                   Output out) {
@@ -71,14 +72,14 @@ public final class AutoRemoteService {
     }
 
     /**
-     * Start adding the remotes of {@link #addRemotes(String, JqValue, SpawnConfig, java.util.Map, Output)}
+     * Start adding the remotes of {@link #addRemotes(InstanceName, JqValue, SpawnConfig, java.util.Map, Output)}
      * on a thread of their own, so a branch's start does not wait for the scan of the code
      * directories and the {@code git} processes. It reads only the host's files and {@code instance},
      * never Incus. The caller {@linkplain Pending#finish finishes} it before it returns, its failure
      * paths included, so what it added is reported and a removal of the branch's host integration
      * finds every remote.
      */
-    public static Pending addRemotesInBackground(String instanceName, JqValue instance,
+    public static Pending addRemotesInBackground(InstanceName instanceName, JqValue instance,
                                                  SpawnConfig loadedConfig,
                                                  java.util.Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
         var task = new FutureTask<>(() -> {
@@ -86,7 +87,7 @@ public final class AutoRemoteService {
                 return add(instanceName, instance, loadedConfig, loadedDefs);
             } catch (RuntimeException e) {
                 // The remote is a convenience: the branch it is for never fails over it
-                return List.of(Message.warn(format("could not set up git remotes for %s: %s", line(instanceName), line(e.getMessage()))));
+                return List.of(Message.warn(format("could not set up git remotes for %s: %s", instanceName, line(e.getMessage()))));
             }
         });
         Thread.ofVirtual().name("isx-git-remotes").start(task);
@@ -153,7 +154,7 @@ public final class AutoRemoteService {
      * An {@code isx workshop} instance gets none, and no cleanup record: its template's repositories
      * say nothing about its project (design/git.md "Auto-remote: none for a workshop instance").
      */
-    static List<Message> add(String instanceName, JqValue instance, SpawnConfig loadedConfig,
+    static List<Message> add(InstanceName instanceName, JqValue instance, SpawnConfig loadedConfig,
                              java.util.Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
         if (Metadata.isWorkshopInstance(instance)) return List.of();
         var messages = new ArrayList<Message>();
@@ -164,7 +165,7 @@ public final class AutoRemoteService {
             try {
                 var host = Path.of(source.getValue());
                 // Recorded before its remote is added, so a cleanup finds whatever got added
-                HostRepoSources.remember(instanceName, host);
+                HostRepoSources.remember(instanceName.value(), host);
                 targets.add(new Target(host, source.getKey()));
             } catch (Exception e) {
                 messages.add(Message.warn(format("could not set up host-source remote: %s", line(e.getMessage()))));
@@ -242,7 +243,7 @@ public final class AutoRemoteService {
     }
 
     /** Adds every target's remote, up to {@link #PARALLEL_ADDS} at once, reporting in their order. */
-    private static List<Message> addAll(String instanceName, List<Target> targets, GitRemoteUtils.ConfigCache cache) {
+    private static List<Message> addAll(InstanceName instanceName, List<Target> targets, GitRemoteUtils.ConfigCache cache) {
         if (targets.size() <= 1) {
             return targets.stream().flatMap(t -> addOne(t, instanceName, cache).stream()).toList();
         }
@@ -278,7 +279,7 @@ public final class AutoRemoteService {
     }
 
     /** One target's remote; a failure is that checkout's warning, and the others are still added. */
-    private static List<Message> addOne(Target target, String instanceName, GitRemoteUtils.ConfigCache cache) {
+    private static List<Message> addOne(Target target, InstanceName instanceName, GitRemoteUtils.ConfigCache cache) {
         try {
             return addRemoteInHostRepo(target, instanceName, cache);
         } catch (RuntimeException e) {
@@ -286,21 +287,21 @@ public final class AutoRemoteService {
         }
     }
 
-    private static List<Message> addRemoteInHostRepo(Target target, String instanceName,
+    private static List<Message> addRemoteInHostRepo(Target target, InstanceName instanceName,
                                                      GitRemoteUtils.ConfigCache cache) {
         var hostPath = target.hostPath();
         var isxUrl = "isx://" + instanceName + "/" + target.containerPath();
 
         var hasRemote = cache.remotes(hostPath).stream()
-                .anyMatch(r -> r.name().equals(instanceName));
+                .anyMatch(r -> r.name().equals(instanceName.value()));
         if (hasRemote) {
             // A template, project-local included, decides the repository path in the URL (#1624).
             return List.of(Message.warn(format("remote '%s' already exists in %s; to add it manually: git -C %s remote add <name> %s",
-                    line(instanceName), line(hostPath), line(hostPath), line(isxUrl))));
+                    instanceName, line(hostPath), line(hostPath), line(isxUrl))));
         }
 
-        if (GitRemoteUtils.hostGitExec(hostPath, "remote", "add", instanceName, isxUrl) != null) {
-            return List.of(Message.step(format("Added git remote '%s' in %s", line(instanceName), line(hostPath))));
+        if (GitRemoteUtils.hostGitExec(hostPath, "remote", "add", instanceName.value(), isxUrl) != null) {
+            return List.of(Message.step(format("Added git remote '%s' in %s", instanceName, line(hostPath))));
         }
         return List.of();
     }

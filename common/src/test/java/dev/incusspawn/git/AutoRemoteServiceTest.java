@@ -2,6 +2,7 @@ package dev.incusspawn.git;
 
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,7 +80,7 @@ class AutoRemoteServiceTest {
                 .thenReturn(instance("tpl-incus-spawn", ""));
 
         // Call AutoRemoteService.addRemotes - this should add the remote despite origin not matching
-        AutoRemoteService.addRemotes(incus, "test-instance", RecordingOutput.QUIET);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("test-instance"), RecordingOutput.QUIET);
 
         // Verify: remote was added because upstream (not origin) matches the template repo
         var remotes = runGit(repoDir, "remote", "-v");
@@ -125,7 +126,7 @@ class AutoRemoteServiceTest {
         when(incus.instanceMetadataOrThrow("my-fix")).thenReturn(instance("tpl-cxf", ""));
 
         var said = new RecordingOutput();
-        AutoRemoteService.addRemotes(incus, "my-fix", said);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("my-fix"), said);
         var messages = said.events(RecordingOutput.Kind.STEP);
 
         // All three host repos should have gotten the remote
@@ -169,7 +170,7 @@ class AutoRemoteServiceTest {
         when(incus.instanceMetadataOrThrow("my-branch")).thenReturn(instance("tpl-cq", ""));
 
         var said = new RecordingOutput();
-        AutoRemoteService.addRemotes(incus, "my-branch", said);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("my-branch"), said);
         var messages = said.events(RecordingOutput.Kind.STEP);
 
         assertThat(messages).hasSize(1);
@@ -188,7 +189,7 @@ class AutoRemoteServiceTest {
 
         var said = new RecordingOutput();
         // Only there: nothing reaches the bound output, the terminal under the TUI
-        var bound = RecordingOutput.during(() -> AutoRemoteService.addRemotes(incus, "work", said));
+        var bound = RecordingOutput.during(() -> AutoRemoteService.addRemotes(incus, InstanceName.of("work"), said));
         var warnings = said.warnings();
 
         assertThat(bound.events()).isEmpty();
@@ -205,7 +206,7 @@ class AutoRemoteServiceTest {
         when(incus.instanceMetadataOrThrow("work")).thenReturn(instance("tpl-app", ""));
 
         var said = new RecordingOutput();
-        AutoRemoteService.addRemotes(incus, "work", said);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("work"), said);
         var warnings = said.warnings();
 
         assertThat(warnings).hasSize(1);
@@ -312,7 +313,7 @@ class AutoRemoteServiceTest {
         when(incus.instanceMetadataOrThrow("work")).thenReturn(instance("tpl-app", ""));
 
         var said = new RecordingOutput();
-        AutoRemoteService.addRemotes(incus, "work", said);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("work"), said);
 
         assertThat(said.warnings()).isEmpty();
         assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg)
@@ -358,7 +359,7 @@ class AutoRemoteServiceTest {
         appTemplate("host-path: \"" + tempDir.resolve("code") + "\"");
 
         var bound = RecordingOutput.during(() -> {
-            var pending = AutoRemoteService.addRemotesInBackground("work", instance("tpl-app", ""), null, null);
+            var pending = AutoRemoteService.addRemotesInBackground(InstanceName.of("work"), instance("tpl-app", ""), null, null);
             var said = new RecordingOutput();
             pending.finish(said);
             pending.finish(said);
@@ -375,7 +376,7 @@ class AutoRemoteServiceTest {
     /** The remotes are a convenience: a failure in the background is a warning, never the branch's failure. */
     @Test
     void aBackgroundFailureIsAWarning() {
-        var pending = AutoRemoteService.addRemotesInBackground("work", instance("tpl-app", "[1]"), null, null);
+        var pending = AutoRemoteService.addRemotesInBackground(InstanceName.of("work"), instance("tpl-app", "[1]"), null, null);
         var said = new RecordingOutput();
 
         pending.finish(said);
@@ -413,7 +414,7 @@ class AutoRemoteServiceTest {
         var incus = mock(IncusClient.class);
         var sources = io.hyperfoil.tools.jjq.value.JqValues.serialize(io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(java.util.Map.of("/home/agentuser/private", host.toString())));
         when(incus.instanceMetadataOrThrow("work")).thenReturn(instance("missing-template", sources));
-        AutoRemoteService.addRemotes(incus, "work", RecordingOutput.QUIET);
+        AutoRemoteService.addRemotes(incus, InstanceName.of("work"), RecordingOutput.QUIET);
         assertThat(runGit(host, "remote", "get-url", "work")).contains("isx://work//home/agentuser/private");
         // Cleanup follows the URL even if the user renamed the remote, and preserves other instances.
         runGit(host, "remote", "rename", "work", "renamed");
@@ -444,7 +445,7 @@ class AutoRemoteServiceTest {
         var sources = io.hyperfoil.tools.jjq.value.JqValues.serialize(io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(
                 java.util.Map.of("/home/agentuser/private", host.toString())));
 
-        var messages = AutoRemoteService.add("work", instance("tpl-app", sources), null, defs);
+        var messages = AutoRemoteService.add(InstanceName.of("work"), instance("tpl-app", sources), null, defs);
 
         assertThat(runGit(host, "remote", "get-url", "work")).contains("isx://work//home/agentuser/private");
         assertThat(messages).anyMatch(m -> m.warning() && m.text().toString().contains("Found multiple host directories"));
@@ -475,7 +476,7 @@ class AutoRemoteServiceTest {
         var instance = io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(java.util.Map.of("config", config));
 
         var said = new RecordingOutput();
-        AutoRemoteService.addRemotes("work", instance, said);
+        AutoRemoteService.addRemotes(InstanceName.of("work"), instance, said);
 
         for (var dir : List.of(matching, hostSource)) {
             assertThat(runGit(dir, "remote").lines().toList().contains("work")).as("%s", dir).isEqualTo(!workshop);

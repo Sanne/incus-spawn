@@ -7,6 +7,7 @@ import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.AfterEach;
@@ -95,7 +96,7 @@ class ZmxSocketForwardTest {
     void ensureHostDirForStart_directoryPresent_touchesNothing() throws IOException {
         Files.createDirectories(containerDir());
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(containerDir().toAbsolutePath().toString()), RecordingOutput.FAIL_ON_WARN);
 
         // The healthy path must cost a few stats and no Incus call at all,
@@ -112,7 +113,7 @@ class ZmxSocketForwardTest {
     void ensureHostDirForStart_requiredDevice_upgradesToOptional() throws IOException {
         Files.createDirectories(containerDir());
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 legacyInstanceWithZmxDevice(containerDir().toAbsolutePath().toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals("false", device().get("required"));
@@ -137,7 +138,7 @@ class ZmxSocketForwardTest {
             return null;
         }).when(spied).updateFresh(eq(NAME), any());
 
-        ZmxSocketForward.remountAfterForeignBoot(spied, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(spied, InstanceName.of(NAME), dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(List.of("off", "on " + source), seen);
         assertEquals("", daemon.instance(NAME).path("config").pathText(Metadata.ZMX_WITHHELD, ""));
@@ -151,7 +152,7 @@ class ZmxSocketForwardTest {
         daemon.device(NAME, DEVICE, Map.of("type", "disk", "source", source,
                 "path", "/home/agentuser/.zmx", "required", "false", "shift", "true"));
 
-        ZmxSocketForward.remountAfterForeignBoot(incus, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(incus, InstanceName.of(NAME), dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertTrue(Files.isDirectory(containerDir()));
         assertEquals(source, device().get("source"));
@@ -159,7 +160,7 @@ class ZmxSocketForwardTest {
 
     @Test
     void remountAfterForeignBoot_noZmxDevice_touchesNothing() {
-        ZmxSocketForward.remountAfterForeignBoot(incus, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(incus, InstanceName.of(NAME), dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(containerDir()));
         assertEquals(List.of(), daemon.requests());
@@ -167,7 +168,7 @@ class ZmxSocketForwardTest {
 
     @Test
     void ensureHostDirForStart_noZmxDevice_createsNothing() {
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, JqObject.builder(0).build(), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs, JqObject.builder(0).build(), RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(containerDir()),
                 "instances without the device must not get a stray directory");
@@ -177,7 +178,7 @@ class ZmxSocketForwardTest {
 
     @Test
     void ensureHostDirForStart_missingDirectory_recreatesDirectoryAndSymlink() throws IOException {
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(containerDir().toAbsolutePath().toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertTrue(Files.isDirectory(containerDir()));
@@ -190,7 +191,7 @@ class ZmxSocketForwardTest {
     void ensureHostDirForStart_staleSourceAfterRename_repointsDevice() {
         var oldDir = dirs.instances().resolve("previous-name");
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(oldDir.toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertTrue(Files.isDirectory(containerDir()));
@@ -207,7 +208,7 @@ class ZmxSocketForwardTest {
         Files.createDirectories(containerDir());
         var oldDir = dirs.instances().resolve("previous-name");
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(oldDir.toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(containerDir().toString(), device().get("source"));
@@ -223,7 +224,7 @@ class ZmxSocketForwardTest {
         var oldDir = dirs.instances().resolve("previous-name");
         Files.createDirectories(oldDir);
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(oldDir.toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertTrue(Files.isDirectory(containerDir()));
@@ -232,7 +233,7 @@ class ZmxSocketForwardTest {
 
     @Test
     void configure_addsDiskDeviceForContainerZmxDir() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertTrue(Files.isDirectory(containerDir()));
         assertEquals(ownLink("isx"), Files.readSymbolicLink(symlink()));
@@ -262,7 +263,7 @@ class ZmxSocketForwardTest {
         var incus = mock(IncusClient.class);
         when(incus.instanceMetadata(name)).thenReturn(instance);
 
-        InstanceLifecycle.prepareForStart(incus, name);
+        InstanceLifecycle.prepareForStart(incus, InstanceName.of(name));
 
         verify(incus).instanceMetadata(name);
         verifyNoMoreInteractions(incus);
@@ -307,7 +308,7 @@ class ZmxSocketForwardTest {
         Files.createSymbolicLink(symlink(), sessionTarget());
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertEquals(List.of(), out.warnings());
         assertFalse(Files.exists(containerDir(), LinkOption.NOFOLLOW_LINKS), "container dir left behind");
@@ -323,7 +324,7 @@ class ZmxSocketForwardTest {
         var link = Files.createSymbolicLink(elsewhere.resolve("zmx"), zmxDir);
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, new ZmxSocketForward.HostDirs(dirs.instances(), link, OwnDirectory::processUid), out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), new ZmxSocketForward.HostDirs(dirs.instances(), link, OwnDirectory::processUid), out);
 
         assertEquals(List.of(), out.warnings());
         assertFalse(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS), "session symlink left behind");
@@ -341,7 +342,7 @@ class ZmxSocketForwardTest {
         Files.setPosixFilePermissions(zmxDir, PosixFilePermissions.fromString("rwxrwxrwx"));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertEquals(List.of(), out.warnings());
         assertFalse(Files.exists(containerDir()), "container dir left behind");
@@ -356,7 +357,7 @@ class ZmxSocketForwardTest {
         Files.setPosixFilePermissions(dirs.instances(), PosixFilePermissions.fromString("rwxrwxrwx"));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertEquals(List.of(), out.warnings());
     }
@@ -369,7 +370,7 @@ class ZmxSocketForwardTest {
         Files.setPosixFilePermissions(dirs.instances(), PosixFilePermissions.fromString("rwxrwxrwx"));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertTrue(Files.exists(logs.resolve("zmx.log")), "cleanup walked an instances dir others can write to");
         assertTrue(out.warnings().getFirst().contains("which others can write to"), out.warnings().toString());
@@ -382,7 +383,7 @@ class ZmxSocketForwardTest {
         Files.createSymbolicLink(dirs.instances(), elsewhere);
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertTrue(Files.exists(kept), "cleanup deleted through a link");
         assertTrue(out.warnings().getFirst().contains("which is a link (to "), out.warnings().toString());
@@ -399,9 +400,9 @@ class ZmxSocketForwardTest {
         Files.createSymbolicLink(symlink(), sessionTarget());
 
         var unreadable = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, withUid(() -> { throw new IOException("no /proc"); }), unreadable);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), withUid(() -> { throw new IOException("no /proc"); }), unreadable);
         var another = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, withUid(() -> OwnDirectory.processUid() + 1), another);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), withUid(() -> OwnDirectory.processUid() + 1), another);
 
         assertTrue(Files.exists(logs.resolve("zmx.log")), "cleanup walked a dir without knowing whose it is");
         assertTrue(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS), "session symlink removed from another uid's dir");
@@ -423,9 +424,9 @@ class ZmxSocketForwardTest {
     void aHostZmxDirOthersCanWriteKeepsTheDeviceButGetsNoLink() throws IOException {
         Files.setPosixFilePermissions(zmxDir, PosixFilePermissions.fromString("rwxrwxrwx"));
 
-        assertTrue(ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN));
+        assertTrue(ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN));
         var out = new RecordingOutput();
-        ZmxSocketForward.ensureSymlink(NAME, dirs, out);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, out);
 
         assertEquals(containerDir().toString(), device().get("source"));
         assertFalse(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS), "linked from a dir others can write to");
@@ -438,7 +439,7 @@ class ZmxSocketForwardTest {
     void configureMakesEveryDirectoryItCreatesPrivate() throws IOException {
         Files.delete(zmxDir);
 
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         for (var dir : List.of(dirs.instances(), containerDir(), zmxDir)) {
             assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)), dir.toString());
@@ -458,7 +459,7 @@ class ZmxSocketForwardTest {
         Files.setPosixFilePermissions(containerDir(), PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(dirs.instances(), PosixFilePermissions.fromString("rwxr-xr-x"));
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(containerDir().toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dirs.instances())));
@@ -466,7 +467,7 @@ class ZmxSocketForwardTest {
 
         // Group access alone, which the ownership check lets through, is closed too
         Files.setPosixFilePermissions(dirs.instances(), PosixFilePermissions.fromString("rwxr-x---"));
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dirs.instances())));
         assertEquals(containerDir().toString(), device().get("source"));
@@ -477,7 +478,7 @@ class ZmxSocketForwardTest {
     void ensureSymlinkLeavesAnInstanceWithoutZmxAlone() throws IOException {
         Files.delete(zmxDir);
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(zmxDir, LinkOption.NOFOLLOW_LINKS));
     }
@@ -487,7 +488,7 @@ class ZmxSocketForwardTest {
     void ensureHostDirForStart_deviceInTheHostZmxDir_movesToTheInstancesOwn() {
         var legacy = zmxDir.resolve("containers").resolve(NAME);
 
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs,
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs,
                 instanceWithZmxDevice(legacy.toString()), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(containerDir().toString(), device().get("source"));
@@ -508,7 +509,7 @@ class ZmxSocketForwardTest {
         Files.setPosixFilePermissions(instances, PosixFilePermissions.fromString("rwxrwxrwx"));
 
         var refused = new RecordingOutput();
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, incus.instanceMetadata(NAME), refused);
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs, incus.instanceMetadata(NAME), refused);
 
         assertFalse(daemon.instanceDevices(NAME).containsKey(DEVICE), "device mounted from a dir others can write to");
         assertEquals("true", daemon.instance(NAME).path("config").path("user.incus-spawn.zmx-withheld").asText(""));
@@ -518,13 +519,13 @@ class ZmxSocketForwardTest {
 
         daemon.clearRequests();
         var again = new RecordingOutput();
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, incus.instanceMetadata(NAME), again);
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs, incus.instanceMetadata(NAME), again);
         assertFalse(again.warnings().isEmpty());
         assertTrue(daemon.requests().stream().noneMatch(r -> r.startsWith("PUT") || r.startsWith("PATCH")),
                 daemon.requests().toString());
 
         Files.setPosixFilePermissions(instances, PosixFilePermissions.fromString("rwx------"));
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, incus.instanceMetadata(NAME), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs, incus.instanceMetadata(NAME), RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(containerDir().toString(), daemon.instanceDevices(NAME).get(DEVICE).get("source"));
         assertEquals("", daemon.instance(NAME).path("config").path("user.incus-spawn.zmx-withheld").asText(""));
@@ -536,7 +537,7 @@ class ZmxSocketForwardTest {
         Files.createDirectories(containerDir());
         Files.setPosixFilePermissions(containerDir(), PosixFilePermissions.fromString("rwxrwxrwx"));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS));
     }
@@ -550,7 +551,7 @@ class ZmxSocketForwardTest {
                 "path", "/home/agentuser/.zmx", "required", "false"));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, incus.instanceMetadata(NAME), out);
+        ZmxSocketForward.ensureHostDirForStart(incus, InstanceName.of(NAME), dirs, incus.instanceMetadata(NAME), out);
 
         assertFalse(daemon.instanceDevices(NAME).containsKey(DEVICE));
         assertTrue(out.warnings().getFirst().contains("which others can write to"), out.warnings().toString());
@@ -589,7 +590,7 @@ class ZmxSocketForwardTest {
      */
     @Test
     void everySessionSocketIsLinkedBesideTheDefaultOne(@TempDir Path outside) throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(containerDir().resolve("isx"));
         socket(containerDir().resolve("work"));
         socket(containerDir().resolve("2"));
@@ -599,7 +600,7 @@ class ZmxSocketForwardTest {
         Files.createSymbolicLink(containerDir().resolve("escape"), outside.resolve("elsewhere"));
         Files.createDirectories(containerDir().resolve("logs"));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(ownLink("isx"), Files.readSymbolicLink(symlink()));
         assertEquals(ownLink("work"), Files.readSymbolicLink(sessionLink(NAME, "work")));
@@ -612,13 +613,13 @@ class ZmxSocketForwardTest {
     /** A session that ended loses its link at the next shell; the default one keeps its own. */
     @Test
     void theLinkOfASessionThatEndedIsDropped() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(containerDir().resolve("work"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         assertTrue(Files.isSymbolicLink(sessionLink(NAME, "work")));
 
         Files.delete(containerDir().resolve("work"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(sessionLink(NAME, "work"), LinkOption.NOFOLLOW_LINKS));
         assertTrue(Files.isSymbolicLink(symlink()));
@@ -627,10 +628,10 @@ class ZmxSocketForwardTest {
     /** The guest makes the sessions, so it cannot fill the host zmx dir with links. */
     @Test
     void sessionLinksAreBounded() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         for (int i = 0; i < ZmxSocketForward.MAX_SESSION_LINKS + 5; i++) socket(containerDir().resolve("s" + i));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         try (var links = Files.list(zmxDir)) {
             assertEquals(ZmxSocketForward.MAX_SESSION_LINKS,
@@ -652,7 +653,7 @@ class ZmxSocketForwardTest {
         var othersSession = Files.createSymbolicLink(sessionLink(NAME + "-2", "work"), dirs.instanceDir(NAME + "-2").resolve("work"));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertEquals(List.of(), out.warnings());
         assertFalse(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS));
@@ -671,7 +672,7 @@ class ZmxSocketForwardTest {
         Files.createDirectories(containerDir());
         var theirs = Files.writeString(symlink(), "a session of the person's own");
 
-        ZmxSocketForward.cleanup(NAME, dirs, new RecordingOutput());
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, new RecordingOutput());
 
         assertEquals("a session of the person's own", Files.readString(theirs));
     }
@@ -692,12 +693,12 @@ class ZmxSocketForwardTest {
     /** A guest that makes {@code ~/.zmx/isx} a link to a host socket gets no host link to it. */
     @Test
     void aGuestSymlinkLeadsHostZmxNowhere(@TempDir Path outside) throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var hostSocket = outside.resolve("bus");
         socket(hostSocket);
         swapForSymlink(sessionTarget(), hostSocket);
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(symlink()), "isx-demo resolves");
         assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
@@ -707,10 +708,10 @@ class ZmxSocketForwardTest {
     /** Once linked, a swap of the guest's entry changes nothing host zmx reaches, with no isx running. */
     @Test
     void theHostLinkSurvivesTheGuestSwappingItsEntry(@TempDir Path outside) throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
         var session = inodeOf(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(outside.resolve("bus"));
 
         swapForSymlink(sessionTarget(), outside.resolve("bus"));
@@ -722,10 +723,10 @@ class ZmxSocketForwardTest {
     /** As the default session's, so each other session's link (#2059). */
     @Test
     void aSessionLinkSurvivesTheSwapToo(@TempDir Path outside) throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(containerDir().resolve("work"));
         var session = inodeOf(containerDir().resolve("work"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(outside.resolve("bus"));
 
         swapForSymlink(containerDir().resolve("work"), outside.resolve("bus"));
@@ -737,11 +738,11 @@ class ZmxSocketForwardTest {
     /** A file or a directory where the guest's socket should be is not linked. */
     @Test
     void onlyASocketIsPublished() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         Files.writeString(sessionTarget(), "not a socket");
         Files.createDirectories(containerDir().resolve("work"));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
         assertFalse(Files.exists(ownLink("work"), LinkOption.NOFOLLOW_LINKS));
@@ -754,13 +755,13 @@ class ZmxSocketForwardTest {
      */
     @Test
     void anEndedSessionLeavesADanglingLink() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         assertTrue(Files.exists(symlink()));
 
         Files.delete(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
         assertEquals(ownLink("isx"), Files.readSymbolicLink(symlink()));
@@ -774,11 +775,11 @@ class ZmxSocketForwardTest {
      */
     @Test
     void aSocketNobodyServesIsNotLinked() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         deadSocket(sessionTarget());
         deadSocket(containerDir().resolve("work"));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
         assertFalse(Files.exists(ownLink("work"), LinkOption.NOFOLLOW_LINKS));
@@ -806,11 +807,11 @@ class ZmxSocketForwardTest {
         var daemon = socket(shortDir.resolve("s"));
         Files.move(shortDir.resolve("s"), entry);
 
-        ZmxSocketForward.ensureSymlink(name, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(name), dirs, RecordingOutput.FAIL_ON_WARN);
         assertEquals(inodeOf(entry), inodeOf(zmxDir.resolve("isx-" + name + "." + session)), "a live session is linked");
 
         daemon.close();
-        ZmxSocketForward.ensureSymlink(name, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(name), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(dirs.linksDir(name).resolve(session), LinkOption.NOFOLLOW_LINKS), "a dead session kept its link");
         assertFalse(Files.exists(zmxDir.resolve("isx-" + name + "." + session), LinkOption.NOFOLLOW_LINKS));
@@ -823,16 +824,16 @@ class ZmxSocketForwardTest {
      */
     @Test
     void aSessionThatDiedUnseenLosesItsLink() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var isx = socket(sessionTarget());
         var work = socket(containerDir().resolve("work"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         assertTrue(Files.exists(symlink()));
         assertTrue(Files.exists(sessionLink(NAME, "work")));
 
         isx.close();
         work.close();
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
         assertFalse(Files.exists(ownLink("work"), LinkOption.NOFOLLOW_LINKS));
@@ -846,12 +847,12 @@ class ZmxSocketForwardTest {
      */
     @Test
     void aShellKeepsTheLinksCurrentWhileItRunsAndOnceItReturns() throws Exception {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var replaced = socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var before = inodeOf(ownLink("isx"));
 
-        ZmxSocketForward.watched(NAME, dirs, () -> {
+        ZmxSocketForward.watched(InstanceName.of(NAME), dirs, () -> {
             try {
                 // The shell replaces the session isx linked before it, as zmx does after a boot
                 replaced.close();
@@ -873,14 +874,14 @@ class ZmxSocketForwardTest {
     /** A re-attach to the same session writes nothing. */
     @Test
     void anUnchangedSessionWritesNothing() throws Exception {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var inode = inodeOf(ownLink("isx"));
         var changed = Files.getLastModifiedTime(dirs.linksDir(NAME));
         Thread.sleep(20); // pause is the test: past the timestamp granularity, so a write would show
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(inode, inodeOf(ownLink("isx")));
         assertEquals(changed, Files.getLastModifiedTime(dirs.linksDir(NAME)));
@@ -889,13 +890,13 @@ class ZmxSocketForwardTest {
     /** A new session of the same name is linked in place of the old one. */
     @Test
     void aNewSessionReplacesTheLink() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         Files.delete(sessionTarget());
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(inodeOf(sessionTarget()), inodeOf(ownLink("isx")));
         assertEquals(inodeOf(sessionTarget()), inodeOf(symlink()));
@@ -914,8 +915,8 @@ class ZmxSocketForwardTest {
     }
 
     private void watchLinksAndDrops(boolean poll) throws Exception {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
-        try (var watch = ZmxSocketForward.watch(NAME, dirs, java.time.Duration.ofMillis(10),
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
+        try (var watch = ZmxSocketForward.watch(InstanceName.of(NAME), dirs, java.time.Duration.ofMillis(10),
                 java.time.Duration.ofMillis(20), poll)) {
             // The watch registers on its own thread; a socket made before it would wait for the next pass
             dev.incusspawn.util.Eventually.await("a session made during the shell is linked", () -> {
@@ -943,7 +944,7 @@ class ZmxSocketForwardTest {
         Files.createSymbolicLink(zmxDir.resolve("isx-legacy"), Path.of("containers", "legacy", "isx"));
         var unrelated = Files.createSymbolicLink(zmxDir.resolve("isx-mine"), Path.of("/somewhere"));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         assertEquals(ownLink("isx"), Files.readSymbolicLink(symlink()));
         assertEquals(ownLink("2"), Files.readSymbolicLink(sessionLink(NAME, "2")));
@@ -959,13 +960,13 @@ class ZmxSocketForwardTest {
     /** Destroy and rename remove isx's links with the instance's directory. */
     @Test
     void cleanupRemovesTheHardLinks() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         assertTrue(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS));
 
         var out = new RecordingOutput();
-        ZmxSocketForward.cleanup(NAME, dirs, out);
+        ZmxSocketForward.cleanup(InstanceName.of(NAME), dirs, out);
 
         assertEquals(List.of(), out.warnings());
         assertFalse(Files.exists(dirs.linksDir(NAME), LinkOption.NOFOLLOW_LINKS));
@@ -979,10 +980,10 @@ class ZmxSocketForwardTest {
      */
     @Test
     void aPassThatMissedASessionLeavesAnotherPassesLink() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(containerDir().resolve("work"));
         socket(containerDir().resolve("gone"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         Files.delete(containerDir().resolve("gone"));
 
         // The end of a pass that listed the directory before either session was there
@@ -996,12 +997,12 @@ class ZmxSocketForwardTest {
     /** Sessions pushed out of the bound by ones whose names sort first lose their links: the bound holds across passes. */
     @Test
     void sessionLinksStayBoundedAcrossPasses() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         for (int i = 0; i < ZmxSocketForward.MAX_SESSION_LINKS; i++) socket(containerDir().resolve("s" + i));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         for (int i = 0; i < ZmxSocketForward.MAX_SESSION_LINKS; i++) socket(containerDir().resolve("a" + i));
 
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         try (var links = Files.list(zmxDir); var held = Files.list(dirs.linksDir(NAME))) {
             assertEquals(ZmxSocketForward.MAX_SESSION_LINKS,
@@ -1014,11 +1015,11 @@ class ZmxSocketForwardTest {
     /** A stop or restart that fails leaves the instance running, so its links are made again. */
     @Test
     void aFailedStopLinksTheSessionsAgain() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
-        assertThrows(IllegalStateException.class, () -> ZmxSocketForward.aroundStop(NAME, dirs, () -> {
+        assertThrows(IllegalStateException.class, () -> ZmxSocketForward.aroundStop(InstanceName.of(NAME), dirs, () -> {
             assertFalse(Files.exists(ownLink("isx"), LinkOption.NOFOLLOW_LINKS), "linked while it stops");
             throw new IllegalStateException("did not stop in time");
         }));
@@ -1029,10 +1030,10 @@ class ZmxSocketForwardTest {
     /** A stop removes isx's links and leaves the host's dangling, so host zmx makes no session under the name. */
     @Test
     void aStopRemovesTheLinksAndLeavesTheSymlinksDangling() throws IOException {
-        ZmxSocketForward.configure(incus, NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.configure(incus, InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         socket(sessionTarget());
         socket(containerDir().resolve("work"));
-        ZmxSocketForward.ensureSymlink(NAME, dirs, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
         ZmxSocketForward.stopping(NAME, dirs);
 
@@ -1047,14 +1048,14 @@ class ZmxSocketForwardTest {
 
     @Test
     void configureIfShared_containerWithZmx_getsTheDevice() {
-        assertTrue(ZmxSocketForward.configureIfShared(incus, NAME, MachineType.CONTAINER, ZMX_BUILD,
+        assertTrue(ZmxSocketForward.configureIfShared(incus, InstanceName.of(NAME), MachineType.CONTAINER, ZMX_BUILD,
                 dirs, RecordingOutput.FAIL_ON_WARN));
         assertEquals("true", daemon.instance(NAME).path("devices").path(DEVICE).path("shift").asText(""));
     }
 
     @Test
     void configureIfShared_containerWithoutZmx_getsNoDevice() {
-        assertFalse(ZmxSocketForward.configureIfShared(incus, NAME, MachineType.CONTAINER, "{\"tools\":{}}",
+        assertFalse(ZmxSocketForward.configureIfShared(incus, InstanceName.of(NAME), MachineType.CONTAINER, "{\"tools\":{}}",
                 dirs, RecordingOutput.FAIL_ON_WARN));
         assertTrue(daemon.instance(NAME).path("devices").path(DEVICE).path("type").asText("").isEmpty());
     }
@@ -1065,7 +1066,7 @@ class ZmxSocketForwardTest {
         var vm = new FakeIncusDaemon().instance("vm-box", "virtual-machine", "Stopped",
                 Map.of(Metadata.BUILD_SOURCE, ZMX_BUILD));
         var vmClient = vm.client();
-        assertFalse(ZmxSocketForward.configureIfShared(vmClient, "vm-box", MachineType.VM, ZMX_BUILD,
+        assertFalse(ZmxSocketForward.configureIfShared(vmClient, InstanceName.of("vm-box"), MachineType.VM, ZMX_BUILD,
                 dirs, RecordingOutput.FAIL_ON_WARN));
         // A VM read that, were it a container, both repairs would act on: a device and a withheld stamp
         var device = JqObject.builder(3).put("type", "disk")
@@ -1074,8 +1075,8 @@ class ZmxSocketForwardTest {
                 .put("config", JqObject.builder(1).put(Metadata.ZMX_WITHHELD, "true").build())
                 .put("devices", JqObject.builder(1).put(DEVICE, device).build())
                 .build();
-        ZmxSocketForward.ensureHostDirForStart(vmClient, "vm-box", dirs, read, RecordingOutput.FAIL_ON_WARN);
-        ZmxSocketForward.remountAfterForeignBoot(vmClient, "vm-box", dirs, read, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.ensureHostDirForStart(vmClient, InstanceName.of("vm-box"), dirs, read, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(vmClient, InstanceName.of("vm-box"), dirs, read, RecordingOutput.FAIL_ON_WARN);
         assertEquals(List.of(), vm.requests());
         assertTrue(vm.instance("vm-box").path("devices").path(DEVICE).path("type").asText("").isEmpty());
         assertFalse(Files.exists(dirs.instances().resolve("vm-box")));

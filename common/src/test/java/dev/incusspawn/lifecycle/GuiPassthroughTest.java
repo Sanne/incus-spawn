@@ -1,6 +1,7 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.RecordingOutput.Event;
@@ -177,7 +178,7 @@ class GuiPassthroughTest {
         var daemon = new FakeIncusDaemon().container("box", Map.of(Metadata.GUI_ENABLED, "true"));
         var out = new RecordingOutput();
 
-        GuiPassthrough.checkGuiHealth(daemon.client(), "box", Map.of(), out);
+        GuiPassthrough.checkGuiHealth(daemon.client(), InstanceName.of("box"), Map.of(), out);
 
         assertEquals(List.of(new Event(Kind.WARN, "box shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.",
                 "Its graphical applications cannot open windows from this session.")), out.events());

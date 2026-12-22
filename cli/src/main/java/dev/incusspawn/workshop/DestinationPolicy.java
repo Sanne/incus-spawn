@@ -4,7 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.util.HostFile;
@@ -147,7 +147,7 @@ public final class DestinationPolicy {
 
     /**
      * Validate a definition name, refusing any agent-supplied filesystem path or invalid identifier.
-     * Templates are validated through {@link InstanceNames#isValid}.
+     * Templates are validated through {@link InstanceName#isValid}.
      */
     public static void validateName(DefinitionKind kind, String name) {
         Objects.requireNonNull(kind, "kind");
@@ -160,7 +160,7 @@ public final class DestinationPolicy {
         }
         switch (kind) {
             case TEMPLATE -> {
-                if (!InstanceNames.isValid(name)) {
+                if (!InstanceName.isValid(name)) {
                     throw new DestinationPolicyException(ImageDef.notAnInstanceName("template name", name));
                 }
             }

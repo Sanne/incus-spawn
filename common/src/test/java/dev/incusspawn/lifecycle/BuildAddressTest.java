@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceRegistry;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class BuildAddressTest {
     private static final String PIN = Metadata.accountKey("github");
 
     private static String assign(IncusClient incus, String name, Map<String, String> config) {
-        return InstanceNetwork.assignBuildAddress(incus, name, incus.readInstance(name), config);
+        return InstanceNetwork.assignBuildAddress(incus, InstanceName.of(name), incus.readInstance(name), config);
     }
 
     @Test

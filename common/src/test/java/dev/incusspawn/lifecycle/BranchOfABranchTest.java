@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +29,7 @@ class BranchOfABranchTest {
     void theCopyCarriesNoAddressUntilItClaimsItsOwn() {
         var daemon = new FakeIncusDaemon().container("dev-1", Map.of());
         var incus = daemon.client();
-        InstanceLifecycle.configureBranch(incus, "dev-1", settings("tpl"));
+        InstanceLifecycle.configureBranch(incus, InstanceName.of("dev-1"), settings("tpl"));
         assertEquals("10.166.11.2", daemon.instance("dev-1").path("devices").path("eth0")
                 .path("ipv4.address").asText());
         // Readable by systemd-networkd whether or not the template shipped the file
@@ -53,7 +54,7 @@ class BranchOfABranchTest {
         assertEquals("10.166.11.2", daemon.instance("dev-1").path("config")
                 .path(Metadata.STATIC_IP).asText(), "the source keeps its own");
 
-        InstanceLifecycle.configureBranch(incus, "dev-2", settings("dev-1"));
+        InstanceLifecycle.configureBranch(incus, InstanceName.of("dev-2"), settings("dev-1"));
         assertEquals("10.166.11.3", daemon.instance("dev-2").path("config")
                 .path(Metadata.STATIC_IP).asText());
     }

@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -79,7 +80,7 @@ class BuildTranscriptsTest {
 
     private List<Event> transcript(ImageDef target, Map<String, ImageDef> defs) {
         cmd.activeBuild = new BuildCommand.ActiveBuild(BUILD, target.getName(), MachineType.CONTAINER, List::of);
-        return RecordingOutput.during(() -> cmd.buildInto(target, defs, BUILD)).events();
+        return RecordingOutput.during(() -> cmd.buildInto(target, defs, InstanceName.of(BUILD))).events();
     }
 
     @Test

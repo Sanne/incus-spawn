@@ -283,4 +283,12 @@ class BranchFlowCredentialsTest {
             throw new AssertionError("asked for " + missing);
         });
     }
+
+    /** A name Incus would not accept is refused before anything is created, in one safe line (#3163). */
+    @Test
+    void aNameIncusWouldNotAcceptIsRefused() {
+        var e = assertThrows(BranchFlow.BranchException.class, () -> BranchFlow.preflight(new FakeIncusDaemon().client(),
+                BranchFlow.Request.defaults("tpl-dev", "my\u001b[2J_box"), java.util.Map.of()));
+        assertTrue(e.getMessage().startsWith("'my [2J_box' is not an instance name ("), e.getMessage());
+    }
 }

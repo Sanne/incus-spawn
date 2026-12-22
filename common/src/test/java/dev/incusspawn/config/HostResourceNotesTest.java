@@ -4,6 +4,7 @@ import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.AfterEach;
@@ -54,7 +55,7 @@ class HostResourceNotesTest {
 
     /** A branch's plan for {@code resources}, reported as after its write. */
     private static void planForBranch(List<ImageDef.HostResource> resources) {
-        HostResourceSetup.planForInstance("i", resources, MachineType.CONTAINER,
+        HostResourceSetup.planForInstance(InstanceName.of("i"), resources, MachineType.CONTAINER,
                 io.hyperfoil.tools.jjq.value.JqValues.parseStrict("{}"), new dev.incusspawn.incus.InstanceUpdate())
                 .forEach(Runnable::run);
     }
@@ -103,7 +104,7 @@ class HostResourceNotesTest {
                 .put("config", io.hyperfoil.tools.jjq.value.JqObject.builder(1).put(Metadata.HOST_RESOURCES, json).build())
                 .build();
         var out = new RecordingOutput();
-        HostResourceSetup.removeStaleDevices(incus, "i", metadata, out);
+        HostResourceSetup.removeStaleDevices(incus, InstanceName.of("i"), metadata, out);
         assertQuoted(String.join("\n", out.warnings()), "The host resource ", " is no longer on the host");
     }
 

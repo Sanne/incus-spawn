@@ -9,6 +9,7 @@ import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
@@ -791,13 +792,13 @@ public final class SshKeyManager {
      * @param address the instance's static address, or "" for none
      * @return whether the keys are pinned; false for no keys, or a write that failed (reported)
      */
-    public static boolean pinHostKeys(String instanceName, String address, List<HostKeys.HostKey> keys) {
+    public static boolean pinHostKeys(InstanceName instanceName, String address, List<HostKeys.HostKey> keys) {
         if (keys.isEmpty()) return false;
         var ip = normalizedAddress(address);
         var file = Environment.sshKnownHostsFile();
         try {
             var content = HostFile.readStringIfPresent(file).orElse("");
-            if (pinned(content, instanceName, ip, keys).equals(content)) return true;
+            if (pinned(content, instanceName.value(), ip, keys).equals(content)) return true;
         } catch (IOException e) {
             // Taken again under the lock, which reports it
         }
@@ -806,11 +807,11 @@ public final class SshKeyManager {
             // A known_hosts isx cannot read is reported, never taken for none: that would drop every other pin
             var content = HostFile.readStringIfPresent(file).orElse("");
             afterConfigRead.run();
-            writeIfChanged(file, content, pinned(content, instanceName, ip, keys));
+            writeIfChanged(file, content, pinned(content, instanceName.value(), ip, keys));
             return true;
         } catch (IOException | HostLock.HostLockException e) {
             Warnings.warn(format("Could not record the SSH host key of %s, so ssh trusts whatever key"
-                    + " %s offers when it first connects: %s", line(instanceName), line(instanceName), lines(e.getMessage())));
+                    + " %s offers when it first connects: %s", instanceName, instanceName, lines(e.getMessage())));
             return false;
         }
     }
@@ -886,7 +887,7 @@ public final class SshKeyManager {
     /**
      * Remove the instance's Host block, and the one of its {@link #startAlias}, from the managed SSH config.
      */
-    public static void removeHostEntry(String instanceName) {
+    public static void removeHostEntry(InstanceName instanceName) {
         var config = Environment.sshConfigFile();
         var knownHosts = Environment.sshKnownHostsFile();
         try {
@@ -900,17 +901,17 @@ public final class SshKeyManager {
             if (managed.isPresent()) {
                 var content = managed.get();
                 afterConfigRead.run();
-                var blocks = parseWithoutHostBlocks(content, instanceName, startAlias(instanceName));
+                var blocks = parseWithoutHostBlocks(content, instanceName.value(), startAlias(instanceName.value()));
                 writeIfChanged(content, String.join("\n", blocks));
             }
             // Its pinned keys go with it: a later instance of that name has its own (#1863)
             var pins = HostFile.readStringIfPresent(knownHosts);
             if (pins.isPresent()) {
-                writeIfChanged(knownHosts, pins.get(), unpinned(pins.get(), instanceName));
+                writeIfChanged(knownHosts, pins.get(), unpinned(pins.get(), instanceName.value()));
             }
         } catch (IOException | HostLock.HostLockException e) {
             Warnings.warn(format("Could not remove %s from isx's SSH config, so 'ssh %s' still names it: %s",
-                    line(instanceName), line(instanceName), lines(e.getMessage())));
+                    instanceName, instanceName, lines(e.getMessage())));
         }
     }
 
@@ -932,7 +933,7 @@ public final class SshKeyManager {
     /**
      * Clean up SSH config for a destroyed instance.
      */
-    public static void cleanupInstance(String instanceName) {
+    public static void cleanupInstance(InstanceName instanceName) {
         removeHostEntry(instanceName);
     }
 

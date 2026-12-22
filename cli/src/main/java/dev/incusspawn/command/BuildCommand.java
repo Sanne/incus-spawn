@@ -18,12 +18,13 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.CommandLog;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.PoolSpace;
 import dev.incusspawn.incus.IncusDiagnostics;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.HostSideStartFailure;
 import dev.incusspawn.incus.IncusException;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -188,24 +189,26 @@ public class BuildCommand extends BaseCommand {
      * A failed build of a name too long to be kept as {@code <name>-failed-build} stays under that
      * name instead (#3224), so no template that built before cannot be built now.
      */
-    static final int MAX_TEMPLATE_NAME_LENGTH = InstanceNames.MAX_LENGTH - REBUILDING_SUFFIX.length();
+    static final int MAX_TEMPLATE_NAME_LENGTH = InstanceName.MAX_LENGTH - REBUILDING_SUFFIX.length();
 
     /**
      * Why {@code name} cannot be a template's that isx builds, as words that follow the name, or null
-     * when it can: too long for the
+     * when it can: not a name Incus accepts, too long for the
      * names its build works under, or ending as one of them does, which listings, {@code isx clean}
      * and {@code isx update-all} would take for a build's own instance (#3224).
      */
     static String templateNameProblem(String name) {
         if (name.length() > MAX_TEMPLATE_NAME_LENGTH) {
             return "is too long to build: it is built as '<name>" + REBUILDING_SUFFIX + "' first, and Incus allows "
-                    + InstanceNames.MAX_LENGTH + " characters, so a template name may have at most " + MAX_TEMPLATE_NAME_LENGTH;
+                    + InstanceName.MAX_LENGTH + " characters, so a template name may have at most " + MAX_TEMPLATE_NAME_LENGTH;
         }
         for (var suffix : List.of(REBUILDING_SUFFIX, FAILED_BUILD_SUFFIX)) {
             if (name.endsWith(suffix)) {
                 return "cannot be built: a name ending in '" + suffix + "' is one isx gives a build's own instance";
             }
         }
+        // A definition's name was checked when it loaded; a project's reaches a build as it was typed
+        if (!InstanceName.isValid(name)) return "is not a name Incus accepts for an instance (" + InstanceName.RULE + ")";
         return null;
     }
 
@@ -240,11 +243,11 @@ public class BuildCommand extends BaseCommand {
      * would otherwise be deleted as what an earlier run left. {@code holder} is that instance as
      * Incus returned it, null when there is none.
      */
-    static boolean reportNameHeld(String template, String name, io.hyperfoil.tools.jjq.value.JqValue holder) {
-        if (holder == null || Metadata.madeByBuild(name, key -> holder.path("config").pathText(key, null))) return false;
-        var shown = line(name);
+    static boolean reportNameHeld(InstanceName template, InstanceName name, io.hyperfoil.tools.jjq.value.JqValue holder) {
+        if (holder == null || Metadata.madeByBuild(name.value(), key -> holder.path("config").pathText(key, null))) return false;
+        var shown = name.shown();
         BuildOutput.error(format("The instance %s has the name isx works under to build %s, and isx did not make it there.",
-                        shown, line(template)),
+                        shown, template),
                 format("Rename it, or 'isx destroy %s' if you no longer need it, then try again.", shown));
         return true;
     }
@@ -379,8 +382,8 @@ public class BuildCommand extends BaseCommand {
         BuildOutput.frame(shownLines.toArray(TerminalText[]::new));
     }
 
-    private void buildDone(Output.Block block, String name) {
-        block.success(format("%s built", line(name)));
+    private void buildDone(Output.Block block, InstanceName name) {
+        block.success(format("%s built", name));
     }
 
     /** The Incus a build talks to; a test's build answers its own. */
@@ -1054,12 +1057,12 @@ public class BuildCommand extends BaseCommand {
      * Builds with a temporary name and swaps atomically on success.
      */
     void buildSingleImage(ImageDef imageDef, Map<String, ImageDef> defs) {
-        var canonicalName = imageDef.getName();
-        var tempName = canonicalName + REBUILDING_SUFFIX;
+        if (reportUnbuildableName(imageDef.getName())) throw new BuildFailedException(imageDef.getName());
+        var canonicalName = InstanceName.of(imageDef.getName());
+        var tempName = InstanceName.of(canonicalName + REBUILDING_SUFFIX);
         buildLog = null;  // the last template's: this one's opens once its build goes ahead
-        if (reportUnbuildableName(canonicalName)) throw new BuildFailedException(canonicalName);
 
-        try (var block = BuildOutput.buildHeader(line(canonicalName), buildIndex, buildTotal)) {
+        try (var block = BuildOutput.buildHeader(canonicalName.shown(), buildIndex, buildTotal)) {
             // Refuse before anything is created: the same check runs again when the resources are
             // applied, but by then the build container exists and the failure would leave it behind.
             try {
@@ -1070,44 +1073,44 @@ public class BuildCommand extends BaseCommand {
                 // Built with the template's text quoted safely; each line is made safe again as it
                 // is printed, so nothing added to these messages later can slip through (#1228).
                 errorOfLines(e.getMessage());
-                throw new BuildFailedException(canonicalName);
+                throw new BuildFailedException(canonicalName.value());
             }
 
             // Again here: an ancestor the run builds only because it is missing or outdated was not checked up front
-            if (reportUnbuildableTools(List.of(imageDef), defs)) throw new BuildFailedException(canonicalName);
+            if (reportUnbuildableTools(List.of(imageDef), defs)) throw new BuildFailedException(canonicalName.value());
 
-            if (reportStrandedStorage(incus, canonicalName, tempName)) throw new BuildFailedException(canonicalName);
+            if (reportStrandedStorage(incus, canonicalName, tempName.value())) throw new BuildFailedException(canonicalName.value());
             boolean vmByOption = imageDef.machineType() != MachineType.VM;
             if (reportNoVmSupport(incus, canonicalName, effectiveMachineType(imageDef), vmByOption)) {
-                throw new BuildFailedException(canonicalName);
+                throw new BuildFailedException(canonicalName.value());
             }
             // Before Rebuild? and the account prompts, so nobody answers them for a build that is refused
             // (#2555, #2405). With a leftover under tempName the check waits for its delete in buildHeld:
             // its space would otherwise refuse the build that frees it
-            var leftover = holderOf(incus, tempName);
-            if (reportNameHeld(canonicalName, tempName, leftover)) throw new BuildFailedException(canonicalName);
+            var leftover = holderOf(incus, tempName.value());
+            if (reportNameHeld(canonicalName, tempName, leftover)) throw new BuildFailedException(canonicalName.value());
             boolean poolJudged = leftover == null;
             if (poolJudged && reportPoolTooFull(incus, canonicalName)) {
-                throw new BuildFailedException(canonicalName);
+                throw new BuildFailedException(canonicalName.value());
             }
 
-            if (!batchConfirmed && incus.exists(canonicalName)) {
+            if (!batchConfirmed && incus.exists(canonicalName.value())) {
                 if (!yes) {
-                    BuildOutput.step(format("%s is built already. A new build replaces it only if it succeeds.", line(canonicalName)));
+                    BuildOutput.step(format("%s is built already. A new build replaces it only if it succeeds.", canonicalName));
                 }
-                warnDroppedTools(canonicalName, imageDef, defs);
-                if (!confirm("Rebuild " + canonicalName + "?", format("%s stays as it was.", line(canonicalName)))) return;
+                warnDroppedTools(canonicalName.value(), imageDef, defs);
+                if (!confirm("Rebuild " + canonicalName + "?", format("%s stays as it was.", canonicalName))) return;
             }
             askPendingAccounts();
 
             // Once the build is certain to go ahead: a refused or declined build built nothing on it
             warnDeprecated(imageDef, defs);
             // No other isx works under tempName meanwhile: each deletes what it finds there (#1760)
-            var building = TemplateLock.building(canonicalName);
+            var building = TemplateLock.building(canonicalName.value());
             if (building.isEmpty()) {
-                BuildOutput.error(format("Another isx is building or updating %s.", line(canonicalName)),
+                BuildOutput.error(format("Another isx is building or updating %s.", canonicalName),
                         TerminalText.literal("Build it once that is done."));
-                throw new BuildFailedException(canonicalName);
+                throw new BuildFailedException(canonicalName.value());
             }
             try (var held = building.get()) {
                 buildHeld(block, imageDef, defs, canonicalName, tempName, poolJudged);
@@ -1119,29 +1122,29 @@ public class BuildCommand extends BaseCommand {
      * {@link #buildSingleImage} once this process alone works under {@code tempName} ({@link TemplateLock#building}).
      * {@code poolJudged} says whether it already judged the pool, finding no leftover under {@code tempName}.
      */
-    private void buildHeld(Output.Block block, ImageDef imageDef, Map<String, ImageDef> defs, String canonicalName, String tempName,
+    private void buildHeld(Output.Block block, ImageDef imageDef, Map<String, ImageDef> defs, InstanceName canonicalName, InstanceName tempName,
                            boolean poolJudged) {
         // What a build killed before its swap left behind. The pool is judged after its delete, or
         // a build killed once it filled the pool would refuse every retry (#2555); without one,
         // buildSingleImage judged it before its prompts. One it saw that is gone by now is judged here all the same.
         // Read again: what holds the name may have changed since buildSingleImage read it
-        var held = holderOf(incus, tempName);
-        if (reportNameHeld(canonicalName, tempName, held)) throw new BuildFailedException(canonicalName);
+        var held = holderOf(incus, tempName.value());
+        if (reportNameHeld(canonicalName, tempName, held)) throw new BuildFailedException(canonicalName.value());
         boolean leftover = held != null;
-        if (leftover) incus.delete(tempName, true, held);
+        if (leftover) incus.delete(tempName.value(), true, held);
         if ((leftover || !poolJudged) && reportPoolTooFull(incus, canonicalName)) {
-            throw new BuildFailedException(canonicalName);
+            throw new BuildFailedException(canonicalName.value());
         }
-        var build = new ActiveBuild(tempName, canonicalName, effectiveMachineType(imageDef), () -> {
+        var build = new ActiveBuild(tempName.value(), canonicalName.value(), effectiveMachineType(imageDef), () -> {
             try {
                 var failedHostResources = HostResourceSetup.collectEffective(imageDef, defs);
-                return HostResourceSetup.removeBuildDevices(incus, tempName, failedHostResources);
+                return HostResourceSetup.removeBuildDevices(incus, tempName.value(), failedHostResources);
             } catch (Exception ignored) {
                 return List.<String>of();
             }
         });
         activeBuild = build;
-        buildLog = BuildLog.open(canonicalName, verbose);
+        buildLog = BuildLog.open(canonicalName.value(), verbose);
 
         long referenced;
         try (var ahead = downloadsAhead(imageDef, defs, build.machineType())) {
@@ -1154,15 +1157,15 @@ public class BuildCommand extends BaseCommand {
             // (every template ~0, a shrunken base on the root). tempName's rfer is exactly what
             // canonicalName reports after the rename: rfer is per-subvolume, unaffected by renaming it or
             // by deleting a sibling subvolume.
-            referenced = probeReferencedSize(incus, tempName);
+            referenced = probeReferencedSize(incus, tempName.value());
 
             // The swap is part of the build: when it fails the build has not produced a template, so it
             // must go through the same report-and-promote path as any other failure.
             // Trusted inside the swap's lock: a branch or an isx mcp delegate waiting on this rebuild
             // copies the template only after, and would otherwise keep its taint for good
-            TemplateLock.replace(incus, tempName, canonicalName, BuildOutput.bound(), () -> trustBuilt(incus, canonicalName));
+            TemplateLock.replace(incus, tempName.value(), canonicalName.value(), BuildOutput.bound(), () -> trustBuilt(incus, canonicalName));
             activeBuild = null;
-            builtInRun.add(canonicalName);
+            builtInRun.add(canonicalName.value());
             buildDone(block, canonicalName);
         } catch (Exception e) {
             BuildOutput.abandonStep();
@@ -1175,19 +1178,19 @@ public class BuildCommand extends BaseCommand {
                     endBuildLog();
                 } finally {
                     // Whatever the log does, the failure is handled and the exit hook stops waiting
-                    handleFailure(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e);
+                    handleFailure(activeBuild, "Build failed for " + shown(canonicalName.value()) + ": " + e.getMessage(), e);
                 }
             } else {
                 // The exit hook is keeping it: the next target must not start under its report
                 build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT);
             }
             activeBuild = null;
-            throw new BuildFailedException(canonicalName);
+            throw new BuildFailedException(canonicalName.value());
         }
 
         // Outside the try: the template is in place, so nothing here may fail its build
         endBuildLog();
-        stampReferencedSize(incus, canonicalName, referenced);
+        stampReferencedSize(incus, canonicalName.value(), referenced);
     }
 
     /** Whether a build fetches its layer's pinned tool downloads ahead: a real run's, never a test's. */
@@ -1225,20 +1228,20 @@ public class BuildCommand extends BaseCommand {
      * whatever data it had. Silent when the pool cannot be inspected. True once it has reported why
      * the build must not start; {@code isx project create} swaps the same way, and asks too.
      */
-    static boolean reportStrandedStorage(IncusClient incus, String canonicalName, String tempName) {
+    static boolean reportStrandedStorage(IncusClient incus, InstanceName canonicalName, String tempName) {
         return reportStrandedStorage(incus, canonicalName, tempName, false);
     }
 
     /**
-     * {@link #reportStrandedStorage(IncusClient, String, String)} for a caller that already holds
+     * {@link #reportStrandedStorage(IncusClient, InstanceName, String)} for a caller that already holds
      * {@code canonicalName}'s {@link TemplateLock#building}, when {@code buildLockHeld}.
      */
-    static boolean reportStrandedStorage(IncusClient incus, String canonicalName, String tempName, boolean buildLockHeld) {
+    static boolean reportStrandedStorage(IncusClient incus, InstanceName canonicalName, String tempName, boolean buildLockHeld) {
         if (reportLeftoverVm(incus, canonicalName, tempName, buildLockHeld, leftoverSecondLookMs)) return true;
         var scan = incus.scanSubvolumes().orElse(null);
         if (scan == null) return false;
         var problems = new ArrayList<String>();
-        for (var name : List.of(canonicalName, tempName)) {
+        for (var name : List.of(canonicalName.value(), tempName)) {
             if (scan.isOrphan(name)) {
                 problems.add("pool '" + scan.pool() + "' holds a subvolume for '" + name
                         + "' that Incus has no record of, so the build could not take that name");
@@ -1252,7 +1255,7 @@ public class BuildCommand extends BaseCommand {
         var details = new ArrayList<TerminalText>();
         problems.forEach(p -> details.add(format("- %s", line(p))));
         details.add(TerminalText.literal("Run 'isx doctor' to inspect the storage pool."));
-        BuildOutput.error(format("Cannot build %s:", line(canonicalName)), details.toArray(TerminalText[]::new));
+        BuildOutput.error(format("Cannot build %s:", canonicalName), details.toArray(TerminalText[]::new));
         return true;
     }
 
@@ -1271,22 +1274,22 @@ public class BuildCommand extends BaseCommand {
      * between its starts, so its process is not named; the build lock refuses this one later.
      * One whose status Incus does not give is not named either.
      */
-    static boolean reportLeftoverVm(IncusClient incus, String canonicalName, String tempName, boolean buildLockHeld,
+    static boolean reportLeftoverVm(IncusClient incus, InstanceName canonicalName, String tempName, boolean buildLockHeld,
                                     long secondLookMs) {
         LeftoverVm leftover;
         try {
             leftover = LeftoverVm.lasting(leftoverHost,
                             name -> name.equals(tempName) && notRunning(statusOrThrow(incus, name))
-                                    && (buildLockHeld || !TemplateLock.buildInProgress(canonicalName)), secondLookMs)
+                                    && (buildLockHeld || !TemplateLock.buildInProgress(canonicalName.value())), secondLookMs)
                     .stream().filter(l -> !l.pids().isEmpty()).findFirst().orElse(null);
         } catch (RuntimeException cannotTell) {
             return false;
         }
         if (leftover == null) return false;
         BuildOutput.error(format("Cannot build %s: QEMU process %s, the VM of an earlier build of it, is still running.",
-                        line(canonicalName), line(pidList(leftover))),
+                        canonicalName, line(pidList(leftover))),
                 format("Incus lost track of it, so it never stopped it, and every build of %s fails while it holds the build VM's config drive.",
-                        line(canonicalName)),
+                        canonicalName),
                 format("End it with '%s', which needs root, then build again.", line(leftover.killCommand())));
         return true;
     }
@@ -1336,19 +1339,19 @@ public class BuildCommand extends BaseCommand {
      * Refuses a build on a pool too short to hold one (#2555): it writes gigabytes, and a full disk
      * stops Incus, so the failed build could not even be deleted. True once it has said why.
      */
-    static boolean reportPoolTooFull(IncusClient incus, String canonicalName) {
+    static boolean reportPoolTooFull(IncusClient incus, InstanceName canonicalName) {
         return reportPoolTooFull(incus, "build", canonicalName);
     }
 
     /**
-     * {@link #reportPoolTooFull(IncusClient, String)} for whatever else writes a template as a build
+     * {@link #reportPoolTooFull(IncusClient, InstanceName)} for whatever else writes a template as a build
      * does: {@code isx project create} and the updates of {@code TemplateUpdate}. {@code verb}
      * names it in the error ("update").
      */
-    static boolean reportPoolTooFull(IncusClient incus, String verb, String template) {
+    static boolean reportPoolTooFull(IncusClient incus, String verb, InstanceName template) {
         var refusal = PoolSpace.check(incus, incus.findCowPool(), PoolSpace.Need.BUILD);
         if (refusal == null) return false;
-        BuildOutput.error(format("Cannot %s %s: %s", line(verb), line(template), lines(refusal)));
+        BuildOutput.error(format("Cannot %s %s: %s", line(verb), template, lines(refusal)));
         return true;
     }
 
@@ -1359,7 +1362,7 @@ public class BuildCommand extends BaseCommand {
      * is let through, and Incus decides. {@code vmByOption} is a container template that
      * {@code --type vm} turned into a VM build: the way out is then the option, not the template.
      */
-    static boolean reportNoVmSupport(IncusClient incus, String canonicalName, MachineType machineType,
+    static boolean reportNoVmSupport(IncusClient incus, InstanceName canonicalName, MachineType machineType,
                                      boolean vmByOption) {
         if (machineType != MachineType.VM) return false;
         if (incus.supportsVirtualMachines().orElse(true)) return false;
@@ -1369,17 +1372,17 @@ public class BuildCommand extends BaseCommand {
                 ? " (the isx VM on macOS has no nested virtualization)."
                 : " (no KVM where Incus runs: check that /dev/kvm exists there and virtualization is enabled).");
         if (vmByOption) {
-            BuildOutput.error(format("Cannot build %s as a VM (--type vm): this Incus cannot run VMs%s", line(canonicalName), why),
+            BuildOutput.error(format("Cannot build %s as a VM (--type vm): this Incus cannot run VMs%s", canonicalName, why),
                     TerminalText.literal("Leave out --type vm to build it as a container."));
         } else {
-            BuildOutput.error(format("Cannot build %s: it is a VM template, and this Incus cannot run VMs%s", line(canonicalName), why),
+            BuildOutput.error(format("Cannot build %s: it is a VM template, and this Incus cannot run VMs%s", canonicalName, why),
                     TerminalText.literal("Use a container template instead."));
         }
         return true;
     }
 
     /** Builds the template under {@code tempName}, from scratch or from its parent. */
-    void buildInto(ImageDef imageDef, Map<String, ImageDef> defs, String tempName) {
+    void buildInto(ImageDef imageDef, Map<String, ImageDef> defs, InstanceName tempName) {
         boolean typeChange = !imageDef.isRoot()
                 && activeBuild.machineType() != effectiveMachineType(defs.get(imageDef.getParent()));
         if (imageDef.isRoot() || typeChange) {
@@ -1510,9 +1513,9 @@ public class BuildCommand extends BaseCommand {
     /** {@link #failBuild} for a failure this thread has claimed. */
     private void handleFailure(ActiveBuild build, String errorLine, Exception cause) {
         try {
-            if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
+            if (!reportBuildFailure(build.tempName(), InstanceName.of(build.canonicalName()), errorLine, cause)) return;
             var attached = build.removeDevices().get();
-            promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType(), attached);
+            promoteToFailedInstance(InstanceName.of(build.tempName()), InstanceName.of(build.canonicalName()), build.machineType(), attached);
         } finally {
             build.failure().done();
         }
@@ -1689,10 +1692,10 @@ public class BuildCommand extends BaseCommand {
     }
 
     /** Why a VM build failed when Incus found no virtiofsd, and what to install. */
-    static void reportNoVirtiofsd(String canonicalName) {
+    static void reportNoVirtiofsd(InstanceName canonicalName) {
         var install = HostSetup.installCommand(InitCommand::commandExists, "virtiofsd");
         BuildOutput.error(format("Build failed for %s: Incus cannot share files with the VM, since virtiofsd is not installed on %s.",
-                        line(canonicalName), line(Platform.thisComputer())),
+                        canonicalName, line(Platform.thisComputer())),
                 install == null ? literal("Install the virtiofsd package.")
                         : format("Install it with: %s", line(String.join(" ", install))),
                 literal("Then run 'sudo systemctl restart incus', and build again."));
@@ -1782,11 +1785,11 @@ public class BuildCommand extends BaseCommand {
      * it set. Should this write fail, the template stays untrusted, which {@link #isImageOutdated}
      * counts, so the next {@code isx build} of it or of a template built on it rebuilds it.
      */
-    static void trustBuilt(IncusClient incus, String template) {
+    static void trustBuilt(IncusClient incus, InstanceName template) {
         try {
-            incus.configUnset(template, Metadata.UNTRUSTED_LINEAGE);
+            incus.configUnset(template.value(), Metadata.UNTRUSTED_LINEAGE);
         } catch (RuntimeException e) {
-            var shown = line(template);
+            var shown = template.shown();
             BuildOutput.warn(format("'%s' was built, but host routes still refuse it and its branches: %s. Run 'isx build %s' again.",
                     shown, line(e.getMessage()), shown));
         }
@@ -1814,43 +1817,43 @@ public class BuildCommand extends BaseCommand {
     }
 
     /** {@code attached} names the host-resource devices the running build could not detach. */
-    private void promoteToFailedInstance(String buildName, String canonicalName, MachineType machineType,
+    private void promoteToFailedInstance(InstanceName buildName, InstanceName canonicalName, MachineType machineType,
                                          List<String> attached) {
-        var promotedName = canonicalName + FAILED_BUILD_SUFFIX;
+        var wanted = canonicalName + FAILED_BUILD_SUFFIX;
         try {
             // First, so a promotion that stops part way does not leave an instance skipping flushes (#2861)
-            var preloadCleared = detached(() -> incus.configUnset(buildName, GuestFlushes.PRELOAD_KEY));
-            BuildAccounts.revoke(incus, buildName);
+            var preloadCleared = detached(() -> incus.configUnset(buildName.value(), GuestFlushes.PRELOAD_KEY));
+            BuildAccounts.revoke(incus, buildName.value());
             ProxyService.signalAccountRefresh();
             // An earlier failed build of it is replaced; an instance isx did not keep there is not (#3224),
             // nor one it cannot read, and this one stays under the name it was built under instead,
             // as it does when the name is too long for Incus
-            var holder = InstanceNames.isValid(promotedName) ? heldBy(promotedName) : Optional.<JqValue>empty();
+            var holder = InstanceName.isValid(wanted) ? heldBy(wanted) : Optional.<JqValue>empty();
             boolean renamed = holder.isPresent() && (holder.get().isNull()
-                    || Metadata.madeByBuild(promotedName, key -> holder.get().path("config").pathText(key, null)));
-            if (!renamed) promotedName = buildName;
-            else if (!holder.get().isNull()) incus.delete(promotedName, true, holder.get());
+                    || Metadata.madeByBuild(wanted, key -> holder.get().path("config").pathText(key, null)));
+            var promotedName = renamed ? InstanceName.of(wanted) : buildName;
+            if (renamed && !holder.get().isNull()) incus.delete(promotedName.value(), true, holder.get());
             var cache = new GuestProvisioning(incus);
-            var cacheHeld = !detached(() -> cache.unmountDnfCache(buildName, machineType));
-            if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(buildName))) {
-                incus.forceStop(buildName);
+            var cacheHeld = !detached(() -> cache.unmountDnfCache(buildName.value(), machineType));
+            if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(buildName.value()))) {
+                incus.forceStop(buildName.value());
             }
             // A running instance's device removal can fail where a stopped one's does not (#2817)
-            if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName, DnfCacheDevice.NAME));
+            if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName.value(), DnfCacheDevice.NAME));
             // Likewise the host resources: their guest mounts went with the stop, so no unmount
-            var hostMounted = !attached.isEmpty() && !detached(() -> incus.devicesRemoveAll(buildName, attached));
+            var hostMounted = !attached.isEmpty() && !detached(() -> incus.devicesRemoveAll(buildName.value(), attached));
             // Untrusted since its first request, until trustBuilt after a swap this build never
             // reached; this only says why. Should this write fail, it still is. Typed before the
             // rename, so a promotion stopped after it is still a failed build of its template, which
             // isx clean finds and the next failed build replaces (#3224)
-            incus.configSetAll(buildName, Map.of(
+            incus.configSetAll(buildName.value(), Map.of(
                     Metadata.TYPE, Metadata.TYPE_FAILED_BUILD,
                     Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_FAILED_BUILD,
-                    Metadata.PARENT, canonicalName,
+                    Metadata.PARENT, canonicalName.value(),
                     Metadata.CREATED, Metadata.now()));
             if (renamed) {
-                incus.rename(buildName, promotedName);
-                incus.configSet(promotedName, Metadata.BUILD_NAME, promotedName);
+                incus.rename(buildName.value(), promotedName.value());
+                incus.configSet(promotedName.value(), Metadata.BUILD_NAME, promotedName.value());
             }
             // A person may use it, so the commands run in it flush to disk again
             if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
@@ -1865,19 +1868,19 @@ public class BuildCommand extends BaseCommand {
             if (hostMounted) {
                 details.add(format("It still has host resources attached: %s.", line(String.join(", ", attached))));
             }
-            details.add(format("'isx destroy %s' deletes it.", line(promotedName)));
+            details.add(format("'isx destroy %s' deletes it.", promotedName));
             // A warning, like the failure it follows: the instance to inspect is where to look next
             if (!renamed) {
                 details.addFirst(format("isx could not name it %s, which another instance holds or which is too long,"
                         + " so it left it under the name it was built under."
                         + " The next build, update or project create of %s deletes it.",
-                        line(canonicalName + FAILED_BUILD_SUFFIX), line(canonicalName)));
+                        line(wanted), canonicalName));
             }
-            BuildOutput.warn(format("isx kept the failed build as the instance %s, for you to look into.", line(promotedName)),
+            BuildOutput.warn(format("isx kept the failed build as the instance %s, for you to look into.", promotedName),
                     details.toArray(TerminalText[]::new));
         } catch (Exception promoteError) {
             BuildOutput.warn(format("Could not keep the failed build as an instance: %s", line(BaseCommand.failure(promoteError))),
-                    format("Its instance %s may still exist, for you to delete.", line(buildName)));
+                    format("Its instance %s may still exist, for you to delete.", buildName));
         }
     }
 
@@ -1913,11 +1916,11 @@ public class BuildCommand extends BaseCommand {
     }
 
     /** Whether the build's container exists: only then is there one to report on and to promote. */
-    boolean reportBuildFailure(String buildName, String canonicalName, String errorLine) {
+    boolean reportBuildFailure(String buildName, InstanceName canonicalName, String errorLine) {
         return reportBuildFailure(buildName, canonicalName, errorLine, null);
     }
 
-    boolean reportBuildFailure(String buildName, String canonicalName, String errorLine, Exception cause) {
+    boolean reportBuildFailure(String buildName, InstanceName canonicalName, String errorLine, Exception cause) {
         // The message can quote what a template chose, and only isx's own line breaks are kept:
         // each line is made safe as it is reported (#1228). Why the build failed is an error.
         // It can quote a failed command's stderr too, so it is scrubbed before it is shown. A carriage
@@ -1941,7 +1944,7 @@ public class BuildCommand extends BaseCommand {
         // throw for a malformed template name, and that must not abort failure handling.
         Path hostLog;
         try {
-            hostLog = Environment.buildFailureLogFile(canonicalName);
+            hostLog = Environment.buildFailureLogFile(canonicalName.value());
         } catch (Exception e) {
             BuildOutput.warn(format("Could not resolve the host failure log path: %s", line(BaseCommand.failure(e))));
             hostLog = null;
@@ -1965,7 +1968,7 @@ public class BuildCommand extends BaseCommand {
         // Asked only now: Incus may be what failed, and the host report must exist before it is asked
         boolean created = buildContainerExists(buildName);
         // Scrubbed as the step output is: the LXC log and dmesg tails quote the guest
-        diagnosedTemplate = canonicalName;
+        diagnosedTemplate = canonicalName.value();
         diagnosedFailure = errorLine;
         String diagnostics;
         if (noVirtiofsd) {
@@ -1983,7 +1986,7 @@ public class BuildCommand extends BaseCommand {
         var log = buildLog;
         var logLine = log == null ? "" : log.reportLine();
         var hostReport = logLine.isEmpty() ? report : report + "\n" + logLine;
-        var qmpLog = saveQmpLog(canonicalName);
+        var qmpLog = saveQmpLog(canonicalName.value());
         if (qmpLog != null) hostReport += "\nThe whole QEMU monitor log: " + qmpLog + "\n";
 
         // Update the host report with the full diagnostics. Write to a temp file and move so
@@ -2093,7 +2096,7 @@ public class BuildCommand extends BaseCommand {
      * @param parentSource the parent container to copy from
      */
     private void buildFromParent(ImageDef imageDef, Map<String, ImageDef> defs,
-                                  String buildName, String parentSource) {
+                                  InstanceName buildName, String parentSource) {
         var canonicalName = imageDef.getName();
         var parentCanonical = imageDef.getParent();
         var machineType = activeBuild.machineType();
@@ -2106,27 +2109,27 @@ public class BuildCommand extends BaseCommand {
                         line(copyPlan.fullCopyReason())));
             }
             BuildOutput.stepStart(format("Starting from %s", line(parentCanonical)));
-            copyFromParent(parentSource, buildName, copyPlan);
+            copyFromParent(parentSource, buildName.value(), copyPlan);
         }
         if (machineType == MachineType.CONTAINER) {
-            prepareContainerBeforeBoot(buildName, false);
+            prepareContainerBeforeBoot(buildName.value(), false);
         } else {
             // A parent built by an older isx carries a stale memory size, no page reporting and
             // Secure Boot
-            InstanceLifecycle.prepareVmBuild(incus, buildName, vmBuildMemory(imageDef, defs));
+            InstanceLifecycle.prepareVmBuild(incus, buildName.value(), vmBuildMemory(imageDef, defs));
         }
         var hostResources = HostResourceSetup.collectEffective(imageDef, defs);
-        var dnfCacheWarning = attachBootDevices(buildName, hostResources, machineType);
+        var dnfCacheWarning = attachBootDevices(buildName.value(), hostResources, machineType);
         var started = startBuild(buildName, imageDef, defs);
         awaitBuildReady(buildName, machineType, started);
 
-        var container = Container.forBuildSteps(incus, buildName, BuildOutput.bound(), commandLog());
+        var container = Container.forBuildSteps(incus, buildName.value(), BuildOutput.bound(), commandLog());
         var flushes = new GuestFlushes(incus, container, machineType);
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
         }
 
-        incus.waitForSystemd(buildName);
+        incus.waitForSystemd(buildName.value());
         if (machineType == MachineType.CONTAINER) {
             clearFailedUnits(container);
         }
@@ -2144,12 +2147,12 @@ public class BuildCommand extends BaseCommand {
                 "printf '%s' '" + ProxyConfig.resolvConfContent(incus) + "' > /etc/resolv.conf")
                 .assertSuccess("Failed to fix DNS after copy");
 
-        if (refreshTrustAnchors(incus, buildName)) {
+        if (refreshTrustAnchors(incus, buildName.value())) {
             BuildOutput.step("Refreshed trust anchors.");
         }
 
-        requireBuildAddress(buildName, started);
-        waitForNetwork(buildName);
+        requireBuildAddress(buildName.value(), started);
+        waitForNetwork(buildName.value());
 
         if (!hostResources.isEmpty()) {
             BuildOutput.step("Applying host resources.");
@@ -2203,14 +2206,14 @@ public class BuildCommand extends BaseCommand {
             assertGuestSelinuxNotEnforcing(container);
         }
 
-        HostResourceSetup.removeBuildDevices(incus, buildName, hostResources);
-        new GuestProvisioning(incus).unmountDnfCache(buildName, machineType);
+        HostResourceSetup.removeBuildDevices(incus, buildName.value(), hostResources);
+        new GuestProvisioning(incus).unmountDnfCache(buildName.value(), machineType);
 
-        new GuestProvisioning(incus).cleanCaches(buildName);
+        new GuestProvisioning(incus).cleanCaches(buildName.value());
         // The last command in the guest: what the build wrote is on disk before it counts as built
         flushes.restore(requestedPackages(imageDef, defs, allTools));
 
-        tagTemplateMetadata(buildName, canonicalName, imageDef, parentCanonical, hostResources, defs,
+        tagTemplateMetadata(buildName.value(), canonicalName, imageDef, parentCanonical, hostResources, defs,
                 identityStamps, null);
 
         stopBuild(buildName, started);
@@ -2287,7 +2290,7 @@ public class BuildCommand extends BaseCommand {
         return imageDef.getType() != null ? imageDef.getType() : "container";
     }
 
-    private void buildFromScratch(ImageDef imageDef, Map<String, ImageDef> defs, String buildName) {
+    private void buildFromScratch(ImageDef imageDef, Map<String, ImageDef> defs, InstanceName buildName) {
         var canonicalName = imageDef.getName();
         var ancestors = ImageDef.ancestors(imageDef, defs);
         var rootDef = ancestors.isEmpty() ? imageDef : ancestors.get(ancestors.size() - 1);
@@ -2343,25 +2346,25 @@ public class BuildCommand extends BaseCommand {
         var hostResources = HostResourceSetup.collectEffective(imageDef, defs);
         // Only an image isx imported from a URL comes back on the next build if it is deleted
         var reimportable = prebaked && !isRemoteImage(image);
-        var launched = launchBuildInstance(image, buildName, machineType, canonicalName, reimportable, () -> {
+        var launched = launchBuildInstance(image, buildName.value(), machineType, canonicalName, reimportable, () -> {
             if (machineType == MachineType.CONTAINER) {
-                prepareContainerBeforeBoot(buildName, true);
+                prepareContainerBeforeBoot(buildName.value(), true);
             } else {
-                incus.deviceConfigSet(buildName, "root", "size", ResourceLimits.defaultDiskLimit());
-                InstanceLifecycle.prepareVmBuild(incus, buildName, vmBuildMemory(imageDef, defs));
+                incus.deviceConfigSet(buildName.value(), "root", "size", ResourceLimits.defaultDiskLimit());
+                InstanceLifecycle.prepareVmBuild(incus, buildName.value(), vmBuildMemory(imageDef, defs));
             }
-            var dnfWarning = attachBootDevices(buildName, hostResources, machineType);
+            var dnfWarning = attachBootDevices(buildName.value(), hostResources, machineType);
             return new Launched(startBuild(buildName, imageDef, defs), dnfWarning);
         });
         var started = launched.started();
         var dnfCacheWarning = launched.dnfCacheWarning();
         awaitBuildReady(buildName, machineType, started);
 
-        var container = Container.forBuildSteps(incus, buildName, BuildOutput.bound(), commandLog());
+        var container = Container.forBuildSteps(incus, buildName.value(), BuildOutput.bound(), commandLog());
         var flushes = new GuestFlushes(incus, container, machineType);
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
-            incus.waitForSystemd(buildName);
+            incus.waitForSystemd(buildName.value());
             clearFailedUnits(container);
         }
         BuildOutput.stepDone();
@@ -2369,8 +2372,8 @@ public class BuildCommand extends BaseCommand {
         warnDnfCacheUnavailable(dnfCacheWarning);
 
         BuildOutput.stepStart("Installing trust anchors");
-        try (var lock = CertificateAuthority.lockTrust(buildName)) {
-            installTrustAnchors(incus, buildName, CertificateAuthority.collectTrustAnchors());
+        try (var lock = CertificateAuthority.lockTrust(buildName.value())) {
+            installTrustAnchors(incus, buildName.value(), CertificateAuthority.collectTrustAnchors());
         }
         BuildOutput.stepDone();
 
@@ -2386,8 +2389,8 @@ public class BuildCommand extends BaseCommand {
                 .assertSuccess("Failed to configure DNS");
         BuildOutput.stepDone();
 
-        requireBuildAddress(buildName, started);
-        waitForNetwork(buildName);
+        requireBuildAddress(buildName.value(), started);
+        waitForNetwork(buildName.value());
 
         if (machineType == MachineType.VM) {
             // Before the first dnf run below: the resize tools' install is a package install too.
@@ -2505,10 +2508,10 @@ public class BuildCommand extends BaseCommand {
             assertGuestSelinuxNotEnforcing(container);
         }
 
-        HostResourceSetup.removeBuildDevices(incus, buildName, hostResources);
-        new GuestProvisioning(incus).unmountDnfCache(buildName, machineType);
+        HostResourceSetup.removeBuildDevices(incus, buildName.value(), hostResources);
+        new GuestProvisioning(incus).unmountDnfCache(buildName.value(), machineType);
 
-        new GuestProvisioning(incus).cleanCaches(buildName);
+        new GuestProvisioning(incus).cleanCaches(buildName.value());
         // The last command in the guest: what the build wrote is on disk before it counts as built
         flushes.restore(requestedPackages(imageDef, defs, allTools));
 
@@ -2516,7 +2519,7 @@ public class BuildCommand extends BaseCommand {
         // The release the build started from: a VM's own when it came from vm_image_url
         var startedFrom = vmFromUrl ? base.vmTag() : base.tag();
         var trackedImageTag = Objects.equals(startedFrom, rootDef.getImageTag()) ? null : startedFrom;
-        tagTemplateMetadata(buildName, canonicalName, imageDef, parentCanonical, hostResources, defs,
+        tagTemplateMetadata(buildName.value(), canonicalName, imageDef, parentCanonical, hostResources, defs,
                 identityStamps, trackedImageTag);
 
         stopBuild(buildName, started);
@@ -3510,14 +3513,14 @@ public class BuildCommand extends BaseCommand {
      * Start the stopped build container, first making it known to the proxy as its template
      * with fresh proofs, for explicit account pins and defaults alike: see {@link BuildAccounts#start}.
      */
-    BuildAccounts.Started startBuild(String buildName, ImageDef imageDef, Map<String, ImageDef> defs) {
+    BuildAccounts.Started startBuild(InstanceName buildName, ImageDef imageDef, Map<String, ImageDef> defs) {
         return BuildAccounts.start(incus, buildName, ImageDef.resolveAccounts(imageDef, defs),
                 imageDef.getName(), ProxyService::signalAccountRefresh);
     }
 
     /** Wait for the build {@link #startBuild} started, starting a VM Incus stopped on the host once more (#2675). */
-    private void awaitBuildReady(String buildName, MachineType machineType, BuildAccounts.Started started) {
-        HostSideStart.retryOnce(incus, buildName, BuildOutput.bound(), () -> incus.waitForReady(buildName,
+    private void awaitBuildReady(InstanceName buildName, MachineType machineType, BuildAccounts.Started started) {
+        HostSideStart.retryOnce(incus, buildName, BuildOutput.bound(), () -> incus.waitForReady(buildName.value(),
                 machineType, dev.incusspawn.proxy.InstanceSecret.GUEST_SCRIPT, started.guestEnv()));
     }
 
@@ -3529,12 +3532,12 @@ public class BuildCommand extends BaseCommand {
     }
 
     /** Stop the finished template and give back the address {@link #startBuild} gave it. */
-    void stopBuild(String buildName, BuildAccounts.Started started) {
-        BuildAccounts.revoke(incus, buildName);
+    void stopBuild(InstanceName buildName, BuildAccounts.Started started) {
+        BuildAccounts.revoke(incus, buildName.value());
         ProxyService.signalAccountRefresh();
-        BuildAccounts.clearGuestProofs(incus, buildName);
+        BuildAccounts.clearGuestProofs(incus, buildName.value());
         BuildOutput.stepStart("Stopping the build");
-        incus.stop(buildName);
+        incus.stop(buildName.value());
         BuildOutput.stepDone();
         if (started.address() != null) InstanceNetwork.releaseBuildAddressOrWarn(incus, buildName, BuildOutput.bound());
     }

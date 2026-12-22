@@ -4,6 +4,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.RecordingOutput;
@@ -41,7 +42,7 @@ class GuestHostnameOnStartTest {
     private static void startStopped(FakeIncusDaemon daemon, MachineType machineType) {
         // FakeIncusDaemon serves no exec, so the wait times out; the probes are what matters
         assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(
-                daemon.clientWithShortReadyWait(), NAME, daemon.instance(NAME), machineType, RecordingOutput.QUIET));
+                daemon.clientWithShortReadyWait(), InstanceName.of(NAME), daemon.instance(NAME), machineType, RecordingOutput.QUIET));
     }
 
     @Test
@@ -67,7 +68,7 @@ class GuestHostnameOnStartTest {
                 .when(incus).shellExecWithin(eq(NAME), any(java.time.Duration.class), anyInt(), eq("sh"), eq("-c"),
                         eq(InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck("")));
 
-        InstanceLifecycle.ensureReady(incus, NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(incus, InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.QUIET);
 
         assertTrue(deliveries(daemon).stream().allMatch(c -> c.contains(SETS_HOSTNAME)));
     }
@@ -76,7 +77,7 @@ class GuestHostnameOnStartTest {
     void aVmRestartedForItsAgentSetsItsHostname() {
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running", Map.of());
         assertThrows(IncusException.class,
-                () -> VmAgentRecovery.restartForAgent(daemon.clientWithShortReadyWait(), NAME, RecordingOutput.QUIET));
+                () -> VmAgentRecovery.restartForAgent(daemon.clientWithShortReadyWait(), InstanceName.of(NAME), RecordingOutput.QUIET));
         assertTrue(deliveries(daemon).stream().allMatch(c -> c.contains(SETS_HOSTNAME)));
     }
 
@@ -89,7 +90,7 @@ class GuestHostnameOnStartTest {
         var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "", "", null,
                 daemon.instance(NAME));
 
-        RuntimeSetup.setupRuntime(incus, NAME, NetworkMode.AIRGAP, prefetched, null, false, false, List.of(),
+        RuntimeSetup.setupRuntime(incus, InstanceName.of(NAME), NetworkMode.AIRGAP, prefetched, null, false, false, List.of(),
                 RecordingOutput.QUIET);
 
         assertTrue(String.join(" ", script.getValue()).contains(SETS_HOSTNAME));
