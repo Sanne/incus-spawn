@@ -288,6 +288,7 @@ repo-paths:
 `isx branch` adds a remote named after the instance to each host repo that matches one in the instance.
 SSH and HTTPS URLs of the same repo count as the same.
 `isx destroy` removes the remote again.
+An instance made by `isx workshop` gets no remote.
 
 ## Templates
 
