@@ -92,7 +92,7 @@ Enter declines it, and isx then saves none of the files.
 If the build fails, isx offers to return to the agent, so you can show it the error.
 The saved file is now one of your own templates, so expect a read request before the agent can change it, unless you let the agent read your files whole.
 
-If you apply everything in the review that opens when you exit the agent, and no build fails, isx destroys the workshop's instance, and the conversation with it.
+If you apply or save everything in the review that opens when you exit the agent, and no build fails, isx destroys the workshop's instance, and the conversation with it.
 
 ## Branch a machine from it
 
@@ -118,7 +118,15 @@ To stop before the template is ready, exit the agent and keep the instance.
 isx offers that when nothing waits for review, and when you leave proposals waiting.
 
 It then prints three commands with the names of your workshop, to enter the instance, review its proposals and end it.
-The review does not open by itself when you leave an instance you entered with `isx shell`, so run the review command yourself.
+The first one, `isx shell`, opens a shell rather than the agent.
+To go on with the conversation, use `isx run` with the name of your workshop's instance instead:
+
+```shell
+isx run workshop-7147cfe2
+```
+
+It runs the template's default action, which in the `tpl-agent` that `isx init` wrote is your agent.
+The review does not open by itself when you leave the instance after either command, so run the review command yourself.
 
 The command that ends it destroys the instance and removes the proposals you did not apply.
 Run it also after you apply the files with `isx workshop review`, because that review leaves the instance running.

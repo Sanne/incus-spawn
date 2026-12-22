@@ -938,7 +938,9 @@ Without one, isx offers to write such a template, `tpl-workshop-vm`, and build i
 
 When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
 
-Once you have applied every proposal, isx destroys the instance.
+Once you have applied every proposal in that review, isx destroys the instance.
+After you apply them later with `isx workshop review`, the instance keeps running until you end the session with `--discard`.
+
 After a discard or a failed build, isx offers to return to the agent, keep the instance or end the workshop.
 Enter returns to the agent, and ending the workshop is typed, since it destroys the agent's conversation.
 
