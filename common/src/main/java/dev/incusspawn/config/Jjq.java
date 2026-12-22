@@ -11,6 +11,7 @@ import io.hyperfoil.tools.jjq.yaml.YamlOptions;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -97,16 +98,36 @@ public final class Jjq {
     }
 
     public static SpawnConfig spawnConfig(String yaml) throws IOException {
-        return read(yaml, SpawnConfig.class);
+        return readSaved(yaml, SpawnConfig.class);
     }
 
     public static SpawnConfig spawnConfig(java.nio.file.Path file) throws IOException {
-        return read(Files.readAllBytes(file), SpawnConfig.class);
+        var bytes = Files.readAllBytes(file);
+        var yaml = new String(bytes, UTF_8);
+        // Bytes that are not UTF-8 go to jjq, which refuses them: decoded, a malformed byte would
+        // read as U+FFFD and the next save would write that
+        return Arrays.equals(yaml.getBytes(UTF_8), bytes)
+                ? readSaved(yaml, SpawnConfig.class) : read(bytes, SpawnConfig.class);
     }
 
     /** {@code mcp.yaml}; null for an empty document. */
     public static McpConfig mcpConfig(String yaml) throws IOException {
-        return read(yaml, McpConfig.class);
+        return readSaved(yaml, McpConfig.class);
+    }
+
+    /** A file isx saves, with {@link SavedYaml}'s quotes, which never refuse one that loads without them. */
+    private static <T> T readSaved(String yaml, Class<T> type) throws IOException {
+        var requoted = SavedYaml.requote(yaml);
+        try {
+            return read(requoted, type);
+        } catch (IOException refused) {
+            if (requoted.equals(yaml)) throw refused;
+            try {
+                return YAML.readValue(yaml, type);
+            } catch (IOException alsoRefused) {
+                throw refused;
+            }
+        }
     }
 
     private static <T> T read(String yaml, Class<T> type) throws IOException {

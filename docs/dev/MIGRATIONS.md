@@ -295,10 +295,15 @@ A template built before the rename stored the tool under its old name, and isx s
 
 Since issue 3242, isx ends an unquoted YAML value where YAML does, even inside quotes further along the line.
 This affects tools and templates a person wrote, when a value does not start with a quote but holds `: ` or ` #` inside one.
-A `config.yaml` or `mcp.yaml` with `: ` inside such quotes still loads as before, but a hand-written ` #` there is cut as described below.
+A `config.yaml` or `mcp.yaml` with `: ` inside such quotes still loads as before, except in a list written on its parent's line (`- - say "a: b"`).
+A hand-written ` #` is cut there too, as described below, and the next command that saves `config.yaml` writes the shorter value, so the rest of the text is lost.
+Look for such a line, and quote it, before you run `isx init` or `isx account` with the new version.
 
 - With `: `, as in `- sed -n 's/^Main-Class: x//p' f`, the item reads as a mapping, and isx refuses the file and names the item.
 - With ` #`, as in `- sed -i 's/ #.*//' /etc/foo.conf`, the item is cut to `sed -i 's/`, and **isx does not report it**: the command fails in the build, or does something else.
+
+- A list in a list on one line, as in `- - 'a: b'`, reads as a mapping even when the text is quoted, which is a fault in jjq 0.3.1.
+  Write the inner list on its own lines, below a `-` alone.
 
 ### How to tell
 

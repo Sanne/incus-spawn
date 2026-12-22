@@ -635,6 +635,12 @@ Jackson's semantics are the ones users' files were written against, so where jjq
   `- echo "a: b"` is a mapping, which a string field refuses, and `- sed -i 's/ #.*//' f` is the string `sed -i 's/`, with the rest a comment.
   jjq 0.2.4 read both as the whole line.
   In a tool or template isx follows YAML and does not warn about the second, so a person quotes the whole item or writes it under `- |`.
+- A `config.yaml` or `mcp.yaml` is read as the isx that saved it meant it.
+  jjq 0.2.4 wrote a string such as `Ann "QA: Lead" Smith` without quotes, which 0.3.1 refuses or reads as a mapping, so `SavedYaml` puts quotes around each such string before the parse (#3242).
+  A value that goes on over the next lines is joined on its first, with blank lines in place of the others, since 0.3.1 misreads some quoted values over several lines.
+  A file that the quotes would make invalid is read as it is, so the repair never refuses a file that loads without it (`Jjq.readSaved`).
+  That gives up one refusal: a line of this shape that a person wrote in either file is read as a string, as it always was, and not reported.
+  It covers the `: ` alone, because 0.2.4 quoted every string holding a `#` when it saved one.
 - A JSON document with a repeated key is refused, where Jackson kept the last value: a request body, an MCP message or `~/.claude.json` with one fails like malformed JSON rather than being read one way or the other.
   The one exception is the `customApiKeyResponses` approval the login script repeats on the last line of `~/.claude.json`: `ClaudeSetup.parseClaudeJson` drops that line before parsing (#1638).
   It reads the rest as JSON another program wrote (`Jjq.parseForeign`, below), since a merge that cannot read the file drops what earlier layers put there.
