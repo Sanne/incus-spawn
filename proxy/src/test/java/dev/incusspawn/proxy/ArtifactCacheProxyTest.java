@@ -143,6 +143,10 @@ class ArtifactCacheProxyTest {
     static final AtomicInteger headsAnswered = new AtomicInteger();
     /** GETs left to cut off halfway through their body: stalled, or closed when {@link #cutByClosing}. */
     static final AtomicInteger getsToCut = new AtomicInteger();
+    /** How much of the file upstream had sent at each stall so far: {@link #getThroughStalls}. */
+    static final List<Integer> stalledAt = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** What the rest of a cut body waits for, when set: a pause the test ends, or {@link #openGates} after it. */
+    static volatile CompletableFuture<Void> cutGate;
     static volatile boolean cutByClosing;
     /** Whether a Range request gets its 206, as from the real repositories and registries. */
     static volatile boolean honourRange;
@@ -391,12 +395,14 @@ class ArtifactCacheProxyTest {
                 // Stalls again, halfway through the rest
                 resp.putHeader("Content-Length", String.valueOf(rest.length))
                         .write(Buffer.buffer(java.util.Arrays.copyOf(rest, rest.length / 2)));
+                stalledAt.add(from + rest.length / 2);
                 return;
             }
             if (rangesToShorten.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
                 // The whole rest announced, half of it sent
                 resp.putHeader("Content-Length", String.valueOf(rest.length));
                 rest = java.util.Arrays.copyOf(rest, rest.length / 2);
+                stalledAt.add(from + rest.length);
             }
             resp.end(Buffer.buffer(rest));
             return;
@@ -419,14 +425,20 @@ class ArtifactCacheProxyTest {
             }
             var cutAt = cutBeforeBody ? 0 : body.length / 2;
             var pause = cutPauseMs;
+            var resumed = cutGate;
             req.connection().closeHandler(v -> cutConnectionsClosed.incrementAndGet());
             // Held only if neither closed nor resumed
-            if (!cutByClosing && pause == 0) heldConnections.add(req.connection());
+            if (!cutByClosing && pause == 0 && resumed == null) heldConnections.add(req.connection());
             resp.write(Buffer.buffer(java.util.Arrays.copyOf(body, cutAt)))
                     .onComplete(written -> {
                         if (cutByClosing) req.connection().close();
                     });
-            if (pause > 0) {
+            if (!cutByClosing) stalledAt.add(cutAt);
+            if (resumed != null) {
+                var context = vertx.getOrCreateContext();
+                resumed.thenRun(() -> context.runOnContext(
+                        v -> resp.end(Buffer.buffer(java.util.Arrays.copyOfRange(body, cutAt, body.length)))));
+            } else if (pause > 0) {
                 vertx.setTimer(pause, t -> resp.end(Buffer.buffer(java.util.Arrays.copyOfRange(body, cutAt, body.length))));
             }
             return;
@@ -487,6 +499,8 @@ class ArtifactCacheProxyTest {
         proxy.upstream.probeReadIdleSeconds = 1;
         cutBeforeBody = false;
         cutPauseMs = 0;
+        cutGate = null;
+        stalledAt.clear();
         cutConnectionsClosed.set(0);
         rangesToRefuse.set(0);
         rangesToDrop.set(0);
@@ -534,12 +548,15 @@ class ArtifactCacheProxyTest {
         });
     }
 
-    /** Every request held at a gate is answered, and none is held again. */
+    /** Every request held at a gate is answered, a body cut at {@link #cutGate} goes on, and none is held again. */
     static void openGates() {
         gates.values().forEach(gate -> gate.complete(null));
         gates.clear();
         arrivalGates.values().forEach(gate -> gate.complete(null));
         arrivalGates.clear();
+        var cut = cutGate;
+        cutGate = null;
+        if (cut != null) cut.complete(null);
     }
 
     /** No request is left to hold: what {@link #hold} counts down. */
@@ -1625,8 +1642,47 @@ class ArtifactCacheProxyTest {
         etag = ETAG;
         getsToCut.set(1);
         cutByClosing = byClosing;
-        proxy.artifactCache.downloadIdleSeconds = 1;
         return content;
+    }
+
+    /** A GET that adds the bytes of its body to {@code received} as the client reads them. */
+    static Future<Response> getCounting(String path, java.util.concurrent.atomic.AtomicLong received) {
+        return sendAsync(CENTRAL, path, resp -> {
+            var buffer = Buffer.buffer();
+            var whole = io.vertx.core.Promise.<Response>promise();
+            resp.handler(chunk -> {
+                buffer.appendBuffer(chunk);
+                received.addAndGet(chunk.length());
+            });
+            resp.endHandler(end -> whole.complete(new Response(resp.statusCode(), buffer.getBytes(),
+                    resp.getHeader("X-Checksum-SHA1"), resp.headers())));
+            resp.exceptionHandler(whole::tryFail);
+            return whole.future();
+        });
+    }
+
+    /**
+     * A GET of {@link #JAR} whose download stalls {@code stalls} times: each time, once the client
+     * has read all upstream sent before the stall, moves the clock past the stall check, so the
+     * proxy resumes at that byte. Not before then: the clock would cut a download still arriving.
+     */
+    static Future<Response> getThroughStalls(int stalls) throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicLong();
+        var sent = getCounting(JAR, received);
+        for (int i = 0; i < stalls; i++) {
+            var stall = i;
+            await("the client to have what came before stall " + (i + 1),
+                    () -> stalledAt.size() > stall && received.get() == stalledAt.get(stall));
+            assertFalse(sent.isComplete(), "answered during stall " + (i + 1));
+            CLOCK.advance(Duration.ofSeconds(proxy.artifactCache.downloadIdleSeconds));
+        }
+        return sent;
+    }
+
+    /** Waits for the pause of exactly {@code seconds} after a failed resume, and moves the clock past it. */
+    static void passResumeBackoff(int seconds) throws Exception {
+        var backoff = Duration.ofSeconds(seconds);
+        CLOCK.advancePastTimerBetween("the " + seconds + " s pause after a failed resume", backoff, backoff);
     }
 
     @Test
@@ -1634,7 +1690,7 @@ class ArtifactCacheProxyTest {
         // npm drops an optional platform package whose download breaks (#925)
         var content = publishCutJar(false);
 
-        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        assertEquals(content, answerTo(getThroughStalls(1)).text(), "the client sees one unbroken download");
         assertEquals(List.of("bytes=" + content.length() / 2 + "-"), rangesAsked);
         assertEquals(List.of(ETAG), ifRangesAsked, "only the same file may continue");
         awaitFile(cached(CENTRAL, JAR), content);
@@ -1646,7 +1702,7 @@ class ArtifactCacheProxyTest {
         // The first GET and the next four resumes each stall halfway through
         getsToCut.set(5);
 
-        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        assertEquals(content, answerTo(getThroughStalls(5)).text(), "the client sees one unbroken download");
         assertEquals(5, rangesAsked.size(), rangesAsked.toString());
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -1751,7 +1807,7 @@ class ArtifactCacheProxyTest {
         encoding = "identity";
         rangeEncoding = "identity";
 
-        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        assertEquals(content, answerTo(getThroughStalls(1)).text(), "the client sees one unbroken download");
         assertEquals(List.of("bytes=" + content.length() / 2 + "-"), rangesAsked);
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -2085,7 +2141,7 @@ class ArtifactCacheProxyTest {
         lastModified = "Tue, 29 Sep 2026 08:10:59 GMT";
         date = "Wed, 30 Sep 2026 09:00:00 GMT";
 
-        assertEquals(content, get(CENTRAL, JAR).text());
+        assertEquals(content, answerTo(getThroughStalls(1)).text());
         assertEquals(List.of(lastModified), ifRangesAsked);
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -2122,7 +2178,9 @@ class ArtifactCacheProxyTest {
         var content = publishCutJar(false);
         rangesToRefuse.set(1);
 
-        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        var sent = getThroughStalls(1);
+        passResumeBackoff(1);
+        assertEquals(content, answerTo(sent).text(), "the client sees one unbroken download");
         assertEquals(2, rangesAsked.size(), rangesAsked.toString());
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -2136,7 +2194,9 @@ class ArtifactCacheProxyTest {
         var content = publishCutJar(false);
         rangesToDrop.set(3);
 
-        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        var sent = getThroughStalls(1);
+        passResumeBackoff(1);
+        assertEquals(content, answerTo(sent).text(), "the client sees one unbroken download");
         assertEquals(3, rangesDropped.get());
         assertEquals(1, rangesAsked.size(), rangesAsked.toString());
         awaitFile(cached(CENTRAL, JAR), content);
@@ -2149,7 +2209,10 @@ class ArtifactCacheProxyTest {
         publishCutJar(false);
         rangesToDrop.set(Integer.MAX_VALUE);
 
-        assertDownloadFails();
+        var sent = getThroughStalls(1);
+        passResumeBackoff(1);
+        passResumeBackoff(2);
+        assertThrows(java.util.concurrent.ExecutionException.class, () -> answerTo(sent), "reset mid-body");
         assertEquals(6, rangesDropped.get());
     }
 
@@ -2158,7 +2221,7 @@ class ArtifactCacheProxyTest {
         var content = publishCutJar(false);
         rangesToShorten.set(1);
 
-        assertEquals(content, get(CENTRAL, JAR).text());
+        assertEquals(content, answerTo(getThroughStalls(2)).text());
         assertEquals(2, rangesAsked.size(), rangesAsked.toString());
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -2172,9 +2235,8 @@ class ArtifactCacheProxyTest {
         routes.put(CENTRAL + " " + cdnPath, new Reply(200, bytes, null, hex("SHA-1", bytes)));
         etag = ETAG;
         getsToCut.set(1);
-        proxy.artifactCache.downloadIdleSeconds = 1;
 
-        assertEquals(content, get(CENTRAL, JAR).text());
+        assertEquals(content, answerTo(getThroughStalls(1)).text());
         assertEquals(1, hitsOn(CENTRAL, JAR), "the redirect is not followed again");
         assertEquals(2, hitsOn(CENTRAL, cdnPath));
         awaitFile(cached(CENTRAL, JAR), content);
@@ -2211,9 +2273,8 @@ class ArtifactCacheProxyTest {
         routes.put(CENTRAL + " " + cdnPath, new Reply(200, bytes, null, hex("SHA-1", bytes)));
         etag = ETAG;
         getsToCut.set(1);
-        proxy.artifactCache.downloadIdleSeconds = 1;
 
-        assertEquals(content, get(CENTRAL, JAR).text());
+        assertEquals(content, answerTo(getThroughStalls(1)).text());
         assertEquals(1, hitsOn(CENTRAL, JAR));
         assertEquals(2, hitsOn(CENTRAL, cdnPath), "the resume goes to the redirect target's host");
         awaitFile(cached(CENTRAL, JAR), content);
@@ -2389,9 +2450,11 @@ class ArtifactCacheProxyTest {
         // Cutting it could only fail it; before resumes, it carried on after the pause
         var content = publishCutJar(false);
         etag = null;
-        cutPauseMs = 1_500;
+        cutGate = new CompletableFuture<>();
 
-        assertEquals(content, get(CENTRAL, JAR).text());
+        var sent = getThroughStalls(1);
+        cutGate.complete(null);
+        assertEquals(content, answerTo(sent).text());
         assertEquals(List.of(), rangesAsked);
         awaitFile(cached(CENTRAL, JAR), content);
     }
@@ -2434,18 +2497,7 @@ class ArtifactCacheProxyTest {
      */
     static Future<Response> getPastTheBudget(String path) throws Exception {
         var received = new java.util.concurrent.atomic.AtomicLong();
-        var sent = sendAsync(CENTRAL, path, resp -> {
-            var buffer = Buffer.buffer();
-            var whole = io.vertx.core.Promise.<Response>promise();
-            resp.handler(chunk -> {
-                buffer.appendBuffer(chunk);
-                received.addAndGet(chunk.length());
-            });
-            resp.endHandler(end -> whole.complete(new Response(resp.statusCode(), buffer.getBytes(),
-                    resp.getHeader("X-Checksum-SHA1"), resp.headers())));
-            resp.exceptionHandler(whole::tryFail);
-            return whole.future();
-        });
+        var sent = getCounting(path, received);
         await("part of the body to reach the client", () -> received.get() > 0);
         assertFalse(sent.isComplete(), "answered before the budget");
         passTheBudget(sent);
@@ -2549,11 +2601,20 @@ class ArtifactCacheProxyTest {
     void relayIsNotCutWhileEverySilenceIsWithinTheBudget() throws Exception {
         // Longer than the budget in all, but each byte the client gets starts it again
         var content = publishCutJar(false);
-        nextGetDelayMs = 2_000;
-        cutPauseMs = 2_000;
-        proxy.upstream.clientSilenceBudgetMillis = 3_000;
+        cutGate = new CompletableFuture<>();
+        var head = new CompletableFuture<Void>();
+        gates.put("GET " + CENTRAL + " " + JAR, head);
+        var silence = Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis * 2 / 3);
 
-        assertEquals(content, get(CENTRAL, RELAYED_JAR).text());
+        var received = new java.util.concurrent.atomic.AtomicLong();
+        var sent = getCounting(RELAYED_JAR, received);
+        await("the GET to reach upstream", () -> hitsOn(CENTRAL, JAR) == 1);
+        CLOCK.advance(silence);
+        head.complete(null);
+        await("half of the body to reach the client", () -> received.get() == content.length() / 2);
+        CLOCK.advance(silence);
+        cutGate.complete(null);
+        assertEquals(content, answerTo(sent).text());
     }
 
     @Test
@@ -2561,6 +2622,7 @@ class ArtifactCacheProxyTest {
         // Left while the head was awaited: no budget for anyone, so the stall is resumed
         var content = publishCutJar(false);
         cutBeforeBody = true;
+        proxy.artifactCache.downloadIdleSeconds = 1;
         // The head gets 1.5s of slack; after it, less of the budget is left than a resume needs
         var headDelay = Duration.ofMillis(2_500);
         nextGetDelayMs = headDelay.toMillis();
@@ -2760,13 +2822,18 @@ class ArtifactCacheProxyTest {
         // The check lands where the budget leaves too little to resume, or a resume is refused:
         // a 502 either way, not a timing race between the two
         honourRange = false;
-        proxy.artifactCache.downloadIdleSeconds = 20;
-        nextGetDelayMs = 2_000;
-        proxy.upstream.clientSilenceBudgetMillis = 4_000;
+        var head = new CompletableFuture<Void>();
+        gates.put("GET " + CENTRAL + " " + JAR, head);
+        var left = Duration.ofSeconds(10); // of the client's budget, half a stall check
 
         // What is under test is the timeout: the proxy answers before the MITM server would
         // drop the client (10s past the budget in production), not a stall check 20s away
-        var response = getAsync(CENTRAL, JAR).toCompletionStage().toCompletableFuture().get(8, TimeUnit.SECONDS);
+        var sent = getAsync(CENTRAL, JAR);
+        await("the GET to reach upstream", () -> hitsOn(CENTRAL, JAR) == 1);
+        CLOCK.advance(Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis).minus(left));
+        head.complete(null);
+        CLOCK.advancePastTimerBetween("a check within what is left of the budget", Duration.ofSeconds(1), left);
+        var response = answerTo(sent);
         assertEquals(502, response.status(), "an error the client retries");
         assertNull(response.checksumHeader(), "the error does not describe itself as the artifact");
     }
