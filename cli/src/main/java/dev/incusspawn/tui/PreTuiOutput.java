@@ -11,6 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * What bare {@code isx} says before the TUI takes the terminal (#1154). The TUI draws over
  * whatever is on screen, so a line printed while isx gets ready (the macOS VM starting,
@@ -107,7 +109,7 @@ public final class PreTuiOutput implements AutoCloseable {
     }
 
     private void printHeld() {
-        warnings.forEach(BuildOutput.terminal()::warnAside);
+        warnings.forEach(warning -> BuildOutput.terminal().warnAside(lines(warning)));
     }
 
     private void restore() {

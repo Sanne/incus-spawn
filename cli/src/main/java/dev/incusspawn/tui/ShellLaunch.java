@@ -11,12 +11,13 @@ import dev.incusspawn.lifecycle.GuiPassthrough;
 import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ShellMenu;
 import static dev.incusspawn.tui.UsageFormat.bar;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * Opening a shell from the TUI: the repairs an instance may owe first (a static IP from an old
@@ -96,7 +97,7 @@ final class ShellLaunch {
                 // event says the source changed since: then preflight reads it
                 var known = tui.branchSourceIfCurrent(source);
                 preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs, null, known, tui.branchBridge);
-                try (var block = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(source))) {
+                try (var block = BuildOutput.branchHeader(line(name), line(source))) {
                     branch = BranchFlow.createHoldingIntegrations(tui.incus, preflight);
                     prefetched = branch.runtime();
                     held.close();
@@ -106,7 +107,7 @@ final class ShellLaunch {
                         McpClientGrant.reportScope(McpClientGrant.scope(preflight));
                         McpClientGrant.check(tui.incus, name);
                     }
-                    block.success(name + " ready");
+                    block.success(format("%s ready", line(name)));
                 }
             }
             var shellPrep = prefetched.toShellPrep();
@@ -191,7 +192,7 @@ final class ShellLaunch {
             instance = tui.incus.instanceMetadata(name);
         }
         checkGuiHealth(instance, name);
-        BuildOutput.step("Connecting to " + name);
+        BuildOutput.step(format("Connecting to %s", line(name)));
         var titleMonitor = startAuthTitleMonitor(name);
         try {
             // The shell's config and the status bar's menu from the read above, made after any start
