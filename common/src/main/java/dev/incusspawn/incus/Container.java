@@ -181,18 +181,35 @@ public class Container {
         }
     }
 
+    /** {@link #requireSuccess} for a command a definition declared, whose own failure may be the definition's. */
+    private void requireDeclaredSuccess(IncusClient.ExecResult result, String failureMessage) {
+        try {
+            requireSuccess(result, failureMessage);
+        } catch (IncusException e) {
+            throw e.withTemplateCommandFailed(exitedWithError(result.exitCode()));
+        }
+    }
+
+    /**
+     * Whether {@code exitCode} is a command's own failure: not a missing one, which is isx's, nor
+     * SIGKILL's 137, which the guest or its host running out of memory gives.
+     */
+    public static boolean exitedWithError(int exitCode) {
+        return exitCode > 0 && exitCode != 137;
+    }
+
     /**
      * Run {@code script}, which a definition declared for {@code step}, as root, and record it with
      * what it printed in this container's {@link CommandLog} (#1742). On failure, reports the
      * captured output before throwing, as {@link #runQuiet}.
      */
     public void runDeclared(String step, String script, String failureMessage) {
-        requireSuccess(declared(step, script, () -> sh(script)), failureMessage);
+        requireDeclaredSuccess(declared(step, script, () -> sh(script)), failureMessage);
     }
 
     /** {@link #runDeclared}, in {@code user}'s login shell, as {@link #runAsUserQuiet}. */
     public void runDeclaredAsUser(String step, String user, String script, String failureMessage) {
-        requireSuccess(shDeclaredAsUser(step, user, script), failureMessage);
+        requireDeclaredSuccess(shDeclaredAsUser(step, user, script), failureMessage);
     }
 
     /** {@link #shAsUser} of a command a definition declared, recorded as {@link #runDeclared} records it. */

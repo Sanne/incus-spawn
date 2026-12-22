@@ -46,7 +46,8 @@ final class BuildProgress {
      *  The command is the template's, and saved beside them, so it is scrubbed the same way
      *  ({@link RepoCloner#commandText}, #1886). */
     record StepProgress(StepState state, String activity, String note, boolean noteHighlight, String detail,
-                        ScrubbedText log, String step, ScrubbedText command) {
+                        ScrubbedText log, String step, ScrubbedText command,
+                        boolean templateCommandFailed) {
         StepProgress {
             activity = activity == null ? null : OutputFormat.oneLine(activity);
             note = note == null ? null : OutputFormat.oneLine(note);
@@ -54,10 +55,10 @@ final class BuildProgress {
             step = step == null ? null : OutputFormat.oneLine(step);
         }
 
-        static StepProgress running(String activity) { return new StepProgress(StepState.RUNNING, activity, null, false, null, null, null, null); }
-        static StepProgress running(String activity, String detail) { return new StepProgress(StepState.RUNNING, activity, null, false, detail, null, null, null); }
-        static StepProgress done(String note) { return new StepProgress(StepState.DONE, null, note, false, null, null, null, null); }
-        static StepProgress doneHighlight(String note) { return new StepProgress(StepState.DONE, null, note, true, null, null, null, null); }
+        static StepProgress running(String activity) { return new StepProgress(StepState.RUNNING, activity, null, false, null, null, null, null, false); }
+        static StepProgress running(String activity, String detail) { return new StepProgress(StepState.RUNNING, activity, null, false, detail, null, null, null, false); }
+        static StepProgress done(String note) { return new StepProgress(StepState.DONE, null, note, false, null, null, null, null, false); }
+        static StepProgress doneHighlight(String note) { return new StepProgress(StepState.DONE, null, note, true, null, null, null, null, false); }
         static StepProgress failed(String detail, String log) { return failed(null, null, detail, log); }
         static StepProgress failed(String step, String command, String detail, String log) {
             var scrubbedLog = log == null ? null : SecretRedactor.scrubGuest(log);
@@ -71,7 +72,12 @@ final class BuildProgress {
                 }
             }
             return new StepProgress(StepState.FAILED, null, null, false, detail, scrubbedLog, step,
-                    command == null ? null : RepoCloner.commandText(command));
+                    command == null ? null : RepoCloner.commandText(command), false);
+        }
+
+        /** This failure as one of a command the template declared ({@link IncusException#templateCommandFailed}). */
+        StepProgress ofTemplateCommand(boolean failed) {
+            return new StepProgress(state, activity, note, noteHighlight, detail, log, step, command, failed);
         }
     }
 
@@ -124,7 +130,8 @@ final class BuildProgress {
         }
         BuildOutput.stepBreak();
         var stepDetail = blankToNull(progress.detail());
-        var failure = new IncusException(failureMessage + (stepDetail == null ? "" : ": " + stepDetail));
+        var failure = new IncusException(failureMessage + (stepDetail == null ? "" : ": " + stepDetail))
+                .withTemplateCommandFailed(progress.templateCommandFailed());
         var hasLog = progress.log() != null && !progress.log().isBlank();
         // The log is guest text, made safe already; the report keeps what the warning leaves out
         var tail = hasLog ? TerminalText.lastOf(TerminalText.guestLines(progress.log())) : new TerminalText[0];
@@ -319,11 +326,18 @@ final class BuildProgress {
      */
     static void runDnf(GuestFlushes flushes, Container container, String label, String failureMessage, String... args) {
         flushes.beforeTransaction();
-        runStep(label, StepProgress.running("", "starting"), null, failureMessage, state -> dnfWork(container, args, state));
+        runStep(label, StepProgress.running("", "starting"), null, failureMessage, state -> dnfWork(container, args, state, false));
     }
 
-    /** The install/retry work for {@link #runDnf}, recording progress in {@code state[0]}. */
-    private static void dnfWork(Container container, String[] args, AtomicReferenceArray<StepProgress> state) {
+    /** {@link #runDnf} for the packages a template and its tools list, whose failure a change to the template may fix. */
+    static void runTemplateDnf(GuestFlushes flushes, Container container, String label, String failureMessage, String... args) {
+        flushes.beforeTransaction();
+        runStep(label, StepProgress.running("", "starting"), null, failureMessage, state -> dnfWork(container, args, state, true));
+    }
+
+    /** The install/retry work for {@link #runDnf} and {@link #runTemplateDnf}, recording progress in {@code state[0]}. */
+    private static void dnfWork(Container container, String[] args, AtomicReferenceArray<StepProgress> state,
+                                boolean forTemplate) {
         var log = new StringBuilder();
         int code = container.execLines(line -> onDnfLine(line, log, state), args);
         if (code == 0) {
@@ -342,7 +356,8 @@ final class BuildProgress {
             state.set(0, StepProgress.done("succeeded after refresh"));
         } else {
             var out = retryLog.toString();
-            state.set(0, StepProgress.failed(dnfFailureLine(out), out));
+            state.set(0, StepProgress.failed(dnfFailureLine(out), out)
+                    .ofTemplateCommand(forTemplate && Container.exitedWithError(retryCode)));
         }
     }
 

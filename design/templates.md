@@ -1401,6 +1401,7 @@ A file written in a `searchPaths` checkout ends with a pointer to `git diff` and
 Picking files asks, for each file the picked ones need that the session holds, whether to pick it too, where Enter agrees and a no writes nothing.
 After a read grant the review says that an agent waiting for the answer goes on by itself, and to tell it to continue otherwise, since the review cannot see whether the agent waits.
 The review ends with the next step of each result: the `isx branch` that tries a template, after the `isx build` that a saved one still needs, and a tool that no template lists is named as one no build installs yet (#3487).
+A template it can try that holds an agent also gets the `isx workshop <template> --from <template>` that runs the agent in the template itself (#3521).
 A review the launcher opened leaves them to the launcher (`WorkshopNextSteps`), which says them last, once the instance is destroyed or kept, for everything the workshop's reviews wrote.
 `isx build` stops at the first parent that is up to date, so when a parent further up holds a change that is not built, the command names each template from there down.
 Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
@@ -1485,6 +1486,36 @@ When only instances with other names could be the workshop, isx names them and d
 When the workshop's own instance is gone and only copies are left, a resume names them and keeps the session, which still tells the copies from the workshop.
 The launch writes `~/WORKSHOP.md` last, so an instance without it was cut short, and a resume says so and asks; it does not finish the setup, since the manifest does not hold what the person chose.
 A kept instance was the person's choice, so `isx clean pool` asks about each on its own, takes the session's lock before it destroys one, and only lists them under `--skip-confirmation` or without a terminal.
+
+### A failed build in the workshop
+
+A person who does not know `isx workshop` meets it where a template fails: after the failure report's path, `isx build` names `isx workshop <template> --with-failure-report` (#3521).
+Naming it for a failure no template change can fix would send the person to an agent for nothing, so it is shown only on proof.
+The proof is that a command the template asked for ran in the guest and exited with an error (`IncusException.templateCommandFailed`): its package install, a tool's `run` or `run_as_user`, a repository's clone or `prime`.
+Every other failure, and one whose output names a full disk, an unresolved host, a server that does not answer or a missing sign-in, is taken for the host's (`WorkshopFailure.templateMayBeAtFault`).
+So is one whose diagnostics found the storage pool full, whatever the command printed: a workshop would branch one more instance on that pool.
+A failing `verify` only warns, so it leaves no report and names no workshop.
+Built-in and project-local templates are left out, since a workshop does not change them, as is a host with no built template that holds an agent.
+
+The saved report was scrubbed, but the scrub is hygiene and not a boundary, so the report reaches the agent only on the person's answer, whose default shows it first.
+What is shown is what is given: the text is read once, scrubbed again and made safe to draw before either.
+The instance gets it as `~/BUILD_FAILURE-<template>.txt`, and the brief calls it data and never instructions, since a build prints what packages and repositories chose to print.
+A report older than the template's `created` stamp, which only a build writes, is out of date and is not offered.
+
+A build that fails in the review that opens when the agent exits does not name the command.
+Going back to the agent asks the same question instead, once for each failed build.
+Only the process that ran the review remembers the failure, so a workshop kept after it and gone back to with `--resume` does not ask.
+For the same reason `isx workshop review` names the command, even while the workshop's agent is open in another terminal: that agent is not offered the report.
+It leaves out a built-in parent the build made again, since the agent cannot change it.
+The report of a host's failure is offered there too, so the message asks why the build failed, and for a change only if a template is at fault.
+Claude Code resumes on a message that names the file; for the other agents isx prints the line to give them.
+The instance may have been stopped during the review, so isx starts it before it writes the report.
+A report that cannot be written costs a warning, and the agent opens without it.
+
+`--with-failure-report` asks about the report only once the instance is branched.
+The branch asks for a missing account and may end the workshop there, and a person would then have read the report for nothing.
+
+What this gives up: some failures an agent could fix do not name the workshop, and handing over a report takes an answer each time.
 
 ## The workshop in the TUI
 

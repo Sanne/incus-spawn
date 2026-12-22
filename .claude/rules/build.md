@@ -106,6 +106,7 @@ dnf's non-TTY column truncates the version/arch tail off each NEVRA (and it can'
 Streaming without terminal echo is provided by `Container.execLines` -> `IncusClient.shellExecStreaming` -> `util/LineOutputStream` (UTF-8 line splitter).
 COPR-enable and VM rootfs-expansion use `runWithSpinner` (captured exec, no live detail -- they're single/short ops).
 `runStep` turns a thrown exception into a failure with its stack trace as the log, so the failure report keeps the cause.
+A step that runs what a template declares marks its command's own failure with `withTemplateCommandFailed` (`runTemplateDnf`, `Container.runDeclared`, `StepProgress.ofTemplateCommand`), never one isx or the host caused: only a marked failure names the workshop that can fix it (design/templates.md "A failed build in the workshop").
 Before the first `dnf copr enable`, `ensureCoprPlugin` installs the copr plugin of the guest's own dnf through `runDnf` when `rpm -q --whatprovides` misses it: `dnf5-command(copr)` when `dnf5` is on the path, `dnf-command(copr)` otherwise, since a dnf5 guest can hold dnf4's plugin and still lack `dnf copr`.
 isx's base images ship dnf5 without its plugins (#1736).
 The VM rootfs dependency install goes through `dnfCommand(...)` too, and is skipped when the resize tools are already present (the prebaked VM image ships them); `dnf copr enable`/`dnf clean` run plain `dnf` (the download/cache flags don't apply).

@@ -118,6 +118,15 @@ class WorkshopLaunchTest {
     /** The parents a real review's build builds before the templates it was asked for. */
     Set<String> parentsBuilt = Set.of();
 
+    /** When the template asked about was last built, or null. */
+    java.time.Instant lastBuilt;
+    /** What a guest script throws that writes a failure report, or null. */
+    RuntimeException reportThrows;
+    /** Whether the instance can be readied, and the refusal of the branch. */
+    boolean readies = true;
+    boolean branches = true;
+    /** The order of what the launcher did to its instance: ready, report, attach. */
+    final List<String> steps = new ArrayList<>();
     /** The launcher under test, whose own prompts and next steps a real review takes. */
     WorkshopLaunch launched;
 
@@ -145,6 +154,7 @@ class WorkshopLaunchTest {
                 built.forEach((name, tools) -> listed.put(name, new WorkshopLaunch.Built(tools, vms.contains(name))));
                 return listed;
             }
+            @Override java.time.Instant lastBuilt(String template) { return lastBuilt; }
             @Override boolean macOS() { return macOS; }
             @Override java.util.Optional<Boolean> runsVirtualMachines() {
                 askedAboutVms = true;
@@ -166,10 +176,14 @@ class WorkshopLaunchTest {
                 } catch (IOException e) {
                     throw new java.io.UncheckedIOException(e);
                 }
-                return true;
+                return branches;
             }
             @Override String runAsAgent(String instance, String script, InputStream stdin, Duration limit) {
                 scripts.add(script);
+                if (script.contains("BUILD_FAILURE-")) {
+                    steps.add("report");
+                    if (reportThrows != null) throw reportThrows;
+                }
                 try {
                     stdins.put(script, stdin.readAllBytes());
                 } catch (IOException e) {
@@ -186,8 +200,12 @@ class WorkshopLaunchTest {
                 }
                 return null;
             }
-            @Override boolean ready(String instance) { return true; }
+            @Override boolean ready(String instance) {
+                steps.add("ready");
+                return readies;
+            }
             @Override boolean attach(InstanceName instance, String command) {
+                steps.add("attach");
                 attached.add(command);
                 if (attached.size() == attachFailsAt) return false;
                 try {
@@ -1809,5 +1827,261 @@ class WorkshopLaunchTest {
 
         assertTrue(listed.get("tpl-vm").vm());
         assertFalse(listed.get("tpl-ct").vm());
+    }
+
+    // ── the failure report ───────────────────────────────────────────────────
+
+    static WorkshopLaunch.Options withReport(String target) {
+        return new WorkshopLaunch.Options(target, null, null, null, false, true);
+    }
+
+    static void saveReport(String template) throws IOException {
+        var file = dev.incusspawn.Environment.buildFailureLogFile(template);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "Build failed for " + template + ": make exited with 2\n");
+    }
+
+    /** What the instance was given as a failure report, or null. */
+    String givenReport() {
+        return stdins.entrySet().stream().filter(e -> e.getKey().contains("BUILD_FAILURE-"))
+                .map(e -> new String(e.getValue(), StandardCharsets.UTF_8)).findFirst().orElse(null);
+    }
+
+    @Test
+    void enterShowsTheReportAndAsksAgainThenTheAgentIsGivenIt() throws Exception {
+        saveReport("tpl-app");
+
+        var run = run("70-report-shown-then-given", withReport("tpl-app"), "", "2", "3");
+
+        assertEquals(2, run.text().split("What should isx do with the report", -1).length - 1, run.text());
+        assertTrue(run.text().contains("Build failed for tpl-app: make exited with 2"), run.text());
+        assertEquals("Build failed for tpl-app: make exited with 2\n", givenReport());
+        assertTrue(brief().contains("its report is at ~/BUILD_FAILURE-tpl-app.txt. " + WorkshopFailure.AS_DATA), brief());
+        assertTrue(attached.getFirst().contains(WorkshopLaunch.REPORT_KICKOFF), attached.getFirst());
+    }
+
+    /** The report is that of the template the person means (#3475), which the agent is told to read beside it. */
+    @Test
+    void theReportIsOfTheTemplateACloseNameStandsFor() throws Exception {
+        writeTambouiOnTplAgent();
+        saveReport("tpl-tamboui");
+
+        run("87-report-of-the-close-name", withReport("tpl-tambui"), "", "", "2", "3");
+
+        assertEquals("Build failed for tpl-tamboui: make exited with 2\n", givenReport());
+        assertTrue(brief().contains("Start by reading the failure report and the template, then tell the user why"), brief());
+    }
+
+    @Test
+    void aDeclinedReportIsNeitherWrittenNorInTheBrief() throws Exception {
+        saveReport("tpl-app");
+
+        run("71-report-declined", withReport("tpl-app"), "3", "3");
+
+        assertNull(givenReport());
+        assertFalse(brief().contains("BUILD_FAILURE"), brief());
+        assertTrue(attached.getFirst().contains(WorkshopLaunch.KICKOFF), attached.getFirst());
+    }
+
+    @Test
+    void aMissingReportIsSaidAndTheWorkshopStartsWithoutIt() throws Exception {
+        var run = run("72-no-report", withReport("tpl-app"), "3");
+
+        assertTrue(run.text().contains("isx has no failure report of tpl-app"), run.text());
+        assertEquals(1, attached.size());
+        assertNull(givenReport());
+    }
+
+    @Test
+    void aReportOlderThanTheLastBuildIsNotOffered() throws Exception {
+        saveReport("tpl-app");
+        lastBuilt = java.time.Instant.now().plusSeconds(60);
+
+        var run = run("73-report-out-of-date", withReport("tpl-app"), "3");
+
+        assertTrue(run.text().contains("The failure report of tpl-app is out of date"), run.text());
+        assertNull(givenReport());
+    }
+
+    @Test
+    void theOptionWithoutATemplateIsRefusedBeforeAnything() throws Exception {
+        var run = run("74-report-without-template", withReport(null));
+
+        assertEquals(1, run.exit());
+        assertTrue(branched.isEmpty());
+    }
+
+    /** The return after a failed build offers its report once, and Claude Code goes on with a message that names it. */
+    @Test
+    void aReturnAfterAFailedBuildOffersItsReportOnce() throws Exception {
+        saveReport("tpl-web");
+        var runs = new int[1];
+        agent = session -> { if (runs[0]++ == 0) stage(session); };
+        reviews.add(session -> {
+            launched.addFailedBuilds(List.of("tpl-web"));
+            return takesAll(WorkshopReview.Outcome.BUILD_FAILED).run(session);
+        });
+
+        run("75-failed-build-returned", options(), "1", "2", "1", "3");
+
+        assertEquals(3, attached.size(), attached.toString());
+        assertNotNull(givenReport());
+        assertTrue(attached.get(1).contains("~/BUILD_FAILURE-tpl-web.txt"), attached.get(1));
+        assertFalse(attached.get(2).contains("BUILD_FAILURE"), "offered once: " + attached.get(2));
+    }
+
+    /** A workshop gone back to offers the report of a build that fails in its review, as the first launch does. */
+    @Test
+    void aResumedWorkshopOffersTheReportOfAFailedBuildToo() throws Exception {
+        run("84-kept", options(), "2");
+        attached.clear();
+        aBuildFailsInTheReview();
+
+        resume("85-resumed-failed-build", store.listSessions().getFirst(), "1", "2", "3");
+
+        assertNotNull(givenReport());
+        assertEquals(2, attached.size(), attached.toString());
+        assertTrue(attached.get(1).contains("~/BUILD_FAILURE-tpl-web.txt"), attached.get(1));
+    }
+
+    /** A pick whose build failed leaves proposals: the review comes back, with its return, rather than ending the workshop. */
+    @Test
+    void aFailedBuildThatLeavesProposalsShowsTheReviewAgain() throws Exception {
+        var runs = new int[1];
+        agent = session -> { if (runs[0]++ == 0) stage(session); };
+        reviews.add(session -> WorkshopReview.Outcome.BUILD_FAILED);
+        reviews.add(session -> WorkshopReview.Outcome.RETURN);
+        reviews.add(applies());
+
+        run("76-failed-pick", options());
+
+        assertEquals(2, attached.size(), attached.toString());
+    }
+
+    /** A later pick that builds neither ends the workshop nor drops the earlier failure's report. */
+    @Test
+    void aFailedBuildIsStillOfferedAfterALaterPickBuilds() throws Exception {
+        saveReport("tpl-web");
+        var runs = new int[1];
+        agent = session -> { if (runs[0]++ == 0) stage(session); };
+        reviews.add(session -> {
+            launched.addFailedBuilds(List.of("tpl-web"));
+            return WorkshopReview.Outcome.BUILD_FAILED;
+        });
+        reviews.add(session -> {
+            launched.addFailedBuilds(List.of());
+            return applies().run(session);
+        });
+
+        run("77-failed-pick-then-built", options(), "1", "2", "3");
+
+        assertEquals(2, attached.size(), attached.toString());
+        assertTrue(attached.get(1).contains("~/BUILD_FAILURE-tpl-web.txt"), attached.get(1));
+    }
+
+    /** A read request put off leaves nothing for the review to act on: the menu offers the return, and the report with it. */
+    @Test
+    void aFailedBuildWithAReadRequestPutOffStillOffersTheReturn() throws Exception {
+        aBuildFailsInTheReview();
+        var stages = agent;
+        var asked = new boolean[1];
+        agent = session -> {
+            stages.run(session);
+            if (asked[0]) return;
+            asked[0] = true;
+            store.recordPendingRead(session, new dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest(
+                    DefinitionKind.TEMPLATE, "tpl-own", "user", "/home/me/tpl-own.yaml", "to extend it", java.time.Instant.now()));
+        };
+
+        var run = run("82-failed-build-read-put-off", options(), "1", "2", "");
+
+        assertTrue(run.text().contains("Only read requests are still waiting. What now?"), run.text());
+        assertEquals(2, attached.size(), attached.toString());
+        assertTrue(attached.get(1).contains("~/BUILD_FAILURE-tpl-web.txt"), attached.get(1));
+    }
+
+    /** A review whose one build, of tpl-web, failed and left nothing staged. */
+    void aBuildFailsInTheReview() throws IOException {
+        saveReport("tpl-web");
+        var runs = new int[1];
+        agent = session -> { if (runs[0]++ == 0) stage(session); };
+        reviews.add(session -> {
+            applies().run(session);
+            launched.addFailedBuilds(List.of("tpl-web"));
+            return WorkshopReview.Outcome.BUILD_FAILED;
+        });
+    }
+
+    /** Someone may stop the instance during the review: it is started before the report is written to it. */
+    @Test
+    void theInstanceIsReadiedBeforeAReturnWritesTheReport() throws Exception {
+        aBuildFailsInTheReview();
+
+        run("78-return-readies-first", options(), "1", "2", "3");
+
+        assertEquals(List.of("attach", "ready", "report", "attach"), steps);
+    }
+
+    @Test
+    void aReportThatCannotBeWrittenOnAReturnIsAWarningAndTheAgentOpens() throws Exception {
+        aBuildFailsInTheReview();
+        reportThrows = new dev.incusspawn.incus.IncusException("Instance is not running");
+
+        var run = run("79-return-report-not-written", options(), "1", "2", "3");
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("The failure report could not be written to the instance."), run.text());
+        assertEquals(2, attached.size(), attached.toString());
+        assertFalse(attached.get(1).contains("BUILD_FAILURE"), attached.get(1));
+    }
+
+    @Test
+    void anInstanceDestroyedBeforeAReturnGivesTheReportIsSaidToBeGone() throws Exception {
+        aBuildFailsInTheReview();
+        readies = false;
+        var review = reviews.poll();
+        reviews.add(session -> {
+            var outcome = review.run(session);
+            instanceGone = true;
+            return outcome;
+        });
+
+        var run = run("80-return-instance-gone", options(), "1", "2");
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("no longer exists, and its agent with it."), run.text());
+        assertEquals(List.of("attach", "ready"), steps);
+    }
+
+    /** Nobody is told how to come back to an instance that another isx is destroying. */
+    @Test
+    void anInstanceBeingDestroyedBeforeAReturnGivesTheReportIsSaidToBeEnded() throws Exception {
+        aBuildFailsInTheReview();
+        readies = false;
+        var review = reviews.poll();
+        reviews.add(session -> {
+            var outcome = review.run(session);
+            instanceEnding = true;
+            return outcome;
+        });
+
+        var run = run("83-return-instance-ending", options(), "1", "2");
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("was ended in another terminal."), run.text());
+        assertFalse(run.text().contains("is kept."), run.text());
+        assertEquals(List.of("attach", "ready"), steps);
+    }
+
+    /** The branch asks for a missing account, and a person who has none is not asked to read a report first. */
+    @Test
+    void theReportIsAskedAboutOnlyOnceTheInstanceIsThere() throws Exception {
+        saveReport("tpl-app");
+        branches = false;
+
+        var run = run("81-no-branch-no-report-question", withReport("tpl-app"));
+
+        assertEquals(1, run.exit());
+        assertFalse(run.text().contains("What should isx do with the report?"), run.text());
     }
 }

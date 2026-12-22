@@ -459,4 +459,18 @@ class BuildProgressTest {
         assertFalse(GuestFlushes.INSTALL.contains("max_parallel_downloads"),
                 "GuestFlushes.INSTALL is a build-time constant and must not bake builder core count");
     }
+
+    /** #3521: only the packages a template lists make a failed install one the template may fix. */
+    @Test
+    void aFailedInstallOfTheTemplatesPackagesIsATemplateCommand() {
+        for (var forTemplate : new boolean[] {true, false}) {
+            var container = dnf(1, "Error: Unable to find a match: nonesuch");
+            var thrown = new dev.incusspawn.incus.IncusException[1];
+            dev.incusspawn.util.RecordingOutput.during(() -> thrown[0] = assertThrows(dev.incusspawn.incus.IncusException.class, () -> {
+                if (forTemplate) BuildProgress.runTemplateDnf(GuestFlushes.KEPT, container, "Installing", "Failed", "dnf", "install");
+                else BuildProgress.runDnf(GuestFlushes.KEPT, container, "Installing", "Failed", "dnf", "install");
+            }));
+            assertEquals(forTemplate, thrown[0].templateCommandFailed());
+        }
+    }
 }

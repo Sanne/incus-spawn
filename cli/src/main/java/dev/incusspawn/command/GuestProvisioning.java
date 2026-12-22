@@ -170,7 +170,7 @@ public class GuestProvisioning {
             // dnf's own N/M in the spinner detail counts the fully-resolved transaction
             // (requested packages + their dependencies, one step per action phase), so a count
             // here would look like it should match dnf's much larger N when it never will.
-            runDnf(flushes, container, "Installing packages and dependencies", "Failed to install packages",
+            BuildProgress.runTemplateDnf(flushes, container, "Installing packages and dependencies", "Failed to install packages",
                     dnfCommand(rest.toArray(String[]::new)));
         }
     }

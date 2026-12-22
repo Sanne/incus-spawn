@@ -239,6 +239,11 @@ Every build keeps the commands its definitions ran in `~/.local/state/incus-spaw
 These are each tool's `run`, `run_as_user` and `verify` commands and each repository's `prime`.
 The log is written as each command ends, so `tail -f` follows a build, and a failure report names it.
 
+When a package install, a tool's command, or a repository's clone or `prime` fails, isx also prints the command that starts a [workshop](#isx-workshop) to fix the template.
+
+The command is for a template of your own, on a host with a built template that has an agent the workshop runs.
+isx leaves it out when the failure looks like the host's, such as a full disk or a server that does not answer.
+
 isx builds a template as `<name>-rebuilding` and swaps it in once built, and it keeps a failed build as `<name>-failed-build`.
 So a template's name must fit within Incus's limit with `-rebuilding` added, and cannot end as either name does.
 isx refuses such a name before it builds anything, the template's parents included.
@@ -914,6 +919,7 @@ isx workshop [<template>] [options]
 | `--from=<template>` | The built template the instance is made from (default: `tpl-agent`), which must include Claude Code, Codex, Pi, opencode or Antigravity CLI |
 | `--read=<level>` | What the agent may read of your own templates and tools: `builtin`, `metadata` or `full` |
 | `--verify-builds` | Run the workshop in a VM with an isx of its own, so the agent builds and tries a template before proposing it |
+| `--with-failure-report` | Give the agent the report of the template's last failed build, after you have had the chance to read it |
 | `--resume=<instance>` | Go back to the agent of a workshop you kept, or whose terminal closed, instead of starting a new one |
 
 Without `--read`, isx asks, when you have templates or tools of your own.
@@ -946,6 +952,10 @@ That isx uses the workshop's accounts, and does not reach your host's templates 
 The mode needs a Linux host with KVM and a built VM template with `nested-isx`.
 Without one, isx offers to write such a template, `tpl-workshop-vm`, and build it.
 
+With `--with-failure-report`, isx names the report and asks whether to show it to you, give it to the agent or start without it.
+isx replaced what looks like a credential in it, but can miss one, so look for anything private first.
+When the report is older than the template's last successful build, isx says so and starts without it.
+
 When the agent exits, the review of what it proposed opens, as `isx workshop review` shows it, with `r` to return to the agent.
 
 Once you have applied every proposal in that review, isx destroys the instance.
@@ -954,6 +964,9 @@ After you apply them later with `isx workshop review`, the instance keeps runnin
 
 After a discard or a failed build, isx offers to return to the agent, keep the instance or end the workshop.
 Enter returns to the agent, and ending the workshop is typed, since it destroys the agent's conversation.
+
+When you return right after a failed build, isx asks whether to show you its report, give it to the agent or return without it.
+isx does not ask when you come back later with `--resume`.
 
 After you answer the agent's read requests, isx returns to the agent without asking.
 If you leave proposals waiting, isx asks whether to keep the instance.
