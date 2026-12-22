@@ -795,7 +795,7 @@ What it gives up is 1 to 3 extra provider round-trips per question and maintaini
 `AiHelpToolLoop.systemBlocks()` keeps the index and the optional `--with-templates` definitions in separate blocks so `AiHelpClient.cachedSystem()` puts a 5-minute `cache_control` breakpoint on each for Anthropic and Vertex, and another on the last message of each round that may still call a tool, the question or the last `tool_result`.
 The forced final turn has none on its messages: its `tool_choice` differs, which invalidates Claude's cache of the messages, and no later round would read what it wrote.
 A follow-up turn or follow-up question within five minutes then reads the shared index from cache at 0.05x input price (OpenAI and Gemini cache the same stable prefix implicitly).
-Both Claude targets pin `claude-sonnet-5-5`, whose cache reads cost half Sonnet 5's at the same input and output prices (#1675).
+Both Claude targets pin the current Claude Sonnet (`ai-help-anthropic` and `ai-help-vertex` in `models.yaml`), chosen from 5.5 on for cache reads at half Sonnet 5's price with the same input and output prices (#1675).
 The Claude API and Vertex name it alike, but each has its own constant because the two have diverged before.
 Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning.effort` (or `reasoning_effort` on single-turn calls, on `gpt-6-sol` in place of `gpt-6-luna`), and Gemini's `thinkingLevel`.
 When the bundled docs were half their current size on #1675, `low` kept Sonnet 5.5 fast without losing accuracy.

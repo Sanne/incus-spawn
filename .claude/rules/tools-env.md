@@ -48,7 +48,7 @@ A tool whose parameter names something of another, as a model names its provider
 `ClaudeSetup` (`claude`) accepts Claude Code's model aliases (`opus`, `sonnet`, `haiku`, `fable`, `best`, `opusplan`, `opus[1m]`, `sonnet[1m]`, `fable[1m]`) as well as `claude-*` IDs in `model`, and writes `effort` under `modelSettings.<model>.effortLevel` in `~/.claude/settings.json` (#2534, #2548).
 Claude Code resolves an alias key there to the model that alias selects on the active provider, while a canonical entry `/effort` saves later takes precedence.
 
-`OpencodeSetup` (`opencode`) writes `~/.config/opencode/opencode.json` in opencode 1.x's forms: `permission`, `autoupdate: false`, `share: disabled`, `instructions: ["/AGENTS.md"]` and a pinned `model` (`anthropic/claude-sonnet-5-5` by default), and a `small_model` only from the separate `small-model` parameter, never from `model` (#2220).
+`OpencodeSetup` (`opencode`) writes `~/.config/opencode/opencode.json` in opencode 1.x's forms: `permission`, `autoupdate: false`, `share: disabled`, `instructions: ["/AGENTS.md"]` and a pinned `model` (by default the `anthropic` one `opencode-default` names in `models.yaml`), and a `small_model` only from the separate `small-model` parameter, never from `model` (#2220).
 Its `effort` parameter is written as the `variant` of the `build` and `plan` agents, each naming the template's model, since opencode applies an agent's variant only on its own model; it needs a model, which the `anthropic` default supplies (#2530).
 Its `permission` allows only what opencode asks about by default, so the plan agent keeps its edit deny.
 Like Pi it has a `provider` parameter (`anthropic`, `openai`, `google`, or one isx does not manage) and no credential of its own.

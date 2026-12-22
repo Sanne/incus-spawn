@@ -42,7 +42,7 @@ The key or token stays on the host, and the proxy adds it to Claude Code's reque
 | `attribution-commit` | Claude Code's own default | The trailer Claude Code adds to its commits, such as `Assisted-By: Claude Code <noreply@anthropic.com>` |
 | `attribution-pr` | Claude Code's own default | The text Claude Code adds to its pull requests; an empty string omits it |
 
-`model` takes a `claude-*` ID such as `claude-sonnet-5-5`, a family alias (`opus`, `sonnet`, `haiku` or `fable`), or `best`, `opusplan`, `opus[1m]`, `sonnet[1m]` or `fable[1m]`.
+`model` takes a `claude-*` ID such as `claude-sonnet-5-6`, a family alias (`opus`, `sonnet`, `haiku` or `fable`), or `best`, `opusplan`, `opus[1m]`, `sonnet[1m]` or `fable[1m]`.
 Each family alias follows the current model of that family.
 `advisor-model` takes a `claude-*` ID, `opus`, `sonnet`, `haiku` or `fable`.
 A child template can set any of these parameters again without reinstalling Claude Code.
@@ -58,7 +58,7 @@ To drop the parent's value, write the parameter as `null`, such as `effort: null
 ```yaml
 tools:
   - claude:
-      model: claude-sonnet-5-5
+      model: claude-sonnet-5-6
 ```
 
 ### What the build sets up
@@ -180,7 +180,7 @@ Your own extensions in `~/.pi/agent/extensions/` load as usual.
 | --- | --- | --- |
 | `provider` | `anthropic` | The API Pi talks to by default; also accepts `openai`, `google`, `google-vertex` or `vertex` |
 | `providers` | none | More providers whose models Pi can change to, separated by spaces; see [Several providers](#several-providers) |
-| `model` | `claude-sonnet-5-5` for `anthropic`, otherwise Pi's own | The model Pi uses |
+| `model` | `claude-sonnet-5-6` for `anthropic`, otherwise Pi's own | The model Pi uses |
 | `effort` | Pi's own default | Thinking level: `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
 
 A child template that sets `provider` without `model` gets the new provider's default model, never the parent's model.
@@ -274,7 +274,7 @@ opencode shows no isx footer: it has no place for one.
 | --- | --- | --- |
 | `provider` | `anthropic` | The API opencode talks to by default; also accepts `openai` and `google` |
 | `providers` | none | More providers whose models opencode can change to, separated by spaces: `anthropic`, `openai`, `google` |
-| `model` | `claude-sonnet-5-5` for `anthropic`, otherwise opencode's own | The model opencode uses |
+| `model` | `claude-sonnet-5-6` for `anthropic`, otherwise opencode's own | The model opencode uses |
 | `small-model` | opencode's own | The model for small tasks such as session titles; setting `model` does not change it |
 | `effort` | The model's own default | Reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; needs `model`, except with `anthropic` |
 

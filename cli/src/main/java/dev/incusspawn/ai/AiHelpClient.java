@@ -84,7 +84,7 @@ public class AiHelpClient {
 
     /**
      * Input tokens split by how they were billed, as the provider reported them: the uncached
-     * remainder, those read from the prompt cache (0.05x on Sonnet 5.5), and those written to it (~1.25x).
+     * remainder, those read from the prompt cache (0.05x on Claude Sonnet), and those written to it (~1.25x).
      * OpenAI caches on its own and reports no writes.
      */
     public record Usage(long inputTokens, long cacheReadTokens, long cacheWriteTokens, long outputTokens) {
@@ -554,7 +554,7 @@ public class AiHelpClient {
     /**
      * The Messages API {@code system} field as text blocks, each ending in a cache breakpoint.
      * The documentation is the same for every question, so after the first one it is read from
-     * the cache at a twentieth of the input price on Sonnet 5.5. The default 5-minute lifetime
+     * the cache at a twentieth of the input price on Claude Sonnet. The default 5-minute lifetime
      * fits help traffic: a cache read renews it, so follow-ups keep it warm, while the 1-hour
      * lifetime doubles the write cost for questions too sparse to repay it.
      */
@@ -572,8 +572,8 @@ public class AiHelpClient {
 
     /**
      * A Messages API request for one question, on the Claude API ({@code model}) or Vertex
-     * ({@code anthropic_version}, the model being in the URL), at {@link #EFFORT}: at its default
-     * Sonnet 5.5 thinks before every answer (design/accounts.md "AI help credentials" has the measurement).
+     * ({@code anthropic_version}, the model being in the URL), at {@link #EFFORT}. Claude Sonnet's thinking
+     * cannot be turned off, so effort is what bounds it (design/accounts.md "AI help credentials").
      */
     static JqObject messagesBody(String versionKey, String version, String question, List<String> systemBlocks) {
         return messagesBody(versionKey, version, List.of(new Message.UserText(question)), systemBlocks, List.of(), true, HELP);
