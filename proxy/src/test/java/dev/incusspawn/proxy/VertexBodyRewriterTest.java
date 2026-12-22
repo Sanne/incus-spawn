@@ -248,17 +248,16 @@ class VertexBodyRewriterTest {
     }
 
     /**
-     * Nesting is bounded as {@code parseStrict} bounded it, at 10,000 levels. The tree translation
+     * Nesting is bounded at 10,000 levels. The tree translation, whose parse had the same limit then,
      * could not reach that far: its recursion overflowed the stack a few thousand levels down, an
      * Error nothing caught, which left the client without an answer.
      */
     @Test
-    void depthIsBoundedWhereParseStrictBoundedIt() {
+    void depthIsBounded() {
         assertNull(rewrite(deep(VertexBodyRewriter.MAX_DEPTH)).refusal());
         assertNull(rewrite(deepObject(VertexBodyRewriter.MAX_DEPTH)).refusal());
         assertInstanceOf(VertexBodyRewriter.InvalidBody.class, rewrite(deep(VertexBodyRewriter.MAX_DEPTH + 1)).refusal());
         assertInstanceOf(VertexBodyRewriter.InvalidBody.class, rewrite(deepObject(VertexBodyRewriter.MAX_DEPTH + 1)).refusal());
-        assertThrows(IllegalArgumentException.class, () -> JqValues.parseStrict(deep(VertexBodyRewriter.MAX_DEPTH + 1)));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -354,8 +353,9 @@ class VertexBodyRewriterTest {
             // one: it reads the body as 0.2.3 did, and the rewriter still refuses one in a name it reads
             var loneSurrogate = refusedWith(first, "Unpaired surrogate");
             var expected = loneSurrogate ? legacy(Jjq.replaceLoneSurrogateEscapes(body.toString()).getBytes(StandardCharsets.UTF_8)) : first;
-            // Duplicate keys are the one deliberate departure: tested on their own below
-            if (refusedWith(expected, "Duplicate key")) continue;
+            // Two deliberate departures, each tested on its own below: duplicate keys, and the size
+            // of a number, which jjq limits since 0.3.0
+            if (refusedWith(expected, "Duplicate key") || refusedWith(expected, "Number scale")) continue;
             var got = rewrite(bytes);
             if (got.refusal() instanceof VertexBodyRewriter.RefusedBody) {
                 // A mutation that made the body name its model or stream twice, or a model with a slash
@@ -578,6 +578,15 @@ class VertexBodyRewriterTest {
         var expected = bytes("{\"messages\":[\"\\ud800 lone\",\"", 0xFF, 0xC1, 0xAF, "\",1.0e2,-0,0.10],"
                 + "\"anthropic_version\":\"vertex-2023-10-16\"}");
         assertArrayEquals(expected, out.body());
+    }
+
+    /** jjq refuses a number this long or this large (#3242); the rewriter never makes one a value. */
+    @Test
+    void aNumberOfAnySizeIsForwardedAsSent() {
+        for (var number : new String[] {"1e20000", "1e99999999999", "9".repeat(5_000)}) {
+            assertEquals("{\"messages\":[" + number + "],\"anthropic_version\":\"vertex-2023-10-16\"}",
+                    body(rewrite("{\"messages\":[" + number + "],\"model\":\"m\"}")));
+        }
     }
 
     @Test

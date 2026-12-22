@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 /**
  * Translates a standard Messages request body into Vertex's rawPredict as its bytes arrive, so a
- * body is never held whole to be translated (#1315). It validates the JSON as strictly as
+ * body is never held whole to be translated (#1315). It validates the JSON's syntax as strictly as
  * {@code JqValues.parseStrict} did, which is what the translation used before, and copies every
  * value it keeps byte for byte:
  * <ul>
@@ -46,9 +46,9 @@ import java.util.regex.Pattern;
  * <p>
  * Where it parts from the tree translation it replaces (decided on #1315): a duplicate key is
  * forwarded as sent unless it is a top-level {@code model} or {@code stream}, which are refused;
- * malformed Unicode and number spelling in values are forwarded as sent, not re-encoded; and a name
- * the rewriter compares, or the {@code model} that goes into the URL, must be well-formed, or the
- * request is refused.
+ * malformed Unicode and numbers in values are forwarded as sent, whatever their spelling or size, and
+ * not re-encoded; and a name the rewriter compares, or the {@code model} that goes into the URL, must
+ * be well-formed, or the request is refused.
  * <p>
  * A body already in Vertex's format ({@link #vertexFormat}) is rewritten by the same rule for tool
  * definitions and nothing else (#1568): every other member, {@code model}, {@code anthropic_version}
@@ -58,7 +58,7 @@ import java.util.regex.Pattern;
 class VertexBodyRewriter {
     private static final Pattern DATE_SUFFIX = Pattern.compile("-\\d{8}$");
 
-    /** {@code parseStrict}'s own limit: 10,000 levels parse, 10,001 do not. */
+    /** 10,000 levels are taken, 10,001 are not; {@code parseStrict} takes 1,000 since jjq 0.3.0. */
     static final int MAX_DEPTH = 10_000;
     /** Longer than any name the rewriter compares ({@code anthropic_version} is 17). */
     static final int MAX_NAME_CHARS = 32;

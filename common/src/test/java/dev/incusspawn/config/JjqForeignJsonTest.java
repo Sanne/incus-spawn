@@ -50,19 +50,19 @@ class JjqForeignJsonTest {
     void everyOtherMalformationIsRefusedSayingWhatAndWhere() {
         assertRefused("{\"a\":\"\\q\"}", "Invalid escape '\\q' at line 1, column 8");
         assertRefused("{\"a\":\"x\"", "Unterminated object at line 1, column 9");
-        assertRefused("{\"a\":1} x", "Invalid numeric literal at EOF at line 1, column 9");
-        assertRefused("{\"a\":\"x}", "Unterminated string");
-        assertRefused("{\"a\":\"\\u\uFF24800\"}", "Invalid \\u escape sequence at line 1, column 8");
+        assertRefused("{\"a\":1} x", "Unexpected trailing content after JSON value at line 1, column 9");
+        assertRefused("{\"a\":\"x}", "Unterminated string at line 1, column 9");
+        assertRefused("{\"a\":\"\\u\uFF24800\"}", "Invalid \\u escape sequence at line 1, column 9");
         assertRefused("{\"a\":1,\"a\":2}", "Duplicate key \"a\" at line 1, column 8");
-        assertRefused("{\n\"a\":\ntru}", "Invalid literal, expected 'true' at line 3, column 1");
+        assertRefused("{\n\"a\":\ntru}", "Invalid literal at line 3, column 1");
     }
 
     @Test
     void aLoneSurrogateDoesNotExcuseAnotherFault() {
         // The replacement keeps every length, so the position is the one in the document as written
         assertRefused("{\"a\":\"\\ud83d\",\"b\":\"\\q\"}", "Invalid escape '\\q' at line 1, column 21");
-        assertRefused("{\"a\":\"\\ud83d\"} x", "Invalid numeric literal at EOF at line 1, column 16");
-        assertRefused("{\"a\":\"\\ud83d", "Unterminated string");
+        assertRefused("{\"a\":\"\\ud83d\"} x", "Unexpected trailing content after JSON value at line 1, column 16");
+        assertRefused("{\"a\":\"\\ud83d", "Unterminated string at line 1, column 13");
     }
 
     @Test
@@ -81,6 +81,10 @@ class JjqForeignJsonTest {
     void theMessageNeverQuotesTheDocument() {
         var e = assertThrows(IllegalArgumentException.class, () -> Jjq.parseForeign("{\"secret\":\"s3cr3t\"} x", "x.json"));
         assertFalse(e.getMessage().contains("s3cr3t"), e.getMessage());
+        for (var pasted : new String[] {"{\"key\":sk-s3cr3t}", "{\"key\":\"k\" sk-s3cr3t}", "{sk-s3cr3t}", "[1 s3cr3t]", "s3cr3t"}) {
+            var refused = assertThrows(IllegalArgumentException.class, () -> Jjq.parseForeign(pasted, "x.json"), pasted);
+            assertFalse(refused.getMessage().contains("s3cr"), refused.getMessage());
+        }
         assertNull(e.getCause(), "jjq's own message quotes the document, so a stack trace would too");
         assertTrue(e.getStackTrace()[0].getClassName().startsWith("io.hyperfoil.tools.jjq"), "where jjq refused");
     }

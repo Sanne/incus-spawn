@@ -68,6 +68,18 @@ class ChatGptSessionStoreTest {
         }
     }
 
+    /** Its message reaches a warning and the proxy's log, and jjq's own quotes the piece it stopped at. */
+    @Test
+    void aMalformedSessionFileIsRefusedWithoutQuotingAToken() throws Exception {
+        var store = store();
+        store.create("sso", tokens("a"));
+        Files.writeString(store.file("sso"), "{\"tokens\":{\"access_token\":s3cr3t}}");
+        var refused = assertThrows(IllegalStateException.class, () -> store.read("sso"));
+        assertTrue(refused.getMessage().endsWith("Invalid number at line 1, column 27"), refused.getMessage());
+        assertFalse(refused.getMessage().contains("s3cr3t"), refused.getMessage());
+        assertNull(refused.getCause());
+    }
+
     @Test
     void aCopyACrashLeftBesideTheSessionIsRemovedBySavingOrRemovingIt() throws Exception {
         var store = store();
