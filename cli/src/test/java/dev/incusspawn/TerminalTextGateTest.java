@@ -82,6 +82,8 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/ConfigBackup.java",
             "src/main/java/dev/incusspawn/command/CredentialSetup.java",
             "src/main/java/dev/incusspawn/command/DestroyCommand.java",
+            "src/main/java/dev/incusspawn/command/DoctorCommand.java",
+            "src/main/java/dev/incusspawn/command/DoctorExplain.java",
             "src/main/java/dev/incusspawn/command/ExampleTemplate.java",
             "src/main/java/dev/incusspawn/command/ExecCommand.java",
             "src/main/java/dev/incusspawn/command/GitRemoteHelperCommand.java",

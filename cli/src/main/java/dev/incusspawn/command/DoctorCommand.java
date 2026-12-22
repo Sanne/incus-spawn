@@ -48,6 +48,7 @@ import dev.incusspawn.util.MacKeychainTrust;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmAgentClient;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.vm.VmException;
@@ -84,6 +85,12 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
 
 /**
  * Runs a battery of health checks across the host, VM, and vsock tunnel and reports a
@@ -171,7 +178,7 @@ public class DoctorCommand extends BaseCommand {
             if (!explain) throw new IllegalArgumentException("--account names the account that explains the findings; it needs --explain");
             var refused = refusedBeforeChecks(spawnConfig(), account);
             if (refused != null) {
-                BuildOutput.error(refused.getMessage(), refused.advice());
+                BuildOutput.error(lines(refused.getMessage()), TerminalText.each(refused.advice()));
                 return CommandResult.valueOf(1);
             }
         }
@@ -208,11 +215,12 @@ public class DoctorCommand extends BaseCommand {
                 return exitFor(findings);
             }
 
-            try (var group = BuildOutput.group("What to do about " + actionable.size() + (actionable.size() == 1 ? " issue" : " issues"), null)) {
+            try (var group = BuildOutput.group(format(actionable.size() == 1
+                    ? "What to do about %s issue" : "What to do about %s issues", number(actionable.size())), null)) {
                 var fixes = offered(actionable);
                 for (int i = 0; i < actionable.size(); i++) {
                     var f = actionable.get(i);
-                    BuildOutput.step(f.status().symbol + " " + f.label());
+                    BuildOutput.step(heading(f));
                     applyOrSuggest(fixes.get(i), prompts);
                 }
             }
@@ -299,12 +307,17 @@ public class DoctorCommand extends BaseCommand {
         return offers;
     }
 
+    /** The finding an offer is for: its mark and its label, which can name an instance, a template or a path. */
+    private static TerminalText heading(Finding f) {
+        return format("%s %s", line(f.status().symbol), lines(f.label()));
+    }
+
     /** Offers what the notes among the findings can apply, after the problems' fixes. */
     static void offer(List<Finding> offers, Prompts prompts) {
         if (offers.isEmpty()) return;
         try (var group = BuildOutput.group("What isx can change", null)) {
             for (var f : offers) {
-                BuildOutput.step(f.status().symbol + " " + f.label());
+                BuildOutput.step(heading(f));
                 applyOrSuggest(f.remediation(), prompts);
             }
         }
@@ -313,11 +326,11 @@ public class DoctorCommand extends BaseCommand {
     /** Prompt to apply a remediation (TTY), or print the suggestion when non-interactive. */
     static void applyOrSuggest(Remediation r, Prompts prompts) {
         if (r.action() == null) {
-            BuildOutput.stepNote(r.description());
+            BuildOutput.stepNote(lines(r.description()));
             return;
         }
         if (prompts == null) {
-            BuildOutput.stepNote(r.description() + ": isx offers to do this when you run 'isx doctor' in a terminal");
+            BuildOutput.stepNote(format("%s: isx offers to do this when you run 'isx doctor' in a terminal", lines(r.description())));
             return;
         }
         for (var sentence : r.before()) {
@@ -329,7 +342,7 @@ public class DoctorCommand extends BaseCommand {
                 try {
                     r.declined().run();
                 } catch (Exception e) {
-                    BuildOutput.warn("Could not keep your answer: " + failure(e));
+                    BuildOutput.warn(format("Could not keep your answer: %s", lines(failure(e))));
                 }
             }
             return;
@@ -338,7 +351,7 @@ public class DoctorCommand extends BaseCommand {
             r.action().run();
             BuildOutput.stepNote("Done");
         } catch (Exception e) {
-            BuildOutput.warn("Could not do it: " + failure(e));
+            BuildOutput.warn(format("Could not do it: %s", lines(failure(e))));
         }
     }
 
@@ -1088,8 +1101,8 @@ public class DoctorCommand extends BaseCommand {
                         var created = CowPoolBacking.create(CowPoolBacking::filesystemOf, skipTrim,
                                 CowPoolBacking::runCapturingStderr, DoctorCommand::makeDisksDir,
                                 // The explanation can quote what the command printed: shown as text
-                                (msg, details) -> BuildOutput.warn(msg,
-                                        details.stream().map(BuildOutput::guestText).toArray(String[]::new)));
+                                (msg, details) -> BuildOutput.warn(lines(msg),
+                                        details.stream().map(TerminalText::guest).toArray(TerminalText[]::new)));
                         if (created.result().exitCode() != 0) {
                             var why = CowPoolBacking.failureExplanation(created.result().stderr());
                             throw new RuntimeException("Failed to create pool: " + (why.isEmpty()
@@ -1277,7 +1290,7 @@ public class DoctorCommand extends BaseCommand {
             }
             var reply = replyOpt.get();
             if ("deleted".equals(reply)) {
-                BuildOutput.stepNote("deleted " + ref.path());
+                BuildOutput.stepNote(format("deleted %s", line(ref.path())));
             } else if ("error: unknown verb".equals(reply)) {
                 throw new IOException("this appliance does not support removing a single subvolume yet;"
                         + " wipe the pool instead with 'isx vm reset', or update the appliance");
@@ -2672,14 +2685,13 @@ public class DoctorCommand extends BaseCommand {
                                 var incusClient = incus();
                                 var migrated = InstanceNetwork.migrateAllInstancesToNewSubnet(
                                         incusClient);
-                                BuildOutput.stepNote("Migrated " + migrated + " instance"
-                                        + (migrated == 1 ? "" : "s") + ".");
+                                BuildOutput.stepNote(format(migrated == 1 ? "Migrated %s instance." : "Migrated %s instances.",
+                                        number(migrated)));
                                 var remaining = InstanceNetwork.findStaleSubnetInstances(
                                         incusClient);
                                 if (!remaining.isEmpty()) {
-                                    BuildOutput.warn(remaining.size()
-                                            + " instance(s) could not be migrated: "
-                                            + String.join(", ", remaining));
+                                    BuildOutput.warn(format("%s instance(s) could not be migrated: %s",
+                                            number(remaining.size()), line(String.join(", ", remaining))));
                                 }
                             }));
         } catch (Exception e) {
@@ -3167,7 +3179,7 @@ public class DoctorCommand extends BaseCommand {
             config = spawnConfig();
             material = SupportBundle.collect(config, formatFindings(findings, false), findingsToJson(findings));
         } catch (Exception e) {
-            BuildOutput.error("could not collect the support material: " + failure(e));
+            BuildOutput.error(format("could not collect the support material: %s", lines(failure(e))));
             return false;
         }
         boolean ok = !bundle || generateBundle(material);
@@ -3181,20 +3193,20 @@ public class DoctorCommand extends BaseCommand {
         try {
             result = material.writeArchive();
         } catch (Exception e) {
-            BuildOutput.error("could not generate the support archive: " + failure(e));
+            BuildOutput.error(format("could not generate the support archive: %s", lines(failure(e))));
             return false;
         }
 
-        try (var group = BuildOutput.group("Support archive", result.archive().toString())) {
-            BuildOutput.step(result.fileCount() + " files: findings, versions, logs, proxy and"
-                    + " instance state, and config.yaml with its secrets removed");
-            BuildOutput.step(describeRedactions(result));
+        try (var group = BuildOutput.group(literal("Support archive"), line(result.archive()))) {
+            BuildOutput.step(format("%s files: findings, versions, logs, proxy and"
+                    + " instance state, and config.yaml with its secrets removed", number(result.fileCount())));
+            BuildOutput.step(line(describeRedactions(result)));
         }
         try (var group = BuildOutput.group("What to do with it", null)) {
             // tar does not create the -C target, so the mkdir is part of the instruction, and the
             // archive path is quoted because a home directory may contain spaces.
-            BuildOutput.step("1. Review it first:  mkdir -p /tmp/isx-bundle && tar xzf '"
-                    + result.archive() + "' -C /tmp/isx-bundle");
+            BuildOutput.step(format("1. Review it first:  mkdir -p /tmp/isx-bundle && tar xzf '%s' -C /tmp/isx-bundle",
+                    line(result.archive())));
             BuildOutput.step("2. Open an issue at " + SupportBundle.ISSUE_URL);
             BuildOutput.step("3. Attach the archive. See REDACTIONS.txt inside for what was withheld.");
         }
@@ -3222,7 +3234,11 @@ public class DoctorCommand extends BaseCommand {
         return formatFindings(findings, true);
     }
 
-    /** {@code offeredLater}: a note with something to run is offered after the list, so its text is left out here. */
+    /**
+     * The findings as text safe to draw: a detail can quote what a guest printed, and the results
+     * stream prints what it is given. {@code offeredLater}: a note with something to run is offered
+     * after the list, so its text is left out here.
+     */
     static String formatFindings(List<Finding> findings, boolean offeredLater) {
         var sb = new StringBuilder();
         for (var f : findings) {
@@ -3235,7 +3251,7 @@ public class DoctorCommand extends BaseCommand {
                 sb.append("    ").append(f.remediation().description()).append("\n");
             }
         }
-        return sb.toString();
+        return lines(sb).text();
     }
 
     /**
