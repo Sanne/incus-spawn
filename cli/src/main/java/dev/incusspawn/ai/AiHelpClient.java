@@ -395,6 +395,16 @@ public class AiHelpClient {
         }
     }
 
+    /** The host's gcloud access token, for the turns of one question: gcloud starts at the first Vertex request, and not again. */
+    static final class GcloudToken {
+        private String token;
+
+        String get() throws IOException {
+            if (token == null) token = getGcloudAccessToken();
+            return token;
+        }
+    }
+
     /**
      * Sends one turn of a multi-turn conversation to {@code target}, streaming any text deltas to
      * {@code onChunk} and collecting any tool calls returned in the stream. When {@code allowToolCalls}
@@ -402,8 +412,8 @@ public class AiHelpClient {
      * {@code tool_use}/{@code tool_result} blocks, and preserves the prompt-cache prefix) with
      * tool calling disabled via the provider's {@code none} mode.
      */
-    public static Turn sendTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
-                                boolean allowToolCalls, SpawnConfig config, Target target, Effort effort,
+    static Turn sendTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
+                                boolean allowToolCalls, SpawnConfig config, Target target, GcloudToken gcloud, Effort effort,
                                 Consumer<String> onChunk) throws IOException {
         try {
             var limits = effort == null || effort == Effort.MEDIUM
@@ -413,7 +423,7 @@ public class AiHelpClient {
                 case ANTHROPIC -> streamAnthropicTurn(history, systemBlocks, toolList, allowToolCalls, target.model(),
                         claudeAccount(config, target), limits, onChunk);
                 case VERTEX -> streamVertexTurn(history, systemBlocks, toolList, allowToolCalls, target.model(),
-                        claudeAccount(config, target), limits, onChunk);
+                        claudeAccount(config, target), gcloud, limits, onChunk);
                 case OPENAI -> streamOpenAiTurn(history,
                         systemBlocks.size() == 1 ? systemBlocks.getFirst() : String.join("", systemBlocks),
                         toolList, allowToolCalls, target.model(), targetKey(config, target), limits, onChunk);
@@ -694,13 +704,13 @@ public class AiHelpClient {
                                       SpawnConfig.ClaudeAccount account, Limits limits,
                                       Consumer<String> onChunk) throws IOException {
         return streamVertexTurn(List.of(new Message.UserText(question)), systemBlocks, List.of(), true,
-                model, account, limits, onChunk).streamEnd();
+                model, account, new GcloudToken(), limits, onChunk).streamEnd();
     }
 
     private static Turn streamVertexTurn(List<Message> history, List<String> systemBlocks, List<ToolSpec> tools,
                                          boolean allowToolCalls, String model, SpawnConfig.ClaudeAccount account,
-                                         Limits limits, Consumer<String> onChunk) throws IOException {
-        var gcpToken = getGcloudAccessToken();
+                                         GcloudToken gcloud, Limits limits, Consumer<String> onChunk) throws IOException {
+        var gcpToken = gcloud.get();
 
         var body = messagesBody("anthropic_version", VERTEX_VERSION, history, systemBlocks, tools, allowToolCalls, limits);
 
