@@ -63,6 +63,8 @@ class ApiRequestBodyTest {
     static MitmProxy proxy;
     static MitmProxy oauthProxy;
     static MitmProxy vertexProxy;
+    /** The Vertex proxy's clock, which a test moves past the client's budget instead of waiting it out (#3425). */
+    static final AdvancingClock CLOCK = new AdvancingClock();
     /** Makes the Vertex proxy's token fetch fail, as gcloud does when its login has lapsed. */
     static volatile boolean gcloudFails;
     /** Makes the Vertex proxy's {@code prepareApiHead} fail asynchronously. */
@@ -793,7 +795,7 @@ class ApiRequestBodyTest {
      */
     @Test
     void aTricklingRefusedBodyIsClosedAtTheCap() throws Exception {
-        withLinger(4000, 2000, () -> withNoRoomToSpill((socket, refusal) -> {
+        withLinger(2000, 1000, () -> withNoRoomToSpill((socket, refusal) -> {
             var body = largeMessages(256 * 1024);
             socket.write(head("POST", "api.anthropic.com", "/v1/messages",
                     "Content-Length: " + (body.length() + 1000)) + body);
@@ -806,7 +808,7 @@ class ApiRequestBodyTest {
             assertTrue(refusal.closed().isDone(), "a body trickling in held its refused connection for 10 s");
             // Counted from after the refusal, so it may be short of the cap, but not by half
             var held = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - refusedAt);
-            assertTrue(held >= 1000, "closed after " + held + " ms, before the 2000 ms cap");
+            assertTrue(held >= 500, "closed after " + held + " ms, before the 1000 ms cap");
             refusal.assertRefused();
         }));
     }
@@ -941,28 +943,35 @@ class ApiRequestBodyTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"no-answer", "hold-open"})
     void stalledVertexCallIsCutAtTheBudget(String model) throws Exception {
         heldOpen = new CompletableFuture<>();
-        RelayRequestBodyTest.withBudget(vertexProxy.upstream, 1_000, () -> withSpoolBudget(SpoolBudget.DEFAULT_LIMIT, () -> {
+        unanswered = new CompletableFuture<>();
+        CLOCK.forget();
+        vertexProxy.upstream.clock = CLOCK;
+        withSpoolBudget(SpoolBudget.DEFAULT_LIMIT, () -> {
             var path = "/v1/projects/proj/locations/us-east5/publishers/anthropic/models/" + model + ":streamRawPredict";
             var body = "{\"anthropic_version\":\"vertex-2023-10-16\",\"messages\":[]}";
             var socket = connect(vertexProxy, "api.anthropic.com");
-            var answer = RelayRequestBodyTest.collectUntilClose(socket);
+            var bytes = new StringBuffer();
+            var answer = new CompletableFuture<Void>();
+            socket.handler(b -> bytes.append(b.toString(StandardCharsets.UTF_8)));
+            socket.closeHandler(v -> answer.complete(null));
             socket.write(head("POST", "api.anthropic.com", path, "Content-Length: " + body.length()) + body);
-            String reply;
-            try {
-                reply = answer.get(5, TimeUnit.SECONDS);
-            } catch (java.util.concurrent.TimeoutException e) {
-                socket.close();
-                reply = fail("A stalled Vertex call was not cut within five times the budget");
-            }
+            // Upstream has the call, and the client what upstream answers of it, before the silence
             if (model.equals("hold-open")) {
-                assertTrue(reply.startsWith("HTTP/1.1 200") && reply.contains("message_start"), reply);
+                Eventually.await("the client to have the first event", () -> bytes.indexOf("message_start") >= 0);
+            } else {
+                unanswered.get(5, TimeUnit.SECONDS);
+            }
+            RelayRequestBodyTest.passTheBudget(CLOCK, vertexProxy.upstream, answer);
+            var reply = bytes.toString();
+            if (model.equals("hold-open")) {
+                assertTrue(reply.startsWith("HTTP/1.1 200"), reply);
                 var upstream = heldOpen.get(5, TimeUnit.SECONDS);
                 ArtifactCacheProxyTest.await("upstream's stream to be reset", upstream::closed);
             } else {
                 assertTrue(reply.startsWith("HTTP/1.1 502"), reply);
                 assertTrue(reply.contains("Upstream timed out"), reply);
             }
-        }));
+        });
     }
 
     /**

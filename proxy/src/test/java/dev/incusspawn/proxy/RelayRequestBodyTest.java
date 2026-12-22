@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.util.Eventually;
 
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -20,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -43,15 +45,13 @@ class RelayRequestBodyTest {
     static Path tempHome;
 
     static String origHome;
-    /**
-     * The client's silence budget of the tests that wait on it, over real sockets: long enough
-     * that a byte every quarter of it is never late on a loaded runner, far shorter than
-     * production's, which a test would wait out (#3425).
-     */
-    static final long BUDGET_MILLIS = 1000;
 
     static Vertx vertx;
     static MitmProxy proxy;
+    /** The proxy's clock, which a test moves past the client's budget instead of waiting it out (#3425). */
+    static final AdvancingClock CLOCK = new AdvancingClock();
+    /** How much of the upload the last {@code /answer-...} request has brought upstream. */
+    static volatile long uploaded;
     static NetClient client;
     static int mitmPort;
     /** What each upstream received, by host. */
@@ -80,6 +80,7 @@ class RelayRequestBodyTest {
             spec.append(host).append("=127.0.0.1:").append(NpmCacheProxyTest.listen(server));
         }
         assertTrue(ProxyMain.applyBenchUpstream(proxy, spec.toString(), ""));
+        proxy.upstream.clock = CLOCK;
         ContainerTls.startInBackground(proxy);
         mitmPort = proxy.mitmPort();
 
@@ -100,14 +101,13 @@ class RelayRequestBodyTest {
             // and the end once the upload has all come, with how much of it did
             var resp = req.response().setChunked(true);
             resp.write(Buffer.buffer(new byte[LONG_ANSWER]));
-            var got = new long[1];
-            req.handler(chunk -> got[0] += chunk.length());
-            req.endHandler(v -> resp.end("done:" + got[0]));
+            countUpload(req);
+            req.endHandler(v -> resp.end("done:" + uploaded));
             return;
         }
         if (req.path().startsWith("/answer-then-stall/")) {
             // Answers before it has the upload, reads the upload, and never sends another byte
-            req.handler(ignored -> {});
+            countUpload(req);
             req.response().setChunked(true).write("started");
             return;
         }
@@ -132,6 +132,15 @@ class RelayRequestBodyTest {
             return;
         }
         req.body().onSuccess(body -> record(host, req, body));
+    }
+
+    static void countUpload(HttpServerRequest req) {
+        uploaded = 0;
+        req.handler(chunk -> uploaded += chunk.length());
+    }
+
+    static void awaitUploaded(long bytes) throws Exception {
+        Eventually.await("upstream to have " + bytes + " bytes of the upload", () -> uploaded == bytes);
     }
 
     static void record(String host, HttpServerRequest req, Buffer body) {
@@ -262,19 +271,25 @@ class RelayRequestBodyTest {
     void stalledConnectAfterTheBodyIsCutAtTheBudget() throws Exception {
         var host = "quay.io";
         // Accepts the connection and never answers the handshake
-        var blackHole = vertx.createNetServer().connectHandler(socket -> socket.handler(ignored -> {}));
+        var connected = new CompletableFuture<Void>();
+        var blackHole = vertx.createNetServer().connectHandler(socket -> {
+            socket.handler(ignored -> {});
+            connected.complete(null);
+        });
         var port = blackHole.listen(0, "127.0.0.1").toCompletionStage().toCompletableFuture()
                 .get(5, TimeUnit.SECONDS).actualPort();
         proxy.overrideUpstream(host, "127.0.0.1", port);
         try {
-            withBudget(BUDGET_MILLIS, () -> {
-                var answer = exchange(host, Buffer.buffer("POST /v2/app/blobs/uploads/ HTTP/1.1\r\n"
-                        + "Host: " + host + "\r\n"
-                        + "Content-Length: 2\r\n"
-                        + "Connection: close\r\n\r\n{}"), 6);
-                assertTrue(answer.startsWith("HTTP/1.1 502"), answer);
-                assertTrue(answer.contains("Upstream timed out"), answer);
-            });
+            CLOCK.forget();
+            var answer = collectUntilClose(connect(host), Buffer.buffer("POST /v2/app/blobs/uploads/ HTTP/1.1\r\n"
+                    + "Host: " + host + "\r\n"
+                    + "Content-Length: 2\r\n"
+                    + "Connection: close\r\n\r\n{}"));
+            connected.get(5, TimeUnit.SECONDS);
+            passTheBudget(CLOCK, proxy.upstream, answer);
+            var reply = answer.get();
+            assertTrue(reply.startsWith("HTTP/1.1 502"), reply);
+            assertTrue(reply.contains("Upstream timed out"), reply);
         } finally {
             blackHole.close();
         }
@@ -424,96 +439,95 @@ class RelayRequestBodyTest {
     @Test
     void uploadIsNotCutWhileTheClientSendsAfterAnEarlyAnswer() throws Exception {
         var host = "ghcr.io";
-        withBudget(BUDGET_MILLIS, () -> {
-            var socket = connect(host);
-            socket.pause();
-            var answer = collectUntilClose(socket);
-            socket.write(Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
-                    + "Host: " + host + "\r\n"
-                    + "Content-Length: 9\r\n"
-                    + "Connection: close\r\n\r\n"
-                    + "a"));
-            Thread.sleep(BUDGET_MILLIS / 4);
-            // Takes the early answer: the proxy's write queue to it drains
-            socket.resume();
-            // Twice the budget, a byte at a time
-            for (var b : "bcdefghi".toCharArray()) {
-                Thread.sleep(BUDGET_MILLIS / 4); // pause is the test: a byte every quarter budget outlasts it
-                socket.write(String.valueOf(b));
-            }
-            var reply = answer.get(10, TimeUnit.SECONDS);
-            assertTrue(reply.startsWith("HTTP/1.1 200"), reply.substring(0, Math.min(200, reply.length())));
-            assertTrue(reply.contains("done:9"), "the relay was cut before the upload ended");
-        });
+        CLOCK.forget();
+        var socket = connect(host);
+        socket.pause();
+        var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
+                + "Host: " + host + "\r\n"
+                + "Content-Length: 9\r\n"
+                + "Connection: close\r\n\r\n"
+                + "a"));
+        awaitUploaded(1);
+        letTheAnswerFillUp();
+        // Takes the early answer: the proxy's write queue to it drains
+        socket.resume();
+        // Four times the budget, a byte at a time, each within it
+        var sent = 1;
+        for (var b : "bcdefghi".toCharArray()) {
+            CLOCK.advance(Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis / 2));
+            socket.write(String.valueOf(b));
+            awaitUploaded(++sent);
+        }
+        var reply = answer.get(10, TimeUnit.SECONDS);
+        assertTrue(reply.startsWith("HTTP/1.1 200"), reply.substring(0, Math.min(200, reply.length())));
+        assertTrue(reply.contains("done:9"), "the relay was cut before the upload ended");
     }
 
     /** A client that holds back an early answer after its upload has ended is not cut for it. */
     @Test
     void clientHoldingBackAnEarlyAnswerAfterItsUploadIsNotCut() throws Exception {
         var host = "ghcr.io";
-        withBudget(BUDGET_MILLIS, () -> {
-            var socket = connect(host);
-            socket.pause();
-            var answer = collectUntilClose(socket);
-            socket.write(Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
-                    + "Host: " + host + "\r\n"
-                    + "Content-Length: 4\r\n"
-                    + "Connection: close\r\n\r\n"
-                    + "ab"));
-            // The early answer has filled what the client does not read by now
-            Thread.sleep(BUDGET_MILLIS / 4);
-            socket.write(Buffer.buffer("cd"));
-            // Twice the budget holding the answer back after the upload has ended
-            Thread.sleep(2 * BUDGET_MILLIS);
-            socket.resume();
-            var reply = answer.get(10, TimeUnit.SECONDS);
-            assertTrue(reply.startsWith("HTTP/1.1 200"), reply.substring(0, Math.min(200, reply.length())));
-            assertTrue(reply.contains("done:4"), "the relay was cut while the client held the answer back");
-        });
+        CLOCK.forget();
+        var budget = Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis);
+        var socket = connect(host);
+        socket.pause();
+        var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
+                + "Host: " + host + "\r\n"
+                + "Content-Length: 4\r\n"
+                + "Connection: close\r\n\r\n"
+                + "ab"));
+        awaitUploaded(2);
+        letTheAnswerFillUp();
+        socket.write(Buffer.buffer("cd"));
+        awaitUploaded(4);
+        // Three times the budget holding the answer back after the upload has ended: each time the
+        // relay waits a whole budget more
+        for (int i = 0; i < 3; i++) CLOCK.advancePastTimer("the relay to wait on the client, round " + i, budget);
+        Eventually.await("the relay to wait on the client still", () -> CLOCK.waits(budget));
+        socket.resume();
+        var reply = answer.get(10, TimeUnit.SECONDS);
+        assertTrue(reply.startsWith("HTTP/1.1 200"), reply.substring(0, Math.min(200, reply.length())));
+        assertTrue(reply.contains("done:4"), "the relay was cut while the client held the answer back");
     }
 
     /** Once the upload has ended, an upstream that stalls its early answer is cut at the budget. */
     @Test
     void stalledEarlyAnswerIsCutOnceTheUploadHasEnded() throws Exception {
         var host = "ghcr.io";
-        withBudget(BUDGET_MILLIS, () -> {
-            var socket = connect(host);
-            var answer = collectUntilClose(socket);
-            socket.write(Buffer.buffer("PUT /answer-then-stall/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
-                    + "Host: " + host + "\r\n"
-                    + "Content-Length: 4\r\n"
-                    + "Connection: close\r\n\r\n"
-                    + "ab"));
-            Thread.sleep(BUDGET_MILLIS / 4);
-            socket.write(Buffer.buffer("cd"));
-            try {
-                var reply = answer.get(3 * BUDGET_MILLIS, TimeUnit.MILLISECONDS);
-                assertTrue(reply.contains("started"), reply);
-            } catch (java.util.concurrent.TimeoutException e) {
-                socket.close();
-                fail("A stalled answer was not cut within three times the budget");
-            }
+        CLOCK.forget();
+        var socket = connect(host);
+        var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-then-stall/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
+                + "Host: " + host + "\r\n"
+                + "Content-Length: 4\r\n"
+                + "Connection: close\r\n\r\n"
+                + "ab"));
+        awaitUploaded(2);
+        socket.write(Buffer.buffer("cd"));
+        awaitUploaded(4);
+        passTheBudget(CLOCK, proxy.upstream, answer);
+        assertTrue(answer.get().contains("started"), answer.get());
+    }
+
+    /** Long enough for the early answer to fill what a client that does not read can take, which nothing here can see. */
+    static void letTheAnswerFillUp() throws InterruptedException {
+        Thread.sleep(250);
+    }
+
+    /**
+     * Moves {@code clock} past the client's silence budget until the relay ends {@code answer}: again
+     * when the relay waits a whole budget once more, since the upload may still count as going on at
+     * the first. Three budgets at most.
+     */
+    static void passTheBudget(AdvancingClock clock, Upstream upstream, CompletableFuture<?> answer) throws Exception {
+        var budget = Duration.ofMillis(upstream.clientSilenceBudgetMillis);
+        var from = clock.nanoTime();
+        clock.advancePastTimer("the relay to wait out the client's budget", budget);
+        Eventually.await("the client's budget to end its request", () -> {
+            if (!answer.isDone()) clock.advanceIfWaiting(budget);
+            return answer.isDone();
         });
-    }
-
-    interface Body {
-        void run() throws Exception;
-    }
-
-    /** Runs {@code body} with the client's silence budget at {@code millis}. */
-    static void withBudget(long millis, Body body) throws Exception {
-        withBudget(proxy.upstream, millis, body);
-    }
-
-    /** As above, for another proxy's {@code upstream}. */
-    static void withBudget(Upstream upstream, long millis, Body body) throws Exception {
-        var budget = upstream.clientSilenceBudgetMillis;
-        upstream.clientSilenceBudgetMillis = millis;
-        try {
-            body.run();
-        } finally {
-            upstream.clientSilenceBudgetMillis = budget;
-        }
+        var passed = Duration.ofNanos(clock.nanoTime() - from);
+        assertTrue(passed.compareTo(budget.multipliedBy(3)) <= 0, "cut only after " + passed + ", with a budget of " + budget);
     }
 
     /**
@@ -554,6 +568,13 @@ class RelayRequestBodyTest {
     static io.vertx.core.net.NetSocket connect(String host) throws Exception {
         return client.connect(mitmPort, "127.0.0.1", host)
                 .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    /** As below, once {@code request} is on its way. */
+    static CompletableFuture<String> collectUntilClose(io.vertx.core.net.NetSocket socket, Buffer request) {
+        var answer = collectUntilClose(socket);
+        socket.write(request);
+        return answer;
     }
 
     /** Everything the proxy sends on {@code socket} until it closes it. */
