@@ -74,7 +74,7 @@ class McpBridgeTest {
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
      * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
-     * a SIGTERM then takes two seconds, after which its pid is appended to {@code <pids>.released}.
+     * a SIGTERM then takes half a second, after which its pid is appended to {@code <pids>.released}.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
@@ -89,8 +89,8 @@ class McpBridgeTest {
               if [ "$method" = notify ]; then
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
-              if [ "$method" = slow ]; then sleep 1; fi
-              if [ "$method" = linger ]; then trap 'sleep 2; echo $$ >> "$2.released"; exit 0' TERM; fi
+              if [ "$method" = slow ]; then sleep 0.5; fi
+              if [ "$method" = linger ]; then trap 'sleep 0.5; echo $$ >> "$2.released"; exit 0' TERM; fi
               if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
               if [ "$method" = ask ]; then
                 printf '{"jsonrpc":"2.0","id":"s1","method":"elicitation/create","params":{}}\\n'

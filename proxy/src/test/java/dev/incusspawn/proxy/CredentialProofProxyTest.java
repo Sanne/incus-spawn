@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -946,13 +947,21 @@ class CredentialProofProxyTest {
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void theFirstNewProofWaitsForTheRefreshFloorAndOldProofsStayRefused(boolean websocket) throws Exception {
         serve(claude("api-key"));
-        // The floor is what this test checks, so its waits take real time
+        // The floor is what this test checks, so no wait passes by itself
         clock.passListingWaitsUpTo(Duration.ZERO);
         registry.refresh();
         var rotated = "66".repeat(32);
         stamp = ProofVerifier.stamp(rotated, ProofToken.declared());
         var fresh = "Bearer gho_isx_" + ProofToken.derive(rotated, "github");
-        assertEquals("Bearer ghp_outer", request(websocket, GITHUB, "Authorization", fresh).authorization());
+        var first = CompletableFuture.supplyAsync(() -> {
+            try { return request(websocket, GITHUB, "Authorization", fresh); }
+            catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+        });
+        // Not set at all when a slow runner got here after the floor had passed
+        Eventually.await("the new proof's wait for the next listing to pass",
+                () -> first.isDone() || clock.advanceIfWaiting(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS)));
+        assertEquals("Bearer ghp_outer", first.get(10, TimeUnit.SECONDS).authorization());
+        // The burst's wait takes real time: nothing here says when all eight are waiting
         var old = "Bearer " + ProofTestSupport.token("github", "gho_");
         int before = listings.get();
         var requests = java.util.stream.IntStream.range(0, 8).mapToObj(i -> CompletableFuture.supplyAsync(() -> {

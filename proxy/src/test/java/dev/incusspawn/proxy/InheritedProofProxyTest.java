@@ -66,6 +66,8 @@ class InheritedProofProxyTest {
     static volatile String listing;
 
     MitmProxy proxy;
+    /** The proxy's clock, and its registry's: a refused proof's wait for the next listing passes at once (#3425). */
+    final AdvancingClock clock = new AdvancingClock();
 
     @BeforeAll
     static void startUpstreams() throws Exception {
@@ -135,6 +137,7 @@ class InheritedProofProxyTest {
                 """.formatted(io.hyperfoil.tools.jjq.value.JqValues.toPrettyJsonString(io.hyperfoil.tools.jjq.value.JqString.of(ProofVerifier.stamp(INSTANCE_SECRET, ProofToken.declared()))), accounts);
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load());
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = clock;
         proxy.upstreamWsPort = apiPort;
         ContainerTls.startInBackground(proxy);
         proxy.overrideUpstream(API, "127.0.0.1", apiPort);
@@ -144,8 +147,9 @@ class InheritedProofProxyTest {
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return io.hyperfoil.tools.jjq.value.JqValues.parse(listing);
             }
-        });
+        }, clock::epochMillis);
         registry.refresh();
+        clock.passListingWaitsUpTo(Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         proxy.useInstanceRegistry(registry);
     }
 
@@ -224,7 +228,7 @@ class InheritedProofProxyTest {
         serve(INNER_ACCOUNT, pinned("inherit"));
         var rotated = "44".repeat(32);
         Files.writeString(secretFile, rotated + "\n");
-        Thread.sleep(1100);
+        clock.advance(Duration.ofMillis(1100));
 
         // The first request finds the secret old and has it read again in the background
         assertEquals(200, send(API, "/first", "token " + INSTANCE_PROOF));
