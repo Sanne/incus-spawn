@@ -9,6 +9,8 @@ A template is a machine image you build once, and every machine you branch from 
 This guide makes a template for one project: your agent, the packages the project builds with and a clone of its code.
 It starts from `tpl-agent`, the template `isx init` built for your agent.
 
+Your agent can also write the template for you to review: [Let your agent write an isx template](workshop.md).
+
 ## Before you start
 
 You need isx set up with `isx init`, which built `tpl-agent`: the [Quick Start](../../README.md#quick-start) covers both.

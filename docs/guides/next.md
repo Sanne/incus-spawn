@@ -14,7 +14,7 @@ None of it is required, and you can take the sections in any order.
 The template `isx init` wrote holds your agent and nothing of your code.
 
 - Add your project's packages and a clone of its code: [Write an isx template for your project](project-template.md).
-- Or let your agent write that template with you, in an instance, and review what it proposes: [`isx workshop`](../CLI.md#isx-workshop).
+- Or let your agent write that template with you, in an instance, and review what it proposes: [Let your agent write an isx template](workshop.md).
 - Give the agent a task and take its work back: [Run Claude Code in an isx sandbox](claude-code.md) or [Run Codex CLI in an isx sandbox](codex-cli.md).
 - Read a real project's template: [Contribute to Quarkus from an isx sandbox](contribute-to-quarkus.md).
 
