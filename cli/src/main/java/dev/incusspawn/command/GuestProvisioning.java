@@ -163,8 +163,7 @@ public class GuestProvisioning {
                 ? format("%s to install (%s already installed)", toInstall, TerminalText.number(alreadyInstalled))
                 : format("%s to install", toInstall);
         try (var group = BuildOutput.group(TerminalText.literal("Packages"), pkgDetail)) {
-            // list prints its items as given, and a template names its packages (#1610)
-            group.list(allPackages.stream().map(OutputFormat::oneLine).toList());
+            group.list(allPackages.stream().map(TerminalText::line).toList());
             var rest = new ArrayList<String>(List.of("install", "-y"));
             rest.addAll(allPackages);
             // Label carries no count: the group header states the requested packages, while

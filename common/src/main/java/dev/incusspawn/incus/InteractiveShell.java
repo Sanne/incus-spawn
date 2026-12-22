@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.number;
 
 import dev.incusspawn.incus.IncusClient.ShellPrep;
@@ -62,7 +63,7 @@ final class InteractiveShell {
      */
     ShellStatusBar.Leave session(String container, String user, ShellPrep prep, ShellMenu menu, boolean inTmux, String term) {
         var title = "isx:" + container;
-        BuildOutput.pushWindowTitle(title);
+        BuildOutput.pushWindowTitle(line(title));
 
         String savedWindowName = null;
         String savedStatusRight = null;

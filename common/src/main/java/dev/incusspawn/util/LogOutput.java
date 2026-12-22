@@ -47,7 +47,7 @@ final class LogOutput implements Output {
     @Override public void step(TerminalText msg) { lines(info, msg); }
     @Override public void stepNote(TerminalText msg) { lines(info, msg); }
     @Override public void ok(TerminalText msg) { lines(info, msg); }
-    @Override public void list(Collection<String> items) { lines(info, String.join(", ", items)); }
+    @Override public void list(Collection<TerminalText> items) { lines(info, TerminalText.join(", ", items)); }
     @Override public void stepStart(TerminalText msg) { lines(info, msg); }
     /** What a step found, such as a verified tool's version: the log keeps it, under the step's start. */
     @Override public void stepDone(TerminalText detail) { lines(info, detail); }

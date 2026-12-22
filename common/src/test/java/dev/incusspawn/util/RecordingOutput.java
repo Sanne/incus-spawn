@@ -176,16 +176,16 @@ public final class RecordingOutput implements Output {
     @Override public void stepNote(TerminalText msg) { record(Kind.STEP_NOTE, textOf(msg)); }
     @Override public void ok(TerminalText msg) { record(Kind.OK, textOf(msg)); }
     /** Its items as the details, each its own; the message is them as a line reads them. */
-    @Override public void list(Collection<String> items) {
-        record(Kind.LIST, String.join(", ", items), items.toArray(String[]::new));
+    @Override public void list(Collection<TerminalText> items) {
+        record(Kind.LIST, textOf(TerminalText.join(", ", items)), texts(items.toArray(TerminalText[]::new)));
     }
     @Override public PrintStream results() { return results; }
     /** Its lines as the details; the message is them as one text. */
     @Override public void frame(TerminalText... lines) { record(Kind.FRAME, String.join("\n", texts(lines)), texts(lines)); }
     @Override public void gap() { record(Kind.GAP, ""); }
     @Override public void prompt(TerminalText question) { record(Kind.PROMPT, textOf(question)); }
-    @Override public void windowTitle(String title) { record(Kind.WINDOW_TITLE, title); }
-    @Override public void pushWindowTitle(String title) { record(Kind.PUSH_WINDOW_TITLE, title); }
+    @Override public void windowTitle(TerminalText title) { record(Kind.WINDOW_TITLE, textOf(title)); }
+    @Override public void pushWindowTitle(TerminalText title) { record(Kind.PUSH_WINDOW_TITLE, textOf(title)); }
     @Override public void popWindowTitle() { record(Kind.POP_WINDOW_TITLE, null); }
     @Override public void stepStart(TerminalText msg) { record(Kind.STEP_START, textOf(msg)); }
     // A live step's own failure: the same end as an abandon for every test that reads the events

@@ -73,8 +73,8 @@ final class DetailsLoggedOutput extends ForwardingOutput {
     @Override public void failureDetail(TerminalText msg) {
         if (msg != null && !msg.isBlank()) log(msg.text());
     }
-    @Override public void list(Collection<String> items) {
-        hold(TerminalText.lines(String.join(", ", items)), () -> terminal.list(items));
+    @Override public void list(Collection<TerminalText> items) {
+        hold(TerminalText.join(", ", items), () -> terminal.list(items));
     }
 
     @Override public void ok(TerminalText msg) { held.clear(); afterOutcome = true; terminal.ok(msg); }

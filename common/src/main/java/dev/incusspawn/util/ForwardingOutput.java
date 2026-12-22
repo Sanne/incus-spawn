@@ -32,13 +32,13 @@ abstract class ForwardingOutput implements Output {
     @Override public void frame(TerminalText... lines) { delegate().frame(lines); }
     @Override public void gap() { delegate().gap(); }
     @Override public void prompt(TerminalText question) { delegate().prompt(question); }
-    @Override public void windowTitle(String title) { delegate().windowTitle(title); }
-    @Override public void pushWindowTitle(String title) { delegate().pushWindowTitle(title); }
+    @Override public void windowTitle(TerminalText title) { delegate().windowTitle(title); }
+    @Override public void pushWindowTitle(TerminalText title) { delegate().pushWindowTitle(title); }
     @Override public void popWindowTitle() { delegate().popWindowTitle(); }
     @Override public void stepNote(TerminalText msg) { delegate().stepNote(msg); }
     @Override public void failureDetail(TerminalText msg) { delegate().failureDetail(msg); }
     @Override public void ok(TerminalText msg) { delegate().ok(msg); }
-    @Override public void list(Collection<String> items) { delegate().list(items); }
+    @Override public void list(Collection<TerminalText> items) { delegate().list(items); }
     @Override public void stepStart(TerminalText msg) { delegate().stepStart(msg); }
     @Override public void stepProgress(java.util.function.Supplier<TerminalText> detail) { delegate().stepProgress(detail); }
     @Override public void stepDone(TerminalText detail) { delegate().stepDone(detail); }

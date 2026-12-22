@@ -40,7 +40,7 @@ final class ShellLaunch {
     }
 
     private Thread startAuthTitleMonitor(String containerName) {
-        var baseTitle = "isx:" + containerName;
+        var baseTitle = format("isx:%s", line(containerName));
         String healthAddr;
         try {
             healthAddr = healthAddress.get();
@@ -57,7 +57,7 @@ final class ShellLaunch {
                     boolean isError = info != null && info.hasAuthError();
                     if (Thread.currentThread().isInterrupted()) break;
                     if (isError && !wasError) {
-                        BuildOutput.windowTitle("⚠ " + info.authRemediationHint() + " — " + baseTitle);
+                        BuildOutput.windowTitle(format("⚠ %s — %s", line(info.authRemediationHint()), baseTitle));
                     } else if (!isError && wasError) {
                         BuildOutput.windowTitle(baseTitle);
                     }

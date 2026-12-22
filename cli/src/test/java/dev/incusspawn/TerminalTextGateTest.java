@@ -48,8 +48,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       {@code TerminalText} or a constant: a {@code String} built at run time must go through
  *       one of {@code TerminalText}'s factories, so text isx did not write cannot reach the
  *       terminal by forgetting a filter.</li>
- *   <li>In cli and common, {@code TerminalText.literal}, {@code TerminalText.format}'s template and
- *       {@code TerminalText.styled}'s style take a constant: they are the type's ways in with no
+ *   <li>In cli and common, {@code TerminalText.literal}, {@code TerminalText.format}'s template,
+ *       {@code TerminalText.styled}'s style and {@code TerminalText.join}'s separator take a constant: they are the type's ways in with no
  *       filter.</li>
  * </ul>
  * A constant is what the compiler knows (a literal, a {@code static final} constant, the two
@@ -78,10 +78,11 @@ class TerminalTextGateTest {
     static final Set<String> SINKS = Set.of(
             "warn", "error", "warnAside", "stepWarn", "warnBanner", "stepFail", "note", "header",
             "buildHeader", "branchHeader", "section", "group", "step", "stepNote", "failureDetail",
-            "ok", "success", "frame", "prompt", "stepStart", "stepProgress", "stepDone", "liveStep");
+            "ok", "success", "frame", "prompt", "stepStart", "stepProgress", "stepDone", "liveStep",
+            "list", "windowTitle", "pushWindowTitle");
 
-    /** {@code TerminalText}'s factories whose first argument it takes unfiltered: isx's own wording, or its colour. */
-    static final Set<String> UNFILTERED = Set.of("literal", "format", "styled");
+    /** {@code TerminalText}'s factories whose first argument it takes unfiltered: isx's own wording, its colour or a separator. */
+    static final Set<String> UNFILTERED = Set.of("literal", "format", "styled", "join");
 
     /** {@code TerminalText}'s factories that take a {@code String} as given, for the seam's {@code String} overloads alone. */
     static final Set<String> AS_GIVEN = Set.of("given", "givenAll");
@@ -143,11 +144,14 @@ class TerminalTextGateTest {
                         java.util.function.Consumer<String> aside = dev.incusspawn.Warnings::warn;
                         var w = TerminalText.format("%s and %s", TerminalText.line(n));
                         var d = TerminalText.format("%s at %d", TerminalText.line(n), TerminalText.number(n));
+                        BuildOutput.windowTitle("isx:" + name);
+                        out.pushWindowTitle(name);
+                        var j = TerminalText.join(name, java.util.List.of());
                         var end = TerminalText.format("100%", new TerminalText[0]);
                     }
                 }
                 """)));
-        assertEquals(16, found.size(), String.join("\n", found));
+        assertEquals(19, found.size(), String.join("\n", found));
     }
 
     @Test
@@ -167,6 +171,10 @@ class TerminalTextGateTest {
                         out.stepFail(guest(name));
                         BuildOutput.styled(BuildOutput.DIM, name);
                         BuildOutput.stepProgress("verifying");
+                        BuildOutput.windowTitle(NAME);
+                        out.pushWindowTitle(format("isx:%s", line(name)));
+                        out.list(java.util.List.of(line(name)));
+                        var j = join(", ", java.util.List.of(line(name)));
                         dev.incusspawn.Warnings.warn(line(name));
                         var t = format(b ? "%s%% of %s" : "%s, %s", line(name), number(1));
                     }
