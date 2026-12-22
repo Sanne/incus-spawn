@@ -2,6 +2,9 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.ForcedAnsi;
@@ -86,6 +89,8 @@ class WorkshopLaunchTest {
     int instanceReads;
     /** Whether the workshop's instance was destroyed behind the launcher's back. */
     boolean instanceGone;
+    /** Whether another isx is destroying the workshop's instance, which still holds the session. */
+    boolean instanceEnding;
     /** Whether each review offered the return to the workshop. */
     final List<Boolean> reviewsOfferingReturn = new ArrayList<>();
     /** The templates the launcher built, and the tools and VM-ness each build gives. */
@@ -165,9 +170,9 @@ class WorkshopLaunchTest {
                 reviewsOfferingReturn.add(offerReturn);
                 return reviews.isEmpty() ? WorkshopReview.Outcome.LEFT : reviews.poll().run(session);
             }
-            @Override boolean holdsSession(String instance, String session) {
+            @Override Standing standing(String instance, String session) {
                 instanceReads++;
-                return !instanceGone;
+                return instanceGone ? Standing.GONE : instanceEnding ? Standing.ENDING : Standing.HELD;
             }
             @Override boolean buildTemplate(String template) {
                 builtByLaunch.add(template);
@@ -790,6 +795,85 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("no longer exists"), run.text());
         assertTrue(store.listSessions().isEmpty(), run.text());
         assertTrue(reviewsOfferingReturn.isEmpty());
+    }
+
+    /** A workshop ended whole in another terminal is not destroyed a second time (#3512). */
+    @Test
+    void aWorkshopEndedElsewhereIsSaidToBeEndedAndNotDestroyedAgain() throws Exception {
+        agent = session -> {
+            store.discardSession(session);
+            instanceGone = true;
+        };
+
+        var run = run("26-ended-elsewhere", options());
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("was ended in another terminal"), run.text());
+        assertTrue(destroyed.isEmpty(), run.text());
+    }
+
+    /** While another terminal destroys the instance, the launcher asks nothing and leaves both to it (#3512). */
+    @Test
+    void anInstanceBeingDestroyedElsewhereIsNotOfferedBack() throws Exception {
+        agent = session -> instanceEnding = true;
+
+        var run = run("27-ending-elsewhere", options());
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("was ended in another terminal"), run.text());
+        assertFalse(run.text().contains("What now?"), run.text());
+        assertTrue(destroyed.isEmpty(), run.text());
+        assertEquals(1, store.listSessions().size(), "the terminal that ends the workshop removes its session");
+    }
+
+    /** {@code isx destroy} keeps the proposals, so they are named without a review the discard would pull away. */
+    @Test
+    void anInstanceBeingDestroyedElsewhereWithProposalsNamesTheirReview() throws Exception {
+        agent = session -> {
+            stage(session);
+            instanceEnding = true;
+        };
+
+        var run = run("28-ending-elsewhere-proposals", options());
+
+        assertTrue(reviewsOfferingReturn.isEmpty(), run.text());
+        assertTrue(run.text().contains("isx workshop review " + store.listSessions().getFirst()), run.text());
+        assertTrue(destroyed.isEmpty(), run.text());
+    }
+
+    /** A session removed while its instance stays leaves the instance to the launcher. */
+    @Test
+    void aSessionRemovedWithoutItsInstanceStillDestroysIt() throws Exception {
+        agent = store::discardSession;
+
+        run("29-session-removed", options());
+
+        assertEquals(1, destroyed.size());
+    }
+
+    /** The read tells a held instance from one marked for deletion and from one that is gone or holds another session. */
+    @Test
+    void theInstancesStandingIsReadFromItsStampAndItsPendingOperation() {
+        var session = Metadata.newWorkshopSession();
+        var daemon = new FakeIncusDaemon()
+                .container("held", Map.of(Metadata.WORKSHOP_SESSION, session))
+                .container("stopping", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_STOPPING))
+                .container("deleting", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_DELETING))
+                .container("killed", Map.of(Metadata.WORKSHOP_SESSION, session, Metadata.PENDING_OP, Metadata.OP_DELETING))
+                .container("another", Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()));
+        var client = daemon.client();
+        var launch = new WorkshopLaunch(store, null) {
+            @Override IncusClient incus() { return client; }
+            @Override boolean lockedElsewhere(String instance) { return instance.equals("deleting"); }
+        };
+
+        assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("held", session));
+        assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("stopping", session));
+        assertEquals(WorkshopLaunch.Standing.ENDING, launch.standing("deleting", session));
+        assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("killed", session),
+                "a mark whose destroy was killed leaves the instance to the launcher");
+        assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("another", session));
+        assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("missing", session));
     }
 
     /** The agent's first message points at the brief already in the instance, rather than holding it (#3486). */
