@@ -596,14 +596,14 @@ By default Copilot picks the model, the reasoning effort and the context window 
 
 | Parameter | Default | What it does |
 | --- | --- | --- |
-| `model` | Copilot picks | Any model your Copilot plan offers, such as `claude-opus-5.5`, or `auto` |
+| `model` | Copilot picks | Any model your Copilot plan offers, such as `claude-opus-5.6`, or `auto` |
 | `effort` | Copilot picks | Reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; the levels a model supports vary |
 | `context` | Copilot picks | Context window tier: `default` or `long_context`, for models that offer one |
 
 ```yaml
 tools:
   - copilot:
-      model: claude-opus-5.5
+      model: claude-opus-5.6
       effort: medium
       context: long_context
 ```
