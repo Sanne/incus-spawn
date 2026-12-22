@@ -640,7 +640,9 @@ In cli, the commands that act on one instance and `isx list` are held, with the 
 `isx clean` and `isx reset` are held too, with the backup of the config directory they share.
 `isx proxy` is held, its foreground `isx proxy start` included.
 `isx run` is held, and so is the `isx mcp` command with the check after a branch grants MCP control, though not the server in the `mcp` package.
-`isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`), while the rest of cli, the TUI and the MCP server are not yet.
+`isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`).
+`isx overview`, `isx ask` with the offer of another account it shares with `isx doctor --explain`, `isx agent`, Git's `isx://` remote helper and what every command shares (`BaseCommand`, and the entry point's own errors) are held too, while `isx doctor`, the TUI and the MCP server are not yet.
+`Prompts` shows only `TerminalText`: it makes a question or a said line given as a `String` safe with `lines`, since a question often names an account, a path or what the person typed, and a caller whose question holds a link or a colour hands it over typed, or its escape would be shown as text.
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
 `Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.
 **What it gives up:** the `String` overloads stay until every area is moved, so code outside the gate's list is still held only by the sinks that filter (`warn`, `note`, `stepStart` and the like make each line safe, while `step`, `ok` and `success` print as given).

@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Headless;
 import dev.incusspawn.util.TerminalStreams;
+import dev.incusspawn.util.TerminalText;
 
 import java.io.Console;
 
@@ -24,6 +25,11 @@ import java.io.Console;
  * bound output ({@code BuildOutput.prompt}, a {@code step} for a said line), at its step
  * indent, so a question asked in a group sits in it. What a flow reports between questions is
  * not the conversation: it goes through {@code BuildOutput}.
+ *
+ * <p>What is shown is {@link TerminalText} (#3163). A question or a line given as a string is made
+ * safe with {@link TerminalText#lines}, since it often names an account, a path or what was typed;
+ * one that holds a link or a colour is handed over as {@code TerminalText}. An implementation
+ * overrides the {@code TerminalText} methods alone.
  */
 public interface Prompts {
 
@@ -41,21 +47,35 @@ public interface Prompts {
      * Shows {@code question} where its answer is typed: through the bound output
      * ({@code BuildOutput.prompt}), at the step indent, with no line end.
      */
-    default void show(String question) {
+    default void show(TerminalText question) {
         BuildOutput.prompt(question);
     }
 
+    /** {@link #show(TerminalText)} of a question as {@link TerminalText#lines} makes it safe. */
+    default void show(String question) {
+        show(TerminalText.lines(question));
+    }
+
     /** A line said only because a question is asked, such as an option or a re-ask: a step of the bound output. */
-    default void say(String line) {
+    default void say(TerminalText line) {
         BuildOutput.step(line);
     }
 
+    /** {@link #say(TerminalText)} of a line as {@link TerminalText#lines} makes it safe. */
+    default void say(String line) {
+        say(TerminalText.lines(line));
+    }
+
     /** {@link #show}s the question and reads its answer: {@code null} at EOF. */
-    default String ask(String question) {
+    default String ask(TerminalText question) {
         show(question);
         return readLine();
     }
 
+    /** {@link #ask(TerminalText)} of a question as {@link TerminalText#lines} makes it safe. */
+    default String ask(String question) {
+        return ask(TerminalText.lines(question));
+    }
 
     /**
      * Asks a question with several choices, laid out one way for every wizard (#2492): a blank

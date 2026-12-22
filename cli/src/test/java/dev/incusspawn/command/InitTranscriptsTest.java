@@ -961,11 +961,11 @@ class InitTranscriptsTest {
                 return echoing.readLine();
             }
             @Override public char[] readPassword() { return echoing.readPassword(); }
-            @Override public void show(String question) {
-                atWelcome = question.equals(InitCommand.BEGIN_PROMPT);
+            @Override public void show(dev.incusspawn.util.TerminalText question) {
+                atWelcome = question.text().equals(InitCommand.BEGIN_PROMPT);
                 branch.answers().show(question);
             }
-            @Override public void say(String line) { branch.answers().say(line); }
+            @Override public void say(dev.incusspawn.util.TerminalText line) { branch.answers().say(line); }
         };
         try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
             // The branch's platform in its words, whatever OS the test runs on: the role stays this OS's

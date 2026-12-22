@@ -1,5 +1,7 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
+
 import java.util.ArrayDeque;
 import java.util.Deque;
 
@@ -47,14 +49,14 @@ final class ScriptedPrompts implements Prompts {
 
     /** Recorded, and shown through the bound output as the terminal's prompts show it, so a recorder sees it in order. */
     @Override
-    public void show(String question) {
-        conversation.add("? " + question);
+    public void show(TerminalText question) {
+        conversation.add("? " + question.text());
         Prompts.super.show(question);
     }
 
     @Override
-    public void say(String line) {
-        conversation.add(line);
+    public void say(TerminalText line) {
+        conversation.add(line.text());
         Prompts.super.say(line);
     }
 

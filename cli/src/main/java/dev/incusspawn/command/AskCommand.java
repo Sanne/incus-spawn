@@ -6,6 +6,7 @@ import dev.incusspawn.ai.HelpContext;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Arguments;
@@ -14,6 +15,9 @@ import org.aesh.command.option.Option;
 import java.io.PrintStream;
 import java.util.List;
 import java.util.function.Consumer;
+
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 @CommandDefinition(
         name = "ask",
@@ -51,7 +55,7 @@ public class AskCommand extends BaseCommand {
             try {
                 target = AiHelpChoice.pinned(config, account);
             } catch (AiHelpChoice.Refused e) {
-                BuildOutput.error(e.getMessage(), e.advice());
+                BuildOutput.error(lines(e.getMessage()), TerminalText.each(e.advice()));
                 return CommandResult.valueOf(1);
             }
         } else {
@@ -75,7 +79,8 @@ public class AskCommand extends BaseCommand {
             } catch (AiHelpClient.ApiError e) {
                 if (account != null || answered[0] || !AiHelpRecovery.accountFailed(e)) {
                     // A rejected key says what replaces it
-                    BuildOutput.error(AiHelpRecovery.failed(target, e), AiHelpRecovery.withOthers(AiHelpClient.advice(e), config, target, tried));
+                    BuildOutput.error(lines(AiHelpRecovery.failed(target, e)),
+                            TerminalText.each(AiHelpRecovery.withOthers(AiHelpClient.advice(e), config, target, tried)));
                     return CommandResult.valueOf(1);
                 }
                 // The account failed, not the question: ask before another one is billed for it
@@ -167,7 +172,7 @@ public class AskCommand extends BaseCommand {
         // Taken before the progress moves to stderr: the answer is what stdout is for
         var streamed = new Streamed(BuildOutput.results(), BuildOutput.ansi());
         withStdoutOnStderr(() -> {
-            BuildOutput.stepStart(label);
+            BuildOutput.stepStart(line(label));
             try {
                 String note;
                 try {
@@ -179,7 +184,7 @@ public class AskCommand extends BaseCommand {
                     streamed.finish();
                 }
                 if (!streamed.started()) BuildOutput.stepDone("no answer");
-                if (note != null) BuildOutput.warn(note);
+                if (note != null) BuildOutput.warn(lines(note));
             } finally {
                 // What came is the model's word, also when the stream failed part way
                 if (streamed.started()) BuildOutput.note(AiHelpClient.DISCLAIMER);

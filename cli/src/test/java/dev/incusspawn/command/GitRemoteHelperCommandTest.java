@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -20,7 +21,8 @@ class GitRemoteHelperCommandTest {
                 "The path 'x 2J' is not a git repository in instance 'work'.",
                 "Known repositories:",
                 "  ~/ [2Japp  (https://github.com/owner/app ]0;pwned .git)"),
-                GitRemoteHelperCommand.repoHints("work", "x\u009b2J", List.of(repo)));
+                GitRemoteHelperCommand.repoHints("work", "x\u009b2J", List.of(repo))
+                        .stream().map(TerminalText::text).toList());
     }
 
     @Test

@@ -68,7 +68,6 @@ import static dev.incusspawn.util.BuildOutput.DIM;
 import static dev.incusspawn.util.BuildOutput.GREEN;
 import static dev.incusspawn.util.BuildOutput.YELLOW;
 import static dev.incusspawn.util.BuildOutput.stripAnsi;
-import static dev.incusspawn.util.BuildOutput.styled;
 import static dev.incusspawn.command.CredentialSetup.readInput;
 import static dev.incusspawn.util.TerminalText.concat;
 import static dev.incusspawn.util.TerminalText.format;
@@ -3747,13 +3746,13 @@ public class InitCommand extends BaseCommand {
             }
 
             @Override
-            public void show(String question) {
+            public void show(TerminalText question) {
                 announce();
                 prompts.show(question);
             }
 
             @Override
-            public void say(String line) {
+            public void say(TerminalText line) {
                 announce();
                 prompts.say(line);
             }
@@ -4241,7 +4240,8 @@ public class InitCommand extends BaseCommand {
                 }
                 // End of input keeps the existing answer: a closed terminal must not drop an approval.
                 var current = approved.contains(name);
-                if (askYesNo(prompts, name + (note.isEmpty() ? "" : styled(DIM, note)) + "?", current, current)) chosen.add(name);
+                if (askYesNo(prompts, format("%s%s?", line(name), note.isEmpty() ? literal("") : TerminalText.styled(DIM, line(note))),
+                        current, current)) chosen.add(name);
             }
         }
         // Keep hand-approved templates this step does not ask about, in their order.

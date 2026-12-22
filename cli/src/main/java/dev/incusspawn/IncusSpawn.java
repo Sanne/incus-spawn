@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 import dev.incusspawn.tui.Logo;
 import dev.incusspawn.tui.Tui;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.LogHostName;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.VirtualThreadPollers;
@@ -59,10 +60,10 @@ public class IncusSpawn {
             if (looksLikeHelpQuestion(args)) {
                 var question = new ArrayList<>(List.of(args));
                 question.remove("--help");
-                BuildOutput.error("--help takes no question.",
-                        "Did you mean: isx ask " + String.join(" ", question),
-                        "Use 'isx ask <question>' to ask an AI model (uses AI tokens from your account).",
-                        "Use 'isx --help' for command usage.");
+                BuildOutput.error(TerminalText.literal("--help takes no question."),
+                        TerminalText.format("Did you mean: isx ask %s", TerminalText.line(String.join(" ", question))),
+                        TerminalText.literal("Use 'isx ask <question>' to ask an AI model (uses AI tokens from your account)."),
+                        TerminalText.literal("Use 'isx --help' for command usage."));
                 return 1;
             }
             if (refuseMacOsOnly(args, Platform.isMacOS())) return 1;
@@ -106,7 +107,7 @@ public class IncusSpawn {
         } catch (Exception e) {
             // A step the exception cut short must not keep drawing around the error
             BuildOutput.abandonStep();
-            BuildOutput.error(BaseCommand.failure(e));
+            BuildOutput.error(TerminalText.lines(BaseCommand.failure(e)));
             return 1;
         }
     }
