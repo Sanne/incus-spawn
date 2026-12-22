@@ -1438,6 +1438,10 @@ After a failed build or a discard, the agent still has work to do, so the person
 Enter returns, and the end is a typed choice that names the instance, since it alone cannot be undone (#3485).
 Read requests answered with nothing else waiting return to the agent without a question.
 After each exit of the agent one read checks that the instance still holds the session; one destroyed meanwhile is said to be gone, its proposals reviewed without a return, and never called kept (#3476).
+An instance another isx is destroying carries the `deleting` mark before it stops, so the same read tells the launcher that the workshop was ended in another terminal.
+The launcher says so and exits, without a question or a destroy of its own (#3512).
+The mark counts only while another isx holds the instance's lock: one left by a destroy that was killed leaves the instance to the launcher.
+It cannot tell `isx destroy`, which keeps the session, from a discard, which removes it, so it names the review of staged proposals rather than opening it.
 `isx destroy` of a workshop instance asks, as for an owned one, and names the session it leaves.
 A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.

@@ -234,16 +234,31 @@ class WorkshopLaunch {
         return new WorkshopReview(store, prompts, offerReturn).review(session);
     }
 
+    /** Where the workshop's instance stands: still its session's, being destroyed by another isx, or no longer there. */
+    enum Standing { HELD, ENDING, GONE }
+
     /**
-     * Whether {@code instance} still exists and holds {@code session}'s stamp: one read, after the
-     * agent exits. A read that fails counts as held, so a passing fault never ends the workshop.
+     * Where {@code instance} stands for {@code session}: one read, after the agent exits. A read
+     * that fails counts as held, so a passing fault never ends the workshop. So does a mark whose
+     * writer no longer holds the instance's lock: it was killed before it destroyed the instance.
      */
-    boolean holdsSession(String instance, String session) {
+    Standing standing(String instance, String session) {
         try {
-            return WorkshopDiscard.holdsSession(incus(), instance, session);
+            var read = incus().instanceMetadataOrThrow(instance);
+            if (read == null || !session.equals(sessionOf(read))) return Standing.GONE;
+            // The mark is written before the instance stops, so before the agent it ends exits
+            if (!Metadata.OP_DELETING.equals(read.path("config").pathText(Metadata.PENDING_OP, ""))) return Standing.HELD;
+            if (lockedElsewhere(instance)) return Standing.ENDING;
+            // The lock is free: the destroy finished since the read, or it failed or was killed
+            return WorkshopDiscard.holdsSession(incus(), instance, session) ? Standing.HELD : Standing.GONE;
         } catch (RuntimeException e) {
-            return true;
+            return Standing.HELD;
         }
+    }
+
+    /** Whether another isx process holds {@code instance}'s lock, as one destroying it does. */
+    boolean lockedElsewhere(String instance) {
+        return RuntimeServices.lockManager().isHeldByOther(instance);
     }
 
     /** Destroys {@code instance}; whether it is gone. */
@@ -383,10 +398,10 @@ class WorkshopLaunch {
                 }
                 first = false;
                 if (!attach(instance, cd + command)) {
-                    if (!holdsSession(instance, session)) {
-                        gone(session, instance);
-                    } else {
-                        keptNote(instance, session);
+                    switch (standing(instance, session)) {
+                        case GONE -> gone(session, instance);
+                        case ENDING -> endedElsewhere(session, instance);
+                        case HELD -> keptNote(instance, session);
                     }
                     return 1;
                 }
@@ -406,13 +421,19 @@ class WorkshopLaunch {
         while (true) {
             var manifest = store.load(session).orElse(null);
             if (manifest == null) {
+                // Whoever ended the session destroys its instance too: only one still held is left to destroy here
+                if (standing(instance, session) != Standing.HELD) return endedElsewhere(session, instance);
                 BuildOutput.step(format("Workshop session %s was discarded", line(session)));
                 destroy(instance);
                 return Next.END;
             }
             if (!checked) {
                 checked = true;
-                if (!holdsSession(instance, session)) return gone(session, instance);
+                switch (standing(instance, session)) {
+                    case GONE -> { return gone(session, instance); }
+                    case ENDING -> { return endedElsewhere(session, instance); }
+                    case HELD -> { }
+                }
             }
             if (!manifest.hasPendingWork()) {
                 // Enter goes back to the agent: ending destroys its conversation, so it is typed (#3485)
@@ -493,13 +514,31 @@ class WorkshopLaunch {
         return Next.END;
     }
 
+    /**
+     * Another isx is destroying the workshop's instance, or already ended the whole workshop (#3512):
+     * says so, and leaves the instance and the session to it. {@code isx destroy} keeps the session
+     * where a discard removes it, so what is still staged is named with the command that shows it.
+     */
+    private Next endedElsewhere(String session, String instance) throws IOException {
+        BuildOutput.step(format("The workshop in %s was ended in another terminal.", line(instance)));
+        var manifest = store.load(session).orElse(null);
+        if (manifest != null && !manifest.stagedEntries().isEmpty()) {
+            BuildOutput.step("If its proposals were kept, this shows them:");
+            BuildOutput.step(format("isx workshop review %s", line(session)));
+        }
+        return Next.END;
+    }
+
     /** Ends the workshop: destroys its instance, then its session, which holds nothing waiting. */
     private Next end(String session, String instance) throws IOException {
-        if (destroy(instance) || !holdsSession(instance, session)) {
-            store.discardSession(session);
-            BuildOutput.ok("Workshop ended");
-        } else {
-            keptNote(instance, session);
+        var standing = destroy(instance) ? Standing.GONE : standing(instance, session);
+        switch (standing) {
+            case GONE -> {
+                store.discardSession(session);
+                BuildOutput.ok("Workshop ended");
+            }
+            case ENDING -> endedElsewhere(session, instance);
+            case HELD -> keptNote(instance, session);
         }
         return Next.END;
     }
