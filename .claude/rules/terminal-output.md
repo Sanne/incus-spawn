@@ -54,14 +54,13 @@ The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for i
 
 **Text the seam draws is `TerminalText` (#3163).**
 A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `plain` for text a person may copy, keeping line feeds and tabs, `guest` for what a program printed (`guestLines` and `lastOf` for its lines as a warning's details), `link` for a URL to click, `styled` for a constant colour and `boldRgb`/`boldIndexed` for one computed from numbers, and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
-In the files `TerminalTextGateTest.MIGRATED` lists, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
-That list holds all of common and the cli files moved so far.
-It leaves out `Output.java` and `BuildOutput.java` (`SEAM`), whose `String` overloads stay until they are removed.
+In cli and common, held by `TerminalTextGateTest`, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
+Only `Output.java` and `BuildOutput.java` (`SEAM`) are exempt, whose `String` overloads take that constant wording.
 An output implements the `TerminalText` methods alone and never overrides a `String` overload, which hands its text on as given (`TerminalText.given`, the seam's alone); `OutputBindingTest` holds every output in common and the recorder to it.
 `Output.stepProgress` takes a `Supplier<TerminalText>`, since a `Supplier<String>` twin would erase to the same method; `BuildOutput` adapts the `String` forms.
 A helper's lines a warning shows as its details become `TerminalText.each(...)`; a lock's `Consumer<String>` warning becomes `degraded -> Warnings.warn(lines(degraded))`.
-In cli and common, `literal`, `format`'s template and `styled`'s style must be constants, and a constant template's `%s` count must match its arguments.
-A file moved to the type is added to that list in the same change; a helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
+`literal`, `format`'s template and `styled`'s style must be constants, and a constant template's `%s` count must match its arguments.
+A helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
 `TerminalText.lines` is a static import that a class's own `lines` method shadows: call it qualified there.
 A question or said line with a link or a colour is handed to `Prompts` and `askYesNo` as `TerminalText`, since their `String` forms go through `lines`, and an implementation of `Prompts` overrides the `TerminalText` `show` and `say` alone.
 The rationale is design/terminal.md "Text the seam draws is typed".
