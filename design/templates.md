@@ -1369,7 +1369,15 @@ It shows the session's read requests first, then each staged file in the order i
 Allowing every template and tool file raises the session's tier and records only the request shown; the other waiting requests are cleared, since the tier covers them, so a path the person was not shown never enters the allowlist.
 Under each file it shows the template's host reach (`TemplateReach`), what the change adds in warning colour, and the check's errors, warnings and missing accounts.
 Every name, summary, reason, path and line of YAML in a session is the agent's text, so it is shown through `TerminalText.line`, one line with its controls made spaces.
-A long line of a file continues on the next line behind the same mark, so the frame never hides its end.
+A line of a file is never wrapped, since a URL or a checksum broken in two can be neither read nor copied (#3483).
+It has the terminal's width rather than the frame's, but at least `LEAST_FILE_ROOM` columns after its mark, and one wider than that is cut at an ellipsis.
+Under the file a warning then says so and points at `e`, which opens the whole file, so an agent cannot push text out of sight unnoticed.
+Where that cut would make a removed and an added line read the same, wherever in the diff the two are, the start they share is cut instead, so the part that differs is shown.
+A line that differs both before and after the cut shows the first difference alone, and only the ellipsis and the warning tell of the rest.
+Every character counts toward the width, zero-width ones too, and as two columns from U+1100 on, since a terminal that does not join characters draws them all; the cost is that a line of such text may be cut a little early.
+Without a terminal to press `e` at, no line is cut.
+Nor is a line removed from a built-in, which is no file on the host to read it in.
+What this gives up: on a narrow terminal the end of a long line takes a key to read, where a wrapped line showed it at once.
 A wrapped line of host reach carries its `+` or `-` on its first piece alone, so it never reads as a second addition (#3483).
 
 A person applies exactly what they were shown.
