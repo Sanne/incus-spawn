@@ -13,6 +13,7 @@ import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.ExecTimeLimitException;
@@ -755,7 +756,7 @@ public class CertificateAuthority {
                         .root("sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()))
                         .capture(RECONCILE_OUTPUT_BYTES).orThrow();
                 if (result.exitCode() != 0) {
-                    warn.accept(notUpdated(container, result.stderr(), "exit " + result.exitCode()));
+                    warn.accept(notUpdated(container, SecretRedactor.scrubGuest(result.stderr()).text(), "exit " + result.exitCode()));
                     return false;
                 }
                 incus.configSet(container, Metadata.CA_FINGERPRINT, stamp);

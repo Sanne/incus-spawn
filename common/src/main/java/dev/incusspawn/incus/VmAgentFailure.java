@@ -2,7 +2,7 @@ package dev.incusspawn.incus;
 
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
-import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.OutputFormat;
 
 import java.io.IOException;
@@ -37,9 +37,11 @@ public final class VmAgentFailure {
      */
     public static List<String> matchingLines(String consoleLog) {
         if (consoleLog == null || consoleLog.isEmpty()) return List.of();
-        return consoleLog.lines()
+        // Scrubbed whole, before a line is taken from it; a log that names no agent needs none
+        if (!consoleLog.contains("incus-agent")) return List.of();
+        return SecretRedactor.scrubGuest(String.join("\n", consoleLog.lines().toList())).text().lines()
                 .filter(l -> l.contains("incus-agent"))
-                .map(l -> OutputFormat.oneLine(BuildOutput.guestText(l)).strip())
+                .map(l -> OutputFormat.oneLine(l).strip())
                 .filter(VmAgentFailure::isFailure)
                 .distinct()
                 .limit(MAX_LINES)

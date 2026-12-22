@@ -80,7 +80,9 @@ public final class ToolVerifier {
      */
     static void verify(dev.incusspawn.util.Output.Group group, Container container, Check check) {
         group.stepStart(line(check.toolName()));
-        group.stepProgress(() -> line(check.command()));
+        // Scrubbed as failure() shows it: the definition's command can hold a credential
+        var shown = line(SecretRedactor.scrubGuest(check.command()));
+        group.stepProgress(() -> shown);
         // As the user through a login shell, which sources /etc/profile.d (isx-env.sh included):
         // the image as the person using it sees it. A root check gets root's own environment
         // instead: isx-env.sh points tools into agentuser's home (zmx's ZMX_DIR), where a root
