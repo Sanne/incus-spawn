@@ -189,7 +189,8 @@ public final class Jjq {
      * for a string cut inside a pair, reads as U+FFFD. Since jjq 0.2.4 the strict parse refuses
      * the whole document for one (Hyperfoil/jjq#146), and a user cannot fix a file another tool
      * keeps rewriting. jjq's {@code LoneSurrogatePolicy.REPLACE} is not used: it still refuses one in
-     * an object's key (0.3.1). isx's own files and state stay strict: they go through parseStrict.
+     * an object's key (0.3.1, Hyperfoil/jjq#337). isx's own files and state stay strict: they go
+     * through parseStrict.
      * <p>
      * Costs nothing on a clean document: the escapes are replaced, length for length, and the
      * text parsed again only when the strict parse refused one, so positions in a later error hold.
