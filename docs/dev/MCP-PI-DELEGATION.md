@@ -49,7 +49,7 @@ The isx primer needs no delivery: Pi loads `/AGENTS.md`, the build's hardlink to
 A task's `effort` is Pi's `--thinking` level, one of `off`, `minimal`, `low`, `medium`, `high` or `xhigh`; without one, the template's `defaultThinkingLevel` applies.
 The runner passes no `--provider`, so Pi looks for the model under every provider it knows.
 So `list_templates` reports Pi's model as `<provider>/<model>`, with the template's `provider` under Pi's own name (`google-vertex` for `vertex`), which Pi's `--model` reads as that provider's model.
-A gateway's `anthropic/claude-sonnet-5-5` passed back alone would reach Pi's own `anthropic` provider instead of the gateway.
+A gateway's `anthropic/claude-sonnet-5-6` passed back alone would reach Pi's own `anthropic` provider instead of the gateway.
 Without a terminal, Pi skips project-local resources nobody trusted (its `defaultProjectTrust`), so isx passes neither `--approve` nor `--no-approve` and a person's saved trust decisions still apply.
 
 The event stream is large: the system `message_start` carries the whole system prompt and `agent_end` repeats the whole conversation.
