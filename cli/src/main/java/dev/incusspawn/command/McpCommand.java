@@ -182,7 +182,7 @@ public class McpCommand extends BaseCommand {
             if (!client.timeout.isEmpty() && run(client.timeout, directory).exit() != 0) {
                 BuildOutput.warn(format("The entry works, but %s still ends any isx call after its own default time limit,"
                                 + " so a long wait or command through isx will time out.", line(client.label)),
-                        format("Add 'tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "' under ["
+                        format("Add 'tool_timeout_sec = " + McpClientRegistration.CALL_TIMEOUT_SECONDS + "' under ["
                                 + "mcp_servers." + McpClientRegistration.SERVER_NAME + "] in %s's config.toml, or run this again.",
                                 line(client.label)));
             }

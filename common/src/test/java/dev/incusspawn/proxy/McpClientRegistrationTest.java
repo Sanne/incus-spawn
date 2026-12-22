@@ -878,7 +878,7 @@ class McpClientRegistrationTest {
     }
 
     private static final String CODEX_CUSTOM = "[mcp_servers.custom]\nurl = \"https://mcp.isx.internal/mcp\"\n";
-    private static final String CODEX_TIMEOUT = "tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "\n";
+    private static final String CODEX_TIMEOUT = "tool_timeout_sec = " + McpClientRegistration.CALL_TIMEOUT_SECONDS + "\n";
 
     @Test
     void codexRegistersRepairsAndRemovesOnlyTheCoordinatorEntry() throws Exception {
@@ -1073,5 +1073,16 @@ class McpClientRegistrationTest {
         assertTrue(config.path("mcp").path(McpClientRegistration.WORKSHOP_SERVER_NAME).isMissingNode(), Files.readString(opencodeConfig()));
         assertEquals("local", config.path("mcp").path("mine").path("type").asText());
         assertTrue(piCalls().contains("mcp remove " + McpClientRegistration.WORKSHOP_SERVER_NAME + "|0"), piCalls().toString());
+    }
+
+    @Test
+    void antigravityWaitsForALongCallToEitherServer() throws Exception {
+        installAgy(true);
+        for (var grant : List.of(List.of("1", "0", McpClientRegistration.SERVER_NAME),
+                List.of("0", "1", McpClientRegistration.WORKSHOP_SERVER_NAME))) {
+            start(grant.get(0), grant.get(1));
+            var entry = JqValues.parse(Files.readString(agyConfig())).path("mcpServers").path(grant.get(2));
+            assertEquals(McpClientRegistration.CALL_TIMEOUT_SECONDS, entry.path("timeoutSeconds").asInt(-1), entry.toString());
+        }
     }
 }
