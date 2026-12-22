@@ -23,7 +23,7 @@ import java.util.Objects;
  *       carriage-return frame kept ({@link BuildOutput#guestText}).</li>
  * </ul>
  * {@link #concat} and {@link #format} join only {@code TerminalText}, so {@code "x" + text} is a
- * plain {@code String} again, which a migrated call site cannot hand the seam: a mistake fails to
+ * plain {@code String} again, which a call site cannot hand the seam: a mistake fails to
  * compile, or fails the gate, instead of reaching the terminal.
  */
 public final class TerminalText {
@@ -192,9 +192,9 @@ public final class TerminalText {
     }
 
     /**
-     * {@code text} exactly as code outside {@code TerminalTextGateTest}'s list handed it to one of
-     * the seam's {@code String} overloads, null for null: those overloads print what they are given
-     * until they are removed (#3163). The seam's own two files alone may call it (the gate).
+     * {@code text} exactly as code handed it to one of the seam's {@code String} overloads, null for
+     * null: {@code TerminalTextGateTest} holds what they are given to constants (#3163). The
+     * seam's own two files alone may call it (the gate).
      */
     static TerminalText given(String text) {
         return text == null ? null : new TerminalText(text);

@@ -26,8 +26,8 @@ import java.util.stream.Stream;
  */
 public interface Output {
 
-    // Each message is text that is safe to draw (#3163): an output implements these, and code that
-    // TerminalTextGateTest holds calls them. A detail, a header's or a group's, and a live step's
+    // Each message is text that is safe to draw (#3163): an output implements these, and code calls
+    // them with any text built at run time. A detail, a header's or a group's, and a live step's
     // result may be null for none.
 
     /** A warning, with any lines of advice under it. Blank messages are skipped by every output. */
@@ -215,9 +215,9 @@ public interface Output {
         return List.of(this);
     }
 
-    // The same messages as strings, from code TerminalTextGateTest does not hold yet. Each hands
-    // its text on exactly as given to the TerminalText method above, so an output never overrides
-    // one (OutputBindingTest); they go once every area is moved (#3163).
+    // The same messages as strings, for isx's own constant wording: TerminalTextGateTest refuses any
+    // other argument (#3163). Each hands its text on exactly as given to the TerminalText method
+    // above, so an output never overrides one (OutputBindingTest).
 
     default void warn(String msg, String... details) {
         warn(TerminalText.given(msg), TerminalText.givenAll(details));

@@ -40,10 +40,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Text drawn on the terminal is typed as safe ({@code TerminalText}, #3163), in the areas moved to
- * the type so far, and isx's own wording is the only text that becomes one unfiltered.
+ * Text drawn on the terminal is typed as safe ({@code TerminalText}, #3163), and isx's own
+ * wording is the only text that becomes one unfiltered.
  * <ul>
- *   <li>In a file of {@link #MIGRATED}, a message the {@code Output} seam prints
+ *   <li>In cli and common, a message the {@code Output} seam prints
  *       ({@code BuildOutput}'s and {@code Output}'s {@link #SINKS}) is either a
  *       {@code TerminalText} or a constant: a {@code String} built at run time must go through
  *       one of {@code TerminalText}'s factories, so text isx did not write cannot reach the
@@ -58,89 +58,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TerminalTextGateTest {
 
-    /** The sources held to the type, relative to the cli module: whole packages end in '/'. */
-    static final List<String> MIGRATED = List.of(
-            "../common/src/main/java/dev/incusspawn/",
-            "src/main/java/dev/incusspawn/IncusSpawn.java",
-            "src/main/java/dev/incusspawn/command/AccountCommand.java",
-            "src/main/java/dev/incusspawn/command/AgentCommand.java",
-            "src/main/java/dev/incusspawn/command/AgentInstructions.java",
-            "src/main/java/dev/incusspawn/command/AgentGitIdentityStep.java",
-            "src/main/java/dev/incusspawn/command/AiHelpAccount.java",
-            "src/main/java/dev/incusspawn/command/AiHelpRecovery.java",
-            "src/main/java/dev/incusspawn/command/AskCommand.java",
-            "src/main/java/dev/incusspawn/command/BaseCommand.java",
-            "src/main/java/dev/incusspawn/command/BaseImageAge.java",
-            "src/main/java/dev/incusspawn/command/BranchCommand.java",
-            "src/main/java/dev/incusspawn/command/BuildCommand.java",
-            "src/main/java/dev/incusspawn/command/BuildDownloads.java",
-            "src/main/java/dev/incusspawn/command/BuildInterrupt.java",
-            "src/main/java/dev/incusspawn/command/BuildLog.java",
-            "src/main/java/dev/incusspawn/command/BuildProgress.java",
-            "src/main/java/dev/incusspawn/command/BuildTools.java",
-            "src/main/java/dev/incusspawn/command/CleanCommand.java",
-            "src/main/java/dev/incusspawn/command/ConfigBackup.java",
-            "src/main/java/dev/incusspawn/command/CredentialSetup.java",
-            "src/main/java/dev/incusspawn/command/DestroyCommand.java",
-            "src/main/java/dev/incusspawn/command/DoctorCommand.java",
-            "src/main/java/dev/incusspawn/command/DoctorExplain.java",
-            "src/main/java/dev/incusspawn/command/ExampleTemplate.java",
-            "src/main/java/dev/incusspawn/command/ExecCommand.java",
-            "src/main/java/dev/incusspawn/command/GitRemoteHelperCommand.java",
-            "src/main/java/dev/incusspawn/command/GroupContinuation.java",
-            "src/main/java/dev/incusspawn/command/GuestFlushes.java",
-            "src/main/java/dev/incusspawn/command/GuestProvisioning.java",
-            "src/main/java/dev/incusspawn/command/GuestStderr.java",
-            "src/main/java/dev/incusspawn/command/GuestUpdate.java",
-            "src/main/java/dev/incusspawn/command/HostSetup.java",
-            "src/main/java/dev/incusspawn/command/InitCommand.java",
-            "src/main/java/dev/incusspawn/command/InstancePrep.java",
-            "src/main/java/dev/incusspawn/command/InstanceStart.java",
-            "src/main/java/dev/incusspawn/command/KeptPaths.java",
-            "src/main/java/dev/incusspawn/command/ListCommand.java",
-            "src/main/java/dev/incusspawn/command/Lines.java",
-            "src/main/java/dev/incusspawn/command/LogFollower.java",
-            "src/main/java/dev/incusspawn/command/McpClientGrant.java",
-            "src/main/java/dev/incusspawn/command/McpCommand.java",
-            "src/main/java/dev/incusspawn/command/McpServerRegistration.java",
-            "src/main/java/dev/incusspawn/command/NpmUpdate.java",
-            "src/main/java/dev/incusspawn/command/OverviewCommand.java",
-            "src/main/java/dev/incusspawn/command/ProjectCommand.java",
-            "src/main/java/dev/incusspawn/command/Prompts.java",
-            "src/main/java/dev/incusspawn/command/ProxyCommand.java",
-            "src/main/java/dev/incusspawn/command/ProxyStartCommand.java",
-            "src/main/java/dev/incusspawn/command/PurposeCommand.java",
-            "src/main/java/dev/incusspawn/command/RepoCloner.java",
-            "src/main/java/dev/incusspawn/command/ResetCommand.java",
-            "src/main/java/dev/incusspawn/command/RunCommand.java",
-            "src/main/java/dev/incusspawn/command/SetupTokenCapture.java",
-            "src/main/java/dev/incusspawn/command/ShellCommand.java",
-            "src/main/java/dev/incusspawn/command/ShellFarewell.java",
-            "src/main/java/dev/incusspawn/command/SkillInstaller.java",
-            "src/main/java/dev/incusspawn/command/SshProxyCommand.java",
-            "src/main/java/dev/incusspawn/command/StartCommand.java",
-            "src/main/java/dev/incusspawn/command/StopCommand.java",
-            "src/main/java/dev/incusspawn/command/WorkshopDiscard.java",
-            "src/main/java/dev/incusspawn/command/WorkshopLaunch.java",
-            "src/main/java/dev/incusspawn/command/TemplateChanges.java",
-            "src/main/java/dev/incusspawn/command/TemplateDetails.java",
-            "src/main/java/dev/incusspawn/command/TemplateStaleness.java",
-            "src/main/java/dev/incusspawn/command/TemplateUpdate.java",
-            "src/main/java/dev/incusspawn/command/TemplatesCommand.java",
-            "src/main/java/dev/incusspawn/command/ToolsCommand.java",
-            "src/main/java/dev/incusspawn/command/UpdateAllCommand.java",
-            "src/main/java/dev/incusspawn/command/UpdateBaseCommand.java",
-            "src/main/java/dev/incusspawn/command/ValidateCommand.java",
-            "src/main/java/dev/incusspawn/command/VmCommand.java",
-            "src/main/java/dev/incusspawn/command/WorkshopCommand.java",
-            "src/main/java/dev/incusspawn/command/WorkshopReview.java",
-            "src/main/java/dev/incusspawn/mcp/",
-            "src/main/java/dev/incusspawn/tui/");
+    /**
+     * The sources held to the type, relative to the cli module: all of cli and common, so a new
+     * file is held from its first line. Not the proxy's, which need Vert.x and Netty, not on this
+     * module's classpath: it binds an output for common's messages and calls no sink itself.
+     */
+    static final List<String> ROOTS = List.of("../common/src/main/java", "src/main/java");
 
     /**
      * The seam's own two files, whose {@code String} overloads hand on what they are given
-     * ({@code TerminalText.given}) until those overloads are removed or held to constants (#3163):
-     * the gate holds the code that calls them, and every output implements the typed methods.
+     * ({@code TerminalText.given}): the gate holds the code that calls them to constants, and
+     * every output implements the typed methods.
      */
     static final Set<String> SEAM = Set.of(
             "../common/src/main/java/dev/incusspawn/util/Output.java",
@@ -178,18 +106,15 @@ class TerminalTextGateTest {
     }
 
     @Test
-    void migratedCodeHandsTheSeamOnlyTerminalTextOrConstants() throws IOException {
-        var files = new ArrayList<Path>();
-        // Not the proxy's sources: they need Vert.x and Netty, which are not on this module's classpath
-        for (var root : new String[] {"src/main/java", "../common/src/main/java"}) {
+    void codeHandsTheSeamOnlyTerminalTextOrConstants() throws IOException {
+        var units = new ArrayList<JavaFileObject>();
+        for (var root : ROOTS) {
             try (Stream<Path> walk = Files.walk(Path.of(root))) {
                 for (var file : walk.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
-                    if (migrated(file) || Files.readString(file).contains("TerminalText")) files.add(file);
+                    units.add(source(file.toString(), Files.readString(file)));
                 }
             }
         }
-        var units = new ArrayList<JavaFileObject>();
-        for (var file : files) units.add(source(file.toString(), Files.readString(file)));
         assertEquals(List.of(), offenders(units),
                 "hand the seam a TerminalText (line, lines, guest, format) or a constant; only a constant"
                         + " becomes TerminalText.literal (design/terminal.md \"Text the seam draws is typed\")");
@@ -197,7 +122,7 @@ class TerminalTextGateTest {
 
     @Test
     void theGateSeesRunTimeStrings() {
-        var found = offenders(List.of(source(MIGRATED.get(0) + "A.java", """
+        var found = offenders(List.of(source("src/main/java/dev/incusspawn/A.java", """
                 import dev.incusspawn.util.*;
                 class A {
                     void f(String name, Output out, Exception e, int n) {
@@ -227,7 +152,7 @@ class TerminalTextGateTest {
 
     @Test
     void theGateLetsThroughConstantsAndTerminalText() {
-        var found = offenders(List.of(source(MIGRATED.get(0) + "A.java", """
+        var found = offenders(List.of(source("src/main/java/dev/incusspawn/A.java", """
                 import dev.incusspawn.util.*;
                 import static dev.incusspawn.util.TerminalText.*;
                 class A {
@@ -250,21 +175,6 @@ class TerminalTextGateTest {
         assertEquals(List.of(), found);
     }
 
-    @Test
-    void outsideTheMigratedAreasOnlyLiteralsAreHeld() {
-        var found = offenders(List.of(source("src/main/java/dev/incusspawn/command/A.java", """
-                import dev.incusspawn.util.*;
-                class A {
-                    void f(String name) {
-                        BuildOutput.step("Started " + name);
-                        BuildOutput.step(TerminalText.literal(name));
-                    }
-                }
-                """)));
-        assertEquals(1, found.size(), String.join("\n", found));
-        assertTrue(found.get(0).contains(":5:"), found.get(0));
-    }
-
     /** Only the seam's String overloads take a String as given: an output that did would hand its text on unfiltered. */
     @Test
     void onlyTheSeamTakesAStringAsGiven() {
@@ -282,11 +192,6 @@ class TerminalTextGateTest {
         assertEquals(List.of(), offenders(List.of(source(SEAM.iterator().next(), source))));
     }
 
-    private static boolean migrated(Path file) {
-        var path = file.toString();
-        return !SEAM.contains(path) && MIGRATED.stream().anyMatch(m -> m.endsWith("/") ? path.startsWith(m) : path.equals(m));
-    }
-
     private static JavaFileObject source(String path, String text) {
         return new SimpleJavaFileObject(URI.create("string:///" + path.replace("../", "up/")), JavaFileObject.Kind.SOURCE) {
             @Override
@@ -301,7 +206,10 @@ class TerminalTextGateTest {
         };
     }
 
-    /** Each run-time String the seam is handed in a migrated file, and each non-constant literal or template, as {@code file:line: code}. */
+    /**
+     * Each run-time String the seam is handed outside its own files, and each non-constant literal
+     * or template, as {@code file:line: code}.
+     */
     static List<String> offenders(List<JavaFileObject> units) {
         var compiler = ToolProvider.getSystemJavaCompiler();
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
@@ -322,7 +230,7 @@ class TerminalTextGateTest {
         var found = new ArrayList<String>();
         for (var unit : parsed) {
             var name = unit.getSourceFile().getName();
-            boolean held = migrated(Path.of(name));
+            boolean held = !SEAM.contains(name);
             new TreePathScanner<Void, Void>() {
                 @Override
                 public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {

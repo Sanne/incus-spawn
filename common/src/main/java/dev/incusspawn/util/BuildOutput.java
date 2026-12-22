@@ -666,8 +666,8 @@ public final class BuildOutput {
         bound.warnBanner(title, lines);
     }
 
-    // The same messages as text that is safe to draw ({@link TerminalText}, #3163): code that
-    // TerminalTextGateTest holds to the type calls these, and its String calls take only constants.
+    // The same messages as text that is safe to draw ({@link TerminalText}, #3163): text
+    // built at run time goes through these, since TerminalTextGateTest holds the String ones to constants.
 
     public static void warn(TerminalText msg) {
         bound.warn(msg);

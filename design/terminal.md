@@ -632,22 +632,20 @@ The opposite mistake was as common: `OutputFormat.oneLine` wrapped names validat
 Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `plain` keeps line feeds and tabs and makes every other control a space (`TerminalLink.plainText`) for text a person may copy, `guest` is `BuildOutput.guestText`, `link` is `TerminalLink.link`, which drops every control from the URL, and `format` and `concat` join only `TerminalText`.
 `styled` adds a constant colour, and `boldRgb` and `boldIndexed` a colour made from numbers alone, which the logo's gradient computes cell by cell.
 `"x" + text` gives back a plain `String`, so a mistake no longer looks like a filtered call.
-`Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds the areas its `MIGRATED` list names to it, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
+`Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds cli and common to it, whole, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
 **Alternative:** a type per origin (`GuestString`, `ConfigString`).
 **Why not:** the sources have no end, and a bare `String` from an origin nobody typed stays unprotected, while the places that draw are few.
-All of common is held but `Output` and `BuildOutput`, whose `String` overloads hand their text on as they were given it.
-In cli, the commands that act on one instance and `isx list` are held, with the preparation and the lock they share, and so are `isx branch` and `isx build` with the build's steps, `isx update-all` and `isx update-base` with the template update they share, `isx templates`, `isx tools`, `isx project` and `isx validate`, and `isx account` with the AI Help account step and the credential steps it shares with the first run.
-`isx clean` and `isx reset` are held too, with the backup of the config directory they share.
-`isx proxy` is held, its foreground `isx proxy start` included.
-`isx run` is held, and so is the `isx mcp` command with the check after a branch grants MCP control and the server in the `mcp` package.
-`isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`).
-`isx overview`, `isx ask` with the offer of another account it shares with `isx doctor --explain`, `isx agent`, Git's `isx://` remote helper and what every command shares (`BaseCommand`, and the entry point's own errors) are held too, and so is the TUI, with what it hands the terminal before it draws, between its sessions and after it closes.
-`isx doctor` is held with `--explain`; its list of findings goes to the results stream, which the gate does not see, so `formatFindings` makes it safe: each finding is one `line`, since it can quote what a guest or a program printed, and the advice under it keeps its `lines`.
+The `String` overloads stay for isx's own constant wording, which the gate holds them to.
+**Alternative:** remove them.
+**Why not:** each fixed message would then be wrapped in `literal`, which protects nothing the gate does not already check.
+The gate leaves out `Output` and `BuildOutput`, whose overloads hand that wording on, and the proxy's sources, which call no sink themselves.
+`isx doctor`'s list of findings goes to the results stream, which the gate does not see, so `formatFindings` makes it safe: each finding is one `line`, since it can quote what a guest or a program printed, and the advice under it keeps its `lines`.
 Two findings keep their `lines` too, indented under the finding, since isx words their advice over several lines with commands to copy (`Finding.laidOut`): an Incus that does not answer, and a VM that cannot start because `isx-vm` is missing.
 `Prompts` shows only `TerminalText`: it makes a question or a said line given as a `String` safe with `lines`, since a question often names an account, a path or what the person typed, and a caller whose question holds a link or a colour hands it over typed, or its escape would be shown as text.
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
-`Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.
-**What it gives up:** the `String` overloads stay until every area is moved, so code outside the gate's list is still held only by the sinks that filter (`warn`, `note`, `stepStart` and the like make each line safe, while `step`, `ok` and `success` print as given).
+`Warnings.warn` makes a `String` safe with `lines` before it reports it.
+**What it gives up:** the gate, not the compiler, refuses a run-time `String`, so a mistake is found by the tests rather than while compiling.
+It does not see `list` and the window titles, which still take any `String`.
 A validated identifier (an instance name) is still wrapped in `line` at each use, and a secret scrub is not yet a type `guest` requires.
 
 **Tests record, they do not capture** (#1703).
