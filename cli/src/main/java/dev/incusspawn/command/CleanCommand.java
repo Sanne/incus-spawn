@@ -40,6 +40,7 @@ import java.util.function.Predicate;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.util.TerminalText.number;
 
 @CommandDefinition(
@@ -325,11 +326,13 @@ public class CleanCommand extends BaseCommand {
         }
 
         /** Delete it, or warn: for a clean the volume is only part of. */
-        void delete() {
+        boolean delete() {
             try {
                 deleteOrThrow();
+                return true;
             } catch (IllegalStateException e) {
                 BuildOutput.warn(lines(failure(e)));
+                return false;
             }
         }
 
@@ -838,6 +841,24 @@ public class CleanCommand extends BaseCommand {
         @Option(name = "skip-confirmation", hasValue = false, description = "Skip the confirmation prompt")
         boolean skipConfirmation;
 
+        /** What became of one category of things to reclaim, in the order that {@link #and} keeps. */
+        enum Found {
+            /** There was none. */
+            NOTHING,
+            /** There was some, and all of it is still there: a dry run, a no, or a failure. */
+            LEFT,
+            /** At least one is gone. */
+            DELETED;
+
+            Found and(Found other) {
+                return compareTo(other) >= 0 ? this : other;
+            }
+
+            static Found deleted(boolean any) {
+                return any ? DELETED : LEFT;
+            }
+        }
+
         @Override
         protected CommandResult doExecute() throws Exception {
             var incus = RuntimeServices.incus();
@@ -851,26 +872,26 @@ public class CleanCommand extends BaseCommand {
                 var usage = incus.getStoragePoolUsage(pool);
                 BuildOutput.step(line(usage));
 
-                boolean found = false;
+                var found = Found.NOTHING;
 
-                found |= cleanFailedBuilds(incus, dryRun, skipConfirmation);
+                found = found.and(cleanFailedBuilds(incus, dryRun, skipConfirmation));
                 var workshops = new StagingStore();
                 var instances = incus.listJsonConfig();
-                found |= cleanAbandonedWorkshops(incus, instances, workshops, dryRun, skipConfirmation);
-                found |= cleanKeptWorkshops(incus, instances, workshops, dryRun, skipConfirmation ? null : Prompts.terminal(),
+                found = found.and(cleanAbandonedWorkshops(incus, instances, workshops, dryRun, skipConfirmation));
+                found = found.and(cleanKeptWorkshops(incus, instances, workshops, dryRun, skipConfirmation ? null : Prompts.terminal(),
                         name -> {
                             var result = DestroyCommand.destroyNames(incus, List.of(name));
                             return result.failed() == 0 && result.skipped() == 0;
-                        });
+                        }));
                 var images = scanImages(incus);
-                found |= cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation);
+                found = found.and(cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation));
                 if (baseImages) {
-                    found |= cleanImages(incus, images.base(), "Cached base images", "cached base image(s)",
-                            dryRun, skipConfirmation);
+                    found = found.and(cleanImages(incus, images.base(), "Cached base images", "cached base image(s)",
+                            dryRun, skipConfirmation));
                 }
-                found |= cleanDnfCacheFromPool(incus, pool, dryRun, confirmation(skipConfirmation));
+                found = found.and(cleanDnfCacheFromPool(incus, pool, dryRun, confirmation(skipConfirmation)));
 
-                if (!found) {
+                if (found == Found.NOTHING) {
                     BuildOutput.step("Nothing to clean — no reclaimable artifacts found.");
                 }
                 if (!baseImages && !images.base().isEmpty()) {
@@ -879,7 +900,7 @@ public class CleanCommand extends BaseCommand {
                             number(images.base().size()), line(formatSize(totalSize(images.base())))));
                 }
 
-                if (found && !dryRun) {
+                if (found == Found.DELETED) {
                     var newUsage = incus.getStoragePoolUsage(pool);
                     block.success(format("Reclaimed — %s", line(newUsage)));
                 }
@@ -888,23 +909,22 @@ public class CleanCommand extends BaseCommand {
             }
         }
 
-        private boolean cleanAbandonedWorkshops(IncusClient incus, JqValue listing, StagingStore store,
+        private Found cleanAbandonedWorkshops(IncusClient incus, JqValue listing, StagingStore store,
                                                 boolean dryRun, boolean skip) {
             var abandoned = abandonedWorkshops(listing, store);
-            if (abandoned.isEmpty()) return false;
+            if (abandoned.isEmpty()) return Found.NOTHING;
 
             groupOfSteps("Workshop instances whose session ended (" + abandoned.size() + ")", abandoned);
 
             if (dryRun) {
                 BuildOutput.step(format("Would delete %s workshop instance(s).", number(abandoned.size())));
-                return true;
+                return Found.LEFT;
             }
 
             if (!confirmDestructive("Delete " + abandoned.size() + " workshop instance(s)?", skip, "--skip-confirmation")) {
-                return true;
+                return Found.LEFT;
             }
-            DestroyCommand.destroyNames(incus, abandoned);
-            return true;
+            return Found.deleted(DestroyCommand.destroyNames(incus, abandoned).destroyed() > 0);
         }
 
         /**
@@ -914,126 +934,147 @@ public class CleanCommand extends BaseCommand {
          * asked, {@code --skip-confirmation} included: they are then only listed. {@code destroy}
          * destroys an instance by name and says whether it is gone.
          */
-        static boolean cleanKeptWorkshops(IncusClient incus, JqValue listing, StagingStore store,
-                                          boolean dryRun, Prompts prompts, Predicate<String> destroy) throws IOException {
-            var kept = WorkshopSessions.list(store, listing).stream()
-                    .filter(s -> s.state() == WorkshopSessions.State.KEPT).toList();
-            if (kept.isEmpty()) return false;
+        static Found cleanKeptWorkshops(IncusClient incus, JqValue listing, StagingStore store,
+                                        boolean dryRun, Prompts prompts, Predicate<String> destroy) {
+            List<WorkshopSessions.Session> kept;
+            try {
+                kept = WorkshopSessions.list(store, listing).stream()
+                        .filter(s -> s.state() == WorkshopSessions.State.KEPT).toList();
+            } catch (IOException | RuntimeException e) {
+                // The rest of the clean needs no workshop session
+                BuildOutput.warn(literal("isx could not read the workshop sessions:"), lines(WorkshopReview.messageOf(e)));
+                return Found.LEFT;
+            }
+            if (kept.isEmpty()) return Found.NOTHING;
 
             groupOfSteps("Kept workshop instances (" + kept.size() + ")", kept.stream()
                     .map(s -> s.instance() + " (" + s.status() + ", " + s.holds() + ")").toList());
             BuildOutput.note("'isx workshop --resume <instance>' goes back to its agent.");
             if (dryRun || prompts == null) {
                 BuildOutput.note("isx destroys one only after a yes of its own, asked at a terminal.");
-                return false;
+                return Found.LEFT;
             }
+            var found = Found.LEFT;
             for (var session : kept) {
                 var name = line(session.instance());
                 if (!askYesNo(prompts, "Destroy " + name.text() + " and its agent's conversation?", false)) continue;
-                destroyKept(incus, store, session, destroy);
+                found = found.and(Found.deleted(destroyKept(incus, store, session, destroy)));
             }
-            return true;
+            return found;
         }
 
-        /** Destroys {@code session}'s instance while no terminal can open it, and the session with it when it holds nothing to review. */
-        private static void destroyKept(IncusClient incus, StagingStore store, WorkshopSessions.Session session,
-                                        Predicate<String> destroy) throws IOException {
+        /** Destroys {@code session}'s instance while no terminal can open it, and the session with it when it holds nothing to review; whether it is gone. */
+        private static boolean destroyKept(IncusClient incus, StagingStore store, WorkshopSessions.Session session,
+                                           Predicate<String> destroy) {
             var name = line(session.instance());
-            var id = line(StagingStore.shortId(session.id()));
-            HostLock open;
+            var destroyed = false;
             try {
-                open = store.open(session.id());
-            } catch (HostLock.HostLockException e) {
-                BuildOutput.warn(format("%s is open in a terminal again, so it stays.", name));
-                return;
-            }
-            try (open) {
-                // Read again: the question may have waited long
-                if (!WorkshopDiscard.holdsSession(incus, session.instance(), session.id(), session.manifest().metadata().instanceId())) {
-                    BuildOutput.step(format("%s is no longer that workshop's instance, so it stays.", name));
-                    return;
+                HostLock open;
+                try {
+                    open = store.open(session.id());
+                } catch (HostLock.HostLockException e) {
+                    // A lock file that cannot be used is no terminal: said below as the failure it is
+                    if (e.getCause() instanceof IOException) throw e;
+                    BuildOutput.warn(format("%s is open in a terminal again, so it stays.", name));
+                    return false;
                 }
-                if (!destroy.test(session.instance())) return;
-                var left = store.load(session.id()).orElse(null);
-                if (left == null) return;
-                if (left.stagedEntries().isEmpty()) {
-                    // Read requests alone go too: no agent is left to read the answers
-                    store.discardSession(session.id());
-                } else {
-                    BuildOutput.step(format("Its proposals stay staged: 'isx workshop review %s' shows them.", id));
+                try (open) {
+                    // Read again: the question may have waited long
+                    if (!WorkshopDiscard.holdsSession(incus, session.instance(), session.id(), session.manifest().metadata().instanceId())) {
+                        BuildOutput.step(format("%s is no longer that workshop's instance, so it stays.", name));
+                        return false;
+                    }
+                    destroyed = destroy.test(session.instance());
+                    if (!destroyed) return false;
+                    var left = store.load(session.id()).orElse(null);
+                    if (left == null) return true;
+                    if (left.stagedEntries().isEmpty()) {
+                        // Read requests alone go too: no agent is left to read the answers
+                        store.discardSession(session.id());
+                    } else {
+                        BuildOutput.step(format("Its proposals stay staged: 'isx workshop review %s' shows them.",
+                                line(StagingStore.shortId(session.id()))));
+                    }
                 }
+            } catch (IOException | RuntimeException e) {
+                // One workshop's failure leaves the others, and the rest of the clean, to go on
+                BuildOutput.warn(destroyed ? format("%s is destroyed, but its session could not be ended: %s", name, lines(failure(e)))
+                        : format("Could not destroy %s: %s", name, lines(failure(e))));
             }
+            return destroyed;
         }
 
-        private boolean cleanFailedBuilds(IncusClient incus, boolean dryRun, boolean skip) {
+        private Found cleanFailedBuilds(IncusClient incus, boolean dryRun, boolean skip) {
             var failed = findFailedBuilds(incus);
-            if (failed.isEmpty()) return false;
+            if (failed.isEmpty()) return Found.NOTHING;
 
             groupOfSteps("Failed builds (" + failed.size() + ")", failed);
 
             if (dryRun) {
                 BuildOutput.step(format("Would delete %s failed build instance(s).", number(failed.size())));
-                return true;
+                return Found.LEFT;
             }
 
             if (!confirmDestructive("Delete " + failed.size() + " failed build instance(s)?", skip, "--skip-confirmation")) {
-                return true;
+                return Found.LEFT;
             }
 
-            deleteFailedBuilds(incus, failed, name -> BuildOutput.step(format("Deleted %s", line(name))),
+            var deleted = deleteFailedBuilds(incus, failed, name -> BuildOutput.step(format("Deleted %s", line(name))),
                     (name, e) -> BuildOutput.warn(format("Could not delete %s: %s", line(name), lines(failure(e)))));
-            return true;
+            return Found.deleted(deleted > 0);
         }
 
-        private boolean cleanImages(IncusClient incus, List<IncusClient.ImageInfo> images, String title,
+        private Found cleanImages(IncusClient incus, List<IncusClient.ImageInfo> images, String title,
                                     String noun, boolean dryRun, boolean skip) {
-            if (images.isEmpty()) return false;
+            if (images.isEmpty()) return Found.NOTHING;
 
             groupOfSteps(title + " (" + images.size() + ", ~" + formatSize(totalSize(images)) + ")", images.stream()
                     .map(image -> image.label() + " (" + formatSize(image.size()) + ")").toList());
 
             if (dryRun) {
                 BuildOutput.step(format("Would delete %s %s.", number(images.size()), line(noun)));
-                return true;
+                return Found.LEFT;
             }
 
             if (!confirmDestructive("Delete " + images.size() + " " + noun + "?", skip, "--skip-confirmation")) {
-                return true;
+                return Found.LEFT;
             }
 
+            var found = Found.LEFT;
             for (var image : images) {
                 try {
                     deleteImage(incus, image);
+                    found = Found.DELETED;
                     BuildOutput.step(format("Deleted %s", line(image.label())));
                 } catch (Exception e) {
                     BuildOutput.warn(format("Could not delete image %s: %s", line(image.label()), lines(failure(e))));
                 }
             }
-            return true;
+            return found;
         }
 
         /** List the DNF cache volume and delete it once confirmed, like every other category here. */
-        static boolean cleanDnfCacheFromPool(IncusClient incus, String pool, boolean dryRun,
-                                             Predicate<String> confirm) {
+        static Found cleanDnfCacheFromPool(IncusClient incus, String pool, boolean dryRun,
+                                           Predicate<String> confirm) {
             DnfCacheVolume volume;
             try {
                 volume = DnfCacheVolume.find(incus, pool);
             } catch (IllegalStateException e) {
                 // The pool listing just answered, so this is rare; the other categories still stand
                 BuildOutput.warn(lines(failure(e)));
-                return false;
+                return Found.NOTHING;
             }
-            if (volume == null) return false;
+            if (volume == null) return Found.NOTHING;
 
             groupOfSteps("DNF cache volume", List.of(volume.label()));
             if (dryRun) {
                 BuildOutput.step("Would delete the DNF cache volume; the next build downloads its packages again.");
-                return true;
+                return Found.LEFT;
             }
             if (confirm.test("Delete the DNF cache volume? The next build downloads its packages again.")) {
-                volume.delete();
+                return Found.deleted(volume.delete());
             }
-            return true;
+            return Found.LEFT;
         }
     }
 }
