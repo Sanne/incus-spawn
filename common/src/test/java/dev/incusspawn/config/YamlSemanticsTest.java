@@ -393,4 +393,20 @@ class YamlSemanticsTest {
         assertTrue(yaml.chars().noneMatch(c -> c == 1), yaml);
         assertEquals("Base \u0001 x", ImageDef.parseYaml(HEAD + yaml).getDescription());
     }
+
+    /** Since jjq 0.3 such a value refuses the file, so the message must say which one and what to do. */
+    @Test
+    void anUnquotedValueThatReadsAsAHugeNumberIsNamedWithTheFix() throws Exception {
+        for (var yaml : Map.of("acme:\n  token: 7e12345\n", "x.yaml:2: 'acme.token'",
+                "claude:\n  accounts:\n    w:\n      foo: 7e12345\n", "x.yaml:4: 'claude.accounts.w.foo'",
+                "searchPaths: []\ndrivers:\n  x: [a, 7e12345]\n", "x.yaml:3: 'drivers.x[1]'").entrySet()) {
+            var e = assertThrows(java.io.IOException.class, () -> Jjq.spawnConfig(yaml.getKey()));
+            assertEquals(yaml.getValue() + " reads as a number too large for isx"
+                    + " — if it is text, such as a token or a commit id, put it in quotes", friendly(e));
+        }
+        var two = assertThrows(java.io.IOException.class, () -> Jjq.spawnConfig("a: 7e12345\nb: 7e12345\nc: 8e12345\n"));
+        assertEquals("x.yaml: 'a', 'b' and 'c' (line 3) read as numbers too large for isx"
+                + " — if they are text, such as a token or a commit id, put them in quotes", friendly(two));
+        assertTrue(Jjq.toYaml(Jjq.spawnConfig("acme:\n  token: \"7e12345\"\n")).contains("token: \"7e12345\""));
+    }
 }

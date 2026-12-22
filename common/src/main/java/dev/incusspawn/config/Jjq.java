@@ -10,10 +10,13 @@ import io.hyperfoil.tools.jjq.yaml.YamlOptions;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.HexFormat;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Shared jjq entry points for YAML definitions (Phase 1 of
@@ -65,45 +68,61 @@ public final class Jjq {
     }
 
     public static ImageDef imageDef(String yaml) throws IOException {
-        return YAML.readValue(yaml, ImageDef.class);
+        return read(yaml, ImageDef.class);
     }
 
     public static ImageDef imageDef(InputStream in) throws IOException {
-        return YAML.readValue(in, ImageDef.class);
+        return read(in.readAllBytes(), ImageDef.class);
     }
 
     public static ImageDef imageDef(java.nio.file.Path file) throws IOException {
-        return YAML.readValue(file, ImageDef.class);
+        return read(Files.readAllBytes(file), ImageDef.class);
     }
 
     /** {@code base-image-pin.yaml}; null for an empty document. */
     public static BaseImagePin baseImagePin(java.nio.file.Path file) throws IOException {
-        return YAML.readValue(file, BaseImagePin.class);
+        return read(Files.readAllBytes(file), BaseImagePin.class);
     }
 
     public static ToolDef toolDef(String yaml) throws IOException {
-        return YAML.readValue(yaml, ToolDef.class);
+        return read(yaml, ToolDef.class);
     }
 
     public static ToolDef toolDef(InputStream in) throws IOException {
-        return YAML.readValue(in, ToolDef.class);
+        return read(in.readAllBytes(), ToolDef.class);
     }
 
     public static ProjectConfig projectConfig(java.nio.file.Path file) throws IOException {
-        return YAML.readValue(file, ProjectConfig.class);
+        return read(Files.readAllBytes(file), ProjectConfig.class);
     }
 
     public static SpawnConfig spawnConfig(String yaml) throws IOException {
-        return YAML.readValue(yaml, SpawnConfig.class);
+        return read(yaml, SpawnConfig.class);
     }
 
     public static SpawnConfig spawnConfig(java.nio.file.Path file) throws IOException {
-        return YAML.readValue(file, SpawnConfig.class);
+        return read(Files.readAllBytes(file), SpawnConfig.class);
     }
 
     /** {@code mcp.yaml}; null for an empty document. */
     public static McpConfig mcpConfig(String yaml) throws IOException {
-        return YAML.readValue(yaml, McpConfig.class);
+        return read(yaml, McpConfig.class);
+    }
+
+    private static <T> T read(String yaml, Class<T> type) throws IOException {
+        try {
+            return YAML.readValue(yaml, type);
+        } catch (IOException e) {
+            throw HugeNumber.named(yaml, e);
+        }
+    }
+
+    private static <T> T read(byte[] yaml, Class<T> type) throws IOException {
+        try {
+            return YAML.readValue(yaml, type);
+        } catch (IOException e) {
+            throw HugeNumber.named(new String(yaml, UTF_8), e);
+        }
     }
 
     /** Serialize a config for {@code save()}: block-style YAML, same shape Jackson wrote. */
@@ -126,16 +145,17 @@ public final class Jjq {
         return written != null ? written : value.asText();
     }
 
+    /** What jjq adds after a failure's position: {@code : expected a JSON value but found '...'}. */
+    private static final Pattern EXPECTED_BUT_FOUND = Pattern.compile("( at line \\d+, column \\d+): expected .*");
+
     /**
-     * Why a parse failed, for one line of output: jjq's strict parse quotes the whole document
-     * after the reason ({@code ... (while parsing '...')}), which can be megabytes.
+     * Why a parse failed, for one line of output: what is wrong and where, without the piece of the
+     * document jjq quotes after it ({@code but found '...'}), which can be part of a credential.
      */
     public static String brief(Throwable e) {
         var message = e.getMessage();
         if (message == null) return "";
-        var first = message.lines().findFirst().orElse("");
-        var quoted = first.indexOf(" (while parsing '");
-        if (quoted >= 0) first = first.substring(0, quoted);
+        var first = EXPECTED_BUT_FOUND.matcher(message.lines().findFirst().orElse("")).replaceFirst("$1");
         return first.length() > 200 ? first.substring(0, 200) + "..." : first;
     }
 
@@ -147,7 +167,8 @@ public final class Jjq {
      * ({@code "\\ud83d"}), which RFC 8259 allows and JavaScript's {@code JSON.stringify} writes
      * for a string cut inside a pair, reads as U+FFFD. Since jjq 0.2.4 the strict parse refuses
      * the whole document for one (Hyperfoil/jjq#146), and a user cannot fix a file another tool
-     * keeps rewriting. isx's own files and state stay strict: they go through parseStrict.
+     * keeps rewriting. jjq's {@code LoneSurrogatePolicy.REPLACE} is not used: it still refuses one in
+     * an object's key (0.3.1). isx's own files and state stay strict: they go through parseStrict.
      * <p>
      * Costs nothing on a clean document: the escapes are replaced, length for length, and the
      * text parsed again only when the strict parse refused one, so positions in a later error hold.
@@ -188,7 +209,7 @@ public final class Jjq {
     }
 
     /**
-     * Without {@code refused} as its cause, whose message may quote the whole document after the
+     * Without {@code refused} as its cause, whose message quotes a piece of the document after the
      * reason; its stack trace is kept, so a trace still shows where jjq refused.
      */
     private static IllegalArgumentException notJson(String source, IllegalArgumentException refused) {

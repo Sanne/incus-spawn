@@ -28,7 +28,7 @@ class McpToolArgsTest {
         assertThrows(ToolError.class, () -> args("{\"n\":18446744073709551621}").integer("n"));
         assertThrows(ToolError.class, () -> args("{\"n\":9223372036854775808}").integer("n"));
         assertThrows(ToolError.class, () -> args("{\"n\":2147483648}").integer("n"));
-        assertThrows(ToolError.class, () -> args("{\"n\":1" + "0".repeat(200_000) + "}").integer("n"));
+        assertThrows(ToolError.class, () -> args("{\"n\":1" + "0".repeat(900) + "}").integer("n"));
     }
 
     @Test

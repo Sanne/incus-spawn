@@ -198,7 +198,7 @@ public final class SecretRedactor {
         return label.toString();
     }
 
-    private static List<Object> with(List<Object> at, Object segment) {
+    static List<Object> with(List<Object> at, Object segment) {
         var next = new ArrayList<Object>(at.size() + 1);
         next.addAll(at);
         next.add(segment);

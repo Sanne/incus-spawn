@@ -787,7 +787,7 @@ public final class HostResourceSetup {
             return result;
         } catch (RuntimeException e) {
             out.warn(format("Could not read the host resources the template recorded, so they are skipped: %s",
-                    line(e.getMessage())));
+                    line(Jjq.brief(e))));
             return List.of();
         }
     }

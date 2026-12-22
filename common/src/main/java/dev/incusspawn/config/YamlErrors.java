@@ -37,6 +37,7 @@ public final class YamlErrors {
     private static final Pattern AT_LINE = Pattern.compile(" at line (\\d+)$");
 
     private static String describe(String filename, Exception ex) {
+        if (ex instanceof HugeNumber huge) return huge.friendly(filename);
         return describe(filename, ex, -1);
     }
 

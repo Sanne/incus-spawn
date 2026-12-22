@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.util.FileLocks;
 import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqNumber;
@@ -154,7 +155,13 @@ public abstract class SessionStore<T> {
             forget(file);
             throw new UncheckedIOException(e);
         }
-        var rootNode = JqValues.parseStrict(text);
+        JqValue rootNode;
+        try {
+            rootNode = JqValues.parseStrict(text);
+        } catch (IllegalArgumentException e) {
+            // Not the cause: its message quotes the file, which holds the session's tokens
+            throw new IllegalStateException("Malformed session file: " + file + ": " + Jjq.brief(e));
+        }
         var sessionId = rootNode.pathText("session_id", "");
         var refreshing = rootNode.pathText("refreshing", "");
         if (!SessionNames.isValid(sessionId)) throw new IllegalStateException("Malformed session file: " + file);
