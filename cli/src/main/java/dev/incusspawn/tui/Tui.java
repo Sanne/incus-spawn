@@ -6,6 +6,7 @@ import dev.incusspawn.command.GuestRead;
 import dev.incusspawn.command.KeptReads;
 import dev.incusspawn.command.OverviewCommand;
 import dev.incusspawn.command.WorkState;
+import dev.incusspawn.command.WorkshopDesk;
 import dev.incusspawn.proxy.EventLogReader;
 import dev.incusspawn.command.RunCommand;
 import dev.incusspawn.command.AskCommand;
@@ -90,6 +91,7 @@ import static dev.incusspawn.tui.DiskUsageModel.hasDescendant;
 import static dev.incusspawn.tui.UsageFormat.bar;
 import static dev.incusspawn.tui.UsageFormat.diskCell;
 import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
 
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
@@ -135,7 +137,7 @@ public class Tui {
     /** Reads and writes the staging store for the workshop dialog and badge, off the UI thread; tests run it in place. */
     java.util.concurrent.Executor workshopWorker = r -> Thread.ofVirtual().name("tui-workshop").start(r);
     /** What the workshop sessions have waiting, as the last poll found it: the header's badge. */
-    volatile dev.incusspawn.command.WorkshopDesk.Summary workshopSummary = dev.incusspawn.command.WorkshopDesk.Summary.EMPTY;
+    volatile WorkshopDesk.Summary workshopSummary = WorkshopDesk.Summary.EMPTY;
     /** How often the staging store is read for the badge and the open dialog. */
     static final long WORKSHOP_POLL_MS = 2_000;
     /** When the last poll started; a test sets it back to poll again at once. */
@@ -145,7 +147,9 @@ public class Tui {
     private WorkshopModal workshopModal;
     /** Set when the workshop dialog's save asked for a build: the next tick lends the terminal to it. */
     private boolean workshopBuildRequested;
-    /** The template the workshop key named, for {@link PendingAction#WORKSHOP}. */
+    /** The save whose build has the terminal: once it succeeded, the dialog asks to end that workshop (#3488). */
+    private WorkshopModal.AfterSave workshopAfterBuild;
+    /** The template the workshop key named, for {@link PendingAction#WORKSHOP}; null for a new one. */
     private String pendingWorkshopTarget;
     /** The status line last set by a warning announcement, which a newer one may replace. */
     private String warningAnnouncement;
@@ -370,7 +374,7 @@ public class Tui {
     // Default action reference per instance (from ImageDef default-action field)
     java.util.Map<String, String> defaultActionRef = new java.util.HashMap<>();
 
-    private boolean deferredBuildForBranch;
+    boolean deferredBuildForBranch;
 
     enum PendingAction { NONE, SHELL, SHELL_NEW_SESSION, SHELL_WITH_COMMAND, BRANCH, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, EXECUTE_ACTION, ADD_AI_HELP_ACCOUNT, WORKSHOP }
     private PendingAction pendingAction = PendingAction.NONE;
@@ -1060,8 +1064,13 @@ public class Tui {
                             var buildResult = org.aesh.AeshRuntimeRunner.builder().command(BuildCommand.class).args(args).execute();
                             int exitCode = buildResult != null ? buildResult.getResultValue() : 1;
                             statusMessage = buildStatusMessage(pendingBuildArgs, exitCode == 0, buildStart);
-                            if (exitCode != 0) pendingAction = PendingAction.BUILD_TEMPLATE;
+                            if (exitCode != 0) {
+                                pendingAction = PendingAction.BUILD_TEMPLATE;
+                                // Its agent has the failure to fix, so its workshop goes on
+                                workshopAfterBuild = null;
+                            }
                         } catch (Exception e) {
+                            workshopAfterBuild = null;
                             statusMessage = "Failed to build: " + e.getMessage();
                             pendingAction = PendingAction.BUILD_TEMPLATE;
                         }
@@ -1243,6 +1252,13 @@ public class Tui {
             selectFirstDataRow(instanceTableState);
             focus(Panel.TEMPLATES);
         }
+
+        var afterBuild = workshopAfterBuild;
+        workshopAfterBuild = null;
+        if (afterBuild != null && reloadError == null) {
+            workshopModal().openAfterBuild(workshopSummary, afterBuild);
+            mode = Mode.WORKSHOP;
+        }
     }
 
     void publishRows() {
@@ -1268,10 +1284,20 @@ public class Tui {
         return handled;
     }
 
+    /** Ends this drawing session, so the build the workshop dialog asked for gets the terminal. */
+    private boolean lendToWorkshopBuild(TuiRunner tui) {
+        workshopBuildRequested = false;
+        tui.quit();
+        return true;
+    }
+
     private boolean dispatchEvent(Event event, TuiRunner tui, TableState tableState) {
         if (event == Wake.LANDED) return runUiTasks();
         if (event instanceof TickEvent) {
-            if (deferredBuildForBranch && !proxyRestartInProgress) {
+            // First: the branch's build below must not take its place, or be taken for its success
+            if (workshopBuildRequested) return lendToWorkshopBuild(tui);
+            // Not over the workshop dialog, whose question after a build would be lost: it waits for the close
+            if (deferredBuildForBranch && !proxyRestartInProgress && mode != Mode.WORKSHOP) {
                 var status = proxyRestartStatus;
                 if (status != null) {
                     deferredBuildForBranch = false;
@@ -1306,11 +1332,7 @@ public class Tui {
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= runUiTasks();
-            if (workshopBuildRequested) {
-                workshopBuildRequested = false;
-                tui.quit();
-                return true;
-            }
+            if (workshopBuildRequested) return lendToWorkshopBuild(tui);
             repaint |= tickLiveRefresh(tableState);
             watchOverview();
             // An account change that ended while another dialog covered the details reads them again
@@ -1320,6 +1342,8 @@ public class Tui {
                     || (warningLog.hasUnannounced() && canAnnounceWarnings());
         }
         if (!(event instanceof KeyEvent key)) return false;
+        // The next tick lends the terminal to the build: a key before it must not put another action in its place
+        if (workshopBuildRequested) return true;
         // Browse mode releases the hold itself, before the key sets its own message
         if (holdingStatus && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
@@ -1456,6 +1480,11 @@ public class Tui {
             openWorkshopReview();
             return true;
         }
+        // N: a workshop for a new template, so it needs no selected one
+        if (key.isChar(NEW_WORKSHOP_KEY.charAt(0)) && !key.hasCtrl() && !key.hasAlt()) {
+            startWorkshop(null, tui);
+            return true;
+        }
         if (!key.hasCtrl() && key.isChar('?')) {
             openWhenRead(SpawnConfig::load, config -> openHelpChat(config, tui));
             return true;
@@ -1583,10 +1612,7 @@ public class Tui {
 
         // W: a workshop that improves the selected template, on the terminal the TUI lends it
         if (key.isChar(WORKSHOP_KEY.charAt(0)) && !key.hasCtrl() && !key.hasAlt()) {
-            pendingWorkshopTarget = template.name();
-            pendingAction = PendingAction.WORKSHOP;
-            pendingActionTarget = new ActionContext(template.name(), null);
-            tui.quit();
+            startWorkshop(template.name(), tui);
             return true;
         }
 
@@ -2497,17 +2523,28 @@ public class Tui {
             } else if ("--all-instances".equals(target)) {
                 destroyBatch(entries.stream().map(InstanceInfo::name).toList(), DeleteConfirm.Kind.INSTANCE);
             } else {
-                whenPresentConfirmed(target, () -> execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
-                        Metadata.OP_DELETING,
-                        () -> {
-                            incus.delete(target, true);
-                            InstanceLifecycle.removeHostIntegration(target, drawing);
-                            InstanceDestroyer.refreshProxy();
-                        }));
+                whenPresentConfirmed(target, () -> destroyInBackground(target, () -> { }, () -> { }, why -> { }));
             }
         }
         mode = Mode.BROWSE;
         return true;
+    }
+
+    /**
+     * Destroys {@code target} in a background task. {@code before} runs in it just before the
+     * delete, which it stops by throwing, and {@code after} once it is done. {@code ended} gets
+     * null, or why the instance was not destroyed, on whichever thread found out.
+     */
+    private void destroyInBackground(String target, Runnable before, Runnable after, java.util.function.Consumer<String> ended) {
+        execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
+                Metadata.OP_DELETING,
+                () -> {
+                    before.run();
+                    incus.delete(target, true);
+                    InstanceLifecycle.removeHostIntegration(target, drawing);
+                    InstanceDestroyer.refreshProxy();
+                    after.run();
+                }, ended);
     }
 
     /**
@@ -3813,8 +3850,16 @@ public class Tui {
     private void execInBackground(String displayName, String completedDisplayName,
                                   String targetName, String successMessage, String pendingOp,
                                   Runnable action) {
+        execInBackground(displayName, completedDisplayName, targetName, successMessage, pendingOp, action, why -> { });
+    }
+
+    /** {@code ended} gets null once {@code action} succeeded, else why it did not run or failed, on whichever thread found out. */
+    private void execInBackground(String displayName, String completedDisplayName,
+                                  String targetName, String successMessage, String pendingOp,
+                                  Runnable action, java.util.function.Consumer<String> ended) {
         if (!backgroundTasks.tryClaim(targetName)) {
             statusMessage = busy(targetName);
+            ended.accept(statusMessage);
             return;
         }
 
@@ -3824,27 +3869,35 @@ public class Tui {
                 lockOpt = lockManager.tryAcquire(targetName, pendingOp);
             } catch (java.io.UncheckedIOException e) {
                 backgroundTasks.releaseClaim(targetName);
-                setStatusMessage("Failed to take the lock of " + targetName + ": " + e.getCause().getMessage());
+                var why = "Failed to take the lock of " + targetName + ": " + e.getCause().getMessage();
+                setStatusMessage(why);
+                ended.accept(why);
                 refreshAfterBackground();
                 throw e;
             }
             if (lockOpt.isEmpty()) {
                 backgroundTasks.releaseClaim(targetName);
-                setStatusMessage(targetName + " is in use by another isx process. Try again when it is done.");
+                var why = targetName + " is in use by another isx process. Try again when it is done.";
+                setStatusMessage(why);
+                ended.accept(why);
                 refreshAfterBackground();
                 throw new IllegalStateException("In use by another isx process");
             }
 
             try (var lock = lockOpt.get()) {
-                if (pendingOp != null) {
-                    incus.setPendingOperation(targetName, pendingOp);
-                    refreshAfterBackground();
-                }
                 try {
+                    // Inside the try: an instance gone since fails here, and its caller waits for the outcome
+                    if (pendingOp != null) {
+                        incus.setPendingOperation(targetName, pendingOp);
+                        refreshAfterBackground();
+                    }
                     action.run();
                     setStatusMessage(successMessage);
+                    ended.accept(null);
                 } catch (Throwable t) {
-                    setStatusMessage("Failed: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                    var why = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                    setStatusMessage("Failed: " + why);
+                    ended.accept(why);
                     throw t;
                 } finally {
                     incus.clearPendingOperation(targetName);
@@ -4715,6 +4768,16 @@ public class Tui {
 
     /** The key on the templates table that starts a workshop on the selected template. */
     static final String WORKSHOP_KEY = "W";
+    /** The key that starts a workshop for a new template, as {@code isx workshop} alone does. */
+    static final String NEW_WORKSHOP_KEY = "N";
+
+    /** Lends the terminal to a workshop on {@code template}, or for a new one when null. */
+    private void startWorkshop(String template, TuiRunner tui) {
+        pendingWorkshopTarget = template;
+        pendingAction = PendingAction.WORKSHOP;
+        pendingActionTarget = new ActionContext(template, null);
+        tui.quit();
+    }
 
     /**
      * Reads what the workshop sessions have waiting every {@link #WORKSHOP_POLL_MS}, off the UI
@@ -4728,7 +4791,7 @@ public class Tui {
         var store = workshopStore;
         workshopWorker.execute(UiThread.leaving(() -> {
             try {
-                var summary = dev.incusspawn.command.WorkshopDesk.waiting(store);
+                var summary = WorkshopDesk.waiting(store);
                 onUiThread.add(() -> {
                     summary.unreadable().forEach(why -> Warnings.warn(drawing, lines(why)));
                     if (!summary.equals(workshopSummary)) {
@@ -4746,8 +4809,108 @@ public class Tui {
 
     /** The {@code v} dialog, over what the last poll found; the next tick polls again at once. */
     private void openWorkshopReview() {
+        workshopModal().open(workshopSummary);
+        workshopPolledAt = Long.MIN_VALUE / 2;
+        mode = Mode.WORKSHOP;
+    }
+
+    /**
+     * Ends the workshop of session {@code id}: destroys {@code instance} while it still holds the
+     * session, as F8 destroys one, then removes the session. {@code done} runs on the UI thread
+     * with how it went.
+     */
+    private void endWorkshop(String instance, String id, java.util.function.Consumer<WorkshopModal.End> done) {
+        var store = workshopStore;
+        var sessionKept = new AtomicBoolean();
+        var destroyed = new AtomicBoolean();
+        var deleting = new AtomicBoolean();
+        java.util.function.Consumer<String> ended = why -> {
+            onUiThread.add(() -> {
+                destroysChecking.remove(instance);
+                done.accept(new WorkshopModal.End(why, destroyed.get(), sessionKept.get()));
+                workshopPolledAt = Long.MIN_VALUE / 2;
+            });
+            needsRepaint.set(true);
+        };
+        Runnable removeSession = () -> {
+            try {
+                sessionKept.set(!WorkshopDesk.endSession(store, id));
+            } catch (java.io.IOException | RuntimeException e) {
+                Warnings.warn(drawing, format("The session of %s could not be removed: %s."
+                        + " 'isx workshop review --discard %s' removes it.", line(instance), lines(BaseCommand.failure(e)), line(id)));
+            }
+        };
+        Runnable refuseWhileWaiting = () -> {
+            boolean waiting;
+            try {
+                waiting = WorkshopDesk.hasWaiting(store, id);
+            } catch (java.io.IOException | RuntimeException e) {
+                throw new IllegalStateException("its session could not be read: " + BaseCommand.failure(e));
+            }
+            if (waiting) throw new IllegalStateException("the agent has proposed or asked for something since.");
+        };
+        // Busy while it checks, as for F8, so no key starts something in an instance about to be destroyed
+        destroysChecking.add(instance);
+        workshopWorker.execute(UiThread.leaving(() -> {
+            try {
+                refuseWhileWaiting.run();
+            } catch (IllegalStateException refused) {
+                ended.accept(refused.getMessage());
+                return;
+            }
+            boolean held;
+            try {
+                held = WorkshopDesk.holdsSessionOrThrow(incus, instance, id);
+            } catch (RuntimeException e) {
+                ended.accept("Incus could not say whether it still runs this workshop: " + BaseCommand.failure(e));
+                return;
+            }
+            if (!held) {
+                removeSession.run();
+                ended.accept(null);
+                return;
+            }
+            // Checked again under the instance's lock: another process may have given the name away meanwhile
+            Runnable stillThisWorkshop = () -> {
+                refuseWhileWaiting.run();
+                if (!WorkshopDesk.holdsSessionOrThrow(incus, instance, id)) {
+                    throw new IllegalStateException("it no longer runs this workshop.");
+                }
+                deleting.set(true);
+            };
+            java.util.function.Consumer<String> afterDestroy = why -> {
+                if (why == null) {
+                    ended.accept(null);
+                    return;
+                }
+                // Gone all the same, such as ended in another terminal meanwhile: the workshop is over
+                workshopWorker.execute(UiThread.leaving(() -> {
+                    if (WorkshopDesk.holdsSession(incus, instance, id)) {
+                        ended.accept(why);
+                    } else {
+                        // A step after the delete, such as the SSH config's, may be what failed
+                        destroyed.set(deleting.get());
+                        removeSession.run();
+                        ended.accept(null);
+                    }
+                }));
+            };
+            onUiThread.add(() -> {
+                // The background task claims the instance itself from here
+                destroysChecking.remove(instance);
+                destroyInBackground(instance, stillThisWorkshop, () -> {
+                    destroyed.set(true);
+                    removeSession.run();
+                }, afterDestroy);
+            });
+            needsRepaint.set(true);
+        }));
+    }
+
+    /** The workshop dialog, made on its first use. */
+    private WorkshopModal workshopModal() {
         if (workshopModal == null) {
-            workshopModal = new WorkshopModal(modal, theme, new dev.incusspawn.command.WorkshopDesk(workshopStore),
+            workshopModal = new WorkshopModal(modal, theme, new WorkshopDesk(workshopStore),
                     new WorkshopModal.Host() {
                         @Override public void work(Runnable task) {
                             workshopWorker.execute(UiThread.leaving(task));
@@ -4760,7 +4923,16 @@ public class Tui {
                             refreshDataAfterChange(instanceTableState);
                             workshopPolledAt = Long.MIN_VALUE / 2;
                         }
-                        @Override public void build(List<String> templates) {
+                        @Override public boolean holdsSession(String instance, String id) {
+                            return WorkshopDesk.holdsSession(incus, instance, id);
+                        }
+                        @Override public void endWorkshop(String instance, String id, java.util.function.Consumer<WorkshopModal.End> done) {
+                            Tui.this.endWorkshop(instance, id, done);
+                        }
+                        @Override public void endFailed(String instance, String why) {
+                            setStatusMessage(instance + " was not destroyed: " + why);
+                        }
+                        @Override public void build(List<String> templates, WorkshopModal.AfterSave after) {
                             if (mode != Mode.WORKSHOP) {
                                 buildNotStarted(templates);
                                 return;
@@ -4769,6 +4941,7 @@ public class Tui {
                             pendingAction = PendingAction.BUILD_TEMPLATE;
                             mode = Mode.BROWSE;
                             workshopBuildRequested = true;
+                            workshopAfterBuild = after;
                         }
                         @Override public void buildNotStarted(List<String> templates) {
                             statusMessage = "Saved, not built: the workshop dialog closed first. Run 'isx build "
@@ -4777,9 +4950,7 @@ public class Tui {
                         }
                     });
         }
-        workshopModal.open(workshopSummary);
-        workshopPolledAt = Long.MIN_VALUE / 2;
-        mode = Mode.WORKSHOP;
+        return workshopModal;
     }
 
     /**
@@ -5141,7 +5312,7 @@ public class Tui {
     }
 
     /** The instances whose confirmed destroy is waiting on its existence check: busy meanwhile. */
-    private final java.util.Set<String> destroysChecking = new java.util.HashSet<>();
+    final java.util.Set<String> destroysChecking = new java.util.HashSet<>();
 
     private void actIfPresent(String name, boolean exists, Runnable act) {
         if (exists) act.run();
@@ -5423,7 +5594,7 @@ public class Tui {
     }
 
     private volatile boolean proxyRestartInProgress;
-    private volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
+    volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
     private volatile boolean deferredBuildCheckInFlight;
     /** Whether the bridge's DNS overrides were checked this session; package-private for a test that starts after it. */
     volatile boolean dnsVerified;

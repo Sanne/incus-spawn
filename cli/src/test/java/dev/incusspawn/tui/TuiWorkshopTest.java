@@ -48,7 +48,11 @@ class TuiWorkshopTest {
     @TempDir
     Path tmp;
 
+    /** A session id as the launcher makes them, which an instance's stamp must be. */
+    private static final String SESSION = "0123abcd".repeat(4);
+
     private TuiRunner runner;
+    private FakeIncusDaemon daemon;
     private StagingStore store;
     /** The workshop reads the TUI handed off, run when a test says. */
     private final List<Runnable> polls = new ArrayList<>();
@@ -72,7 +76,7 @@ class TuiWorkshopTest {
     private Tui tui(boolean holdPolls, boolean running) throws Exception {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(120, 24))
                 .shutdownHook(false).noTick().build());
-        var daemon = new FakeIncusDaemon()
+        daemon = new FakeIncusDaemon()
                 .instance("tpl-minimal", "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
         if (running) {
             daemon.instance("work-1", "container", "Running", Map.of(Metadata.TYPE, "branch",
@@ -106,9 +110,13 @@ class TuiWorkshopTest {
     }
 
     private void stageCreate(String name) throws Exception {
+        stageCreate("s1", name);
+    }
+
+    private void stageCreate(String session, String name) throws Exception {
         var config = new SpawnConfig();
         var live = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
-        store.stageCreate("s1", DefinitionKind.TEMPLATE, name,
+        store.stageCreate(session, DefinitionKind.TEMPLATE, name,
                 DestinationPolicy.of(config).resolveCreate(DefinitionKind.TEMPLATE, name, null, live),
                 "name: " + name + "\nparent: tpl-minimal\n", "");
     }
@@ -121,6 +129,167 @@ class TuiWorkshopTest {
 
         assertEquals(Tui.PendingAction.WORKSHOP, tui.pendingAction());
         assertEquals("tpl-minimal", tui.pendingActionTarget().name());
+    }
+
+    @Test
+    void theNewWorkshopKeyLendsTheTerminalToOneWithoutATemplate() throws Exception {
+        var tui = tui(true);
+
+        press(tui, KeyEvent.ofChar('N'));
+
+        assertEquals(Tui.PendingAction.WORKSHOP, tui.pendingAction());
+        assertNull(tui.pendingActionTarget().name());
+    }
+
+    /** Opens the review of the one proposal, saves it and draws what follows. */
+    private String saveTheOnlyProposal(Tui tui) throws Exception {
+        tui.handleEvent(TickEvent.of(1), runner);
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(2), runner);
+        press(tui, KeyEvent.ofChar('s'));
+        for (int i = 3; i < 6; i++) tui.handleEvent(TickEvent.of(i), runner);
+        return screen(tui);
+    }
+
+    /** #3488: the last save asks, and Enter destroys the instance, then removes the session. */
+    @Test
+    void theLastSaveOffersToEndTheWorkshopAndEnterDestroysItsInstance() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        var asked = saveTheOnlyProposal(tui);
+        assertTrue(asked.contains("End the workshop and destroy workshop-0123abcd? (Y/n)"), asked);
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertFalse(daemon.client().exists("workshop-0123abcd"));
+        assertEquals(List.of("s1"), store.listSessions());
+        assertTrue(screen(tui).contains("Workshop ended"), screen(tui));
+    }
+
+    /** An instance of the same name that holds another session is another workshop's: never destroyed. */
+    @Test
+    void anInstanceThatHoldsAnotherSessionIsLeftAlone() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, "f".repeat(32)));
+
+        var screen = saveTheOnlyProposal(tui);
+
+        assertFalse(screen.contains("End the workshop"), screen);
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+    }
+
+    /** Nothing is destroyed on a guess: with its stamp unread, the instance may be another workshop's. */
+    @Test
+    void anInstanceWhoseSessionCannotBeReadIsNotDestroyed() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        daemon.failInstanceReads(500);
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        daemon.failInstanceReads(0);
+        assertTrue(screen(tui).contains("Incus could not say"), screen(tui));
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+        assertTrue(store.listSessions().contains(SESSION));
+    }
+
+    /** The refusals before the background destroy have no status line of their own once the dialog is gone. */
+    @Test
+    void anEndThatFailsAfterTheDialogClosedIsSaidOnTheStatusLine() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        daemon.failInstanceReads(500);
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER), KeyEvent.ofKey(KeyCode.ESCAPE));
+        tui.handleEvent(TickEvent.of(6), runner);
+        daemon.failInstanceReads(0);
+        tui.handleEvent(TickEvent.of(7), runner);
+
+        assertTrue(screen(tui).contains("workshop-0123abcd was not destroyed"), screen(tui));
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+    }
+
+    /** F2 on an instance whose agreed destroy is still being checked would start a shell only to lose it. */
+    @Test
+    void anInstanceWhoseEndIsBeingCheckedIsBusy() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        tui.workshopWorker = polls::add;
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        assertTrue(tui.destroysChecking.contains("workshop-0123abcd"));
+
+        daemon.failInstanceReads(500);
+        while (!polls.isEmpty()) polls.removeFirst().run();
+        tui.handleEvent(TickEvent.of(6), runner);
+        assertFalse(tui.destroysChecking.contains("workshop-0123abcd"), "a refused end leaves the instance free");
+    }
+
+    /** A proposal staged once the end began, before the delete, still has its agent. */
+    @Test
+    void aProposalStagedJustBeforeTheDeleteKeepsTheInstance() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        daemon.writeAfterRead("workshop-0123abcd", () -> {
+            try {
+                stageCreate(SESSION, "tpl-two");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+        assertEquals(1, store.loadRequired(SESSION).stagedEntries().size());
+    }
+
+    /** Another terminal may end the workshop first: an instance that took its name stays, and the session goes. */
+    @Test
+    void anInstanceThatTookTheNameAfterTheFirstCheckIsNotDestroyed() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        // Right after the end's own check of the stamp, the name is another instance's
+        daemon.writeAfterRead("workshop-0123abcd", () -> daemon.instance("workshop-0123abcd",
+                "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE)));
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+        assertEquals(List.of("s1"), store.listSessions());
+        var screen = screen(tui);
+        assertTrue(screen.contains("Workshop ended") && screen.contains("isx did not destroy workshop-0123abcd"), screen);
+        assertFalse(screen.contains("is kept") || screen.contains("is destroyed"), screen);
     }
 
     @Test
@@ -181,7 +350,7 @@ class TuiWorkshopTest {
         assertTrue(screen(tui).contains("Reading the session"), screen(tui));
         tui.handleEvent(TickEvent.of(2), runner);
         var screen = screen(tui);
-        assertTrue(screen.contains("Workshop session \"s1\"") && screen.contains("NEW tpl-web"), screen);
+        assertTrue(screen.contains("Workshop workshop-s1") && screen.contains("NEW tpl-web"), screen);
 
         press(tui, KeyEvent.ofChar('b'));
         tui.handleEvent(TickEvent.of(3), runner);
@@ -189,6 +358,60 @@ class TuiWorkshopTest {
         assertTrue(Files.exists(ImageDef.userImagesDir().resolve("tpl-web.yaml")));
         assertEquals(Tui.PendingAction.BUILD_TEMPLATE, tui.pendingAction());
         assertArrayEquals(new String[] {"tpl-web"}, tui.pendingBuildArgs());
+    }
+
+    /** A key before the tick that lends the terminal: another action in the build's place would be taken for its success. */
+    @Test
+    void aKeyBeforeTheBuildTakesTheTerminalDoesNotReplaceIt() throws Exception {
+        stageCreate("tpl-web");
+        var tui = tui(false);
+        tui.handleEvent(TickEvent.of(1), runner);
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(2), runner);
+        press(tui, KeyEvent.ofChar('b'));
+        tui.handleEvent(Tui.Wake.LANDED, runner);
+
+        press(tui, KeyEvent.ofChar('N'));
+
+        assertEquals(Tui.PendingAction.BUILD_TEMPLATE, tui.pendingAction());
+        assertArrayEquals(new String[] {"tpl-web"}, tui.pendingBuildArgs());
+    }
+
+    /** A branch's build waiting for the proxy, ready in the same tick: it would be taken for the workshop's. */
+    @Test
+    void aBuildWaitingForTheProxyDoesNotReplaceTheWorkshopsBuild() throws Exception {
+        stageCreate("tpl-web");
+        var tui = tui(false);
+        tui.handleEvent(TickEvent.of(1), runner);
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(2), runner);
+        press(tui, KeyEvent.ofChar('b'));
+        tui.handleEvent(Tui.Wake.LANDED, runner);
+        tui.deferredBuildForBranch = true;
+        tui.proxyRestartStatus = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
+
+        tui.handleEvent(TickEvent.of(3), runner);
+
+        assertEquals(Tui.PendingAction.BUILD_TEMPLATE, tui.pendingAction());
+        assertArrayEquals(new String[] {"tpl-web"}, tui.pendingBuildArgs());
+    }
+
+    /** After the workshop's build the dialog asks about its end: the branch's build waits until it closes. */
+    @Test
+    void aBuildWaitingForTheProxyWaitsForTheWorkshopDialogToClose() throws Exception {
+        stageCreate("tpl-web");
+        var tui = tui(false);
+        tui.handleEvent(TickEvent.of(1), runner);
+        press(tui, KeyEvent.ofChar('v'));
+        tui.deferredBuildForBranch = true;
+        tui.proxyRestartStatus = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
+
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+
+        press(tui, KeyEvent.ofKey(KeyCode.ESCAPE));
+        tui.handleEvent(TickEvent.of(3), runner);
+        assertEquals(Tui.PendingAction.BUILD_THEN_BRANCH, tui.pendingAction());
     }
 
     @Test

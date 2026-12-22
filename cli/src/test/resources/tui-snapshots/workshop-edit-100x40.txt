@@ -6,9 +6,8 @@
 
 
 
-  ╭ Workshop session "s1" ───────────────────────────────────────────────────────────────────────╮
-  │ From the instance workshop-s1                                                                │
-  │                                                                                              │
+
+  ╭ Workshop workshop-s1 ────────────────────────────────────────────────────────────────────────╮
   │ EDIT tpl-api  in your templates                                                              │
   │   File: ~/.config/incus-spawn/images/tpl-api.yaml                                            │
   │   The agent says: Use the work account                                                       │
@@ -30,6 +29,7 @@
   │                                                                                              │
   │  s Save   b Save and build   x Discard   Esc Close                                           │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
 
 
 

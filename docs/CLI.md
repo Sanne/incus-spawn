@@ -968,8 +968,18 @@ isx workshop review [<session>] [options]
 ### The workshop in the TUI
 
 In the TUI, `W` on a template starts a workshop that improves it, as `isx workshop <template>` does.
+`N` starts one for a new template, as `isx workshop` does.
+
 While a workshop runs in another terminal, the header counts its proposals and read requests.
 Press `v` to review them: allow or deny each read request, then save the files, save and build them, or discard them.
+
+Once you have saved everything and nothing else waits, isx asks whether to end the workshop.
+After "Save and build" it asks when the build has succeeded.
+Enter ends it, which destroys the instance, the agent's conversation and every file that is only in the instance.
+What you saved stays on the host.
+
+Press `n` to keep the instance, and isx shows the commands that return to it and end it later.
+Either way, isx shows how to build the saved templates and branch from them.
 
 To edit a file or apply only some of them, run `isx workshop review`.
 

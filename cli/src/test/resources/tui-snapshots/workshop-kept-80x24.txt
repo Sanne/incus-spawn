@@ -1,0 +1,24 @@
+
+
+
+
+
+  ╭ Workshop workshop-s1 ────────────────────────────────────────────────────╮
+  │ To use tpl-web:                                                          │
+  │   Build it: isx build tpl-web                                            │
+  │   Then make an instance: isx branch web-1 --from tpl-web                 │
+  │   Or select it in the templates table: F5 builds it, then F4 branches    │
+  │   it.                                                                    │
+  │                                                                          │
+  │   workshop-s1 is kept, with its agent and your conversation.             │
+  │   Return to it: isx run workshop-s1                                      │
+  │   End it later: isx workshop review --discard s1                         │
+  │                                                                          │
+  │  Esc Close                                                               │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+

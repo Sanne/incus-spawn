@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.TemplateReach;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.workshop.DestinationPolicy;
 import dev.incusspawn.workshop.OverlayValidator;
@@ -9,6 +10,7 @@ import dev.incusspawn.workshop.StagingApplier;
 import dev.incusspawn.workshop.StagingApplier.ApplyResult;
 import dev.incusspawn.workshop.StagingStore;
 import dev.incusspawn.workshop.WorkshopManifest;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
 import dev.incusspawn.workshop.WorkshopManifest.Operation;
 import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
@@ -110,11 +112,13 @@ public final class WorkshopDesk {
 
     /**
      * The files were written. {@code build} names the templates to build when a build was asked
+     * for; {@code templates} and {@code tools} are those written, whether or not a build was asked
      * for; {@code shadowed} is not empty when the working directory's project would replace one of
-     * them in that build, which is then not to run.
+     * the templates in a build run there, which is then not to run.
      */
     public record Written(List<String> wrote, List<String> deleted, String warning, List<String> checkouts,
-                          List<String> build, List<String> shadowed) implements Saved {}
+                          List<String> templates, List<String> tools, List<String> build,
+                          List<String> shadowed) implements Saved {}
 
     /** Nothing was written: why, and the details. */
     public record Refused(String why, List<String> details) implements Saved {}
@@ -199,6 +203,12 @@ public final class WorkshopDesk {
                 validation.hasErrors(), round);
     }
 
+    /** Session {@code id} once it was removed: nothing waits in it. */
+    public static Session removed(String id) {
+        return new Session(id, null, ReadTier.METADATA, Instant.EPOCH, List.of(), List.of(), List.of(), List.of(),
+                List.of(), false, null);
+    }
+
     /** The path a read request names as a person reads it: under the home, from {@code ~}. */
     public static String shownPath(String path) {
         return WorkshopReview.shownRequested(path).text();
@@ -272,12 +282,64 @@ public final class WorkshopDesk {
                         if (root != null) checkouts.add(WorkshopReview.shown(root).text());
                     }
                 }
-                var build = thenBuild ? WorkshopReview.builtAfter(applied) : List.<String>of();
-                var shadowed = build.isEmpty() ? List.<String>of() : review.shadowedHere(build);
+                var templates = List.copyOf(WorkshopReview.builtAfter(applied));
+                var tools = applied.changes().stream()
+                        .filter(c -> c.operation() != Operation.DELETE && c.entry().kind() == DefinitionKind.TOOL)
+                        .map(c -> c.entry().name()).toList();
+                var shadowed = templates.isEmpty() ? List.<String>of() : review.shadowedHere(templates);
                 yield new Written(List.copyOf(wrote), List.copyOf(deleted), applied.warning(),
-                        List.copyOf(checkouts), build, shadowed);
+                        List.copyOf(checkouts), templates, tools, thenBuild ? templates : List.of(), shadowed);
             }
         };
+    }
+
+    /** What a person calls the workshop: its instance, else the start of its session's id. */
+    public static String label(String instance, String sessionId) {
+        if (instance != null && !instance.isBlank()) return instance;
+        return sessionId.length() > 8 ? sessionId.substring(0, 8) : sessionId;
+    }
+
+    /** The command that makes an instance of {@code template}, as the review's build ends with it. */
+    public static String branchCommand(String template) {
+        return "isx branch " + WorkshopReview.branchName(template) + " --from " + template;
+    }
+
+    /**
+     * Whether {@code instance} exists and still holds session {@code id}'s stamp, so ending the
+     * workshop destroys it and never an instance that took its name. Throws when Incus cannot say:
+     * nothing is destroyed on a guess.
+     */
+    public static boolean holdsSessionOrThrow(IncusClient incus, String instance, String id) {
+        return instance != null && !instance.isBlank() && WorkshopDiscard.holdsSession(incus, instance, id);
+    }
+
+    /**
+     * {@link #holdsSessionOrThrow}, where a read that fails counts as held, as in the launcher: a
+     * passing fault never ends the workshop. Not for deciding to destroy the instance.
+     */
+    public static boolean holdsSession(IncusClient incus, String instance, String id) {
+        try {
+            return holdsSessionOrThrow(incus, instance, id);
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** Whether session {@code id} holds a proposal or a read request; false once it is gone. */
+    public static boolean hasWaiting(StagingStore store, String id) throws IOException {
+        return store.load(id).map(WorkshopManifest::hasPendingWork).orElse(false);
+    }
+
+    /** {@link #endSession(StagingStore, String)} on this desk's store. */
+    public boolean end(String id) throws IOException {
+        return endSession(store, id);
+    }
+
+    /** Removes the session of a workshop whose instance is gone, unless the agent staged more just before; whether it was removed. */
+    public static boolean endSession(StagingStore store, String id) throws IOException {
+        if (hasWaiting(store, id)) return false;
+        store.discardSession(id);
+        return true;
     }
 
     /** Removes the proposals {@code session} showed; the names the agent staged again since, which stay. */

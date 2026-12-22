@@ -1,0 +1,24 @@
+
+  ╭ Workshop workshop-s1 ────────────────────────────────────────────────────╮
+  │ ✓ Wrote tpl-web                                                          │
+  │                                                                          │
+  │ Ending the workshop destroys:                                            │
+  │   workshop-s1, with its agent and your conversation with it. An agent    │
+  │   still open in another terminal stops.                                  │
+  │   Every file that is only in workshop-s1, such as commits you did not    │
+  │   push.                                                                  │
+  │ It keeps:                                                                │
+  │   What you saved, which is on the host: tpl-web.                         │
+  │                                                                          │
+  │ To use tpl-web:                                                          │
+  │   Build it: isx build tpl-web                                            │
+  │   Then make an instance: isx branch web-1 --from tpl-web                 │
+  │   Or select it in the templates table: F5 builds it, then F4 branches    │
+  │   it.                                                                    │
+  │                                                                          │
+  │ End the workshop and destroy workshop-s1? (Y/n)                          │
+  │                                                                          │
+  │  Y/Enter End and destroy   n Keep it                                     │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+

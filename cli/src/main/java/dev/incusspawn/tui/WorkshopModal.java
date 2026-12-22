@@ -24,10 +24,12 @@ import dev.tamboui.widgets.block.Borders;
 import dev.tamboui.widgets.paragraph.Paragraph;
 
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * The {@code v} dialog: what the workshop sessions proposed and asked to read, reviewed while their
@@ -58,12 +60,42 @@ final class WorkshopModal {
         /** A save wrote or deleted definition files: the templates are read again. */
         void definitionsChanged();
 
-        /** A save asked to build {@code templates}: the dialog closes and the build takes the terminal. */
-        void build(List<String> templates);
+        /**
+         * A save asked to build {@code templates}: the dialog closes and the build takes the
+         * terminal. Once it succeeded, {@code after} opens the dialog again ({@link #openAfterBuild}).
+         */
+        void build(List<String> templates, AfterSave after);
 
         /** A save asked to build {@code templates}, but the dialog it was asked in is no longer shown. */
         void buildNotStarted(List<String> templates);
+
+        /** Whether {@code instance} still runs session {@code id}: asks Incus, so only inside {@link #work}. */
+        boolean holdsSession(String instance, String id);
+
+        /**
+         * Destroys {@code instance}, then removes session {@code id}, off the UI thread. {@code done}
+         * runs on the UI thread with how it went.
+         */
+        void endWorkshop(String instance, String id, Consumer<End> done);
+
+        /** The end a person agreed to failed with {@code why}, but its dialog is no longer shown. */
+        void endFailed(String instance, String why);
     }
+
+    /**
+     * How the end of a workshop went: {@code failure} says why the instance was not destroyed, or is
+     * null; {@code destroyed} says isx destroyed it, false when it no longer ran this workshop, such
+     * as another instance that took the name; {@code sessionKept} says the agent staged or asked for something just before it went.
+     */
+    record End(String failure, boolean destroyed, boolean sessionKept) {}
+
+    /**
+     * What a save of session {@code sessionId} left on the host, for the steps that use it:
+     * {@code shadowed} names what the working directory's project defines in its place, and
+     * {@code built} says the templates are built.
+     */
+    record AfterSave(String sessionId, List<String> wrote, List<String> templates, List<String> tools,
+                     List<String> shadowed, boolean built) {}
 
     private enum Kind { OK, WARN, ERROR, PLAIN }
 
@@ -101,6 +133,23 @@ final class WorkshopModal {
     private Boolean confirmingProxy;
     /** Which of the session's proxy changes the person is asked about now: each takes its own yes. */
     private int proxyAsked;
+    /** What the last save wrote, while nothing waits in the session since: its next steps are shown. */
+    private AfterSave saved;
+    /** Set by a save until the session is read again: with nothing left waiting, the end is asked about. */
+    private boolean endDue;
+    /** Whether the end of the workshop is waiting for its answer, which Enter takes as a yes (#3488). */
+    private boolean confirmingEnd;
+    /**
+     * Whether that question was drawn with every line that says what the end destroys, scrolled to
+     * where the terminal is short: an Enter typed before, such as during a build, does not answer it.
+     */
+    private boolean endDrawn;
+    /** How many of the content's lines, from the first, were drawn since the question came. */
+    private int endSeen;
+    /** The content's lines up to the last that says what the end destroys, set by {@link #savedLines}. */
+    private int endLines;
+    /** Whether the workshop shown has ended, so its session is not read again. */
+    private boolean ended;
     /** The last frame's screen height and text width, which decide whether the proxy question was drawn whole. */
     private int drawnHeight = Integer.MAX_VALUE;
     private int drawnTextWidth = MAX_WIDTH - 4;
@@ -121,6 +170,21 @@ final class WorkshopModal {
 
     /** Called when the dialog opens: the only session waiting at once, else the list. */
     void open(Summary waiting) {
+        reset(waiting);
+        if (waiting.sessions().size() == 1) show(waiting.sessions().getFirst().sessionId(), false);
+    }
+
+    /** Called when the build a save asked for succeeded: the save's session, to ask about its end. */
+    void openAfterBuild(Summary waiting, AfterSave after) {
+        reset(waiting);
+        show(after.sessionId(), false, () -> {
+            saved = after;
+            endDue = true;
+            say(Kind.OK, "Built " + String.join(", ", after.templates()));
+        });
+    }
+
+    private void reset(Summary waiting) {
         // A read still under way from the dialog's last opening must not land in this one
         ++reading;
         readFailedFor = null;
@@ -136,15 +200,29 @@ final class WorkshopModal {
         confirmingProxy = null;
         said.clear();
         later.clear();
-        if (waiting.sessions().size() == 1) show(waiting.sessions().getFirst().sessionId(), false);
+        forgetSave();
+    }
+
+    private void forgetSave() {
+        saved = null;
+        endDue = false;
+        confirmingEnd = false;
+        endDrawn = false;
+        endSeen = 0;
+        ended = false;
     }
 
     /** The sessions as the TUI's poll found them; the open session is read again when it changed. */
     void update(Summary waiting) {
         summary = waiting;
         listCursor = Math.min(listCursor, Math.max(0, waiting.sessions().size() - 1));
-        if (session == null || busy != null || confirmingDiscard || confirmingProxy != null) return;
+        if (session == null || busy != null || confirmingDiscard || confirmingProxy != null || ended) return;
         var now = waiting.find(session.id());
+        if (confirmingEnd) {
+            // The agent asked for more: the workshop is not over. A poll from before the save is older.
+            if (now == null || !now.updatedAt().isAfter(session.updatedAt())) return;
+            confirmingEnd = false;
+        }
         // A session that could not be read is read again only once the poll sees it change
         if (now == null && session.id().equals(readFailedFor)) return;
         // A session left with nothing waiting has no entry: shown as it is now, once
@@ -164,10 +242,17 @@ final class WorkshopModal {
     }
 
     private void show(String id, boolean fromList) {
+        show(id, fromList, () -> { });
+    }
+
+    /** Shows session {@code id}; {@code before} sets what its first read is to follow up on. */
+    private void show(String id, boolean fromList, Runnable before) {
         this.fromList = fromList;
         later.clear();
         said.clear();
         scrollOffset = 0;
+        forgetSave();
+        before.run();
         read(id, "Reading the session");
     }
 
@@ -175,26 +260,63 @@ final class WorkshopModal {
         long mine = ++reading;
         sessionId = id;
         busy = what;
+        boolean asksEnd = endDue;
+        endDue = false;
         host.work(() -> {
             Session read = null;
             String failed = null;
+            boolean held = false;
+            String over = null;
             try {
-                read = desk.read(id);
+                try {
+                    read = desk.read(id);
+                } catch (NoSuchFileException e) {
+                    // Ended elsewhere since the save, such as by its launcher during the build: no fault
+                    if (!asksEnd) throw e;
+                    read = WorkshopDesk.removed(id);
+                    over = "The workshop has already ended.";
+                }
+                if (asksEnd && over == null && nothingWaits(read)) {
+                    held = host.holdsSession(read.instance(), id);
+                    // Its instance is gone and nothing is left to review: the session goes too, as in the launcher
+                    if (!held) {
+                        if (desk.end(id)) over = "The workshop's instance no longer exists, so the workshop has ended.";
+                        // The agent staged or asked for something since the read above: shown, not passed over
+                        else read = desk.read(id);
+                    }
+                }
             } catch (IOException | RuntimeException e) {
                 failed = "The session could not be read: " + BaseCommand.failure(e);
             }
             var shown = read;
             var why = failed;
+            boolean asks = held;
+            var endedWhy = over;
             host.onUi(() -> {
                 if (mine != reading) return;
                 busy = null;
-                if (shown != null) session = shown;
+                if (shown != null) {
+                    session = shown;
+                    if (!nothingWaits(shown)) saved = null;
+                    confirmingEnd = asks;
+                    endDrawn = false;
+                    endSeen = 0;
+                    if (asks) scrollOffset = 0;
+                    if (endedWhy != null) {
+                        ended = true;
+                        say(Kind.PLAIN, endedWhy);
+                    }
+                }
                 readFailedFor = why == null ? null : id;
                 if (why != null && !said.contains(new Said(Kind.ERROR, why))) say(Kind.ERROR, why);
                 // A session never shown has nothing to fall back on: the list shows why, and Enter tries again
                 if (session == null) sessionId = null;
             });
         });
+    }
+
+    private static boolean nothingWaits(Session session) {
+        return session.reads().isEmpty() && session.proposals().isEmpty();
     }
 
     /** Runs {@code write}, then reads the session again; {@code done} says how it went, on the UI thread. */
@@ -204,6 +326,7 @@ final class WorkshopModal {
         long shown = reading;
         busy = what;
         said.clear();
+        forgetSave();
         host.work(() -> {
             List<Said> outcome;
             try {
@@ -275,6 +398,20 @@ final class WorkshopModal {
             }
             return true;
         }
+        if (confirmingEnd) {
+            if (key.isKey(KeyCode.ESCAPE) || key.isChar('n') || key.isChar('N')) {
+                confirmingEnd = false;
+                said.clear();
+                said.addAll(kept(session));
+            } else if (key.isKey(KeyCode.ENTER) || key.isChar('y') || key.isChar('Y')) {
+                if (endDrawn) end();
+            } else {
+                scroll(key);
+                // A jump stops at the first line not drawn yet: past it, ↓ would never reach the skipped lines
+                if (!endDrawn) scrollOffset = Math.min(scrollOffset, endSeen);
+            }
+            return true;
+        }
         if (key.isKey(KeyCode.ESCAPE) || key.isCtrlC() || key.isChar(KEY.charAt(0))) {
             if (session != null && fromList && !key.isChar(KEY.charAt(0)) && !key.isCtrlC()) {
                 session = null;
@@ -282,6 +419,7 @@ final class WorkshopModal {
                 ++reading;
                 busy = null;
                 said.clear();
+                forgetSave();
                 return true;
             }
             // A save that ends after this must not start its build from under another dialog
@@ -385,22 +523,74 @@ final class WorkshopModal {
                     for (var root : written.checkouts()) {
                         out.add(new Said(Kind.PLAIN, "The changes in " + root + " are ready for 'git diff' and 'git commit'."));
                     }
-                    if (!written.shadowed().isEmpty()) {
+                    if (thenBuild && !written.shadowed().isEmpty()) {
                         out.add(new Said(Kind.WARN, "The files are written, but they were not built: the project in the"
                                 + " directory isx started in has its own " + String.join(", ", written.shadowed())
                                 + ", which a build there would use in place of what you approved. Run 'isx build "
                                 + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
+                        // The end is not asked about then, so what still runs is said here
+                        if (host.holdsSession(shown.instance(), shown.id())) out.addAll(kept(shown));
                     }
                     host.onUi(() -> {
                         host.definitionsChanged();
-                        if (written.build().isEmpty() || !written.shadowed().isEmpty()) return;
-                        if (asked == reading) host.build(written.build());
-                        else host.buildNotStarted(written.build());
+                        boolean builds = !written.build().isEmpty() && written.shadowed().isEmpty();
+                        var after = new AfterSave(shown.id(), written.wrote(), written.templates(), written.tools(),
+                                written.shadowed(), builds);
+                        if (builds && asked == reading) {
+                            host.build(written.build(), after);
+                        } else if (builds) {
+                            host.buildNotStarted(written.build());
+                        } else if (asked == reading) {
+                            saved = after;
+                            // A build refused has built nothing yet: the next steps show, and the workshop goes on
+                            endDue = !thenBuild || written.build().isEmpty();
+                        }
                     });
                 }
             }
             return out;
         });
+    }
+
+    /** Destroys the workshop's instance and removes its session: the yes to {@link #confirmingEnd}. */
+    private void end() {
+        confirmingEnd = false;
+        var instance = session.instance();
+        long shown = reading;
+        busy = "Destroying " + OutputFormat.oneLine(instance);
+        said.clear();
+        scrollOffset = 0;
+        var id = session.id();
+        host.endWorkshop(instance, id, end -> {
+            if (shown != reading) {
+                if (end.failure() != null) host.endFailed(instance, end.failure());
+                return;
+            }
+            busy = null;
+            if (end.failure() != null) {
+                say(Kind.ERROR, instance + " was not destroyed: " + end.failure());
+                said.addAll(kept(session));
+                return;
+            }
+            ended = true;
+            if (end.destroyed()) {
+                say(Kind.OK, (end.sessionKept() ? "" : "Workshop ended, and ") + instance + " is destroyed");
+            } else {
+                say(Kind.OK, "Workshop ended");
+                say(Kind.PLAIN, "isx did not destroy " + instance + ": it no longer runs this workshop, or no longer exists.");
+            }
+            if (end.sessionKept()) {
+                say(Kind.WARN, "The agent proposed or asked for something just before, which is still on the host."
+                        + " This shows it: isx workshop review " + id);
+            }
+        });
+    }
+
+    /** That the instance is kept, and the commands that return to it and end it. */
+    private static List<Said> kept(Session session) {
+        return List.of(new Said(Kind.PLAIN, session.instance() + " is kept, with its agent and your conversation."),
+                new Said(Kind.PLAIN, "Return to it: isx run " + session.instance()),
+                new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + session.id()));
     }
 
     private void discard() {
@@ -431,12 +621,10 @@ final class WorkshopModal {
             foot(foot, textWidth, Glyphs.WARNING + " ", colour(modal.warn()),
                     "The proxy question is taller than this terminal: make it taller to read it all and answer, or press n.");
         }
-        var hints = hints();
         int wanted = content.size() + foot.size() + (foot.isEmpty() ? 0 : 1) + 4;
         int height = Math.min(wanted, screen.height() - 2);
         var area = ModalRenderer.centerRect(screen, width, height);
-        var title = session == null && sessionId == null ? " Workshop sessions "
-                : " Workshop session \"" + OutputFormat.oneLine(sessionId) + "\" ";
+        var title = session == null && sessionId == null ? " Workshop sessions " : " Workshop " + OutputFormat.oneLine(label()) + " ";
         var block = Block.builder()
                 .borders(Borders.ALL).borderType(BorderType.ROUNDED)
                 .title(modal.styledTitle(title, modal.accent()))
@@ -458,11 +646,23 @@ final class WorkshopModal {
         } else {
             scrollOffset = modal.renderScrollableContent(frame, rows.get(0), content, scrollOffset);
         }
+        if (confirmingEnd) {
+            // Only what follows the lines already seen counts, so a jump to the end skips nothing
+            if (scrollOffset <= endSeen) endSeen = Math.max(endSeen, scrollOffset + rows.get(0).height());
+            endDrawn |= endSeen >= endLines;
+        }
         if (!foot.isEmpty()) {
             var footArea = new Rect(rows.get(1).x(), rows.get(1).y() + 1, rows.get(1).width(), foot.size());
             frame.renderWidget(Paragraph.from(dev.tamboui.text.Text.from(foot)), footArea);
         }
-        frame.renderWidget(Paragraph.from(Line.from(hints)), rows.get(3));
+        frame.renderWidget(Paragraph.from(Line.from(hints())), rows.get(3));
+    }
+
+    /** The name of the workshop shown: its instance's, which the instances table shows too. */
+    private String label() {
+        if (session != null) return WorkshopDesk.label(session.instance(), session.id());
+        var waiting = summary.find(sessionId);
+        return WorkshopDesk.label(waiting == null ? null : waiting.instance(), sessionId);
     }
 
     private Style text() {
@@ -497,9 +697,7 @@ final class WorkshopModal {
             if (waiting.readRequests() > 0) {
                 parts.add(waiting.readRequests() + (waiting.readRequests() == 1 ? " read request" : " read requests"));
             }
-            var instance = waiting.instance() == null || waiting.instance().isBlank() ? ""
-                    : ", from " + OutputFormat.oneLine(waiting.instance());
-            var row = OutputFormat.oneLine(waiting.sessionId()) + ": " + String.join(", ", parts) + instance;
+            var row = OutputFormat.oneLine(WorkshopDesk.label(waiting.instance(), waiting.sessionId())) + ": " + String.join(", ", parts);
             boolean current = i == listCursor;
             var wrapped = ModalRenderer.wrapText(row, width - 2);
             if (current) {
@@ -532,9 +730,9 @@ final class WorkshopModal {
         lineWidth = width;
         var lines = new ArrayList<Line>();
         if (session == null) return lines;
-        if (session.instance() != null && !session.instance().isBlank()) {
-            wrapped(lines, "From the instance " + OutputFormat.oneLine(session.instance()), dim(), "");
-            lines.add(Line.styled("", text()));
+        if (saved != null) {
+            savedLines(lines);
+            return lines;
         }
         var request = currentRead();
         if (request != null) {
@@ -571,6 +769,51 @@ final class WorkshopModal {
         }
         while (!lines.isEmpty() && lines.getLast().width() == 0) lines.removeLast();
         return lines;
+    }
+
+    /** After a save with nothing left waiting: what the end would destroy and keep, while it is asked, then how to use the files. */
+    private void savedLines(List<Line> lines) {
+        if (confirmingEnd) {
+            var instance = OutputFormat.oneLine(session.instance());
+            // The build or the save said what it did: it leads, since the question takes the foot
+            for (var line : saidLines(lineWidth)) lines.add(line);
+            lines.add(Line.styled("", text()));
+            lines.add(Line.styled("Ending the workshop destroys:", colour(modal.warn())));
+            wrapped(lines, instance + ", with its agent and your conversation with it. An agent still open in another terminal stops.", text(), "  ");
+            wrapped(lines, "Every file that is only in " + instance + ", such as commits you did not push.", text(), "  ");
+            endLines = lines.size();
+            lines.add(Line.styled("It keeps:", text()));
+            wrapped(lines, saved.wrote().isEmpty() ? "Your templates and tools, which are on the host."
+                    : "What you saved, which is on the host: " + listed(saved.wrote(), "") + ".", text(), "  ");
+        }
+        if (!saved.templates().isEmpty()) {
+            if (!lines.isEmpty()) lines.add(Line.styled("", text()));
+            var names = listed(saved.templates(), "");
+            boolean one = saved.templates().size() == 1;
+            wrapped(lines, saved.shadowed().isEmpty() ? "To use " + names + ":"
+                    : "To use " + names + ", run these outside this project's directory, which has its own "
+                            + listed(saved.shadowed(), "") + ":", text(), "");
+            if (!saved.built()) {
+                wrapped(lines, (one ? "Build it: " : "Build them: ") + "isx build "
+                        + OutputFormat.oneLine(String.join(" ", saved.templates())), text(), "  ");
+            }
+            for (var template : saved.templates()) {
+                wrapped(lines, (saved.built() ? "Make an instance: " : "Then make an instance: ")
+                        + OutputFormat.oneLine(WorkshopDesk.branchCommand(template)), text(), "  ");
+            }
+            // The TUI's own keys take the project's definition of the name, so they are not offered then
+            if (saved.shadowed().isEmpty()) {
+                wrapped(lines, saved.built() ? "Or select it in the templates table: F4 branches it."
+                        : "Or select it in the templates table: F5 builds it, then F4 branches it.", dim(), "  ");
+            }
+        }
+        if (!saved.tools().isEmpty()) {
+            if (!lines.isEmpty()) lines.add(Line.styled("", text()));
+            boolean one = saved.tools().size() == 1;
+            wrapped(lines, "A build installs " + listed(saved.tools(), "") + " in templates that list " + (one ? "it" : "them")
+                    + " under 'tools:'. To add " + (one ? "it" : "them") + " to one: isx templates edit <template>", text(), "");
+        }
+        if (lines.isEmpty()) lines.add(Line.styled("Nothing is waiting in this session.", dim()));
     }
 
     private void proposalLines(List<Line> lines, WorkshopDesk.Proposal proposal) {
@@ -706,6 +949,16 @@ final class WorkshopModal {
             }
             return lines;
         }
+        if (confirmingEnd) {
+            foot(lines, width, "", colour(modal.warn()),
+                    "End the workshop and destroy " + OutputFormat.oneLine(session.instance()) + "? (Y/n)");
+            return lines;
+        }
+        return saidLines(width);
+    }
+
+    private List<Line> saidLines(int width) {
+        var lines = new ArrayList<Line>();
         for (var s : said) {
             var glyph = switch (s.kind()) {
                 case OK -> Glyphs.DONE + " ";
@@ -746,6 +999,12 @@ final class WorkshopModal {
         if (confirmingDiscard) {
             modal.addKey(hints, "y", "Discard");
             modal.addKey(hints, "n", session.proposals().size() == 1 ? "Keep it" : "Keep them");
+            return hints;
+        }
+        if (confirmingEnd) {
+            if (endDrawn) modal.addKey(hints, "Y/Enter", "End and destroy");
+            else modal.addKey(hints, "↓", "Read what it destroys, to answer");
+            modal.addKey(hints, "n", "Keep it");
             return hints;
         }
         if (session == null) {

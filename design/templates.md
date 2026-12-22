@@ -1460,10 +1460,18 @@ A review left with proposals waiting asks whether to keep the instance; either w
 
 The TUI starts a workshop and reviews one without a second command (#3340).
 `W` on the templates table lends the terminal to `isx workshop <template>`, as a build or a shell borrows it, and the TUI reads the templates again on return.
+`N` does the same for `isx workshop` without a template, so it needs no selected row.
 A poll reads the staging store every `Tui.WORKSHOP_POLL_MS` off the UI thread (`Tui.pollWorkshop`, `WorkshopDesk.waiting`), and the header's badge counts the proposals and read requests waiting, led by the warning glyph while an agent waits on a read.
 `v` opens `WorkshopModal`, the review without a terminal: `WorkshopDesk` gives it the same round, diffs, reach and findings as `isx workshop review`, through `WorkshopReview`'s own methods, so the two cannot show different things.
 Read requests come first, one at a time, and the files can be saved only once none is waiting, which `l` defers for the dialog's life.
 A save writes exactly what was shown (`StagingApplier.applyReviewed`), and a save and build then lends the terminal to `isx build` for the templates it wrote, unless the directory the TUI started in has a project that would replace one of them.
+Once a save leaves nothing waiting, the dialog asks to end the workshop, and Enter agrees (#3488).
+The launcher ends it without a question, since the person has just left the agent; in the TUI the agent may still be open in another terminal, so the dialog names what the end destroys and keeps first.
+It also names the commands that build the saved templates and branch from them, whatever the answer.
+An Enter typed before the question and every line that says what goes were drawn, such as during a build, does not answer it; a short terminal scrolls to them.
+After a save and build the question waits for the build's success, since a failed one leaves the agent work to do; a build refused because of the project here shows the next steps without it.
+The end destroys the instance as F8 does, only while it holds the session's stamp and nothing new waits, and removes the session after it.
+A proposal that arrives while the question waits takes it back.
 When the poll sees the open session changed, the dialog reads it again, so a read request the agent makes meanwhile is answered without leaving the TUI.
 What this gives up: editing a file and applying only some files stay in `isx workshop review`, since both need the person's editor or a choice the dialog does not draw, and the dialog names that command when the proposals have errors.
 
