@@ -354,8 +354,10 @@ A class that sends many refused proofs calls `passListingWaitsUpTo`, and each su
 The code sets that wait with `ProxyClock.setListingWait`, so every other timer of the class still runs in real time.
 The test gives its `InstanceRegistry` the clock's `epochMillis` too, so the listing's age grows with the waits passed and the next one is due.
 A test of the wait itself, such as one that a burst of refused proofs shares one listing, keeps it in real time.
-A test of a real connection's timing, such as a relay cut after its client's silence or a close that outlasts the proxy's stop, cannot move a clock that a socket waits on.
-It lowers the budget instead, so it keeps exercising real sockets without production's wait: the client's silence budget is in milliseconds for that (`Upstream.clientSilenceBudgetMillis`), and so is the stop's (`MitmProxy.stopBudgetMillis`).
+A relay's cut after its client's silence is on the clock too, over real sockets (`RelayRequestBodyTest`).
+Such a test first waits until the other end has the bytes sent so far, and only then moves the clock, or it would cut an exchange still under way.
+A lookup's connection counts as dead after `Upstream.probeReadIdleSeconds` on the same clock, so a test of a slow lookup lowers the client's budget (`Upstream.clientSilenceBudgetMillis`) and moves the clock within it.
+A test of a wait the clock does not reach, such as a close that outlasts the proxy's stop or a refused body that trickles in, lowers the budget instead, so it keeps exercising real sockets without production's wait (`MitmProxy.stopBudgetMillis`, `Upstream.lingerCapMillis`, `ConfigWatcher.pollMillis`).
 Incus's exec bounds stay in whole seconds, since Incus's `/wait` and the socket transport take seconds, so a test lowers the kill's grace and the probe's timeout no further than a whole second (`IncusApi.killGraceSeconds`).
 `FakeIncusDaemon` may answer such a `/wait` sooner than it was asked to (`longPollsAtMost`), and the client asks again until its own limit, so a test of a command that never ends takes that limit and not a second.
 A lowered budget must still leave a loaded runner room: a test that the budget must not cut paces its bytes well inside it.

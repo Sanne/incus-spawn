@@ -82,11 +82,12 @@ class NpmCacheProxyTest {
     /** Version lookups to this path are not answered within the test, like a connection that died silently. */
     static volatile String stalledLookup;
     static final List<HttpServerRequest> stalled = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** The proxy's clock, which a test moves past a wait instead of waiting it out (#3425). */
+    static final AdvancingClock CLOCK = new AdvancingClock();
     /** Per path, how many more requests the registry answers with a 503, like an edge having a bad moment. */
     static final Map<String, AtomicInteger> unavailable = new ConcurrentHashMap<>();
-    /** The status those answers carry, and how long each takes. */
+    /** The status those answers carry. */
     static volatile int unavailableStatus;
-    static volatile long unavailableDelayMillis;
     /** The Retry-After those answers carry, if any. */
     static volatile String unavailableRetryAfter;
 
@@ -112,6 +113,7 @@ class NpmCacheProxyTest {
                 new ProxyCredentials("", "", false, "", "", List.of()));
         // Upstream is verified as in production, trusting the mock's CA besides the system's
         proxy.trustUpstreamCertificate(SpawnConfig.configDir().resolve("ca.crt").toString());
+        proxy.upstream.clock = CLOCK;
         ContainerTls.startInBackground(proxy);
         mitmPort = proxy.mitmPort();
         refused = ArtifactCacheProxyTest.refusedLoopback(Set.of(registryPort, impostorPort, mitmPort, proxy.healthPort()));
@@ -147,11 +149,7 @@ class NpmCacheProxyTest {
         if (failures != null && failures.getAndDecrement() > 0) {
             var retryAfter = unavailableRetryAfter;
             if (retryAfter != null) req.response().putHeader("Retry-After", retryAfter);
-            if (unavailableDelayMillis > 0) {
-                vertx.setTimer(unavailableDelayMillis, t -> req.response().setStatusCode(unavailableStatus).end("unavailable"));
-            } else {
-                req.response().setStatusCode(unavailableStatus).end("unavailable");
-            }
+            req.response().setStatusCode(unavailableStatus).end("unavailable");
             return;
         }
         if (!path.contains("/-/") && lookupsToGather > 0) {
@@ -202,13 +200,13 @@ class NpmCacheProxyTest {
 
     @BeforeEach
     void reset() {
+        CLOCK.forget();
         routes.clear();
         hits.clear();
         etags.clear();
         lookupsToGather = 0;
         unavailable.clear();
         unavailableStatus = 503;
-        unavailableDelayMillis = 0;
         unavailableRetryAfter = null;
         synchronized (gathered) {
             gathered.clear();
@@ -374,11 +372,14 @@ class NpmCacheProxyTest {
         unavailable.put("/throttled/1.0.0", new AtomicInteger(1));
         unavailableStatus = 429;
         unavailableRetryAfter = "1";
-        var start = System.nanoTime();
 
-        assertEquals(new Response(200, "tarball of throttled"), get(path, 10));
+        var start = CLOCK.nanoTime();
+        var sent = getAsync(path);
+        CLOCK.advancePastTimer("the wait Retry-After asks for", Duration.ofSeconds(1));
 
-        assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(900), "not asked again at once");
+        assertEquals(new Response(200, "tarball of throttled"), sent.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
+        // advancePastTimer also takes a timer of up to a second less, so a shorter wait shows only here
+        assertTrue(CLOCK.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(900), "not asked again at once");
         assertEquals(2, hits.get("/throttled/1.0.0").get());
         awaitCached(path);
     }
@@ -491,11 +492,11 @@ class NpmCacheProxyTest {
         var lookup = "/retried/1.0.0";
         stalledLookup = lookup;
         var cache = proxy.artifactCache;
-        var spent = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(proxy.upstream.clientSilenceBudgetMillis);
+        var spent = CLOCK.nanoTime() - TimeUnit.MILLISECONDS.toNanos(proxy.upstream.clientSilenceBudgetMillis);
         var exhausted = cache.fetchNpmVersion(REGISTRY, "retried", "1.0.0", spent, () -> true);
         ArtifactCacheProxyTest.await("the first lookup to be held", () -> stalled.size() == 1);
         var joined = cache.npmLookups.joined();
-        var fresh = cache.fetchNpmVersion(REGISTRY, "retried", "1.0.0", System.nanoTime(), () -> true);
+        var fresh = cache.fetchNpmVersion(REGISTRY, "retried", "1.0.0", CLOCK.nanoTime(), () -> true);
         assertEquals(joined + 1, cache.npmLookups.joined(), "the second caller joined the first one's ask");
 
         stalledLookup = null;
@@ -785,17 +786,14 @@ class NpmCacheProxyTest {
 
     @Test
     void slowServerErrorIsNotAskedAgainWhenTheClientHasWaitedTooLong() throws Exception {
-        // Half of a 2s budget gone on the first answer: a second lookup could leave the tarball's head no time
+        // More than half of a 2s budget gone on the first answer: a second lookup could leave the tarball's head no time
         var path = publish("slow");
-        unavailable.put("/slow/1.0.0", new AtomicInteger(1));
-        unavailableDelayMillis = 1200;
-        var budget = proxy.upstream.clientSilenceBudgetMillis;
-        proxy.upstream.clientSilenceBudgetMillis = 2_000;
-        try {
-            assertEquals(new Response(200, "tarball of slow"), get(path, 10));
-        } finally {
-            proxy.upstream.clientSilenceBudgetMillis = budget;
-        }
+        stalledLookup = "/slow/1.0.0";
+        withBudget(2_000, () -> {
+            var sent = getAsync(path);
+            answerHeldAfter(Duration.ofMillis(1200), 503, null);
+            assertEquals(new Response(200, "tarball of slow"), sent.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
+        });
 
         assertEquals(1, hits.get("/slow/1.0.0").get());
     }
@@ -808,17 +806,53 @@ class NpmCacheProxyTest {
     @Test
     void relayAfterASlowLookupCountsTheLookupsWait() throws Exception {
         var path = publish("lookup-then-stall");
-        unavailable.put("/lookup-then-stall/1.0.0", new AtomicInteger(1));
-        unavailableStatus = 404;
-        unavailableDelayMillis = 3000;
-        stalledLookup = path;
-        RelayRequestBodyTest.withBudget(proxy.upstream, 4_000, () -> {
-            var start = System.nanoTime();
-            var response = get(path, 10);
-            var elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        stalledLookup = "/lookup-then-stall/1.0.0";
+        withBudget(4_000, () -> {
+            var start = CLOCK.nanoTime();
+            var sent = getAsync(path);
+            answerHeldAfter(Duration.ofMillis(3000), 404, path);
+            ArtifactCacheProxyTest.await("the relay to reach the registry", () -> stalled.size() == 1);
+            // At most a second left; a slow runner may have waited it out already
+            ArtifactCacheProxyTest.await("the relay to be cut", () -> {
+                if (!sent.isComplete()) CLOCK.advanceIfWaiting(Duration.ofMillis(1000));
+                return sent.isComplete();
+            });
+            var elapsed = TimeUnit.NANOSECONDS.toMillis(CLOCK.nanoTime() - start);
+            var response = sent.result();
             assertEquals(502, response.status(), response.text());
             // From the relay's start it would be 7s
             assertTrue(elapsed < 5500, "cut " + elapsed + "ms after the request, with a 4s budget");
         });
+    }
+
+    interface Body {
+        void run() throws Exception;
+    }
+
+    /**
+     * Runs {@code body} with the client's silence budget at {@code millis}: production's outlasts the
+     * wait after which a lookup's connection counts as dead, so no lookup could take most of it.
+     */
+    static void withBudget(long millis, Body body) throws Exception {
+        var budget = proxy.upstream.clientSilenceBudgetMillis;
+        proxy.upstream.clientSilenceBudgetMillis = millis;
+        try {
+            body.run();
+        } finally {
+            proxy.upstream.clientSilenceBudgetMillis = budget;
+        }
+    }
+
+    /**
+     * Once the registry holds a lookup, moves the clock on by {@code wait} and answers it with
+     * {@code status}; {@code nextStalled}, if any, is the path held from then on.
+     */
+    static void answerHeldAfter(Duration wait, int status, String nextStalled) throws Exception {
+        ArtifactCacheProxyTest.await("the lookup to be held", () -> stalled.size() == 1);
+        CLOCK.advance(wait);
+        stalledLookup = nextStalled;
+        var held = stalled.getFirst();
+        assertTrue(stalled.remove(held));
+        held.response().setStatusCode(status).end("unavailable");
     }
 }
