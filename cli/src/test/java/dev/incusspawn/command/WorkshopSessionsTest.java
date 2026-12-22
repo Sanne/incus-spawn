@@ -28,6 +28,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * Finding workshop sessions again (#3477, #3478): how each stands, naming one by part of its id or
@@ -431,14 +433,31 @@ class WorkshopSessionsTest {
         assertEquals(List.of(GONE), reviewed);
     }
 
+    @Test
+    void severalWaitingWithoutATerminalAreNamedAndNoneIsReviewed() throws Exception {
+        for (var id : List.of(KEPT, OPEN)) {
+            session(id, true);
+            stage(id);
+        }
+
+        var recorded = RecordingOutput.during(() -> assertEquals(1, review(null, null)));
+
+        var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst();
+        assertTrue(error.details().containsAll(List.of("isx workshop review aaaa1111", "isx workshop review aaaa2222")), error.toString());
+        assertEquals(List.of(), reviewed);
+    }
+
     // ── isx clean pool ───────────────────────────────────────────────────────
+
+    CleanCommand.Pool.Found cleaned;
 
     int clean(boolean dryRun, Prompts prompts) throws IOException {
         // Not DestroyCommand's: its lock manager keeps the first isolated home a test JVM had
-        return CleanCommand.Pool.cleanKeptWorkshops(daemon.client(), listing(), store, dryRun, prompts, name -> {
+        cleaned = CleanCommand.Pool.cleanKeptWorkshops(daemon.client(), listing(), store, dryRun, prompts, name -> {
             daemon.client().delete(name, true);
             return true;
-        }) ? 0 : 1;
+        });
+        return 0;
     }
 
     @Test
@@ -463,10 +482,51 @@ class WorkshopSessionsTest {
     void aYesForAKeptWorkshopHoldingNothingEndsItsSessionToo() throws Exception {
         session(KEPT, true);
 
+        run("12-clean-declined", prompts -> clean(false, prompts), "n");
+        assertEquals(CleanCommand.Pool.Found.LEFT, cleaned, "a no to every question reclaims nothing");
         run("08-clean-empty", prompts -> clean(false, prompts), "y");
+        assertEquals(CleanCommand.Pool.Found.DELETED, cleaned);
 
         assertNull(daemon.instance("workshop-aaaa1111"));
         assertEquals(List.of(), store.listSessions());
+    }
+
+    /** One Incus or lock fault: that workshop is warned about, and the next one is still offered. */
+    @Test
+    void aWorkshopThatFailsDoesNotEndTheClean() throws Exception {
+        session(KEPT, true);
+        session(OPEN, true);
+        var tried = new ArrayList<String>();
+
+        var recorded = RecordingOutput.during(() -> assertEquals(CleanCommand.Pool.Found.DELETED,
+                CleanCommand.Pool.cleanKeptWorkshops(daemon.client(), listing(), store, false, ScriptedPrompts.lines("y", "y"), name -> {
+                    tried.add(name);
+                    if (tried.size() == 1) throw new dev.incusspawn.incus.IncusException("HTTP 500");
+                    return true;
+                })));
+
+        assertEquals(List.of("workshop-aaaa1111", "workshop-aaaa2222"), tried);
+        var warning = recorded.events(RecordingOutput.Kind.WARN).getFirst().toString();
+        assertTrue(warning.contains("Could not destroy workshop-aaaa1111") && warning.contains("HTTP 500"), warning);
+        assertFalse(warning.contains("open in a terminal"), warning);
+        assertEquals(List.of(KEPT), store.listSessions());
+    }
+
+    /** The unused images and the DNF cache are still offered. */
+    @Test
+    void sessionsThatCannotBeListedDoNotEndTheClean() throws Exception {
+        session(KEPT, true);
+        var listing = listing();
+        Files.setPosixFilePermissions(store.stagingRoot(), PosixFilePermissions.fromString("-wx------"));
+        try {
+            assumeFalse(Files.isReadable(store.stagingRoot()), "root reads every directory");
+            var recorded = RecordingOutput.during(() -> assertEquals(CleanCommand.Pool.Found.LEFT,
+                    CleanCommand.Pool.cleanKeptWorkshops(daemon.client(), listing, store, false, ScriptedPrompts.lines(),
+                            name -> fail("nothing is destroyed"))));
+            assertEquals(1, recorded.events(RecordingOutput.Kind.WARN).size());
+        } finally {
+            Files.setPosixFilePermissions(store.stagingRoot(), PosixFilePermissions.fromString("rwx------"));
+        }
     }
 
     /** {@code --skip-confirmation}, a dry run or no terminal lists them and destroys none. */

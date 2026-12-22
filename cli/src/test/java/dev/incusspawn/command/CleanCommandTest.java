@@ -457,7 +457,11 @@ class CleanCommandTest {
         var incus = withDnfCacheVolume();
         var asked = new ArrayList<String>();
 
-        assertTrue(CleanCommand.Pool.cleanDnfCacheFromPool(incus, "cow", false, q -> asked.add(q) && false));
+        assertEquals(CleanCommand.Pool.Found.LEFT,
+                CleanCommand.Pool.cleanDnfCacheFromPool(incus, "cow", false, q -> asked.add(q) && false),
+                "a no reclaims nothing, so the clean does not say it did");
+        assertEquals(CleanCommand.Pool.Found.DELETED,
+                CleanCommand.Pool.cleanDnfCacheFromPool(withDnfCacheVolume(), "cow", false, q -> true));
 
         assertEquals(1, asked.size());
         verify(incus, never()).deleteStorageVolume(anyString(), anyString());
