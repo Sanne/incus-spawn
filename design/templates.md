@@ -1454,7 +1454,8 @@ It cannot tell `isx destroy`, which keeps the session, from a discard, which rem
 `isx destroy` of a workshop instance asks, as for an owned one, and names the session it leaves.
 A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
-`isx clean pool` destroys a workshop instance whose session is gone.
+`isx clean pool` names an instance whose session is gone and never destroys it: it may be a person's `incus copy`, which may also have the workshop's old name, and no session is left to tell.
+What this gives up: a workshop's own instance that outlived its session, such as after a failed destroy, takes an `isx destroy` by hand.
 
 A session is found again by its id, by at least its first four characters or by its instance's name (`StagingStore.find`, #3477), and what isx prints names it by the eight characters the instance's name holds.
 A start that several sessions share is refused with each one named, never resolved to one.
@@ -1473,6 +1474,7 @@ An export imported beside the original keeps the id too, so of several instances
 What this gives up: once the original is destroyed by hand, isx takes the one import left for it, and the question `--discard` asks names the instance it destroys.
 A session that recorded no id has its name alone.
 When only instances with other names could be the workshop, isx names them and destroys, resumes and renames none: the person gives the workshop its old name back, or `--discard` ends the session and leaves every instance in place.
+When the workshop's own instance is gone and only copies are left, a resume names them and keeps the session, which still tells the copies from the workshop.
 The launch writes `~/WORKSHOP.md` last, so an instance without it was cut short, and a resume says so and asks; it does not finish the setup, since the manifest does not hold what the person chose.
 A kept instance was the person's choice, so `isx clean pool` asks about each on its own, takes the session's lock before it destroys one, and only lists them under `--skip-confirmation` or without a terminal.
 

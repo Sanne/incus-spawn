@@ -992,8 +992,8 @@ For a kept workshop, `r` returns to its agent, and isx offers the return once yo
 | `--discard` | End the session instead: remove what it proposed and asked for, and destroy its instance |
 | `--skip-confirmation` | With `--discard`, do not ask first |
 
-`isx clean pool` also offers to destroy a workshop instance whose session has ended.
-It asks about each kept workshop on its own, and `--skip-confirmation` does not destroy those.
+`isx clean pool` asks about each kept workshop on its own, and `--skip-confirmation` does not destroy those.
+It also names the instances whose workshop has ended, and leaves them in place, since each may be your own copy.
 
 ### The workshop in the TUI
 
@@ -1208,7 +1208,7 @@ isx clean <subcommand> [options]
 | `cache` | Remove cached downloads, registry blobs and build caches, and the DNF cache volume in the storage pool |
 | `state` | Remove VM state, logs and appliance artifacts |
 | `config` | Remove configuration, SSH keys and the CA certificate |
-| `pool` | Reclaim space from the storage pool: failed builds, workshop instances whose session ended or that you kept, unused images, DNF cache |
+| `pool` | Reclaim space from the storage pool: failed builds, workshop instances that you kept, unused images, DNF cache |
 | `dnf` | Remove only the DNF cache volume builds share; the next build downloads its packages again |
 | `all` | Remove cache, state and configuration, and on Linux the DNF cache volume |
 

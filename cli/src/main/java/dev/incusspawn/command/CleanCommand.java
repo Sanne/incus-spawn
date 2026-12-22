@@ -667,20 +667,19 @@ public class CleanCommand extends BaseCommand {
      * directory is missing: run under another home, such as through sudo, every session would
      * look gone.
      */
-    static List<String> abandonedWorkshops(JqValue listing,
-                                           StagingStore store) {
+    static List<String> abandonedWorkshops(JqValue listing, StagingStore store) {
         var abandoned = new ArrayList<String>();
         if (!listing.isArray() || !java.nio.file.Files.isDirectory(store.stagingRoot())) return abandoned;
         for (var node : listing.asList()) {
             var session = WorkshopLaunch.sessionOf(node);
             if (session == null) continue;
             try {
-                if (store.load(session).isEmpty()) abandoned.add(node.pathText("name", ""));
+                var name = node.pathText("name", "");
+                if (!name.isEmpty() && store.load(session).isEmpty()) abandoned.add(name);
             } catch (IOException | RuntimeException e) {
                 // Kept: a session that cannot be read may still be one to return to
             }
         }
-        abandoned.removeIf(String::isEmpty);
         return abandoned;
     }
 
@@ -826,7 +825,7 @@ public class CleanCommand extends BaseCommand {
 
     @CommandDefinition(
             name = "pool",
-            description = "Reclaim space from the storage pool (failed builds, workshop instances whose session ended or that you kept, unused images, build caches)",
+            description = "Reclaim space from the storage pool (failed builds, workshop instances that you kept, unused images, build caches)",
             generateHelp = true
     )
     public static class Pool extends BaseCommand {
@@ -877,7 +876,7 @@ public class CleanCommand extends BaseCommand {
                 found = found.and(cleanFailedBuilds(incus, dryRun, skipConfirmation));
                 var workshops = new StagingStore();
                 var instances = incus.listJsonConfig();
-                found = found.and(cleanAbandonedWorkshops(incus, instances, workshops, dryRun, skipConfirmation));
+                found = found.and(nameAbandonedWorkshops(instances, workshops));
                 found = found.and(cleanKeptWorkshops(incus, instances, workshops, dryRun, skipConfirmation ? null : Prompts.terminal(),
                         name -> {
                             var result = DestroyCommand.destroyNames(incus, List.of(name));
@@ -909,22 +908,17 @@ public class CleanCommand extends BaseCommand {
             }
         }
 
-        private Found cleanAbandonedWorkshops(IncusClient incus, JqValue listing, StagingStore store,
-                                                boolean dryRun, boolean skip) {
+        /**
+         * Names the instances whose workshop has ended, and destroys none: each may be a person's
+         * {@code incus copy}, under whatever name, and with the session gone nothing tells.
+         */
+        static Found nameAbandonedWorkshops(JqValue listing, StagingStore store) {
             var abandoned = abandonedWorkshops(listing, store);
             if (abandoned.isEmpty()) return Found.NOTHING;
-
-            groupOfSteps("Workshop instances whose session ended (" + abandoned.size() + ")", abandoned);
-
-            if (dryRun) {
-                BuildOutput.step(format("Would delete %s workshop instance(s).", number(abandoned.size())));
-                return Found.LEFT;
-            }
-
-            if (!confirmDestructive("Delete " + abandoned.size() + " workshop instance(s)?", skip, "--skip-confirmation")) {
-                return Found.LEFT;
-            }
-            return Found.deleted(DestroyCommand.destroyNames(incus, abandoned).destroyed() > 0);
+            groupOfSteps("Instances whose workshop has ended (" + abandoned.size() + ")", abandoned);
+            BuildOutput.note("Each may be your copy of a workshop, so isx leaves it.");
+            BuildOutput.note("'isx destroy <instance>' destroys one.");
+            return Found.LEFT;
         }
 
         /**

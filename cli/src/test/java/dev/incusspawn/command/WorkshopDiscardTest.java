@@ -89,14 +89,20 @@ class WorkshopDiscardTest {
     }
 
     @Test
-    void thePoolCleanOffersOnlyWorkshopInstancesWhoseSessionIsGone() throws Exception {
+    void thePoolCleanNamesTheInstancesWhoseWorkshopEndedAndDestroysNone() throws Exception {
         var gone = Metadata.newWorkshopSession();
         var daemon = new FakeIncusDaemon()
                 .container(instance, Map.of(Metadata.WORKSHOP_SESSION, session))
-                .container("workshop-gone", Map.of(Metadata.WORKSHOP_SESSION, gone))
+                .container("workshop-" + gone.substring(0, 8), Map.of(Metadata.WORKSHOP_SESSION, gone))
+                .container("backup", Map.of(Metadata.WORKSHOP_SESSION, gone))
                 .container("dev", Map.of());
 
-        assertEquals(List.of("workshop-gone"), CleanCommand.abandonedWorkshops(daemon.client().listJsonConfig(), store));
+        var recorded = RecordingOutput.during(() -> assertEquals(CleanCommand.Pool.Found.LEFT,
+                CleanCommand.Pool.nameAbandonedWorkshops(daemon.client().listJsonConfig(), store)));
+
+        var steps = recorded.events(RecordingOutput.Kind.STEP).toString();
+        assertTrue(steps.contains("workshop-" + gone.substring(0, 8)) && steps.contains("backup"), steps);
+        assertFalse(steps.contains(instance) || steps.contains("dev"), steps);
     }
 
     @Test
