@@ -126,14 +126,26 @@ public record WorkshopManifest(
         }
     }
 
-    /** Session metadata stored in the manifest header. */
+    /**
+     * Session metadata stored in the manifest header.
+     *
+     * @param agent        the tool name of the agent the workshop runs, so a later resume starts
+     *                     the one that holds the conversation; null when not recorded
+     * @param workspaceDir the directory in the instance's {@code ~/workspace} the repository was to
+     *                     be cloned into, where the agent runs when it is there; null for none
+     * @param instanceId   the id Incus gave the instance ({@code volatile.uuid}): a rename keeps it
+     *                     and a copy gets its own, so it alone tells the two apart; null when not recorded
+     */
     public record SessionMetadata(
             String sessionId,
             Instant createdAt,
             Instant updatedAt,
             String instanceName,
             String baseTemplate,
-            String workspaceRepo
+            String workspaceRepo,
+            String agent,
+            String workspaceDir,
+            String instanceId
     ) {
         public SessionMetadata {
             Objects.requireNonNull(sessionId, "sessionId");
@@ -142,7 +154,8 @@ public record WorkshopManifest(
         }
 
         public SessionMetadata withUpdatedAt(Instant now) {
-            return new SessionMetadata(sessionId, createdAt, now, instanceName, baseTemplate, workspaceRepo);
+            return new SessionMetadata(sessionId, createdAt, now, instanceName, baseTemplate, workspaceRepo,
+                    agent, workspaceDir, instanceId);
         }
     }
 
@@ -218,7 +231,13 @@ public record WorkshopManifest(
     /** Create an empty initial manifest for a newly opened workshop session. */
     public static WorkshopManifest create(String sessionId, ReadTier readTier, String instanceName,
                                           String baseTemplate, String workspaceRepo, Instant now) {
-        var meta = new SessionMetadata(sessionId, now, now, instanceName, baseTemplate, workspaceRepo);
+        return create(sessionId, readTier, instanceName, baseTemplate, workspaceRepo, null, null, now);
+    }
+
+    /** {@link #create(String, ReadTier, String, String, String, Instant)}, with what a resume needs. */
+    public static WorkshopManifest create(String sessionId, ReadTier readTier, String instanceName, String baseTemplate,
+                                          String workspaceRepo, String agent, String workspaceDir, Instant now) {
+        var meta = new SessionMetadata(sessionId, now, now, instanceName, baseTemplate, workspaceRepo, agent, workspaceDir, null);
         return new WorkshopManifest(CURRENT_VERSION, meta, readTier, List.of(), List.of(), List.of());
     }
 
@@ -240,6 +259,13 @@ public record WorkshopManifest(
     public WorkshopManifest withReadTier(ReadTier tier, Instant now) {
         return new WorkshopManifest(version, metadata.withUpdatedAt(now), tier,
                 readAllowlist, pendingReadRequests, stagedEntries);
+    }
+
+    /** The manifest of a session whose instance is named {@code instance} and has Incus's id {@code instanceId}. */
+    public WorkshopManifest withInstance(String instance, String instanceId, Instant now) {
+        var meta = new SessionMetadata(metadata.sessionId(), metadata.createdAt(), now, instance, metadata.baseTemplate(),
+                metadata.workspaceRepo(), metadata.agent(), metadata.workspaceDir(), instanceId);
+        return new WorkshopManifest(version, meta, readTier, readAllowlist, pendingReadRequests, stagedEntries);
     }
 
     public WorkshopManifest withAllowedRead(AllowedRead allowed, Instant now) {
@@ -305,13 +331,16 @@ public record WorkshopManifest(
     // ---- Strict JSON serialization and deserialization ----
 
     public String toJson() {
-        var meta = JqObject.builder(6)
+        var meta = JqObject.builder(9)
                 .put("sessionId", metadata.sessionId())
                 .put("createdAt", metadata.createdAt().toString())
                 .put("updatedAt", metadata.updatedAt().toString());
         if (metadata.instanceName() != null) meta.put("instanceName", metadata.instanceName());
         if (metadata.baseTemplate() != null) meta.put("baseTemplate", metadata.baseTemplate());
         if (metadata.workspaceRepo() != null) meta.put("workspaceRepo", metadata.workspaceRepo());
+        if (metadata.agent() != null) meta.put("agent", metadata.agent());
+        if (metadata.workspaceDir() != null) meta.put("workspaceDir", metadata.workspaceDir());
+        if (metadata.instanceId() != null) meta.put("instanceId", metadata.instanceId());
 
         var allowlist = JqArray.arrayBuilder();
         for (var allowed : readAllowlist) {
@@ -383,7 +412,10 @@ public record WorkshopManifest(
                     requireInstant(metaObj, "updatedAt"),
                     optionalString(metaObj, "instanceName"),
                     optionalString(metaObj, "baseTemplate"),
-                    optionalString(metaObj, "workspaceRepo")
+                    optionalString(metaObj, "workspaceRepo"),
+                    optionalString(metaObj, "agent"),
+                    optionalString(metaObj, "workspaceDir"),
+                    optionalString(metaObj, "instanceId")
             );
             var readTier = ReadTier.fromWire(requireString(obj, "readTier"));
 

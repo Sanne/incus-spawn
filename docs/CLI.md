@@ -911,6 +911,7 @@ isx workshop [<template>] [options]
 | `--from=<template>` | The built template the instance is made from (default: `tpl-agent`), which must include Claude Code, Codex, Pi, opencode or Antigravity CLI |
 | `--read=<level>` | What the agent may read of your own templates and tools: `builtin`, `metadata` or `full` |
 | `--verify-builds` | Run the workshop in a VM with an isx of its own, so the agent builds and tries a template before proposing it |
+| `--resume=<instance>` | Go back to the agent of a workshop you kept, or whose terminal closed, instead of starting a new one |
 
 Without `--read`, isx asks, when you have templates or tools of your own.
 `builtin` keeps them from the agent, `metadata` shows their names, parents, descriptions and tools, and `full` shows the files.
@@ -948,6 +949,30 @@ Enter returns to the agent, and ending the workshop is typed, since it destroys 
 After you answer the agent's read requests, isx returns to the agent without asking.
 If you leave proposals waiting, isx asks whether to keep the instance.
 
+`--resume` continues the agent's last conversation in a kept instance, and starts the instance if it is stopped.
+When you exit the agent, the review opens as before.
+It takes the instance's name, such as `workshop-7147cfe2`, or the start of the session's id, and no other option.
+isx refuses to resume a workshop that is open in another terminal.
+
+If the workshop's setup did not finish, for example because you closed the terminal during a long clone, `--resume` says so and asks before it goes back to the agent.
+
+### `isx workshop list`
+
+List the workshop sessions on this host.
+
+```shell
+isx workshop list [--format=<format>]
+```
+
+| State | What it means |
+|-------|---------------|
+| `open` | The workshop's agent is open in a terminal |
+| `kept` | The instance is there, and the agent is not open in a terminal: you kept it, or its terminal closed |
+| `instance gone` | The instance was destroyed, and you can still review what the agent proposed |
+| `unknown` | isx cannot tell whether the instance is there: Incus did not answer, or only an instance with another name holds the session |
+
+`--format=plain` and `--format=json` print the fields that [Scripting isx](#scripting-isx) lists.
+
 ### `isx workshop review`
 
 Show what a workshop proposed, with each file's diff and what it reaches on the host, and apply, build or discard it.
@@ -958,12 +983,17 @@ A line of a file too long for your terminal is cut at `…`, and `e` opens the w
 isx workshop review [<session>] [options]
 ```
 
+`<session>` is the instance's name, the session's id or at least its first four characters.
+Without it, isx reviews the session waiting for review, or lists your sessions when none is waiting.
+For a kept workshop, `r` returns to its agent, and isx offers the return once you have answered its read requests.
+
 | Option | What it does |
 |--------|--------------|
 | `--discard` | End the session instead: remove what it proposed and asked for, and destroy its instance |
 | `--skip-confirmation` | With `--discard`, do not ask first |
 
 `isx clean pool` also offers to destroy a workshop instance whose session has ended.
+It asks about each kept workshop on its own, and `--skip-confirmation` does not destroy those.
 
 ### The workshop in the TUI
 
@@ -1178,7 +1208,7 @@ isx clean <subcommand> [options]
 | `cache` | Remove cached downloads, registry blobs and build caches, and the DNF cache volume in the storage pool |
 | `state` | Remove VM state, logs and appliance artifacts |
 | `config` | Remove configuration, SSH keys and the CA certificate |
-| `pool` | Reclaim space from the storage pool: failed builds, workshop instances whose session ended, unused images, DNF cache |
+| `pool` | Reclaim space from the storage pool: failed builds, workshop instances whose session ended or that you kept, unused images, DNF cache |
 | `dnf` | Remove only the DNF cache volume builds share; the next build downloads its packages again |
 | `all` | Remove cache, state and configuration, and on Linux the DNF cache volume |
 
@@ -1518,6 +1548,8 @@ What it may control depends on its template's definition, which `isx list` does 
 
 `workshop_session` is the id of the workshop session an instance serves, or `null`.
 The table shows `workshop` in the `OWNER` column of such an instance.
+
+`isx workshop list` prints `session`, `instance`, `state` (`open`, `kept`, `gone` or `unknown`), `instance_status`, `proposals`, `read_requests`, `created` and `updated`, in that order.
 
 `rex_tailscale_url` is where your other Tailscale devices reach the instance's Rex, or `null` ([Rex on your other devices](CONFIGURATION.md#rex-on-your-other-devices)).
 

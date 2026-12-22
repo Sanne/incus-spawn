@@ -13,6 +13,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
+import dev.incusspawn.workshop.StagingStore;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -251,14 +252,14 @@ public class DestroyCommand extends BaseCommand {
     private boolean confirmWorkshopDestroy(TerminalText shown, String id, WorkshopSession session) {
         switch (session) {
             case WorkshopSession.Held(var manifest) -> {
-                BuildOutput.step(format("%s runs workshop session %s, which holds %s and %s.", shown, line(id),
+                BuildOutput.step(format("%s runs workshop session %s, which holds %s and %s.", shown, line(StagingStore.shortId(id)),
                         count(manifest.stagedEntries().size(), "proposal"), count(manifest.pendingReadRequests().size(), "read request")));
-                BuildOutput.step(format("'isx workshop review --discard %s' ends the session with its instance.", line(id)));
+                BuildOutput.step(format("'isx workshop review --discard %s' ends the session with its instance.", line(StagingStore.shortId(id))));
             }
             case WorkshopSession.Gone() ->
-                    BuildOutput.step(format("%s ran workshop session %s, which has ended.", shown, line(id)));
+                    BuildOutput.step(format("%s ran workshop session %s, which has ended.", shown, line(StagingStore.shortId(id))));
             case WorkshopSession.Unread() ->
-                    BuildOutput.step(format("%s runs workshop session %s, which could not be read.", shown, line(id)));
+                    BuildOutput.step(format("%s runs workshop session %s, which could not be read.", shown, line(StagingStore.shortId(id))));
         }
         return confirmDestructive("Destroy '" + shown.text() + "' and its agent's conversation anyway?",
                 skipConfirmation, "--skip-confirmation");
@@ -268,25 +269,25 @@ public class DestroyCommand extends BaseCommand {
     private static void leftSession(String id, WorkshopSession session) {
         switch (session) {
             case WorkshopSession.Held(var manifest) when manifest.hasPendingWork() -> {
-                BuildOutput.step(format("Workshop session %s stays, with what it holds. These review it, or discard it:", line(id)));
-                BuildOutput.step(format("isx workshop review %s", line(id)));
-                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+                BuildOutput.step(format("Workshop session %s stays, with what it holds. These review it, or discard it:", line(StagingStore.shortId(id))));
+                BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(id))));
+                BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(id))));
             }
             case WorkshopSession.Held ignored -> {
-                BuildOutput.step(format("Workshop session %s holds nothing to review. This removes it:", line(id)));
-                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+                BuildOutput.step(format("Workshop session %s holds nothing to review. This removes it:", line(StagingStore.shortId(id))));
+                BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(id))));
             }
             case WorkshopSession.Gone() -> { }
             case WorkshopSession.Unread() -> {
-                BuildOutput.step(format("Workshop session %s could not be read. This ends it:", line(id)));
-                BuildOutput.step(format("isx workshop review --discard %s", line(id)));
+                BuildOutput.step(format("Workshop session %s could not be read. This ends it:", line(StagingStore.shortId(id))));
+                BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(id))));
             }
         }
     }
 
     /** The staging store workshop sessions are in; a test's seam. */
-    dev.incusspawn.workshop.StagingStore workshopStore() {
-        return new dev.incusspawn.workshop.StagingStore();
+    StagingStore workshopStore() {
+        return new StagingStore();
     }
 
     private CommandResult destroyAllTemplates() throws Exception {

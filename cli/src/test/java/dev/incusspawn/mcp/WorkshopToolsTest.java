@@ -759,6 +759,17 @@ class WorkshopToolsTest {
         assertNotNull(WorkshopBinding.bind(backend::metadata, INSTANCE, store));
     }
 
+    /** What isx workshop --resume records of an instance renamed since, without which its agent could propose nothing. */
+    @Test
+    void theServerBindsARenamedInstanceOnceItsSessionNamesIt() throws Exception {
+        backend.instances.put("my-workshop", backend.instances.remove(INSTANCE));
+        assertThrows(WorkshopBinding.Refused.class, () -> WorkshopBinding.bind(backend::metadata, "my-workshop", store));
+
+        store.recordInstance(session, "my-workshop", null);
+
+        assertEquals(session, WorkshopBinding.bind(backend::metadata, "my-workshop", store).sessionId());
+    }
+
     @Test
     void thePlaybookNamesOnlyToolsThatExist() {
         var tools = new java.util.HashSet<>(results.toolNames());

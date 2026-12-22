@@ -1445,7 +1445,7 @@ A return runs the agent's own resume action, the one its shell menu runs, so it 
 Once proposals are applied or saved and nothing waits, the workshop ends: its instance is destroyed, then its session.
 After a failed build or a discard, the agent still has work to do, so the person is offered the return, a kept instance, or the end.
 Enter returns, and the end is a typed choice that names the instance, since it alone cannot be undone (#3485).
-Read requests answered with nothing else waiting return to the agent without a question.
+Read requests answered with nothing else waiting return to the agent without a question; `isx workshop review` of a kept session asks first.
 After each exit of the agent one read checks that the instance still holds the session; one destroyed meanwhile is said to be gone, its proposals reviewed without a return, and never called kept (#3476).
 An instance another isx is destroying carries the `deleting` mark before it stops, so the same read tells the launcher that the workshop was ended in another terminal.
 The launcher says so and exits, without a question or a destroy of its own (#3512).
@@ -1455,6 +1455,26 @@ It cannot tell `isx destroy`, which keeps the session, from a discard, which rem
 A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
 `isx clean pool` destroys a workshop instance whose session is gone.
+
+A session is found again by its id, by at least its first four characters or by its instance's name (`StagingStore.find`, #3477), and what isx prints names it by the eight characters the instance's name holds.
+A start that several sessions share is refused with each one named, never resolved to one.
+An instance of exactly the name given comes before a start of an id, since a rename can make the two meet and `--discard` would then name the wrong workshop.
+`isx workshop list` shows how each stands (`WorkshopSessions`): open in a terminal, kept, or its instance gone.
+Open means that an isx process holds the session's own lock file (`StagingStore.open`), which the launcher takes before it makes the session and holds until it ends.
+The kernel releases that lock however the process ends, a closed terminal included, and it lets one process at a time drive a conversation; a recorded process id would need its start time checked, and two resumes could still race.
+A lock file that cannot be read counts as open, so nothing is offered for cleaning up on a guess.
+What this gives up: isx cannot tell a workshop kept on purpose from one whose terminal closed, so it calls both kept.
+`isx workshop --resume`, and `r` in `isx workshop review` of a kept session, run the resume action of the agent the manifest records, in the directory the repository was cloned into, and go on as the first launch does (#3478).
+A resume first writes the name of an instance renamed since into the manifest, since the workshop server refuses an instance the manifest does not name.
+That check stays because a raw `incus copy` carries the session's stamp too.
+Such a copy may be the person's backup, so the launch records the id Incus gave the instance (`volatile.uuid`), and only the instance with that id is resumed or destroyed, whatever the names are (`WorkshopSessions.match`).
+A rename, a move to another pool and a snapshot restore keep that id, and a copy gets its own (checked on Incus 6.23).
+An export imported beside the original keeps the id too, so of several instances with it the recorded name decides.
+What this gives up: once the original is destroyed by hand, isx takes the one import left for it, and the question `--discard` asks names the instance it destroys.
+A session that recorded no id has its name alone.
+When only instances with other names could be the workshop, isx names them and destroys, resumes and renames none: the person gives the workshop its old name back, or `--discard` ends the session and leaves every instance in place.
+The launch writes `~/WORKSHOP.md` last, so an instance without it was cut short, and a resume says so and asks; it does not finish the setup, since the manifest does not hold what the person chose.
+A kept instance was the person's choice, so `isx clean pool` asks about each on its own, takes the session's lock before it destroys one, and only lists them under `--skip-confirmation` or without a terminal.
 
 ## The workshop in the TUI
 
