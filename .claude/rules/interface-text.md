@@ -147,6 +147,7 @@ Going vague to avoid recommending a workflow is still going vague: state the fac
 A line wider than the terminal wraps, loses its indent and breaks the block it belongs to.
 The first run's frame is its step box, `InitCommand.BOX_WIDTH` columns between the borders, and its borders add two more, which still fit an 80-column terminal.
 A line under a step header, its indent included, is at most `InitCommand.BOX_WIDTH` columns.
+A quoted line of a file or a diff is exempt, since it is code a person checks and copies: it is never wrapped, has the terminal's width, and is cut at an ellipsis beyond it, with a line that says so and how to read it whole (`WorkshopReview.showContentLine`).
 A TUI label stays within its pane.
 
 **A step header shows its number once.**

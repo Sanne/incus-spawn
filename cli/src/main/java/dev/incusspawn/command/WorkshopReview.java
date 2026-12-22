@@ -10,6 +10,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
+import dev.incusspawn.util.Report;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.DestinationPolicy;
 import dev.incusspawn.workshop.OverlayValidator;
@@ -31,12 +32,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static dev.incusspawn.util.TerminalText.concat;
 import static dev.incusspawn.util.TerminalText.format;
@@ -85,8 +88,14 @@ class WorkshopReview {
     /** The widest line under an entry's heading, its indent of six columns left of the frame. */
     static final int ENTRY_WIDTH = InitCommand.BOX_WIDTH - 6;
 
-    /** The widest line of YAML or diff shown before it continues on the next line, after its two-column gutter. */
+    /**
+     * The room for a reach after its two-column gutter. A line of a file has the terminal's width
+     * instead ({@link #fileRoom}).
+     */
     static final int CONTENT_WIDTH = ENTRY_WIDTH - 2;
+
+    /** The least room a line of a file is cut to, however narrow the terminal. */
+    static final int LEAST_FILE_ROOM = 20;
 
     /** The widest detail of a warning or an error, under its mark. */
     static final int DETAIL_WIDTH = InitCommand.BOX_WIDTH - 10;
@@ -129,6 +138,11 @@ class WorkshopReview {
 
     DestinationPolicy policy(SpawnConfig config) {
         return DestinationPolicy.of(config);
+    }
+
+    /** The columns a file's line is cut to, or {@link Integer#MAX_VALUE} where nobody can press e to read it whole. */
+    int columns() {
+        return prompts != null && Report.onTerminal() ? Report.width() : Integer.MAX_VALUE;
     }
 
     /** Runs {@code isx account add <namespace>}'s step at this terminal; its exit code. */
@@ -522,6 +536,7 @@ class WorkshopReview {
         var round = round(manifest);
         var validation = round.validation();
         var widening = new ArrayList<String>();
+        int room = fileRoom();
         for (var entry : round.ordered()) {
             var destination = round.destinations().get(entry.id());
             var outside = round.outside().get(entry.id());
@@ -531,7 +546,7 @@ class WorkshopReview {
                 stepWrapped(format("File: %s", shown(entry.targetPath())));
                 if (outside != null) findingLines(format("Applying it is refused: %s", line(outside)));
                 if (!entry.summary().isBlank()) stepWrapped(format("The agent says: %s", line(entry.summary())));
-                showContent(entry, validation);
+                showContent(entry, validation, room);
                 if (checked != null) {
                     if (showReach(checked)) widening.add(entry.name());
                     showFindings(checked);
@@ -603,7 +618,7 @@ class WorkshopReview {
                 }
                 var diff = LineDiff.of(base, entry.candidateYaml());
                 if (diff.isEmpty()) yield new Content("It leaves the file as it is.", false, null, List.of());
-                yield new Content(entry.overridesBuiltIn() && entry.baseSha256() == null
+                yield new Content(changesBuiltIn(entry)
                         ? "Changes to the built-in " + entry.kind().wireName() + ", saved as your own copy:"
                         : "Changes to the file:", false, null, diff);
             }
@@ -626,18 +641,46 @@ class WorkshopReview {
     }
 
     /** A new file whole, an edit as a diff against the file it replaces, a delete as what takes its place. */
-    private static void showContent(StagedEntry entry, OverlayValidationResult validation) {
+    private static void showContent(StagedEntry entry, OverlayValidationResult validation, int room) {
         var content = content(entry, validation);
         if (content.leadIsFinding()) findingLines(line(content.lead()));
         else BuildOutput.step(line(content.lead()));
         if (content.note() != null) stepWrapped(line(content.note()));
-        for (var change : content.lines()) showContentLine(change.mark(), change.text());
+        int cut = 0;
+        boolean removedCut = false;
+        // A built-in is no file on the host, so a line removed from one could be read nowhere once cut
+        int removedRoom = changesBuiltIn(entry) ? Integer.MAX_VALUE : room;
+        var lines = content.lines();
+        // Of the whole diff, since a line may be moved away from where it was removed and edited as well
+        var removed = marked(lines, '-');
+        var added = marked(lines, '+');
+        for (var change : lines) {
+            boolean removal = change.mark() == '-';
+            if (!showContentLine(change.mark(), change.text(), removal ? removedRoom : room, removal ? added : removed)) continue;
+            cut++;
+            if (removal) removedCut = true;
+        }
+        if (cut > 0) {
+            findingLines(format("%s cut at the … to fit this terminal. Read the whole file with e before you apply it.%s",
+                    literal(cut == 1 ? "One line is" : "Some lines are"),
+                    literal(removedCut ? " What a removed line said is in the file as it is now." : "")));
+        }
+    }
+
+    /** The columns a file's line has after its gutter: the terminal's, narrower than the frame or wider. */
+    private int fileRoom() {
+        return Math.max(LEAST_FILE_ROOM, columns() - (InitCommand.BOX_WIDTH - CONTENT_WIDTH));
+    }
+
+    /** Whether {@code entry} changes a built-in the host has no copy of, rather than a file. */
+    private static boolean changesBuiltIn(StagedEntry entry) {
+        return entry.overridesBuiltIn() && entry.baseSha256() == null;
     }
 
     /** The text an edit is compared against: the file on the host, or the built-in a new override copies. */
     private static String baseOf(StagedEntry entry) {
         try {
-            if (entry.overridesBuiltIn() && entry.baseSha256() == null) {
+            if (changesBuiltIn(entry)) {
                 var tool = entry.kind() == DefinitionKind.TOOL;
                 var filename = tool ? ToolDefLoader.builtinToolFilename(entry.name()) : ImageDef.builtinFilenameFor(entry.name());
                 // A tool isx defines in code has no file: the whole override is new
@@ -654,31 +697,92 @@ class WorkshopReview {
     }
 
     /**
-     * One line of a file or a diff, its mark in the gutter, cut into pieces of {@link
-     * #CONTENT_WIDTH} that each keep the mark, so a long line neither leaves its frame nor hides
-     * its end.
+     * One line of a file or a diff, its mark in the gutter. It is never wrapped, since a URL or a
+     * checksum broken in two can be neither read nor copied (#3483): one wider than {@code room} is
+     * cut at an ellipsis. Where the part that is left would read the same as a line of {@code
+     * against}, the other side of the diff, the start they share is cut as well, so the part
+     * that differs is shown. Whether it was cut, which the caller must say.
      */
-    private static void showContentLine(char mark, String text) {
+    private static boolean showContentLine(char mark, String text, int room, TreeSet<String> against) {
         var safe = line(text).text();
+        if (mark == '@') {
+            BuildOutput.step(styled(BuildOutput.CYAN, format("@@ %s @@", line(safe))));
+            return false;
+        }
         var gutter = switch (mark) {
             case '+' -> styled(BuildOutput.GREEN, literal("+ "));
             case '-' -> styled(BuildOutput.RED, literal("- "));
-            case '@' -> styled(BuildOutput.CYAN, literal("@@ "));
             default -> literal("│ ");
         };
-        if (mark == '@') {
-            BuildOutput.step(concat(gutter, styled(BuildOutput.CYAN, line(safe)), styled(BuildOutput.CYAN, literal(" @@"))));
-            return;
+        if (fitting(safe, 0, room) == safe.length()) {
+            BuildOutput.step(concat(gutter, line(safe)));
+            return false;
         }
-        var cps = safe.codePoints().toArray();
-        if (cps.length == 0) {
-            BuildOutput.step(gutter);
-            return;
+        var cutMark = styled(BuildOutput.YELLOW, literal("…"));
+        int to = fitting(safe, 0, room - 1);
+        int shared = sharedStart(safe, against);
+        if (shared < to) {
+            BuildOutput.step(concat(gutter, line(safe.substring(0, to)), cutMark));
+            return true;
         }
-        for (int from = 0; from < cps.length; from += CONTENT_WIDTH) {
-            var piece = new String(cps, from, Math.min(CONTENT_WIDTH, cps.length - from));
-            BuildOutput.step(concat(gutter, line(piece)));
+        // Half the room for what comes before the difference, so both lines of a pair start at the same place
+        int from = shared;
+        for (int left = room / 2; from > 0; ) {
+            int before = safe.codePointBefore(from);
+            left -= widest(before);
+            if (left < 0) break;
+            from -= Character.charCount(before);
         }
+        to = fitting(safe, from, room - 1);
+        if (to < safe.length()) to = fitting(safe, from, room - 2);
+        BuildOutput.step(concat(gutter, cutMark, line(safe.substring(from, to)),
+                to < safe.length() ? cutMark : literal("")));
+        return true;
+    }
+
+    /** The lines of a diff that carry {@code mark}, as they are shown. */
+    private static TreeSet<String> marked(List<LineDiff.Line> lines, char mark) {
+        var marked = new TreeSet<String>();
+        for (var change : lines) if (change.mark() == mark) marked.add(line(change.text()).text());
+        return marked;
+    }
+
+    /** How much of {@code text}'s start another line of {@code lines} has too: the most any of them shares. */
+    private static int sharedStart(String text, TreeSet<String> lines) {
+        // In sorted order, the line that shares the longest start is next to the text
+        int shared = Math.max(sharedStart(text, lines.lower(text)), sharedStart(text, lines.higher(text)));
+        boolean insidePair = shared > 0 && shared < text.length()
+                && Character.isSurrogatePair(text.charAt(shared - 1), text.charAt(shared));
+        return insidePair ? shared - 1 : shared;
+    }
+
+    private static int sharedStart(String a, String b) {
+        if (b == null) return 0;
+        int differs = Arrays.mismatch(a.toCharArray(), b.toCharArray());
+        return differs < 0 ? a.length() : differs;
+    }
+
+    /** Where the part of {@code text} from {@code from} on that surely fits in {@code columns} ends. */
+    private static int fitting(String text, int from, int columns) {
+        int at = from;
+        int used = 0;
+        while (at < text.length()) {
+            int codePoint = text.codePointAt(at);
+            used += widest(codePoint);
+            if (used > columns) break;
+            at += Character.charCount(codePoint);
+        }
+        return at;
+    }
+
+    /**
+     * The most columns a terminal draws a character in. Terminals differ on joined emoji and
+     * zero-width characters, and a line counted too narrow would leave the terminal's edge with
+     * neither the cut nor its warning, so every character counts, and as two from U+1100 on, where
+     * the first wide ones are. A line of such text may be cut a little early.
+     */
+    private static int widest(int codePoint) {
+        return codePoint < 0x1100 ? 1 : 2;
     }
 
     /** What the template reaches on the host after the change, the new reach in warning colour; whether it widens. */

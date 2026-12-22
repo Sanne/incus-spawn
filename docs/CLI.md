@@ -951,6 +951,7 @@ If you leave proposals waiting, isx asks whether to keep the instance.
 
 Show what a workshop proposed, with each file's diff and what it reaches on the host, and apply, build or discard it.
 The agent's requests to read more come first.
+A line of a file too long for your terminal is cut at `…`, and `e` opens the whole file in your editor.
 
 ```shell
 isx workshop review [<session>] [options]

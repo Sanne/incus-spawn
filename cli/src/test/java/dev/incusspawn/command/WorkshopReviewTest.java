@@ -47,8 +47,8 @@ class WorkshopReviewTest {
     /** The words this flow never uses (.claude/rules/interface-text.md). */
     private static final Pattern NEVER = Pattern.compile("(?i)\\b(containers?|box|machines?|MITM|placeholders?)\\b");
 
-    /** A line of a file the review quotes, kept to its margin for the gate. */
-    private static final Pattern QUOTED_FILE_LINE = Pattern.compile("(?m)^(\\s*│).*$");
+    /** A line of a file or its diff the review quotes, never one of host reach, kept to its margin for the gate. */
+    private static final Pattern QUOTED_FILE_LINE = Pattern.compile("(?m)^(\\s*(?:│|[+-] (?!new: |removed: ))).*$");
 
     /** A line end and the next line's indent: a sentence the flow wrapped, read as one line. */
     private static final Pattern WRAPPED = Pattern.compile("\n\\s+");
@@ -62,6 +62,8 @@ class WorkshopReviewTest {
     final List<List<String>> builds = new ArrayList<>();
     /** The namespaces the account seam was asked to set up. */
     final List<String> accountsAdded = new ArrayList<>();
+    /** How wide the terminal is. */
+    int columns = 80;
     /** What the build seam answers. */
     boolean buildSucceeds = true;
     /** What the editor seam does to the file it opens. */
@@ -135,6 +137,7 @@ class WorkshopReviewTest {
     WorkshopReview review(Prompts prompts, boolean offerReturn) {
         return new WorkshopReview(store, prompts, offerReturn) {
             @Override SpawnConfig config() { return config; }
+            @Override int columns() { return columns; }
             @Override int edit(Path file) throws IOException {
                 if (editorFails != null) throw editorFails;
                 editor.accept(file);
@@ -195,7 +198,7 @@ class WorkshopReviewTest {
                 .replace(tmp.toRealPath().toString(), "/tmp/t").replace(tmp.toString(), "/tmp/t");
         Files.createDirectories(OUT);
         Files.writeString(OUT.resolve(name + ".txt"), text);
-        // A file's lines quoted after '│' are the definition's own text, not the flow's words
+        // A file's lines quoted after '│', '+' or '-' are the definition's own text, not the flow's words
         var faults = TranscriptGate.faults(name, QUOTED_FILE_LINE.matcher(text).replaceAll("$1"), NEVER, null);
         assertEquals(List.of(), faults, "against .claude/rules/interface-text.md:\n" + text);
         if (answers != null) answers.assertFullyConsumed();
@@ -360,6 +363,112 @@ class WorkshopReviewTest {
         assertTrue(text.contains("One proposal reaches more of the host than before: tpl-api"), text);
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
         assertFalse(Files.readString(userImages.resolve("tpl-api.yaml")).contains("accounts"));
+    }
+
+    static final String LONG_URL = "https://github.com/getsentry/sentry-cli/releases/download/3.8.4/sentry-cli-Linux-x86_64";
+
+    static String downloading(String url) {
+        return "name: tpl-web\nparent: tpl-minimal\ndescription: From " + url + "\n";
+    }
+
+    /** #3483: a URL or a checksum wrapped at the frame could be neither read nor copied. */
+    @Test
+    void aLongFileLineIsShownWholeWhereTheTerminalHasRoom() throws Exception {
+        columns = 200;
+        stageCreate("tpl-web", downloading(LONG_URL), "");
+
+        var run = run("long-line-wide-terminal", "");
+
+        assertTrue(run.text().contains("│ description: From " + LONG_URL + "\n"), run.text());
+        assertFalse(run.text().contains("…"), run.text());
+    }
+
+    /** #3483: what does not fit is cut, never silently, since a person applies what they were shown. */
+    @Test
+    void aFileLineWiderThanTheTerminalIsCutAndSaidSo() throws Exception {
+        stageCreate("tpl-web", downloading(LONG_URL), "");
+
+        var run = run("long-line-cut", "");
+
+        var cut = run.text().lines().filter(l -> l.endsWith("…")).toList();
+        assertEquals(1, cut.size(), run.text());
+        assertEquals(columns, cut.getFirst().length(), run.text());
+        var said = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(said.contains("One line is cut at the … to fit this terminal. Read the whole file with e before you"
+                + " apply it."), run.text());
+    }
+
+    /** #3483: cut at the same column from their start, both lines of an edit to their end read the same. */
+    @Test
+    void anEditPastTheCutShowsThePartThatDiffers() throws Exception {
+        Files.writeString(userImages.resolve("tpl-web.yaml"), downloading(LONG_URL + "/old"));
+        stageEdit("tpl-web", downloading(LONG_URL + "/new" + "/x".repeat(60)), "");
+
+        var run = run("long-line-edited-at-its-end", "");
+
+        var removed = run.text().lines().filter(l -> l.contains("- …")).findFirst().orElseThrow();
+        var added = run.text().lines().filter(l -> l.contains("+ …")).findFirst().orElseThrow();
+        assertTrue(removed.endsWith("/sentry-cli-Linux-x86_64/old"), run.text());
+        assertTrue(added.contains("/sentry-cli-Linux-x86_64/new/x"), run.text());
+        assertEquals(removed.indexOf("/old"), added.indexOf("/new"), run.text());
+        assertTrue(added.endsWith("…"), run.text());
+        assertEquals(columns, added.length(), run.text());
+        var said = WRAPPED.matcher(run.text()).replaceAll(" ");
+        assertTrue(said.contains("Some lines are cut at the … to fit this terminal. Read the whole file with e before you"
+                + " apply it. What a removed line said is in the file as it is now."), run.text());
+    }
+
+    /** #3483: moved past a kept line and edited at its end, a line must not read as if it was only moved. */
+    @Test
+    void aLineMovedAndEditedPastTheCutShowsThePartThatDiffers() throws Exception {
+        Files.writeString(userImages.resolve("tpl-web.yaml"),
+                "name: tpl-web\ndescription: From " + LONG_URL + "/old\nparent: tpl-minimal\n");
+        stageEdit("tpl-web", downloading(LONG_URL + "/evil"), "");
+
+        var run = run("long-line-moved-and-edited", "");
+
+        var changed = run.text().lines().filter(l -> l.contains("sentry-cli-Linux") || l.contains("│ parent")).toList();
+        assertEquals(3, changed.size(), run.text());
+        assertTrue(changed.get(0).contains("- …") && changed.get(0).endsWith("/old"), run.text());
+        assertTrue(changed.get(1).contains("│ parent"), run.text());
+        assertTrue(changed.get(2).contains("+ …") && changed.get(2).endsWith("/evil"), run.text());
+    }
+
+    /** A terminal narrower than the frame would break a line cut to the frame's width. */
+    @Test
+    void aFileLineIsCutToATerminalNarrowerThanTheFrame() throws Exception {
+        columns = 60;
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: " + "x".repeat(51) + "\n", "");
+
+        var run = run("long-line-narrow-terminal", "");
+
+        var cut = run.text().lines().filter(l -> l.endsWith("…")).toList();
+        assertEquals(1, cut.size(), run.text());
+        assertEquals(columns, cut.getFirst().length(), run.text());
+    }
+
+    /** A terminal that does not join letters draws every one, so a joined line is as wide as its letters. */
+    @Test
+    void aLineOfJoinedLettersIsCutLikeAnyOther() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n# " + "a\u200d".repeat(130) + "\n", "");
+
+        var run = run("long-line-joined", "");
+
+        var cut = run.text().lines().filter(l -> l.endsWith("…")).toList();
+        assertEquals(1, cut.size(), run.text());
+        assertTrue(cut.getFirst().chars().filter(c -> c != '\u200d').count() <= columns, run.text());
+        assertTrue(run.text().contains("One line is cut at the …"), run.text());
+    }
+
+    /** #3483: a built-in is no file a person can open, so a line removed from it is never cut. */
+    @Test
+    void aLongLineRemovedFromABuiltInIsShownWhole() throws Exception {
+        stageEdit("tpl-minimal", "name: tpl-minimal\n", "");
+
+        var run = run("long-line-built-in", "");
+
+        assertTrue(run.text().lines().anyMatch(l -> l.contains("- vm_image_url: ") && l.length() > columns), run.text());
+        assertFalse(run.text().contains("…"), run.text());
     }
 
     @Test
