@@ -135,9 +135,10 @@ guest_curl() {
     while IFS= read -r line && [ -n "$line" ]; do out="$out$line"$'\n'; done
   fi
   local issuer status body
-  if printf '%s\n' "$out" | grep -q "issuer:.*$MITM_CA"; then issuer=proxy; else issuer=-; fi
+  # No pipe into a reader that stops early: under pipefail its writer's SIGPIPE makes a match a miss
+  if grep -q "issuer:.*$MITM_CA" <<<"$out"; then issuer=proxy; else issuer=-; fi
   status=$(printf '%s\n' "$out" | sed -n 's/^isx-status=\([0-9]*\).*/\1/p' | head -n 1)
-  if printf '%s\n' "$out" | grep -qx 'isx-body=upstream-failed'; then body=upstream-failed; else body=-; fi
+  if grep -qx 'isx-body=upstream-failed' <<<"$out"; then body=upstream-failed; else body=-; fi
   echo "$issuer ${status:--} $body"
 }
 
