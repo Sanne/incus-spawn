@@ -3,9 +3,8 @@
 
 
 
-  ╭ Workshop session "s1" ───────────────────────────────────────────────────╮
-  │ From the instance workshop-s1                                            │
-  │                                                                          │
+
+  ╭ Workshop workshop-s1 ────────────────────────────────────────────────────╮
   │ NEW tpl-web  in your templates                                           │
   │   File: ~/.config/incus-spawn/images/tpl-web.yaml                        │
   │   The new file:                                                          │
@@ -16,6 +15,7 @@
   │                                                                          │
   │  y Discard   n Keep it                                                   │
   ╰──────────────────────────────────────────────────────────────────────────╯
+
 
 
 

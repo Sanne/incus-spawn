@@ -183,6 +183,7 @@ final class AboutModal {
                 shortcutRow(WorkshopModal.KEY, "Review what workshops proposed", null, null),
                 shortcutRow("n", "New template that builds on the selected one", null, null),
                 shortcutRow(Tui.WORKSHOP_KEY, "Workshop: improve the selected template", null, null),
+                shortcutRow(Tui.NEW_WORKSHOP_KEY, "Workshop: write a new template", null, null),
                 shortcutRow("/", "Search / filter", null, null),
                 shortcutRow("g/Home", "Jump to top", "G/End", "Jump to bottom"),
                 Line.styled("", Style.EMPTY),

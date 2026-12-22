@@ -1,8 +1,7 @@
 
 
-  ╭ Workshop session "s1" ───────────────────────────────────────────────────╮
-  │ From the instance workshop-s1                                            │
-  │                                                                          │
+
+  ╭ Workshop workshop-s1 ────────────────────────────────────────────────────╮
   │ Read request, 1 of 2                                                     │
   │   The agent asked to read the user definition of tpl-one, which this     │
   │   session may not read yet.                                              │
@@ -19,6 +18,7 @@
   │                                                                          │
   │  a Allow   A Allow every file   d Deny   l Later   Esc Close             │
   ╰──────────────────────────────────────────────────────────────────────────╯
+
 
 
 
