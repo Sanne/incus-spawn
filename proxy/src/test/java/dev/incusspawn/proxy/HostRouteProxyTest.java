@@ -60,6 +60,8 @@ class HostRouteProxyTest {
     static int port;
     static volatile String listing;
     static InstanceRegistry registry;
+    /** The proxy's clock, and its registry's: a refused caller's wait for the next listing passes at once (#3425). */
+    static final AdvancingClock CLOCK = new AdvancingClock();
 
     record Seen(HttpMethod method, String uri, MultiMap headers, String body) {}
 
@@ -112,7 +114,9 @@ class HostRouteProxyTest {
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return io.hyperfoil.tools.jjq.value.JqValues.parse(listing);
             }
-        });
+        }, CLOCK::epochMillis);
+        proxy.upstream.clock = CLOCK;
+        CLOCK.passListingWaitsUpTo(java.time.Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1));
         proxy.useInstanceRegistry(registry);
         ContainerTls.startInBackground(proxy);
         port = proxy.mitmPort();

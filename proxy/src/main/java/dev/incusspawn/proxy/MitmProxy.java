@@ -624,7 +624,7 @@ public class MitmProxy {
     void readParentSecret(Supplier<String> read) {
         synchronized (parentSecretLock) {
             parentSecret = read.get();
-            parentSecretReadAt = System.nanoTime();
+            parentSecretReadAt = upstream.clock.nanoTime();
         }
     }
 
@@ -639,7 +639,7 @@ public class MitmProxy {
      * proxy started some other way, or a watcher that ended, would leave never refreshed.
      */
     private String parentSecret() {
-        if (System.nanoTime() - parentSecretReadAt > PARENT_SECRET_MAX_AGE_NANOS
+        if (upstream.clock.nanoTime() - parentSecretReadAt > PARENT_SECRET_MAX_AGE_NANOS
                 && vertx != null && parentSecretReadInFlight.compareAndSet(false, true)) {
             vertx.executeBlocking(() -> { readParentSecret(); return null; }, false)
                     .onComplete(ar -> parentSecretReadInFlight.set(false));
