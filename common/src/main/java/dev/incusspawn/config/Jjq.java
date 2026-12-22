@@ -244,6 +244,56 @@ public final class Jjq {
     }
 
     /**
+     * {@code value} as compact UTF-8 JSON on one line, for a reader that takes a message per line.
+     * jjq's strict parse accepts a raw control character inside a string, which RFC 8259 forbids,
+     * and its serializers copy such a string as it was written (0.3.1): a raw newline in a message
+     * would end its line early, and what follows it would be read as a message of its own.
+     */
+    public static byte[] toJsonLine(JqValue value) {
+        var json = JqValues.serializeToBytes(value);
+        int added = 0;
+        for (byte b : json) {
+            if (isControl(b)) added += CONTROL_ESCAPES[b].length - 1;
+        }
+        if (added == 0) return json;
+        // Compact JSON has no whitespace between its tokens, so each of these is inside a string
+        var line = new byte[json.length + added];
+        int at = 0;
+        for (byte b : json) {
+            if (isControl(b)) {
+                for (byte e : CONTROL_ESCAPES[b]) line[at++] = e;
+            } else {
+                line[at++] = b;
+            }
+        }
+        return line;
+    }
+
+    /** The JSON escape of each character below U+0020: two bytes where JSON has one that short. */
+    private static final byte[][] CONTROL_ESCAPES = controlEscapes();
+
+    private static byte[][] controlEscapes() {
+        var escapes = new byte[0x20][];
+        for (int c = 0; c < escapes.length; c++) {
+            var escape = switch (c) {
+                case '\b' -> "\\b";
+                case '\t' -> "\\t";
+                case '\n' -> "\\n";
+                case '\f' -> "\\f";
+                case '\r' -> "\\r";
+                default -> "\\u00" + HexFormat.of().toHexDigits((byte) c);
+            };
+            escapes[c] = escape.getBytes(ISO_8859_1);
+        }
+        return escapes;
+    }
+
+    /** Below U+0020; a byte of a multi-byte UTF-8 character is negative. */
+    private static boolean isControl(byte b) {
+        return b >= 0 && b < 0x20;
+    }
+
+    /**
      * {@code json} with every {@code \\u} escape of an unpaired surrogate inside a string written
      * as {@code \\ufffd}, the same length; pairs, other escapes and everything outside strings are
      * left for the parser to judge.
