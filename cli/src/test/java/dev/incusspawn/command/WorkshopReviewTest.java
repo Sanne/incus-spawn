@@ -1067,4 +1067,25 @@ class WorkshopReviewTest {
         assertEquals(List.of(0, 1, 2), WorkshopReview.several("all", 3));
         assertEquals(List.of(), WorkshopReview.several("", 3));
     }
+
+    /** #3521: a template that holds an agent can look into its own failure; one without cannot. */
+    @Test
+    void aBuiltTemplateWithAnAgentNamesTheWorkshopThatRunsInIt() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools:\n  - claude\n", "");
+        stageCreate("tpl-plain", "name: tpl-plain\nparent: tpl-minimal\n", "");
+
+        var run = run("60-try-with-an-agent", "a");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome());
+        assertTrue(run.text().contains("isx workshop tpl-web --from tpl-web"), run.text());
+        assertFalse(run.text().contains("isx workshop tpl-plain"), run.text());
+    }
+
+    /** Only the launcher's review leaves the command out: {@code isx workshop review} ends with the failed build, and would offer nothing. */
+    @Test
+    void aBuildThatFailsNamesTheWorkshopUnlessTheLauncherOffersTheReport() {
+        assertTrue(new WorkshopReview(store, null, true).namesWorkshop(), "isx workshop review of a kept workshop");
+        assertFalse(new WorkshopReview(store, null, true, new WorkshopNextSteps()).namesWorkshop(), "the launcher's");
+        assertTrue(new WorkshopReview(store, null, false, new WorkshopNextSteps()).namesWorkshop(), "the launcher's, its instance gone");
+    }
 }

@@ -1662,4 +1662,34 @@ class RepoClonerTest {
         RecordingOutput.during(() -> { unmasked.attach(0, reference(0)); unmasked.attach(1, reference(1)); });
         verify(absent, times(1)).shellExec(eq("build"), eq("sh"), eq("-c"), eq(RepoCloner.UNCOVER_STAGING_DIRECTORY));
     }
+
+    /** #3521: a clone or a prime that failed by itself is one a change to the template may fix; an exec that failed is not. */
+    @Test
+    void aFailedCloneOrPrimeIsATemplateCommand() {
+        assertTrue(preparing(new IncusClient.ExecResult(128, "", "fatal: Remote branch v9 not found"), OK).templateCommandFailed());
+        assertTrue(preparing(OK, new IncusClient.ExecResult(1, "", "BUILD FAILURE")).templateCommandFailed());
+        assertFalse(preparing(OK, null).templateCommandFailed());
+        // The report keeps a log's last lines alone: the fault may be named before them
+        var longTrace = "curl: (6) Could not resolve host: repo.example.com\n" + "\tat a.B.c(B.java:1)\n".repeat(150);
+        assertFalse(preparing(OK, new IncusClient.ExecResult(1, "", longTrace)).templateCommandFailed());
+    }
+
+    /** The failure of preparing one repository whose clone and prime give these; null is an exec that fails. */
+    private IncusException preparing(IncusClient.ExecResult clone, IncusClient.ExecResult prime) {
+        var incus = guest();
+        when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv -> {
+            String script = inv.getArgument(2);
+            if (script.contains("git clone")) return clone;
+            if (!script.contains("./fetch-deps")) return OK;
+            if (prime == null) throw new IncusException("exec failed");
+            return prime;
+        });
+        var def = new ImageDef();
+        def.setName("tpl-test");
+        def.setRepos(List.of(repo("https://example.invalid/app.git", "~/app", "./fetch-deps")));
+        var thrown = new IncusException[1];
+        shown(() -> thrown[0] = assertThrows(IncusException.class,
+                () -> cloner(incus).cloneRepos(Container.forBuildSteps(incus, "test"), def, java.util.Map.of(), MachineType.CONTAINER)));
+        return thrown[0];
+    }
 }

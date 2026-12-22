@@ -64,17 +64,21 @@ public class WorkshopCommand extends BaseCommand {
             + " or whose terminal closed, by its instance's name or its session, instead of starting a new one")
     String resume;
 
+    @Option(name = "with-failure-report", hasValue = false, description = "Give the agent the report of the template's last failed build,"
+            + " so it can fix the template; isx asks first, and can show you the report")
+    boolean withFailureReport;
+
     @Override
     protected CommandResult doExecute() throws Exception {
         if (resume != null) {
-            if (target != null || repo != null || from != null || read != null || verifyBuilds) {
+            if (target != null || repo != null || from != null || read != null || verifyBuilds || withFailureReport) {
                 BuildOutput.error(literal("--resume goes back to a workshop as it is, so it takes no template and no other option."));
                 return CommandResult.valueOf(1);
             }
             return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal()).resume(resume));
         }
         return CommandResult.valueOf(new WorkshopLaunch(new StagingStore(), Prompts.terminal())
-                .run(new WorkshopLaunch.Options(target, repo, from, read, verifyBuilds)));
+                .run(new WorkshopLaunch.Options(target, repo, from, read, verifyBuilds, withFailureReport)));
     }
 
     /**

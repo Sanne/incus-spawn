@@ -978,7 +978,8 @@ class RepoCloner {
                 }
                 var clone = container.shAsUser("agentuser", networkCloneCommand(repo));
                 if (!clone.success()) {
-                    states.set(idx, StepProgress.failed(gitError(clone), combinedOutput(clone)));
+                    states.set(idx, StepProgress.failed(gitError(clone), combinedOutput(clone))
+                            .ofTemplateCommand(Container.exitedWithError(clone.exitCode())));
                     return CloneResult.FAILED;
                 }
             }
@@ -1016,15 +1017,20 @@ class RepoCloner {
 
     /**
      * How a prime went: on failure, the command that failed, its output and a one-line label
-     * for it, whether that command ran again after isx-trust, and whether it then met an
-     * untrusted certificate again.
+     * for it, whether that command ran again after isx-trust, whether it then met an
+     * untrusted certificate again, and whether the command's own exit is what failed.
      */
     record PrimeRun(boolean success, String command, String output, String label, boolean retried,
-                    boolean stillUntrusted) {
-        static final PrimeRun OK = new PrimeRun(true, null, "", "", false, false);
+                    boolean stillUntrusted, boolean ownFailure) {
+        static final PrimeRun OK = new PrimeRun(true, null, "", "", false, false, false);
 
         static PrimeRun failed(String command, String output, String label, boolean retried) {
-            return new PrimeRun(false, command, output, label, retried, false);
+            return new PrimeRun(false, command, output, label, retried, false, false);
+        }
+
+        /** This failure as the command's own, when it exited with {@code exitCode}, rather than isx's around it. */
+        PrimeRun exitedWith(int exitCode) {
+            return new PrimeRun(success, command, output, label, retried, stillUntrusted, Container.exitedWithError(exitCode));
         }
     }
 
@@ -1055,7 +1061,7 @@ class RepoCloner {
         // concise inline label; the full log is preserved and printed on failure.
         var first = combinedOutput(result);
         if (!GuestProvisioning.untrustedCertificate(first)) {
-            return PrimeRun.failed(command, first, lastNonEmptyLine(first).text(), false);
+            return PrimeRun.failed(command, first, lastNonEmptyLine(first).text(), false).exitedWith(result.exitCode());
         }
         onRetry.run();
         // A runtime the helper left unbound may not be the prime's: run it again all the same, and
@@ -1087,9 +1093,10 @@ class RepoCloner {
         var second = combinedOutput(result);
         var both = first.strip() + leftUnbound + "\n--- isx-trust ran; the prime's second run ---\n" + second;
         return GuestProvisioning.untrustedCertificate(second)
-                ? new PrimeRun(false, command, both.strip() + "\n--- isx ---\n" + UNTRUSTED_AFTER_BIND, STILL_UNTRUSTED, true, true)
+                ? new PrimeRun(false, command, both.strip() + "\n--- isx ---\n" + UNTRUSTED_AFTER_BIND, STILL_UNTRUSTED, true, true, false).exitedWith(result.exitCode())
                 // The label is the second run's last line, from the log it ends, scrubbed whole (#1893 review)
-                : PrimeRun.failed(command, both, second.isBlank() ? "" : lastNonEmptyLine(both).text(), true);
+                : PrimeRun.failed(command, both, second.isBlank() ? "" : lastNonEmptyLine(both).text(), true)
+                        .exitedWith(result.exitCode());
     }
 
     /** Run a repo's prime commands in turn, stopping at the first that fails. Returns true on
@@ -1108,7 +1115,7 @@ class RepoCloner {
             var failed = "prime `" + shortCommand(command) + "` failed";
             // StepProgress scrubs the command itself, from the text the template wrote
             states.set(idx, StepProgress.failed("prime", run.command(),
-                    run.label().isBlank() ? failed : failed + ": " + run.label(), run.output()));
+                    run.label().isBlank() ? failed : failed + ": " + run.label(), run.output()).ofTemplateCommand(run.ownFailure()));
             return false;
         } catch (Exception | Error e) {
             // An Error too: the build log's hook runs on this path once the prime has succeeded (#2380)
@@ -1171,6 +1178,8 @@ class RepoCloner {
                                              AtomicReferenceArray<StepProgress> states, String verb) {
         var errors = new ArrayList<String>();
         var output = new StringBuilder();
+        // One repository that failed for isx's or the host's reason, and a change to the template is not enough
+        boolean allOfTemplateCommands = true;
         for (int i = 0; i < repos.size(); i++) {
             var progress = states.get(i);
             // Require an explicit DONE: a step left RUNNING or unset (e.g. a task that
@@ -1181,6 +1190,9 @@ class RepoCloner {
             var detail = progress == null || progress.detail() == null || progress.detail().isEmpty()
                     ? verb + " failed" : progress.detail();
             errors.add(name + ": " + detail);
+            // The whole log: the output kept below is its last lines, which a long stack trace can fill
+            allOfTemplateCommands &= progress != null && progress.templateCommandFailed()
+                    && (progress.log() == null || !WorkshopFailure.namesHostFault(progress.log().text()));
 
             // Collect the full captured output for the failure report and print it
             // to stderr. Done here, after the animated batch, to avoid interleaving
@@ -1206,7 +1218,7 @@ class RepoCloner {
         if (!errors.isEmpty()) {
             throw new IncusException("Failed to " + verb + " " + errors.size()
                     + (errors.size() == 1 ? " repository" : " repositories") + ":\n  " + String.join("\n  ", errors))
-                    .withStepOutput(output.toString());
+                    .withStepOutput(output.toString()).withTemplateCommandFailed(allOfTemplateCommands);
         }
     }
 

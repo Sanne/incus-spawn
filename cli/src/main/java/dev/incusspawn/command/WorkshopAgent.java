@@ -67,6 +67,13 @@ enum WorkshopAgent {
         };
     }
 
+    /** {@link #resume}, with {@code prompt} as its next message; null for an agent isx cannot resume on a message. */
+    String resumeWith(String prompt) {
+        if (this != CLAUDE) return null;
+        var message = Container.shellQuote(prompt);
+        return ClaudeSetup.actionCommand("claude --continue " + message, "claude " + message);
+    }
+
     /** The agent of {@code tools}, a template's tool names: {@code preferred} when it is one of them, else the first in this order; null for none. */
     static WorkshopAgent of(Collection<String> tools, String preferred) {
         for (var agent : values()) {

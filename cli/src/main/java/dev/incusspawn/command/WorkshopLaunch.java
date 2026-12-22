@@ -89,9 +89,13 @@ class WorkshopLaunch {
     static final String KICKOFF = "Read ~/WORKSHOP.md and follow it.";
 
     /** What the command line asked for. */
-    record Options(String target, String repo, String from, String read, boolean verifyBuilds) {
+    record Options(String target, String repo, String from, String read, boolean verifyBuilds, boolean withFailureReport) {
         Options(String target, String repo, String from, String read) {
             this(target, repo, from, read, false);
+        }
+
+        Options(String target, String repo, String from, String read, boolean verifyBuilds) {
+            this(target, repo, from, read, verifyBuilds, false);
         }
     }
 
@@ -147,8 +151,12 @@ class WorkshopLaunch {
 
     /** The built templates, the tools each was built with and whether it is a VM, from one listing. */
     Map<String, Built> builtTemplates() {
+        return builtTemplates(incus());
+    }
+
+    static Map<String, Built> builtTemplates(IncusClient incus) {
         var built = new LinkedHashMap<String, Built>();
-        for (var entry : incus().listJsonConfig().asList()) {
+        for (var entry : incus.listJsonConfig().asList()) {
             var config = entry.path("config");
             if (!Metadata.TYPE_BASE.equals(config.pathText(Metadata.TYPE, ""))) continue;
             var name = entry.pathText("name", "");
@@ -269,7 +277,28 @@ class WorkshopLaunch {
 
     /** The review of {@code session}, with the return to the workshop offered when {@code offerReturn}. */
     WorkshopReview.Outcome review(String session, boolean offerReturn) throws IOException {
-        return new WorkshopReview(store, prompts, offerReturn, nextSteps).review(session);
+        var review = new WorkshopReview(store, prompts, offerReturn, nextSteps);
+        var outcome = review.review(session);
+        if (review.failedBuilds != null) addFailedBuilds(review.failedBuilds);
+        return outcome;
+    }
+
+    /** The templates whose build failed in a review since the agent last ran, each with a report it was not offered yet. */
+    final java.util.Set<String> failedBuilds = new java.util.LinkedHashSet<>();
+
+    /** Adds one review's failed builds: a later pick that builds does not drop an earlier one that failed. */
+    void addFailedBuilds(List<String> templates) {
+        failedBuilds.addAll(templates);
+    }
+
+    /** When {@code template} was last built, or null when it is not built or does not say. */
+    java.time.Instant lastBuilt(String template) {
+        try {
+            var instance = incus().instanceMetadata(template);
+            return instance == null ? null : WorkshopFailure.builtAt(instance.path("config").pathText(Metadata.CREATED, ""));
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Where the workshop's instance stands: still its session's, being destroyed by another isx, or no longer there. */
@@ -384,6 +413,11 @@ class WorkshopLaunch {
                 return 1;
             }
         }
+        if (options.withFailureReport() && options.target() == null) {
+            BuildOutput.error(literal("--with-failure-report needs the template whose build failed:"),
+                    literal("isx workshop <template> --with-failure-report"));
+            return 1;
+        }
         WorkshopRepo.Choice repo = null;
         if (options.repo() != null) {
             var url = WorkshopRepo.cloneUrl(options.repo());
@@ -460,10 +494,13 @@ class WorkshopLaunch {
                 sessionRemoved(session, instance);
                 return 0;
             }
+            // After the branch, which asks for a missing account and may end there: a report read before it was read for nothing
+            var report = options.withFailureReport() ? askReport(target.name(), "Start without it") : null;
             var handed = repo != null && handOver(instance.value(), repo) ? repo : null;
             if (handed != null) trustClone(instance.value(), handed);
             var nested = options.verifyBuilds() && readyNestedIsx(instance.value(), config);
-            var brief = brief(target, repo, handed, tier, nested);
+            var reported = report != null && giveReport(instance.value(), report);
+            var brief = brief(target, repo, handed, tier, nested, reported ? report : null);
             var briefFailure = runAsAgent(instance.value(), "umask 077; cat > " + WorkshopAgent.BRIEF_PATH,
                     new ByteArrayInputStream(brief.getBytes(StandardCharsets.UTF_8)), BRIEF_LIMIT);
             if (briefFailure != null) {
@@ -472,13 +509,14 @@ class WorkshopLaunch {
             var cd = handed == null ? "cd ~ && " : "cd ~/workspace/" + handed.dir() + " && ";
             // The brief is in the instance, so the agent's first message only points at it (#3486);
             // the whole brief stands in only where writing it failed
-            var kickoff = briefFailure == null ? KICKOFF : brief;
+            var firstMessage = reported ? REPORT_KICKOFF : KICKOFF;
+            var kickoff = briefFailure == null ? firstMessage : brief;
             BuildOutput.step("Talk to the agent about the template you need.");
             sayHowItGoes();
             var command = source.agent().start(kickoff);
             if (command == null) {
                 BuildOutput.step(format("%s starts without a first message. Tell it:", line(source.agent().label)));
-                BuildOutput.step(KICKOFF);
+                BuildOutput.step(line(firstMessage));
             }
             return converse(session, instance, cd, source.agent(), command);
         } catch (IOException | RuntimeException e) {
@@ -519,11 +557,23 @@ class WorkshopLaunch {
      */
     private int converse(String session, InstanceName instance, String cd, WorkshopAgent agent, String first) throws IOException {
         var command = first;
+        String message = null;
         while (true) {
+            if (message != null) {
+                command = agent.resumeWith(message);
+                if (command == null) {
+                    BuildOutput.step(format("Tell %s:", line(agent.label)));
+                    BuildOutput.step(line(message));
+                }
+            }
             if (command == null) command = agent.resume(toList(toolSetups()));
             if (!attach(instance, cd + command)) return notReadied(session, instance);
             command = null;
             if (afterAgent(session, instance) == Next.END) return 0;
+            var reports = offerFailedBuilds();
+            // Someone may have stopped the instance during the review, and a stopped one takes no file
+            if (!reports.isEmpty() && !ready(instance.value())) return notReadied(session, instance);
+            message = giveReports(instance.value(), reports);
         }
     }
 
@@ -665,6 +715,8 @@ class WorkshopLaunch {
     Next afterAgent(String session, InstanceName instance) throws IOException {
         // One read per exit of the agent: a pass the menu or a review repeats does not ask again
         var checked = false;
+        // A pick whose build failed leaves the agent work to do, whatever a later pick does
+        var buildFailed = false;
         while (true) {
             var manifest = store.load(session).orElse(null);
             if (manifest == null) return sessionRemoved(session, instance);
@@ -676,9 +728,12 @@ class WorkshopLaunch {
                     case HELD -> { }
                 }
             }
-            if (!manifest.hasPendingWork()) {
+            // A read request put off is asked about again once the agent exits; until then a failed build is what to go back for
+            var readsPutOff = buildFailed && manifest.stagedEntries().isEmpty() && manifest.hasPendingWork();
+            if (readsPutOff || !manifest.hasPendingWork()) {
                 // Enter goes back to the agent: ending destroys its conversation, so it is typed (#3485)
-                var answer = prompts.chooseDefault("Nothing is waiting for review. What now?",
+                var answer = prompts.chooseDefault(readsPutOff ? "Only read requests are still waiting. What now?"
+                                : "Nothing is waiting for review. What now?",
                         List.of("Return to the workshop", "Keep the instance to come back to later",
                                 "End the workshop and destroy " + instance.shown().text()), null, 1);
                 if (answer == null) {
@@ -700,18 +755,23 @@ class WorkshopLaunch {
             }
             var readsBefore = manifest.pendingReadRequests().size();
             var outcome = review(session, true);
+            buildFailed |= outcome == WorkshopReview.Outcome.BUILD_FAILED;
             switch (outcome) {
                 case RETURN -> { return Next.RETURN; }
                 case APPLIED, SAVED -> {
                     // A pick leaves the rest staged: shown again, until nothing waits
                     var left = store.load(session).orElse(null);
                     if (left != null && left.hasPendingWork()) continue;
+                    // The menu above offers the return, and ending is typed there
+                    if (buildFailed && left != null) continue;
                     return end(session, instance);
                 }
                 default -> {
                     // A failed build, a discard or answered read requests leave the agent work to
                     // do: with nothing left waiting, the menu above offers the return
                     var left = store.load(session).orElse(null);
+                    // A build that failed with other proposals left: the review shown again offers the return (#3521)
+                    if (outcome == WorkshopReview.Outcome.BUILD_FAILED && left != null && left.hasPendingWork()) continue;
                     if (outcome != WorkshopReview.Outcome.FAILED && (left == null || !left.hasPendingWork())) {
                         // Read requests answered and nothing else waiting: the agent is what comes next (#3484)
                         if (left != null && readsBefore > 0 && manifest.stagedEntries().isEmpty()) return Next.RETURN;
@@ -1126,7 +1186,7 @@ class WorkshopLaunch {
      * The template a workshop takes from {@code built} when none is named: {@link #DEFAULT_SOURCE}
      * when it has an agent, else the first with the preferred agent, else the first with any; null for none.
      */
-    private static Source pick(Map<String, Built> built, String preferred) {
+    static Source pick(Map<String, Built> built, String preferred) {
         var defaultTemplate = built.get(DEFAULT_SOURCE);
         if (defaultTemplate != null && WorkshopAgent.of(defaultTemplate.tools(), preferred) != null) {
             return new Source(DEFAULT_SOURCE, WorkshopAgent.of(defaultTemplate.tools(), preferred));
@@ -1337,6 +1397,82 @@ class WorkshopLaunch {
         }
     }
 
+    // ── the failure report ───────────────────────────────────────────────────
+
+    /** The first message of an agent that was given the failure report. */
+    static final String REPORT_KICKOFF = "Read ~/WORKSHOP.md and follow it: the template failed to build, and the report is there to read.";
+
+    /** The failure report of {@code template} the person gives the agent, having been offered to read it; null for none, which {@code without} names. */
+    WorkshopFailure.Report askReport(String template, String without) {
+        var report = WorkshopFailure.read(template);
+        if (report == null) {
+            BuildOutput.warn(format("isx has no failure report of %s to read.", line(template)),
+                    literal("The workshop starts without it."));
+            return null;
+        }
+        if (builtSince(report)) {
+            BuildOutput.warn(format("The failure report of %s is out of date.", line(template)),
+                    literal("The template was built after it, so the workshop starts without it."));
+            return null;
+        }
+        BuildOutput.step(format("The failure report of %s (%s):", line(template), line(CleanCommand.formatSize(report.size()))));
+        BuildOutput.step(WorkshopReview.shown(report.file()));
+        BuildOutput.step("isx replaced what looks like a credential in it, but can miss one.");
+        BuildOutput.step("Look for anything private before you give it to the agent.");
+        while (true) {
+            var answer = prompts.chooseDefault("What should isx do with the report?",
+                    List.of("Show it first", "Give it to the agent", without), null, 1);
+            if (answer == null) return null;
+            switch (answer.strip()) {
+                case "", "1" -> BuildOutput.frame(TerminalText.guestLines(report.text()));
+                case "2" -> { return report; }
+                case "3" -> { return null; }
+                default -> prompts.say("Please answer 1, 2 or 3.");
+            }
+        }
+    }
+
+    /** Whether the template of {@code report} was built after it was written. */
+    private boolean builtSince(WorkshopFailure.Report report) {
+        var built = lastBuilt(report.template());
+        return built != null && report.written().isBefore(built);
+    }
+
+    /** Writes {@code report} to the instance; whether it is there. A failure is warned of. */
+    boolean giveReport(String instance, WorkshopFailure.Report report) {
+        String failure;
+        try {
+            failure = runAsAgent(instance, WorkshopFailure.guestScript(report.template()),
+                    new ByteArrayInputStream(report.text().text().getBytes(StandardCharsets.UTF_8)), BRIEF_LIMIT);
+        } catch (RuntimeException e) {
+            // A failed exec costs the report alone: the workshop goes on without it
+            failure = BaseCommand.failure(e);
+        }
+        if (failure == null) return true;
+        BuildOutput.warn(literal("The failure report could not be written to the instance."), lines(failure));
+        return false;
+    }
+
+    /** On a return to the agent, the reports the person gives it of the builds that failed in the review. Each is offered once. */
+    List<WorkshopFailure.Report> offerFailedBuilds() {
+        var reports = new ArrayList<WorkshopFailure.Report>();
+        for (var template : failedBuilds) {
+            // A later pick can have built it as a parent: nothing is left to fix
+            var saved = WorkshopFailure.read(template);
+            if (saved != null && builtSince(saved)) continue;
+            var report = askReport(template, "Return without it");
+            if (report != null) reports.add(report);
+        }
+        failedBuilds.clear();
+        return reports;
+    }
+
+    /** Writes {@code reports} to the instance; the message that points the agent at those that are there, or null for none. */
+    String giveReports(String instance, List<WorkshopFailure.Report> reports) {
+        var given = reports.stream().filter(report -> giveReport(instance, report)).map(WorkshopFailure.Report::template).toList();
+        return given.isEmpty() ? null : WorkshopFailure.returnMessage(given);
+    }
+
     // ── the repository and the brief ─────────────────────────────────────────
 
     /**
@@ -1411,12 +1547,22 @@ class WorkshopLaunch {
 
     /** The brief, with the nested isx's playbook when {@code nested}. */
     static String brief(Target target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier, boolean nested) {
+        return brief(target, asked, handed, tier, nested, null);
+    }
+
+    /** The brief, pointing at {@code report} when the instance holds it; null for none. */
+    static String brief(Target target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier, boolean nested,
+                        WorkshopFailure.Report report) {
         var text = new StringBuilder();
         text.append("You run in an isx workshop: a disposable isx instance where you help the user write isx templates.\n");
         text.append("The MCP server '").append(McpClientRegistration.WORKSHOP_SERVER_NAME)
                 .append("' gives you isx's documentation and definitions, and stages what you propose.")
                 .append(" Nothing you stage changes the user's host until the user reviews it there.\n\n");
         text.append(goal(target, tier));
+        if (report != null) {
+            text.append("Failed build: the last build of '").append(report.template()).append("' failed, and its report is at ")
+                    .append(WorkshopFailure.shownGuestPath(report.template())).append(". ").append(WorkshopFailure.AS_DATA).append("\n");
+        }
         if (handed instanceof WorkshopRepo.Remote remote) {
             text.append("Repository: ").append(remote.url()).append(", cloned at ~/workspace/").append(remote.dir()).append(".\n");
         } else if (handed instanceof WorkshopRepo.Snapshot snapshot) {
@@ -1437,9 +1583,15 @@ class WorkshopLaunch {
         if (nested) text.append(WorkshopNested.brief());
         text.append("Follow this playbook, which the server also serves as its '").append(WorkshopPlaybook.PROMPT_NAME).append("' prompt:\n\n");
         text.append(WorkshopPlaybook.text()).append("\n\n");
-        text.append(target != null && target.readable(tier)
-                ? "Start by reading the template, then say in two sentences what it sets up, and ask the user what to improve.\n"
-                : "Start by saying in two sentences what you will do, then ask the user what the template is for.\n");
+        var readable = target != null && target.readable(tier);
+        if (report != null) {
+            text.append("Start by reading the failure report").append(readable ? " and the template" : "")
+                    .append(", then tell the user why the build failed and how you would fix it.\n");
+        } else {
+            text.append(readable
+                    ? "Start by reading the template, then say in two sentences what it sets up, and ask the user what to improve.\n"
+                    : "Start by saying in two sentences what you will do, then ask the user what the template is for.\n");
+        }
         return text.toString();
     }
 

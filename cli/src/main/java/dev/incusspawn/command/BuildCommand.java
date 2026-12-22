@@ -257,6 +257,10 @@ public class BuildCommand extends BaseCommand {
     private int buildTotal;
     private volatile boolean savedFailureSummary;
     private volatile boolean savedHostReport;
+    /** Whether a failure names the workshop that can fix it: not from a review whose workshop is still open. */
+    boolean suggestWorkshop = true;
+    /** The templates a workshop can change whose build failed here and left a failure report, in build order. */
+    final Set<String> reportedFailures = new LinkedHashSet<>();
 
     /**
      * A running build; {@code removeDevices} takes its host resources off before it is kept, whoever
@@ -1179,6 +1183,12 @@ public class BuildCommand extends BaseCommand {
                 } finally {
                     // Whatever the log does, the failure is handled and the exit hook stops waiting
                     handleFailure(activeBuild, "Build failed for " + shown(canonicalName.value()) + ": " + e.getMessage(), e);
+                    if (savedHostReport) {
+                        // A workshop does not change a built-in parent this build made again, so its agent is not told to fix it
+                        if (WorkshopFailure.workshopChanges(imageDef)) reportedFailures.add(canonicalName.value());
+                        // The diagnostics said to free the pool: an agent cannot, and its instance would fill it further
+                        if (suggestWorkshop && !diagnosedFullPool) WorkshopFailure.suggest(incus, imageDef, e);
+                    }
                 }
             } else {
                 // The exit hook is keeping it: the next target must not start under its report
@@ -1540,6 +1550,9 @@ public class BuildCommand extends BaseCommand {
     /** The build instance's status as {@link #printBuildDiagnostics} last read it, or "" when it did not. */
     private String diagnosedStatus = "";
 
+    /** Whether {@link #printBuildDiagnostics} last named a full storage pool as the likely cause. */
+    private boolean diagnosedFullPool;
+
     /** A VM build's whole QEMU monitor log as {@link #printBuildDiagnostics} last read it, or "" (#2675). */
     private String diagnosedVmLog = "";
 
@@ -1549,6 +1562,7 @@ public class BuildCommand extends BaseCommand {
 
     String printBuildDiagnostics(String buildName, boolean created) {
         diagnosedStatus = "";
+        diagnosedFullPool = false;
         diagnosedVmLog = "";
         var diag = new StringBuilder();
         try {
@@ -1603,6 +1617,7 @@ public class BuildCommand extends BaseCommand {
                 if (poolUsage != null) {
                     appendDiag(diag, "  " + poolUsage.format(pool));
                     if (poolUsage.isCritical()) {
+                        diagnosedFullPool = true;
                         var hint = Platform.isMacOS()
                                 ? " or 'isx vm resize' to grow the appliance disk"
                                 : "";
@@ -1973,6 +1988,7 @@ public class BuildCommand extends BaseCommand {
         String diagnostics;
         if (noVirtiofsd) {
             diagnosedStatus = "";
+            diagnosedFullPool = false;
             diagnosedVmLog = "";
             diagnostics = "";
         } else {

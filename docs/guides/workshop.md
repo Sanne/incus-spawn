@@ -90,7 +90,7 @@ r  Return to the workshop
 A proposed tool that uses your credentials gets a question of its own, which names the domains and the accounts.
 Enter declines it, and isx then saves none of the files.
 
-If the build fails, isx offers to return to the agent, so you can show it the error.
+If the build fails, isx offers to return to the agent, and to give it the failure report once you have looked at it.
 The saved file is now one of your own templates, so expect a read request before the agent can change it, unless you let the agent read your files whole.
 
 If you apply or save everything in the review that opens when you exit the agent, and no build fails, isx destroys the workshop's instance, and the conversation with it.
@@ -112,8 +112,14 @@ In a shell in the new machine, from `isx shell my-app-1`, run your project's own
 It should pass without installing anything first.
 If the template does not clone your project, put your code in that machine first.
 
-If something is missing, `isx workshop tpl-my-app` starts a workshop that improves the template.
-The agent may read your current file, since you named it.
+If something is missing and the template includes your agent, run the agent in a fresh copy of the template, where it can meet the problem itself:
+
+```shell
+isx workshop tpl-my-app --from tpl-my-app
+```
+
+If the template has no agent, `isx workshop tpl-my-app` starts the workshop from `tpl-agent` instead.
+Either way, the agent may read your current file, since you named it.
 
 ## Keep the workshop for later
 

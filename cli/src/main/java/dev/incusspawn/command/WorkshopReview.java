@@ -104,6 +104,8 @@ class WorkshopReview {
     private final WorkshopNextSteps nextSteps;
     /** Whether this review is a flow of its own, which ends with its next steps, rather than a part of its caller's. */
     private final boolean saysNextSteps;
+    /** The templates whose build failed with a report, once this review built any; null before. */
+    List<String> failedBuilds;
     /** Read requests the person chose to decide later in this review, by kind and name. */
     private final Set<String> deferredReads = new HashSet<>();
 
@@ -247,6 +249,15 @@ class WorkshopReview {
     }
 
     /**
+     * Whether a build that fails here names the workshop that can fix it (#3521): not in the launcher's
+     * review, whose return to the agent offers the report instead. {@code isx workshop review} of a kept
+     * workshop offers a return too, but ends with the failed build.
+     */
+    boolean namesWorkshop() {
+        return saysNextSteps || !offerReturn;
+    }
+
+    /**
      * Builds {@code templates}, which asks for an account they lack first; whether it succeeded.
      * {@code built} gains each template it put in place, a parent it built first included, and not
      * one whose rebuild the person declined, which is no failure.
@@ -254,6 +265,7 @@ class WorkshopReview {
     boolean build(List<String> templates, Set<String> built) {
         var build = new BuildCommand();
         build.names = new ArrayList<>(templates);
+        build.suggestWorkshop = namesWorkshop();
         try {
             return build.doExecute().getResultValue() == 0;
         } catch (InterruptedException e) {
@@ -265,6 +277,7 @@ class WorkshopReview {
             return false;
         } finally {
             built.addAll(build.builtInRun);
+            failedBuilds = List.copyOf(build.reportedFailures);
             BuildOutput.abandonStep();
         }
     }
@@ -1059,6 +1072,10 @@ class WorkshopReview {
         BuildOutput.gap();
         for (var name : nextSteps.readyTemplates()) {
             BuildOutput.step(format("Try it: %s", branchCommand(name)));
+            if (holdsAgent(name)) {
+                stepWrapped(literal("If your project does not work there, an agent can look into it in a fresh instance of the template:"));
+                BuildOutput.step(format("isx workshop %s --from %s", line(name), line(name)));
+            }
         }
         var unbuilt = nextSteps.unbuiltTemplates();
         if (!unbuilt.isEmpty()) {
@@ -1106,6 +1123,15 @@ class WorkshopReview {
         }
         for (var tool : tools(config).allToolSetups().values()) used.addAll(tool.requires());
         return written.stream().filter(name -> !used.contains(name)).toList();
+    }
+
+    /** Whether {@code template}, as the host defines it now, installs an agent the workshop runs. */
+    private boolean holdsAgent(String template) {
+        var config = config();
+        var requires = new java.util.HashMap<String, List<String>>();
+        tools(config).allToolSetups().forEach((name, tool) -> requires.put(name, tool.requires()));
+        for (var tool : cdiTools()) requires.putIfAbsent(tool.name(), tool.requires());
+        return WorkshopAgent.of(WorkshopLaunch.chainTools(liveDefs(config), requires, template), config.getPreferredAgent()) != null;
     }
 
     /** The templates an apply wrote, which a build after it builds. */
