@@ -925,7 +925,7 @@ A tool can tell the proxy to add your credentials to requests for its domains.
 isx writes such a tool only after you confirm those domains and accounts on their own, even when you apply everything.
 
 New files go to your own templates and tools directories.
-To have them go to a search path instead, name its directory as `templates-dir` or `tools-dir` under `workshop:` in `config.yaml`.
+To have them go to a search path instead, set `workshop:` in `config.yaml`: [Where the workshop saves new files](CONFIGURATION.md#where-the-workshop-saves-new-files).
 
 With `--verify-builds`, the instance is a VM with an isx of its own, from the [`nested-isx`](TOOLS.md#isx-in-an-instance-nested-isx) tool.
 The agent builds the template with that isx and tries it, then proposes the file it built.

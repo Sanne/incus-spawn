@@ -5,7 +5,7 @@ This page says where they live, how a credential gets several accounts that temp
 
 | File | What it holds |
 | --- | --- |
-| `~/.config/incus-spawn/config.yaml` | Auth credentials and global settings, including [`host-routes:`](INTEGRATIONS.md#a-controller-on-the-host), [`exposed-host-ports:`](#a-service-on-the-host) and `drivers:` |
+| `~/.config/incus-spawn/config.yaml` | Auth credentials and global settings, including [`host-routes:`](INTEGRATIONS.md#a-controller-on-the-host), [`exposed-host-ports:`](#a-service-on-the-host), [`workshop:`](#where-the-workshop-saves-new-files) and `drivers:` |
 | `~/.config/incus-spawn/mcp.yaml` | What `isx mcp` lets agents do (see [Delegating from an agent](MCP.md#delegating-from-an-agent-on-your-host-mcp)) |
 | `~/.config/incus-spawn/ssh/` | The managed SSH key pair and the per-instance SSH config |
 | `~/.config/incus-spawn/images/*.yaml` | User-level template definitions |
@@ -300,6 +300,37 @@ isx loads definitions in this order, and a later source overrides an earlier def
 2. User (`~/.config/incus-spawn/`)
 3. Search paths (in listed order)
 4. Project-local (`.incus-spawn/`)
+
+## Where the workshop saves new files
+
+The templates and tools you apply from [`isx workshop`](CLI.md#isx-workshop) are saved in `~/.config/incus-spawn/`.
+If you keep your definitions in a Git checkout that you share, set `workshop:` in `config.yaml` to have new ones saved there instead:
+
+```yaml
+searchPaths:
+  - ~/my-templates
+workshop:
+  templates-dir: ~/my-templates/images
+  tools-dir: ~/my-templates/tools
+```
+
+| Key | What it sets | Default |
+| --- | --- | --- |
+| `templates-dir` | The directory for new templates | `~/.config/incus-spawn/images` |
+| `tools-dir` | The directory for new tools | `~/.config/incus-spawn/tools` |
+
+Each key names either its default or the `images/` or `tools/` directory of a [search path](#search-paths-for-templates-and-tools).
+The directory must exist in that search path, and you must be able to write to it.
+With any other directory, isx refuses the new files the agent proposes for it, and tells the agent why.
+
+You can also ask the agent to put one new file in another of these directories, by its path.
+isx refuses that when the agent may read only the built-in templates and tools, which is what Enter chooses when the workshop starts.
+Start the workshop with `--read=metadata` or `--read=full` to allow it.
+
+Both keys cover new files only.
+A change to a template or tool of yours is saved in the file that defines it, and a change to a built-in one is saved as your own copy in `~/.config/incus-spawn/`.
+
+isx warns of a misspelled key under `workshop:` and then ignores the whole section, so new files go to the defaults.
 
 ## External tools that drive isx
 
