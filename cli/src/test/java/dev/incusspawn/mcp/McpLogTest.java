@@ -18,4 +18,14 @@ class McpLogTest {
                     log.blocks(), "one write, so nothing can land inside it");
         }
     }
+
+    /** An error can quote what a guest printed, and a person may read the log on a terminal. */
+    @Test
+    void controlsInAMessageOrItsDetailsAreSpaces() {
+        try (var log = McpLog.capture()) {
+            McpLog.log("could not read the tasks of box: \u001b[2Jgone", "at Foo\u001b]0;owned\u0007\n\tat Bar");
+            assertEquals(List.of("isx mcp: could not read the tasks of box:  [2Jgone\nat Foo ]0;owned \n\tat Bar"),
+                    log.blocks());
+        }
+    }
 }
