@@ -642,7 +642,8 @@ In cli, the commands that act on one instance and `isx list` are held, with the 
 `isx run` is held, and so is the `isx mcp` command with the check after a branch grants MCP control, though not the server in the `mcp` package.
 `isx init` is held whole, its frames and the logo beside its welcome included, and so are the wrapped lines its steps share (`Lines`).
 `isx overview`, `isx ask` with the offer of another account it shares with `isx doctor --explain`, `isx agent`, Git's `isx://` remote helper and what every command shares (`BaseCommand`, and the entry point's own errors) are held too, while the TUI and the MCP server are not yet.
-`isx doctor` is held with `--explain`; its list of findings goes to the results stream, which the gate does not see, so `formatFindings` makes the whole list safe with `lines`, since a finding can quote what a guest printed.
+`isx doctor` is held with `--explain`; its list of findings goes to the results stream, which the gate does not see, so `formatFindings` makes it safe: each finding is one `line`, since it can quote what a guest or a program printed, and the advice under it keeps its `lines`.
+Two findings keep their `lines` too, indented under the finding, since isx words their advice over several lines with commands to copy (`Finding.laidOut`): an Incus that does not answer, and a VM that cannot start because `isx-vm` is missing.
 `Prompts` shows only `TerminalText`: it makes a question or a said line given as a `String` safe with `lines`, since a question often names an account, a path or what the person typed, and a caller whose question holds a link or a colour hands it over typed, or its escape would be shown as text.
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
 `Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.

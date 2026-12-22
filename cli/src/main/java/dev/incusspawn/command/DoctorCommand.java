@@ -155,7 +155,23 @@ public class DoctorCommand extends BaseCommand {
         }
     }
 
-    record Finding(Status status, String label, String detail, Remediation remediation) {
+    /**
+     * {@code laidOut}: the detail is advice isx words over several lines, commands to copy included
+     * ({@link #incusNotReachable}, {@link #vmCannotStart}), so the list keeps its lines; any other
+     * detail is one line there ({@link #formatFindings}).
+     */
+    record Finding(Status status, String label, String detail, Remediation remediation, boolean laidOut) {
+        Finding(Status status, String label, String detail, Remediation remediation) {
+            this(status, label, detail, remediation, false);
+        }
+        /** Incus did not answer: {@code detail} is {@link IncusClient#checkConnectivity}'s advice, commands included. */
+        static Finding incusNotReachable(String detail, Remediation r) {
+            return new Finding(Status.FAIL, "Incus not reachable", detail, r, true);
+        }
+        /** No {@code isx-vm} to start the VM with: {@code advice} is {@link VmManager#findLauncher}'s, its install commands included. */
+        static Finding vmCannotStart(String advice) {
+            return new Finding(Status.FAIL, "VM not running", "(" + advice + ")", null, true);
+        }
         static Finding ok(String label, String detail) { return new Finding(Status.OK, label, detail, null); }
         static Finding note(String label, String detail) { return new Finding(Status.NOTE, label, detail, null); }
         static Finding warn(String label, String detail, Remediation r) { return new Finding(Status.WARN, label, detail, r); }
@@ -418,7 +434,7 @@ public class DoctorCommand extends BaseCommand {
             incusUp = true;
         } else {
             var detail = incus().checkConnectivity();
-            findings.add(Finding.fail("Incus not reachable", detail == null ? "" : "(" + detail + ")", null));
+            findings.add(Finding.incusNotReachable(detail == null ? "" : "(" + detail + ")", null));
             incusUp = false;
         }
 
@@ -1693,7 +1709,7 @@ public class DoctorCommand extends BaseCommand {
         try {
             VmManager.findLauncher();
         } catch (VmException e) {
-            return Finding.fail("VM not running", "(" + e.getMessage() + ")", null);
+            return Finding.vmCannotStart(e.getMessage());
         }
         return Finding.fail("VM not running", "",
                 new Remediation("Start the VM", false, VmManager::start));
@@ -1716,12 +1732,12 @@ public class DoctorCommand extends BaseCommand {
         boolean restartBelow = forwarder.remediation() != null && forwarder.remediation().action() == RESTART_VM;
         if (!reachable && restartBelow) {
             var detail = connectivity.get();
-            return Finding.fail("Incus not reachable",
+            return Finding.incusNotReachable(
                     "(" + (detail == null ? "" : detail + "; ") + "the VM restart offered for the leak restores it)", null);
         }
         if (!reachable) {
             var detail = connectivity.get();
-            return Finding.fail("Incus not reachable", detail == null ? "" : "(" + detail + ")",
+            return Finding.incusNotReachable(detail == null ? "" : "(" + detail + ")",
                     new Remediation("Restart the VM, which restores the tunnel and stops the running instances", true, RESTART_VM));
         }
         if (seconds > 5.0 && restartBelow) {
@@ -3235,23 +3251,26 @@ public class DoctorCommand extends BaseCommand {
     }
 
     /**
-     * The findings as text safe to draw: a detail can quote what a guest printed, and the results
-     * stream prints what it is given. {@code offeredLater}: a note with something to run is offered
+     * The findings as text safe to draw, each on one line: a detail can quote what a guest or a
+     * program printed, whose second line would read as another finding, and the results stream
+     * prints what it is given. Advice isx lays out over several lines ({@link Finding#laidOut}) keeps
+     * them, indented under its finding. {@code offeredLater}: a note with something to run is offered
      * after the list, so its text is left out here.
      */
     static String formatFindings(List<Finding> findings, boolean offeredLater) {
         var sb = new StringBuilder();
         for (var f : findings) {
             var detail = f.detail() == null || f.detail().isBlank() ? "" : " " + f.detail();
-            sb.append(f.status().symbol).append(" ").append(f.label()).append(detail).append("\n");
+            var shown = f.status().symbol + " " + f.label() + detail;
+            sb.append(f.laidOut() ? lines(shown.replace("\n", "\n    ")) : line(shown)).append("\n");
             // A note's advice is shown here; a note with something to run is offered under
             // "What isx can change" after the list, with this text, so it is not repeated here
             if (f.status() == Status.NOTE && f.remediation() != null
                     && (!offeredLater || f.remediation().action() == null)) {
-                sb.append("    ").append(f.remediation().description()).append("\n");
+                sb.append("    ").append(lines(f.remediation().description())).append("\n");
             }
         }
-        return lines(sb).text();
+        return sb.toString();
     }
 
     /**
