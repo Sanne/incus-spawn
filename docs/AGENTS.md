@@ -462,13 +462,15 @@ It refuses the branch even when the template also installs `agy`, until the inst
 The Antigravity desktop app and IDE are not supported.
 Attached to an instance over SSH, the app installs a server in the instance that would sign in to Google and keep your tokens there.
 
-### A free-tier key has no Pro quota
+### Choose a cheaper model
 
-`agy` starts on Gemini 3.1 Pro unless you choose another model.
-A Gemini API key on Google's free tier has no quota for that model, so Google answers 429 `RESOURCE_EXHAUSTED` ("free tier ... limit: 0") to the first prompt.
+With a Gemini API key, `agy` starts on Gemini 4 Neon at high effort unless you choose another model.
+Google's [list price](https://ai.google.dev/gemini-api/docs/pricing) for Neon is $3 per million input tokens and $15 per million output tokens.
+
+A key on Google's free tier has no quota for Neon, so Google answers 429 `RESOURCE_EXHAUSTED` to the first prompt.
 The key is accepted: only the model is out of reach.
 
-Give the template a Flash model with the tool's `model` parameter, and `agy` starts on it.
+Give the template a Flash model with the tool's `model` parameter, which costs less and works on a free-tier key.
 `agy models` lists the IDs it takes.
 
 ```yaml
@@ -485,7 +487,6 @@ The `Antigravity CLI` action and tasks that `isx mcp` delegates to `agy` use the
 A plain `agy` typed at the prompt does not, so pass `--model` there.
 
 isx does not write the model into `agy`'s `settings.json`, since `agy` keeps its saved model by label, not by the ID that `--model` takes.
-A paid key or a Google account for an AI Pro or AI Ultra plan has the Pro quota, so it needs no model.
 
 ### What the build sets up
 
