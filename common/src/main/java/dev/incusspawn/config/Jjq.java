@@ -206,10 +206,20 @@ public final class Jjq {
 
     /** {@link #parseForeign(String, String)} of UTF-8 bytes, which are checked as strictly. */
     public static JqValue parseForeign(byte[] json, String source) {
-        // Every byte of a multi-byte UTF-8 character is 0x80 or above, never a quote, a backslash
-        // or a hex digit: the escapes can be rewritten on the bytes, read one char per byte.
-        return parseForeign(() -> JqValues.parseStrict(json), () -> JqValues.parseStrict(
-                replaceLoneSurrogateEscapes(new String(json, ISO_8859_1)).getBytes(ISO_8859_1)), source);
+        return parseForeign(() -> JqValues.parseStrict(json),
+                () -> JqValues.parseStrict(replaceLoneSurrogateEscapes(json)), source);
+    }
+
+    /**
+     * {@link #parseForeign(byte[], String)} for a document that is changed in a field or two and
+     * written again: as strict, but the values are read from {@code json} when they are asked for,
+     * and what was not changed is written from its bytes. {@code json} must not change afterwards,
+     * and every value taken out of the result keeps all of it in memory. Reading most of a
+     * document this way is slower than parsing it (#3530).
+     */
+    public static JqValue parseForeignLazily(byte[] json, String source) {
+        return parseForeign(() -> JqValues.parseDocumentStrict(json).toLazyJqValue(),
+                () -> JqValues.parseDocumentStrict(replaceLoneSurrogateEscapes(json)).toLazyJqValue(), source);
     }
 
     private static JqValue parseForeign(Supplier<JqValue> strict, Supplier<JqValue> repaired, String source) {
@@ -326,6 +336,14 @@ public final class Jjq {
             }
         }
         return out == null ? json : out.append(json, copied, json.length()).toString();
+    }
+
+    /**
+     * {@link #replaceLoneSurrogateEscapes(String)} on UTF-8 bytes, read one char per byte: every
+     * byte of a multi-byte character is 0x80 or above, never a quote, a backslash or a hex digit.
+     */
+    private static byte[] replaceLoneSurrogateEscapes(byte[] json) {
+        return replaceLoneSurrogateEscapes(new String(json, ISO_8859_1)).getBytes(ISO_8859_1);
     }
 
     /** The surrogate a {@code \\uXXXX} escape at {@code at} writes, or -1 for anything else. */

@@ -73,6 +73,7 @@ class McpBridgeTest {
      * the held one first; its id is appended to {@code <pids>.ignored} too.
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
+     * "echo" is answered with the request itself, as the process read it.
      * "lines" writes how many lines it has read to {@code <pids>.lines}.
      * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
      * a SIGTERM then takes half a second, after which its pid is appended to {@code <pids>.released}.
@@ -91,6 +92,7 @@ class McpBridgeTest {
               if [ "$method" = notify ]; then
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
+              if [ "$method" = echo ]; then printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$line"; continue; fi
               if [ "$method" = lines ]; then echo "$lines" > "$2.lines"; fi
               if [ "$method" = slow ]; then sleep 0.5; fi
               if [ "$method" = linger ]; then trap 'sleep 0.5; echo $$ >> "$2.released"; exit 0' TERM; fi
@@ -882,6 +884,22 @@ class McpBridgeTest {
     }
 
     @Test
+    void aCancellationFindsItsRequestHoweverTheIdIsSpelled() throws Exception {
+        var session = initialize();
+        var waiting = CompletableFuture.supplyAsync(() -> {
+            try {
+                return post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"a\nb\",\"method\":\"ignore\"}");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        Eventually.await("isx mcp has read the request", () -> ignoredCount() == 1);
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":\"a\\u000ab\"}}").status());
+        assertEquals(List.of(), waiting.get(10, TimeUnit.SECONDS).messages(), "ended with no response");
+    }
+
+    @Test
     void aCancellationOfARequestThatNoLongerWaitsIsNotPassedOn() throws Exception {
         var session = initialize();
         assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}").status());
@@ -932,6 +950,49 @@ class McpBridgeTest {
         assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"lines\"}").status());
         // initialize, a request and a notification for each newline, and "lines"
         assertEquals(List.of("8"), Files.readAllLines(Path.of(pids + ".lines")));
+    }
+
+    /**
+     * A message is passed on as its own bytes with its id replaced (#3530): what else it holds
+     * arrives as sent, across the chunks the pipe splits it into, and the id comes back as sent.
+     */
+    @Test
+    void aLargeMessageKeepsItsContentAndItsId() throws Exception {
+        var session = initialize();
+        var text = "é😀\\n\\\"日本".repeat(4_000);
+        var reply = post(session, "{ \"params\": {\"text\": \"" + text + "\"},\n \"id\": \"a\nb\", \"method\": \"echo\" }");
+        assertEquals(200, reply.status());
+        var answer = reply.messages().getFirst();
+        assertEquals("a\nb", answer.pathText("id", ""));
+        assertEquals(JqValues.parseStrict("\"" + text + "\"").asText(),
+                answer.path("result").path("params").pathText("text", ""));
+    }
+
+    /** jjq reads 100e10000, but refuses it as it writes it, 1E+10002: such a request once got no answer. */
+    @Test
+    void everyIdTheParseAcceptsGetsItsAnswer() throws Exception {
+        var ids = List.of("100e10000", "-0", "1.50", "true", "null", "\"a\tb\"", "[1,\"x\\u00e9\",{\"k\":[]}]",
+                // As deep as the parse lets a request's id be
+                "[".repeat(998) + "]".repeat(998), "{\"k\":".repeat(998) + "1" + "}".repeat(998));
+        String session = null;
+        for (var id : ids) {
+            // As an initialize too, which starts isx mcp before its id is looked at
+            var opened = post(null, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"initialize\"}");
+            assertAnswered(id, opened);
+            session = opened.headers().get(McpBridge.SESSION_HEADER);
+            assertAnswered(id, post(session, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"ping\"}"));
+            assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{}}").status(), id);
+            assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                    + "\"params\":{\"requestId\":" + id + "}}").status(), id);
+        }
+    }
+
+    private static void assertAnswered(String id, Reply reply) {
+        assertEquals(200, reply.status(), id);
+        // Compared as text: the answer to 100e10000 is JSON jjq's own parser refuses
+        var written = JqValues.parseStrict("[" + id + "]").toJsonString();
+        assertTrue(reply.body().contains("\"id\":" + written.substring(1, written.length() - 1).replace("\t", "\\t") + ","),
+                id + ": " + reply.body());
     }
 
     @Test

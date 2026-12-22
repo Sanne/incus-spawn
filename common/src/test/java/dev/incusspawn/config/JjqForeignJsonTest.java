@@ -32,6 +32,7 @@ class JjqForeignJsonTest {
     void bytesAreReadTheSameWayAroundOtherUtf8() {
         var json = "{\"é\":\"ü \\ud83d 😀\"}".getBytes(StandardCharsets.UTF_8);
         assertEquals("ü \ufffd 😀", Jjq.parseForeign(json, "x.json").path("é").asText());
+        assertEquals("ü \ufffd 😀", Jjq.parseForeignLazily(json, "x.json").path("é").asText());
     }
 
     @Test
@@ -95,6 +96,8 @@ class JjqForeignJsonTest {
         for (char c = 0; c < 0x20; c++) {
             var json = "{\"é\":[\"a" + c + "é\"],\"k" + c + "\":\"\\n" + c + "\"}";
             var line = new String(Jjq.toJsonLine(Jjq.parseForeign(json, "x.json")), StandardCharsets.UTF_8);
+            assertEquals(line, new String(Jjq.toJsonLine(Jjq.parseForeignLazily(
+                    json.getBytes(StandardCharsets.UTF_8), "x.json")), StandardCharsets.UTF_8));
             assertTrue(line.chars().allMatch(b -> b >= 0x20), "U+00" + Integer.toHexString(c) + ": " + line);
             var read = JqValues.parseStrict(line);
             assertEquals("a" + c + "é", read.path("é").asList().getFirst().asText());
@@ -115,5 +118,8 @@ class JjqForeignJsonTest {
         var bytes = assertThrows(IllegalArgumentException.class,
                 () -> Jjq.parseForeign(json.getBytes(StandardCharsets.UTF_8), "x.json"), json);
         assertEquals("x.json is not valid JSON: " + why, bytes.getMessage(), json);
+        var lazily = assertThrows(IllegalArgumentException.class,
+                () -> Jjq.parseForeignLazily(json.getBytes(StandardCharsets.UTF_8), "x.json"), json);
+        assertEquals("x.json is not valid JSON: " + why, lazily.getMessage(), json);
     }
 }

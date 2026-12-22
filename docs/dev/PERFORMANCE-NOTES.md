@@ -3242,3 +3242,26 @@ Deleting the 160,000 files afterwards took 9 s, while it served requests.
 A stop in those seconds waits for the deletion: 8.4 s, against 0.1 s otherwise.
 Not measured: a cold page cache.
 
+
+## The MCP bridge's messages (issue #3530)
+
+Measured 2026-12-23 in an isx instance (AMD Ryzen 9 9950X3D2, Fedora 45, kernel 7.3.9), on the JVM (OpenJDK 25.0.5.1), with jjq 0.3.1.
+`McpBridge` replaces the id of each message it passes on.
+Before, it parsed the message, copied it with the new id and wrote it as a `String`; a request was also written once before that, for nothing.
+Now it validates the message as strictly, replaces the id over the message's own bytes (`Jjq.parseForeignLazily`, `with`) and writes bytes (`Jjq.toJsonLine`).
+A harness outside the repository imitated both, on a tool answer whose text has two escaped quotes, one `é` and one `\n` in every 41 characters.
+Each cell is the CPU time of its thread, the median of 15 samples, in two runs one after the other, and what it allocated.
+
+| Message | Answer, before | Answer, now | Request, before | Request, now |
+|---|---|---|---|---|
+| 398 B | 1.6 to 3.0 µs, 5.6 KB | 0.8 µs, 3.1 KB | 1.9 to 2.1 µs, 3.9 KB | 0.8 µs, 2.5 KB |
+| 4 KiB | 15 µs, 47 KB | 6.2 µs, 17 KB | 18 µs, 30 KB | 6.2 µs, 12 KB |
+| 66 KiB | 358 µs, 900 KB | 83 to 84 µs, 231 KB | 372 to 375 µs, 641 KB | 81 µs, 166 KB |
+| 1 MiB | 5.5 ms, 16.0 MB | 1.3 ms, 3.6 MB | 5.7 ms, 13.0 MB | 1.3 ms, 2.6 MB |
+
+- **What it is worth**: a request is handled on the event loop, with a body of up to 4 MiB, so other connections wait that much less.
+  Typical messages are a few KB, where nobody would notice.
+- CPU time, because the host is shared: under a load average of about 80 on its 32 threads, an earlier run's wall time varied by half.
+- **Raw control characters cost more**, since each is escaped: a message of 4,000,000 raw newlines takes 23 ms of wall time, and one of as many letters 2.7 ms.
+- **In a native image**, the same harness built with the box's GraalVM at `-O3 -march=haswell`, without a profile, in wall time over two runs: a 4 KiB answer took 8.6 µs instead of 17 µs, a 1 MiB answer 2.2 ms instead of 8.4 to 8.5 ms, and a 1 MiB request 2.0 ms instead of 8.8 to 8.9 ms.
+- Not measured: the released proxy, which is built with a profile, and a whole call through it.
