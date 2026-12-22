@@ -1,6 +1,7 @@
 package dev.incusspawn.util;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Objects;
 
 /**
@@ -22,9 +23,9 @@ import java.util.Objects;
  *   <li>{@link #guest} is what a program printed, its escapes dropped whole and each line's last
  *       carriage-return frame kept ({@link BuildOutput#guestText}).</li>
  * </ul>
- * {@link #concat} and {@link #format} join only {@code TerminalText}, so {@code "x" + text} is a
- * plain {@code String} again, which a call site cannot hand the seam: a mistake fails to
- * compile, or fails the gate, instead of reaching the terminal.
+ * {@link #concat}, {@link #join} and {@link #format} join only {@code TerminalText}, so
+ * {@code "x" + text} is a plain {@code String} again, which a call site cannot hand the seam: a
+ * mistake fails to compile, or fails the gate, instead of reaching the terminal.
  */
 public final class TerminalText {
 
@@ -139,6 +140,11 @@ public final class TerminalText {
         var joined = new StringBuilder();
         for (var part : parts) joined.append(part.text);
         return new TerminalText(joined.toString());
+    }
+
+    /** {@code parts} with {@code separator}, a constant ({@code TerminalTextGateTest}), between them. */
+    public static TerminalText join(String separator, Collection<TerminalText> parts) {
+        return new TerminalText(String.join(separator, parts.stream().map(TerminalText::text).toList()));
     }
 
     /**

@@ -388,7 +388,7 @@ public final class BuildOutput {
      * Print {@code items} comma-separated at the current indent, wrapping at the terminal width
      * with the same indent. Pair it with a {@link #group} header to list what the group covers.
      */
-    public static void list(Collection<String> items) {
+    public static void list(Collection<TerminalText> items) {
         bound.list(items);
     }
 
@@ -771,6 +771,14 @@ public final class BuildOutput {
 
     public static void prompt(TerminalText question) {
         bound.prompt(question);
+    }
+
+    public static void windowTitle(TerminalText title) {
+        bound.windowTitle(title);
+    }
+
+    public static void pushWindowTitle(TerminalText title) {
+        bound.pushWindowTitle(title);
     }
 
     /** {@link #liveStep(String, java.util.function.BooleanSupplier)} with a label that is safe to draw. */

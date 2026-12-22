@@ -128,7 +128,8 @@ public interface Output {
 
     default void ok(TerminalText msg) {}
 
-    default void list(Collection<String> items) {}
+    /** {@code items}, each one line, comma separated under what they belong to. Typed alone: a list is never constant wording. */
+    default void list(Collection<TerminalText> items) {}
 
     /**
      * A block the caller laid out itself, drawn as given at column 0 on stdout: {@code isx
@@ -145,16 +146,16 @@ public interface Output {
     /**
      * The terminal window's title, set by an escape: only on a terminal, where {@code NO_COLOR}
      * does not stop it, since a title is no colour. It is written as one line
-     * ({@link OutputFormat#oneLine}), so nothing in it can end the escape early.
+     * ({@link OutputFormat#oneLine}), since a {@link TerminalText} may hold line feeds and isx's colour.
      */
-    default void windowTitle(String title) {}
+    default void windowTitle(TerminalText title) {}
 
     /**
      * Saves the window's title on the terminal's title stack, then sets {@code title} as
      * {@link #windowTitle} does: a session that owns the window for a while, which
      * {@link #popWindowTitle} ends. Each push is paired with one pop.
      */
-    default void pushWindowTitle(String title) {}
+    default void pushWindowTitle(TerminalText title) {}
 
     /**
      * Ends what {@link #pushWindowTitle} began: clears the title, then restores the one the push
@@ -299,6 +300,14 @@ public interface Output {
         prompt(TerminalText.given(question));
     }
 
+    default void windowTitle(String title) {
+        windowTitle(TerminalText.given(title));
+    }
+
+    default void pushWindowTitle(String title) {
+        pushWindowTitle(TerminalText.given(title));
+    }
+
     /** What {@link #results()} is off a terminal. */
     PrintStream DISCARD = new PrintStream(OutputStream.nullOutputStream());
 
@@ -355,7 +364,7 @@ public interface Output {
 
         public void ok(TerminalText msg) { out.ok(msg); }
 
-        public void list(Collection<String> items) { out.list(items); }
+        public void list(Collection<TerminalText> items) { out.list(items); }
 
         /** A group nested in this one. */
         public Group group(TerminalText title, TerminalText detail) { return out.group(title, detail); }

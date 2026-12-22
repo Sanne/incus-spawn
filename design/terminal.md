@@ -629,7 +629,7 @@ It counts `isx branch`, `isx start` and `isx update-all` the same way, the comma
 Text isx did not write kept reaching the terminal unfiltered, and each case was found by a person: prime output, VM console lines, repository paths, an exception's message quoting a guest's `/proc/uptime` (#3160).
 The opposite mistake was as common: `OutputFormat.oneLine` wrapped names validated long before and whole messages of isx's own wording, so a reader could not tell which calls protected anything.
 `TerminalText` (`common/util`) is text that is safe to draw, named for that guarantee rather than for where the text came from.
-Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `plain` keeps line feeds and tabs and makes every other control a space (`TerminalLink.plainText`) for text a person may copy, `guest` is `BuildOutput.guestText`, `link` is `TerminalLink.link`, which drops every control from the URL, and `format` and `concat` join only `TerminalText`.
+Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `plain` keeps line feeds and tabs and makes every other control a space (`TerminalLink.plainText`) for text a person may copy, `guest` is `BuildOutput.guestText`, `link` is `TerminalLink.link`, which drops every control from the URL, and `format`, `concat` and `join` join only `TerminalText`.
 `styled` adds a constant colour, and `boldRgb` and `boldIndexed` a colour made from numbers alone, which the logo's gradient computes cell by cell.
 `"x" + text` gives back a plain `String`, so a mistake no longer looks like a filtered call.
 `Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds cli and common to it, whole, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
@@ -645,7 +645,7 @@ Two findings keep their `lines` too, indented under the finding, since isx words
 Every output implements the typed methods, so the type reaches the terminal, the logs and the recorder whatever code called it.
 `Warnings.warn` makes a `String` safe with `lines` before it reports it.
 **What it gives up:** the gate, not the compiler, refuses a run-time `String`, so a mistake is found by the tests rather than while compiling.
-It does not see `list` and the window titles, which still take any `String`.
+`list` takes `TerminalText` items alone, so there the compiler refuses a `String`.
 A validated identifier (an instance name) is still wrapped in `line` at each use, and a secret scrub is not yet a type `guest` requires.
 
 **Tests record, they do not capture** (#1703).

@@ -209,16 +209,16 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void windowTitle(String title) {
+    public void windowTitle(TerminalText title) {
         if (!onATerminal()) return;
         var stdout = out.get();
-        stdout.print("\033]0;" + OutputFormat.oneLine(title) + "\007");
+        stdout.print("\033]0;" + OutputFormat.oneLine(TerminalText.textOf(title)) + "\007");
         stdout.flush();
     }
 
     /** xterm's title stack (XTWINOPS 22 and 23, for the icon name and the title alike), which Kitty keeps too. */
     @Override
-    public void pushWindowTitle(String title) {
+    public void pushWindowTitle(TerminalText title) {
         if (!onATerminal()) return;
         out.get().print("\033[22;0t");
         windowTitle(title);
@@ -227,7 +227,7 @@ public final class TerminalOutput implements Output {
     @Override
     public void popWindowTitle() {
         if (!onATerminal()) return;
-        windowTitle("");
+        windowTitle(TerminalText.literal(""));
         var stdout = out.get();
         stdout.print("\033[23;0t");
         stdout.flush();
@@ -250,16 +250,16 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void list(Collection<String> items) {
+    public void list(Collection<TerminalText> items) {
         var lineIndent = indent();
         int width = TerminalProgress.terminalWidth();
         var sb = new StringBuilder(lineIndent);
         int col = lineIndent.length();
-        Iterator<String> it = items.iterator();
+        Iterator<TerminalText> it = items.iterator();
         while (it.hasNext()) {
             var item = it.next();
             var suffix = it.hasNext() ? ", " : "";
-            var chunk = item + suffix;
+            var chunk = item.text() + suffix;
             if (col + chunk.length() > width && col > lineIndent.length()) {
                 out.get().println(sb);
                 sb.setLength(0);

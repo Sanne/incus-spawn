@@ -397,7 +397,7 @@ class BuildOutputTest {
     void groupIndentsItsStepsAndEndsWithABlankLine() {
         try (var group = BuildOutput.group("Tools", "maven-3, mx")) {
             BuildOutput.step("inside");
-            BuildOutput.list(List.of("a", "b"));
+            BuildOutput.list(List.of(TerminalText.literal("a"), TerminalText.literal("b")));
         }
         BuildOutput.step("outside");
         assertEquals("""
