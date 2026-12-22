@@ -613,6 +613,8 @@ The pieces, and why each is the way it is:
   The MCP server lives in the CLI, which the proxy (a separate binary, the only one with Vert.x) cannot run in process; moving it would move most of `cli` into `common`.
   So `McpBridge` speaks MCP's Streamable HTTP and runs `isx mcp --caller-instance <name>` per session, bridging each POSTed message to a line on its stdin and each line back to the POST that asked.
   It matches an answer by the id the bridge gave the request, and answers the POST under the client's own id.
+  A message is passed on as the bytes it came in with only its id replaced (`Jjq.parseForeignLazily`), since a message may be megabytes and a POST is handled on the event loop every other connection waits for (docs/dev/PERFORMANCE-NOTES.md "The MCP bridge's messages").
+  What the process is sent goes through `Jjq.toJsonLine`: jjq accepts a raw newline inside a string and writes it back as it was, which would start a second message, past the bridge's ids and bounds.
   Anything else (notifications, and `isx mcp`'s own requests to the client) goes to the GET stream.
   While no stream is open, at most `MAX_BUFFERED` of these lines are kept for one, the oldest dropped first.
   A request of `isx mcp` dropped this way is answered to it with an error, so its tool call does not wait forever.
