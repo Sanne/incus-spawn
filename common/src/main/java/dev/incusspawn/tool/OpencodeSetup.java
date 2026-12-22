@@ -302,6 +302,8 @@ public class OpencodeSetup implements ToolSetup {
                         Output.Group tools) {
         NpmGlobalInstall.install(c, "opencode", NPM_PACKAGE);
         linkBinary(c);
+        tools.stepProgress(TerminalText.literal("fetching the model list"));
+        fetchModelRegistry(c);
         configureSettings(c, resolvedParams, tools);
     }
 
@@ -313,6 +315,9 @@ public class OpencodeSetup implements ToolSetup {
     @Override
     public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection,
                             Output.Group tools) {
+        // The parent's list is as old as its build, or absent, and the child may name a newer model
+        tools.stepProgress(TerminalText.literal("fetching the model list"));
+        fetchModelRegistry(c);
         configureSettings(c, resolvedParams, tools);
     }
 
@@ -336,6 +341,76 @@ public class OpencodeSetup implements ToolSetup {
             throw new IncusException("opencode was installed, but 'opencode' is not on agentuser's PATH");
         }
     }
+
+    /**
+     * Fetches models.dev's registry into agentuser's cache. A first run without it knows only the
+     * models of opencode's release and fails on a newer one, isx's default included, while the
+     * fetch runs beside it (#3498). A build that cannot fetch it only warns: the next run has it.
+     */
+    static void fetchModelRegistry(Container c) {
+        fetchModelRegistry(c, MODELS_SCRIPT);
+    }
+
+    /** The installed release of opencode, or empty when npm has not installed it. */
+    public static String installedRelease(Container c) {
+        var result = c.sh(RELEASE_SCRIPT);
+        return result.success() ? result.stdout().strip() : "";
+    }
+
+    /**
+     * Fetches the model list again after {@code npm update -g}, in a template that has opencode.
+     * opencode prefers a stored list to the one its release bundles, however old, so one from
+     * before an update to another release than {@code releaseBefore} would hide the models the new
+     * one knows: it is deleted when it cannot be replaced. The same release keeps it, since a list
+     * fetched for that release is newer than the one it bundles.
+     */
+    public static void refreshModelsAfterUpdate(Container c, String releaseBefore) {
+        var release = installedRelease(c);
+        if (release.isEmpty()) return;
+        fetchModelRegistry(c, release.equals(releaseBefore) ? MODELS_SCRIPT : MODELS_OR_NONE_SCRIPT);
+    }
+
+    private static void fetchModelRegistry(Container c, String script) {
+        var result = c.shAsUser("agentuser", script);
+        if (!result.success()) {
+            var details = new java.util.ArrayList<TerminalText>();
+            details.add(literal("The first run of opencode may not find a model newer than its release. Run it again."));
+            details.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(result.stderr()))));
+            c.out().warn(literal("isx could not fetch opencode's model list."), details.toArray(TerminalText[]::new));
+        }
+    }
+
+    /**
+     * Only opencode's cache directory reaches the image: what else it writes (a config file, a
+     * database, npm's cache) goes to a scratch {@code HOME}. It exits 0 when it fetched nothing,
+     * and leaves a list the parent template fetched in place, so only a list written by this run
+     * counts. It also reports a refresh on stderr when it fetched nothing, so its stderr is passed
+     * on only when it failed.
+     */
+    static final String MODELS_SCRIPT = """
+            scratch=$(mktemp -d) || exit 1
+            touch "$scratch/started"
+            cd "$scratch" && HOME="$scratch" TMPDIR="$scratch" XDG_CACHE_HOME=/home/agentuser/.cache \\
+                timeout -k 5 60 opencode models --refresh >/dev/null 2>"$scratch/err" || cat "$scratch/err" >&2
+            list=/home/agentuser/.cache/opencode/models.json
+            test -s "$list" && test "$list" -nt "$scratch/started"
+            rc=$?
+            rm -rf "$scratch"
+            exit $rc""";
+
+    /** {@link #MODELS_SCRIPT}, deleting a list it could not replace. */
+    static final String MODELS_OR_NONE_SCRIPT = """
+            (
+            %s
+            ) && exit 0
+            rm -f /home/agentuser/.cache/opencode/models.json
+            exit 1""".formatted(MODELS_SCRIPT);
+
+    // From the package, since npm update -g rewrites the binary even when the release stays the same
+    static final String RELEASE_SCRIPT = """
+            root=$(npm root -g) || exit 1
+            test -f "$root/%1$s/package.json" || exit 1
+            exec node -p 'require(process.argv[1]).version' "$root/%1$s/package.json\"""".formatted(NPM_PACKAGE);
 
     static final String LINK_SCRIPT = """
             root=$(npm root -g) || exit 1

@@ -1,5 +1,7 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -8,7 +10,13 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.proxy.ProofToken;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,6 +62,8 @@ class OpencodeSetupTest {
                         // It runs the binary: root's /tmp/opencode would be one agentuser cannot write
                         && arg.contains("HOME=\"$scratch\" TMPDIR=\"$scratch\"")
                         && arg.contains("rm -rf \"$scratch\"")));
+        // Without it a first run fails on a model newer than opencode's release
+        order.verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("opencode models --refresh"));
     }
 
     @Test
@@ -67,6 +77,74 @@ class OpencodeSetupTest {
         var e = assertThrows(IncusException.class,
                 () -> new OpencodeSetup().install(Container.forBuildSteps(incus, CONTAINER), resolved(Map.of())));
         assertTrue(e.getMessage().contains("Failed to install opencode's binary"), e.getMessage());
+    }
+
+    @Test
+    void aModelListThatCannotBeFetchedOnlyWarns() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
+        when(incus.execInContainer(eq(CONTAINER), eq("agentuser"), contains("opencode models --refresh")))
+                .thenReturn(new IncusClient.ExecResult(1, "", "no route to host"));
+        var out = new RecordingOutput();
+
+        new OpencodeSetup().install(Container.forBuildSteps(incus, CONTAINER, out), resolved(Map.of()));
+
+        assertTrue(out.events(RecordingOutput.Kind.WARN).stream()
+                .anyMatch(w -> w.msg().contains("opencode's model list")));
+    }
+
+    /** opencode exits 0 offline and keeps the list it has, such as the parent template's. */
+    @Test
+    void onlyAModelListWrittenByThisRunCounts(@TempDir Path dir) throws Exception {
+        var list = Files.createDirectories(dir.resolve("cache/opencode")).resolve("models.json");
+        writeOldList(list);
+        var script = OpencodeSetup.MODELS_SCRIPT.replace("/home/agentuser/.cache", dir.resolve("cache").toString());
+
+        assertNotEquals(0, runWithFakeOpencode(script, ":"), "a list left from before");
+        // Dated ahead, so a coarse file clock cannot make it as old as the run's start; -t, since -d is GNU's
+        assertEquals(0, runWithFakeOpencode(script, "touch -t 209901010000 '" + list + "'"));
+    }
+
+    /** opencode prefers a stored list to its release's own, so one from an older release must not stay. */
+    @Test
+    void afterAnUpgradeTheModelListIsReplacedOrDeleted(@TempDir Path dir) throws Exception {
+        var list = Files.createDirectories(dir.resolve("cache/opencode")).resolve("models.json");
+        var script = OpencodeSetup.MODELS_OR_NONE_SCRIPT
+                .replace("/home/agentuser/.cache", dir.resolve("cache").toString());
+
+        writeOldList(list);
+        assertEquals(0, runWithFakeOpencode(script, "echo new > '" + list + "'; touch -t 209901010000 '" + list + "'"));
+        assertEquals("new", Files.readString(list).strip());
+
+        writeOldList(list);
+        assertNotEquals(0, runWithFakeOpencode(script, ":"));
+        assertFalse(Files.exists(list), "the list from before the update");
+    }
+
+    private static void writeOldList(Path list) throws Exception {
+        Files.writeString(list, "{}");
+        Files.setLastModifiedTime(list, FileTime.from(Instant.now().minusSeconds(3600)));
+    }
+
+    @Test
+    void opencodesStderrIsPassedOnOnlyWhenItFails(@TempDir Path dir) {
+        var script = OpencodeSetup.MODELS_SCRIPT.replace("/home/agentuser/.cache", dir.resolve("cache").toString());
+
+        // Offline, opencode exits 0 and still says it refreshed the list
+        assertEquals("", runFakeOpencode(script, "echo 'Models cache refreshed' >&2").out().stderr().strip());
+        assertEquals("boom", runFakeOpencode(script, "echo boom >&2; return 1").out().stderr().strip());
+    }
+
+    private static int runWithFakeOpencode(String script, String fake) {
+        return runFakeOpencode(script, fake).code();
+    }
+
+    /** The script's {@code timeout opencode ...} runs {@code fake} in its place. */
+    private static Subprocess.Outcome.Exited runFakeOpencode(String script, String fake) {
+        var command = List.of("bash", "-c", "timeout() { " + fake + "; }\n" + script);
+        return Subprocess.command(command).timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024).run()
+                .orThrow(IllegalStateException::new);
     }
 
     @Test
@@ -229,12 +307,14 @@ class OpencodeSetupTest {
     void reconfigureRewritesTheConfig() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
         new OpencodeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), resolved(Map.of("model", "claude-opus-5-5")));
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("/home/agentuser/.config/opencode/opencode.json")
                         && arg.contains("\"model\": \"anthropic/claude-opus-5-5\"")));
+        verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("opencode models --refresh"));
         verify(incus, never()).shellExec(eq(CONTAINER), eq("npm"), any(), any(), any(), any(), any());
     }
 }
