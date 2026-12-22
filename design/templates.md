@@ -477,6 +477,13 @@ So opencode is not a `PlatformSplitCli`: that check's reinstall also skips the s
 The script checks the binary by running it, which writes opencode's directories into `HOME` and `/tmp/opencode`, so it runs with both pointed at a scratch directory: a root-owned `/tmp/opencode` is one agentuser's opencode cannot write.
 `npm update -g` runs the script itself, as root, so it too runs with `HOME` and `TMPDIR` pointed at a scratch directory (`NpmGlobalInstall.UPDATE_SCRIPT`, #2221).
 It keeps root's npm cache and `~/.npmrc`, and removes the scratch directory however npm ends, so root's home gains nothing for a branch to inherit.
+The build also fetches models.dev's model list into agentuser's cache (`opencode models --refresh`, #3498).
+opencode bundles the list of its release and fetches the current one beside the first run, so that run failed on a model newer than the release, isx's default included.
+opencode's cache directory is all that reaches the image, and a build that cannot fetch the list only warns.
+A child template that reconfigures opencode fetches it again, since its model may be newer than the parent's list.
+`isx update-all` and `isx project update` fetch it again after `npm update -g` (`OpencodeSetup.refreshModelsAfterUpdate`).
+opencode prefers a stored list to the one its release bundles, however old, so an old list would hide the models of a new release.
+When they cannot fetch it, they delete the old list if the update changed opencode's release, and keep it otherwise.
 It writes `~/.config/opencode/opencode.json` in the forms opencode 1.x reads (`permission`, `autoupdate`): 1.19.5 refuses the newer `permissions` the published schema describes.
 Its permissions allow what opencode asks about by default (`.env` reads, external directories, the loop guard) rather than `"*": "allow"`, since a global rule comes after the plan agent's own and would give it edits.
 Unpinned, opencode 1.19.5 picks `claude-sonnet-4-6`, so the `anthropic` provider gets `claude-sonnet-5-5` as Pi does, and another provider opencode's own default.

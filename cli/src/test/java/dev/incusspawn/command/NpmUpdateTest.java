@@ -78,6 +78,44 @@ class NpmUpdateTest {
                 eq("--ignore-scripts"), eq("--loglevel=verbose"), eq("@openai/codex"));
     }
 
+    /** opencode prefers the list the build stored to the one its new release bundles (#3498). */
+    @Test
+    void anUpgradedOpencodeThatCannotFetchItsModelListLosesTheOldOneWithAWarning() {
+        var incus = incus();
+        stubOpencode(incus, "1.19.6", "1.20.0");
+
+        var recorded = RecordingOutput.during(() -> assertTrue(NpmUpdate.run(incus, NAME)));
+
+        assertTrue(recorded.events(RecordingOutput.Kind.WARN).stream()
+                .anyMatch(w -> w.msg().contains("opencode's model list")), recorded.events().toString());
+        var order = inOrder(incus);
+        order.verify(incus).shellExec(NAME, "sh", "-c", NpmGlobalInstall.UPDATE_SCRIPT);
+        order.verify(incus).execInContainer(eq(NAME), eq("agentuser"), argThat(script ->
+                script.contains("opencode models --refresh") && script.contains(DELETES_LIST)));
+    }
+
+    /** Its stored list is newer than the one the unchanged release bundles. */
+    @Test
+    void anOpencodeOfTheSameReleaseKeepsItsModelListWhenItCannotFetchOne() {
+        var incus = incus();
+        stubOpencode(incus, "1.19.6", "1.19.6");
+
+        RecordingOutput.during(() -> assertTrue(NpmUpdate.run(incus, NAME)));
+
+        verify(incus).execInContainer(eq(NAME), eq("agentuser"), argThat(script ->
+                script.contains("opencode models --refresh") && !script.contains(DELETES_LIST)));
+    }
+
+    private static final String DELETES_LIST = "rm -f /home/agentuser/.cache/opencode/models.json";
+
+    /** An opencode the update moves from one release to another, whose model list cannot be fetched. */
+    private static void stubOpencode(IncusClient incus, String before, String after) {
+        when(incus.shellExec(eq(NAME), eq("sh"), eq("-c"), argThat(arg -> arg.contains("/opencode-ai/package.json"))))
+                .thenReturn(new IncusClient.ExecResult(0, before + "\n", ""), new IncusClient.ExecResult(0, after + "\n", ""));
+        when(incus.execInContainer(eq(NAME), eq("agentuser"), contains("opencode models --refresh")))
+                .thenReturn(new IncusClient.ExecResult(1, "", "no route to host"));
+    }
+
     @Test
     void succeedsWhenEveryInstalledCliKeptItsPlatformBinary() {
         var incus = incus();
