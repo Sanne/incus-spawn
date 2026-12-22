@@ -91,6 +91,15 @@ class WorkshopLaunchTest {
     /** The templates the launcher built, and the tools and VM-ness each build gives. */
     final List<String> builtByLaunch = new ArrayList<>();
 
+    /** The attach, counted from 1, whose instance could not be readied; 0 for none. */
+    int attachFailsAt;
+
+    /** The parents a real review's build builds before the templates it was asked for. */
+    Set<String> parentsBuilt = Set.of();
+
+    /** The launcher under test, whose own prompts and next steps a real review takes. */
+    WorkshopLaunch launched;
+
     interface Review { WorkshopReview.Outcome run(String session) throws IOException; }
     interface Agent { void run(String session) throws IOException; }
 
@@ -101,7 +110,7 @@ class WorkshopLaunchTest {
     }
 
     WorkshopLaunch launch(Prompts prompts) {
-        return new WorkshopLaunch(store, prompts) {
+        return launched = new WorkshopLaunch(store, prompts) {
             @Override SpawnConfig config() { return config; }
             @Override Path workingDirectory() { return tmp; }
             @Override WorkshopRepo.Checkout detectCheckout(Path dir) { return checkout; }
@@ -144,6 +153,7 @@ class WorkshopLaunchTest {
             }
             @Override boolean attach(String instance, String command) {
                 attached.add(command);
+                if (attached.size() == attachFailsAt) return false;
                 try {
                     agent.run(store.listSessions().getFirst());
                 } catch (IOException e) {
@@ -443,6 +453,219 @@ class WorkshopLaunchTest {
             store.unstageAll(session, store.loadRequired(session).stagedEntries());
             return outcome;
         };
+    }
+
+    /** The real review as the launcher runs it, its build answering {@code buildSucceeds}. */
+    Review reallyReviews(boolean buildSucceeds) {
+        return session -> new WorkshopReview(store, launched.prompts, true, launched.nextSteps) {
+            @Override SpawnConfig config() { return config; }
+            @Override int columns() { return 80; }
+            @Override boolean build(List<String> templates, Set<String> built) {
+                if (buildSucceeds) {
+                    built.addAll(templates);
+                    built.addAll(parentsBuilt);
+                }
+                return buildSucceeds;
+            }
+        }.review(session);
+    }
+
+    void stageTool(String session, String name) throws IOException {
+        var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+        store.stageCreate(session, DefinitionKind.TOOL, name, policy.resolveToolCreate(name, null,
+                dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings()),
+                "name: " + name + "\ndescription: " + name + "\npackages: [" + name + "]\n", "");
+    }
+
+    /** #3487: how to use what was built is the last thing said, after the instance is destroyed. */
+    @Test
+    void theWorkshopEndsWithTheNextStepOfEachResult() throws Exception {
+        agent = session -> {
+            stage(session);
+            stageTool(session, "ripgrep");
+        };
+        reviews.add(reallyReviews(true));
+
+        var run = run("50-next-steps-last", options(), "a");
+
+        assertEquals(1, destroyed.size());
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Try it: isx branch web-1 --from tpl-web"), run.text());
+        assertTrue(last.contains("Templates do not list ripgrep yet"), run.text());
+        assertEquals(1, run.text().split("Try it:", -1).length - 1, run.text());
+    }
+
+    /** #3487: what an earlier review wrote and the agent's later work left as it was is not forgotten. */
+    @Test
+    void theNextStepsCoverEveryReviewOfTheWorkshop() throws Exception {
+        var runs = new int[1];
+        agent = session -> { if (runs[0]++ == 0) stage(session); };
+        reviews.add(reallyReviews(false));
+
+        // The build fails, Enter returns to the agent, and the typed 3 ends the workshop
+        var run = run("51-next-steps-after-failed-build", options(), "a", "", "3");
+
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Build it: isx build tpl-web"), run.text());
+        assertTrue(last.contains("Then try it: isx branch web-1 --from tpl-web"), run.text());
+    }
+
+    /** #3487: a workshop whose instance is gone at the return still says how to use what was written. */
+    @Test
+    void theNextStepsAreSaidWhenTheInstanceIsGoneAtTheReturn() throws Exception {
+        agent = this::stage;
+        attachFailsAt = 2;
+        reviews.add(session -> {
+            var outcome = reallyReviews(false).run(session);
+            instanceGone = true;
+            return outcome;
+        });
+
+        var run = run("52-next-steps-instance-gone", options(), "a", "");
+
+        assertEquals(1, run.exit());
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Build it: isx build tpl-web"), run.text());
+    }
+
+    /** Stages tpl-base and its child tpl-app, saves the parent alone, then builds the child; the lines after the end. */
+    String savesTheParentThenBuildsTheChild(String name, String childType) throws Exception {
+        agent = session -> {
+            var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+            var live = ImageDef.loadTrusted(List.of(), w -> {});
+            store.stageCreate(session, DefinitionKind.TEMPLATE, "tpl-base",
+                    policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-base", null, live),
+                    "name: tpl-base\nparent: tpl-minimal\n", "");
+            store.stageCreate(session, DefinitionKind.TEMPLATE, "tpl-app",
+                    policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-app", null, live),
+                    "name: tpl-app\nparent: tpl-base\n" + childType, "");
+        };
+        reviews.add(reallyReviews(true));
+        reviews.add(reallyReviews(true));
+        // The parent is shown first, so 1 is the parent alone
+        var run = run(name, options(), "p", "1", "s", "a");
+        return run.text().substring(run.text().indexOf("Workshop ended"));
+    }
+
+    /** #3487: isx build builds an outdated parent first, so a parent saved earlier is built with its child. */
+    @Test
+    void aSavedParentIsBuiltWithItsChild() throws Exception {
+        parentsBuilt = Set.of("tpl-base");
+
+        var last = savesTheParentThenBuildsTheChild("54-next-steps-parent-built", "");
+
+        assertTrue(last.contains("Try it: isx branch app-1 --from tpl-app"), last);
+        assertTrue(last.contains("Try it: isx branch base-1 --from tpl-base"), last);
+        assertFalse(last.contains("isx build"), last);
+    }
+
+    /** #3487: a VM on a container parent is built from the definitions alone, which leaves the parent to build. */
+    @Test
+    void aSavedParentOfAnotherMachineTypeIsStillToBeBuilt() throws Exception {
+        var last = savesTheParentThenBuildsTheChild("55-next-steps-parent-other-type", "type: vm\n");
+
+        assertTrue(last.contains("Try it: isx branch app-1 --from tpl-app"), last);
+        assertTrue(last.contains("Build it: isx build tpl-base"), last);
+    }
+
+    /** #3487: a child copied from a parent the build left as it was does not hold the parent's change. */
+    @Test
+    void aChildBuiltOnAParentStillToBeBuiltIsToBeBuiltAgain() throws Exception {
+        var last = savesTheParentThenBuildsTheChild("56-next-steps-parent-not-built", "");
+
+        assertTrue(last.contains("Build them: isx build tpl-base tpl-app"), last);
+        assertFalse(last.contains("Try it: isx branch app-1"), last);
+    }
+
+    /** #3487: a template built before a later review changed one of its tools needs a build again. */
+    @Test
+    void aBuiltTemplateWhoseToolChangedLaterIsToBeBuiltAgain() throws Exception {
+        agent = session -> {
+            stageTool(session, "ripgrep");
+            var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+            store.stageCreate(session, DefinitionKind.TEMPLATE, "tpl-rg",
+                    policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-rg", null, ImageDef.loadTrusted(List.of(), w -> {})),
+                    "name: tpl-rg\nparent: tpl-minimal\ntools:\n  - ripgrep\n", "");
+        };
+        reviews.add(session -> {
+            var outcome = reallyReviews(true).run(session);
+            // Staged meanwhile, so the workshop goes on to another review
+            var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+            store.stageEdit(session, DefinitionKind.TOOL, "ripgrep", policy.resolveToolEdit("ripgrep",
+                            dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings()),
+                    "name: ripgrep\ndescription: changed\npackages: [ripgrep]\n", "");
+            return outcome;
+        });
+        reviews.add(reallyReviews(true));
+
+        var run = run("53-next-steps-tool-changed", options(), "a", "s");
+
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Build it: isx build tpl-rg"), run.text());
+    }
+
+    /** The host's own tpl-gp, which lists ripgrep, with tpl-p and tpl-q on it, one built on the other. */
+    void hostHasAChainOnRipgrep() throws IOException {
+        var tools = Files.createDirectories(dev.incusspawn.tool.ToolDefLoader.userToolsDir());
+        Files.writeString(tools.resolve("ripgrep.yaml"), "name: ripgrep\ndescription: ripgrep\npackages: [ripgrep]\n");
+        var images = ImageDef.userImagesDir();
+        Files.writeString(images.resolve("tpl-gp.yaml"), "name: tpl-gp\nparent: tpl-minimal\ntools:\n  - ripgrep\n");
+        Files.writeString(images.resolve("tpl-p.yaml"), "name: tpl-p\nparent: tpl-gp\n");
+        Files.writeString(images.resolve("tpl-q.yaml"), "name: tpl-q\nparent: tpl-p\n");
+    }
+
+    void stageChildOfTheChain(String session) throws IOException {
+        var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+        store.stageCreate(session, DefinitionKind.TEMPLATE, "tpl-c",
+                policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-c", null, ImageDef.loadTrusted(List.of(), w -> {})),
+                "name: tpl-c\nparent: tpl-q\n", "");
+    }
+
+    void stageRipgrepEdit(String session) throws IOException {
+        var policy = dev.incusspawn.workshop.DestinationPolicy.of(config);
+        store.stageEdit(session, DefinitionKind.TOOL, "ripgrep", policy.resolveToolEdit("ripgrep",
+                        dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings()),
+                "name: ripgrep\ndescription: changed\npackages: [ripgrep]\n", "");
+    }
+
+    /**
+     * #3487: isx build stops at the first parent that is up to date, so building tpl-c alone, or with
+     * tpl-gp alone, would copy it from a tpl-q without the change: each one between is named.
+     */
+    @Test
+    void aToolAnAncestorListsIsBuiltFromThatAncestorDown() throws Exception {
+        hostHasAChainOnRipgrep();
+        agent = this::stageChildOfTheChain;
+        reviews.add(session -> {
+            var outcome = reallyReviews(true).run(session);
+            stageRipgrepEdit(session);
+            return outcome;
+        });
+        reviews.add(reallyReviews(true));
+
+        var run = run("57-next-steps-ancestors-tool-changed", new WorkshopLaunch.Options(null, null, null, "metadata"), "a", "s");
+
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Build them: isx build tpl-gp tpl-p tpl-q tpl-c"), run.text());
+        assertTrue(last.contains("Then try it: isx branch c-1 --from tpl-c"), run.text());
+        assertFalse(last.contains("--from tpl-gp"), "what the workshop did not write is only built: " + run.text());
+    }
+
+    /** #3487: the same when one review saves both and builds the child, which is copied from the old tpl-q. */
+    @Test
+    void aChildBuiltBesideAnEditOfItsAncestorsToolIsToBeBuiltAgain() throws Exception {
+        hostHasAChainOnRipgrep();
+        agent = session -> {
+            stageChildOfTheChain(session);
+            stageRipgrepEdit(session);
+        };
+        reviews.add(reallyReviews(true));
+
+        var run = run("58-next-steps-ancestors-tool-same-review", new WorkshopLaunch.Options(null, null, null, "metadata"), "a");
+
+        var last = run.text().substring(run.text().indexOf("Workshop ended"));
+        assertTrue(last.contains("Build them: isx build tpl-gp tpl-p tpl-q tpl-c"), run.text());
+        assertFalse(last.contains("    Try it:"), run.text());
     }
 
     @Test

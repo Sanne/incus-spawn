@@ -1032,6 +1032,7 @@ class BuildCommandTest {
             prompts.assertFullyConsumed();
             verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal");
             verify(incus).rename("tpl-dev-rebuilding", "tpl-dev");
+            assertEquals(Set.of("tpl-minimal", "tpl-dev"), cmd.builtInRun);
         });
     }
 
@@ -1056,6 +1057,7 @@ class BuildCommandTest {
             cmd.buildChain(child, defs);
 
             prompts.assertFullyConsumed();
+            assertEquals(Set.of(), cmd.builtInRun);
             verify(cmd, never()).buildInto(any(), any(), anyString());
             verify(incus, never()).rename(anyString(), anyString());
         });

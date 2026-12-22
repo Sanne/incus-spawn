@@ -96,11 +96,13 @@ If you apply or save everything in the review that opens when you exit the agent
 
 ## Branch a machine from it
 
-After the build, isx prints the command that tries the new template:
+When the workshop ends, isx prints the command that tries the new template:
 
 ```shell
 isx branch my-app-1 --from tpl-my-app
 ```
+
+If you saved the template without building it, isx prints the `isx build` command to run first.
 
 ## Check that it worked
 

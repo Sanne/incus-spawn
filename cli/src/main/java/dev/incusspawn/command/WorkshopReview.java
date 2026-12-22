@@ -103,6 +103,10 @@ class WorkshopReview {
     private final StagingStore store;
     private final Prompts prompts;
     private final boolean offerReturn;
+    /** What the applies wrote, whose next steps are said last. */
+    private final WorkshopNextSteps nextSteps;
+    /** Whether this review is a flow of its own, which ends with its next steps, rather than a part of its caller's. */
+    private final boolean saysNextSteps;
     /** Read requests the person chose to decide later in this review, by kind and name. */
     private final Set<String> deferredReads = new HashSet<>();
 
@@ -112,9 +116,19 @@ class WorkshopReview {
      * @param offerReturn whether to offer going back to a running workshop
      */
     WorkshopReview(StagingStore store, Prompts prompts, boolean offerReturn) {
+        this(store, prompts, offerReturn, null);
+    }
+
+    /**
+     * @param callers the caller's record of what its reviews wrote, which it says the next steps of
+     *                once its own flow ends ({@link #sayNextSteps}); null for a review that says them itself
+     */
+    WorkshopReview(StagingStore store, Prompts prompts, boolean offerReturn, WorkshopNextSteps callers) {
         this.store = store;
         this.prompts = prompts;
         this.offerReturn = offerReturn;
+        this.nextSteps = callers == null ? new WorkshopNextSteps() : callers;
+        this.saysNextSteps = callers == null;
     }
 
     // ── seams a test replaces ────────────────────────────────────────────────
@@ -175,16 +189,24 @@ class WorkshopReview {
 
     /** {@code name} and every tool it requires, through the tools {@code isx build} here reads. */
     Set<String> withRequires(String name) {
+        return withRequires(name, wanted -> {
+            ToolSetup tool = RuntimeServices.toolDefLoader().find(wanted);
+            if (tool == null) {
+                for (var java : cdiTools()) if (java.name().equals(wanted)) tool = java;
+            }
+            return tool;
+        });
+    }
+
+    /** {@code name} and every tool it requires, each found by {@code find}, which answers null for an unknown one. */
+    private static Set<String> withRequires(String name, java.util.function.Function<String, ToolSetup> find) {
         var all = new LinkedHashSet<String>();
         var pending = new java.util.ArrayDeque<String>();
         pending.add(name);
         while (!pending.isEmpty()) {
             var next = pending.poll();
             if (!all.add(next)) continue;
-            ToolSetup tool = RuntimeServices.toolDefLoader().find(next);
-            if (tool == null) {
-                for (var java : cdiTools()) if (java.name().equals(next)) tool = java;
-            }
+            var tool = find.apply(next);
             if (tool != null) pending.addAll(tool.requires());
         }
         return all;
@@ -223,8 +245,12 @@ class WorkshopReview {
         return List.copyOf(shadowed);
     }
 
-    /** Builds {@code templates}, which asks for an account they lack first; whether it succeeded. */
-    boolean build(List<String> templates) {
+    /**
+     * Builds {@code templates}, which asks for an account they lack first; whether it succeeded.
+     * {@code built} gains each template it put in place, a parent it built first included, and not
+     * one whose rebuild the person declined, which is no failure.
+     */
+    boolean build(List<String> templates, Set<String> built) {
         var build = new BuildCommand();
         build.names = new ArrayList<>(templates);
         try {
@@ -237,6 +263,7 @@ class WorkshopReview {
             BuildOutput.error(TerminalText.lines(messageOf(e)));
             return false;
         } finally {
+            built.addAll(build.builtInRun);
             BuildOutput.abandonStep();
         }
     }
@@ -305,6 +332,18 @@ class WorkshopReview {
 
     /** Reviews {@code requested}, or the session waiting for review when it is null. */
     Outcome review(String requested) throws IOException {
+        var outcome = reviewRequested(requested);
+        if (!saysNextSteps) return outcome;
+        if (outcome == Outcome.APPLIED || outcome == Outcome.SAVED) {
+            sayNextSteps();
+        } else if (outcome == Outcome.BUILD_FAILED) {
+            // The failed build has just said which command builds the files again
+            sayUnlisted(unlisted(nextSteps.tools()));
+        }
+        return outcome;
+    }
+
+    private Outcome reviewRequested(String requested) throws IOException {
         String id;
         if (requested != null) {
             id = requested;
@@ -923,7 +962,7 @@ class WorkshopReview {
             case ApplyResult.Applied applied -> {
                 reportApplied(applied, round);
                 offerAccounts(applied, checked);
-                noteUnlistedTools(applied);
+                recordApplied(applied);
                 if (!thenBuild) return Outcome.SAVED;
                 var names = builtAfter(applied);
                 if (names.isEmpty()) return Outcome.APPLIED;
@@ -934,16 +973,17 @@ class WorkshopReview {
                     warnWrapped(format("The files are written, but they were not built: the project in this directory has its own %s, which a build here would use in place of what you approved.",
                                     line(String.join(", ", shadowed))),
                             format("Run 'isx build %s' from another directory to build the files you approved.",
-                                    line(String.join(" ", names))));
+                                    line(String.join(" ", nextSteps.withStaleParents(names, liveDefs(config()))))));
                     return Outcome.BUILD_FAILED;
                 }
-                if (build(names)) {
-                    for (var name : names) {
-                        BuildOutput.step(format("Try it: isx branch %s --from %s", line(branchName(name)), line(name)));
-                    }
-                    return Outcome.APPLIED;
-                }
-                BuildOutput.note(format("The files are written. 'isx build %s' builds them again.", line(String.join(" ", names))));
+                var built = new LinkedHashSet<String>();
+                var succeeded = build(names, built);
+                var defs = liveDefs(config());
+                nextSteps.built(built, defs);
+                if (succeeded) return Outcome.APPLIED;
+                // The command is on a line of its own: with the parents between, it can be long
+                BuildOutput.note("The files are written. This builds them again:");
+                BuildOutput.step(format("isx build %s", line(String.join(" ", nextSteps.withStaleParents(names, defs)))));
                 return Outcome.BUILD_FAILED;
             }
         }
@@ -1045,18 +1085,56 @@ class WorkshopReview {
     }
 
     /**
-     * For each tool just written that no template lists and no tool requires, says that a build
-     * installs it only once a template lists it (#3487), read from the host's definitions as the
-     * apply left them.
+     * Says how to use what was written, when anything was (#3487): the build a template still needs,
+     * the branch that tries it, and each tool that no template lists and no tool requires, which a
+     * build installs only once a template lists it. The host's definitions are read as they are now,
+     * so a tool a later apply put in a template is not named.
      */
-    private void noteUnlistedTools(ApplyResult.Applied applied) {
-        var written = new ArrayList<String>();
-        for (var change : applied.changes()) {
-            if (change.entry().kind() == DefinitionKind.TOOL && change.operation() != Operation.DELETE) {
-                written.add(change.entry().name());
+    void sayNextSteps() {
+        var unlisted = unlisted(nextSteps.tools());
+        if (!nextSteps.hasTemplates() && unlisted.isEmpty()) return;
+        BuildOutput.gap();
+        for (var name : nextSteps.readyTemplates()) {
+            BuildOutput.step(format("Try it: %s", branchCommand(name)));
+        }
+        var unbuilt = nextSteps.unbuiltTemplates();
+        if (!unbuilt.isEmpty()) {
+            var toBuild = nextSteps.toBuild(liveDefs(config()));
+            var shadowed = shadowedHere(toBuild);
+            if (!shadowed.isEmpty()) {
+                // A build here would read the project's definition in place of the file the person approved
+                stepWrapped(format("The project in this directory has its own %s, so run this build from another directory.",
+                        line(String.join(", ", shadowed))));
+            }
+            BuildOutput.step(format("%s: isx build %s", literal(toBuild.size() == 1 ? "Build it" : "Build them"),
+                    line(String.join(" ", toBuild))));
+            for (var name : unbuilt) {
+                BuildOutput.step(format("Then try it: %s", branchCommand(name)));
             }
         }
-        if (written.isEmpty()) return;
+        sayUnlisted(unlisted);
+    }
+
+    private static void sayUnlisted(List<String> tools) {
+        for (var name : tools) {
+            stepWrapped(format("Templates do not list %s yet, so builds do not install it: add it under 'tools:' with 'isx templates edit <template>'.",
+                    line(name)));
+        }
+    }
+
+    private static TerminalText branchCommand(String template) {
+        return format("isx branch %s --from %s", line(branchName(template)), line(template));
+    }
+
+    private void recordApplied(ApplyResult.Applied applied) {
+        var config = config();
+        var setups = tools(config).allToolSetups();
+        nextSteps.applied(applied, liveDefs(config), tool -> withRequires(tool, setups::get));
+    }
+
+    /** Those of {@code written} that no template lists and no tool requires. */
+    private List<String> unlisted(List<String> written) {
+        if (written.isEmpty()) return List.of();
         var config = config();
         var used = new HashSet<String>();
         for (var def : liveDefs(config).values()) {
@@ -1064,11 +1142,7 @@ class WorkshopReview {
             for (var ref : def.getTools()) if (ref != null && ref.getName() != null) used.add(ref.getName());
         }
         for (var tool : tools(config).allToolSetups().values()) used.addAll(tool.requires());
-        for (var name : written) {
-            if (used.contains(name)) continue;
-            stepWrapped(format("Templates do not list %s yet, so builds do not install it: add it under 'tools:' with 'isx templates edit <template>'.",
-                    line(name)));
-        }
+        return written.stream().filter(name -> !used.contains(name)).toList();
     }
 
     /** The templates an apply wrote, which a build after it builds. */
