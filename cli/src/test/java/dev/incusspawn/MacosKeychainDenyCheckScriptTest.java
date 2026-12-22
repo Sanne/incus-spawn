@@ -64,6 +64,22 @@ class MacosKeychainDenyCheckScriptTest {
         assertTrue(run.output().contains("PASS: the guest's curl gets the proxy's 502 \"Upstream connection failed\""), run.output());
     }
 
+    /**
+     * The script finds each value wherever it stands in what the person pasted (#3528). Under
+     * {@code pipefail}, a {@code grep -q} that stops at its match fails the writer of a pipe, and
+     * the match reads as a miss. That race is lost now and then on a short answer, and every time
+     * on one that goes on for longer than a pipe and grep's own buffer hold.
+     */
+    @Test
+    void aLongPastedAnswerIsReadLikeAShortOne() throws Exception {
+        var proxied = "*  issuer: CN=incus-spawn MITM CA\n";
+        var rest = "x".repeat(400_000) + "\n\n";
+        var run = run(Map.of("NO_SSH", "1"), proxied + "isx-status=200\n" + rest + "\n"
+                + proxied + "isx-status=502\nisx-body=upstream-failed\n" + rest + "\n"
+                + proxied + "isx-status=200\n" + rest);
+        assertEquals(0, run.exit(), run.output());
+    }
+
     @Test
     void anIsxThatIgnoresTheDenyFails() throws Exception {
         var run = run(Map.of("IGNORES_DENY", "1"));
