@@ -570,10 +570,15 @@ class BuildCommandTest {
             var cause = new IncusException("prime failed")
                     .withStepOutput("$ env | grep --color=always isx\nGH_TOKEN=gho_isx_" + digest + "\n");
 
-            cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev",
+            var recorder = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev",
                     "Build failed for tpl-dev: prime failed:\nGH_TOKEN=gho_" + coloured + "\n"
                             + "fetching https://u:" + urlPassword + "@host/repo\n"
-                            + "-----BEGIN PRIVATE KEY-----\rcloning...\n" + keyBody + "\n-----END PRIVATE KEY-----", cause);
+                            + "-----BEGIN PRIVATE KEY-----\rcloning...\n" + keyBody + "\n-----END PRIVATE KEY-----", cause));
+
+            // The error on the screen quotes the same line
+            for (var secret : List.of(digest, "secretpw", keyBody)) {
+                assertFalse(recorder.events().toString().contains(secret), secret + " in " + recorder.events());
+            }
 
             var report = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-dev")));
             for (var secret : List.of(digest, lxcDigest, "secretpw", keyBody)) {
@@ -582,6 +587,22 @@ class BuildCommandTest {
             }
             assertTrue(report.contains("GH_TOKEN=gho_<isx:redacted:isx-proof>"), report);
             assertFalse(written.isEmpty(), "the inbox copy is written");
+        });
+    }
+
+    /** A quoted progress bar's carriage returns must not take isx's own words off the line before them (#3163). */
+    @Test
+    void theErrorKeepsItsOwnWordsBeforeAQuotedProgressBar(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var cmd = spy(new BuildCommand());
+            cmd.incus = mock(IncusClient.class);
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm",
+                    "Build failed for tpl-vm: download failed: 10%\r 50%\r\ncurl: (56) reset"));
+            var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst();
+            assertEquals("Build failed for tpl-vm: download failed: 10%", error.msg());
+            assertTrue(error.text().contains("curl: (56) reset"), error.toString());
+            var report = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-vm")));
+            assertTrue(report.startsWith("Build failed for tpl-vm: download failed: 10%\n"), report);
         });
     }
 
@@ -2426,6 +2447,26 @@ class BuildCommandTest {
 
             assertFalse(diagnostics.contains("Incus told QEMU to quit"), diagnostics);
             assertTrue(diagnostics.contains("  Console log: " + Environment.consoleLogFile("tpl-vm-rebuilding")), diagnostics);
+        });
+    }
+
+    /** The log's last lines can start inside a key: neither the screen nor the report shows its body. */
+    @Test
+    void aLogsLastLinesShowNoKeyWhoseStartIsCut(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            // The armour is put together at run time, so a secret scanner does not take this for a key
+            var armour = "-----";
+            var log = armour + "BEGIN PRIVATE KEY" + armour + "\nfake-key-body\n" + armour + "END PRIVATE KEY" + armour + "\n"
+                    + "line\n".repeat(18);
+            var cmd = new BuildCommand();
+            cmd.incus = vmBuildThatStopped(log, "");
+
+            var diagnostics = new String[1];
+            var recorder = RecordingOutput.during(() -> diagnostics[0] = cmd.printBuildDiagnostics("tpl-vm-rebuilding", true));
+
+            assertTrue(diagnostics[0].contains("    line\n"), diagnostics[0]);
+            assertFalse(diagnostics[0].contains("fake-key-body"), diagnostics[0]);
+            assertFalse(recorder.events().toString().contains("fake-key-body"), recorder.events().toString());
         });
     }
 

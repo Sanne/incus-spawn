@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.CommandLog;
 import dev.incusspawn.incus.IncusClient;
@@ -35,7 +36,7 @@ final class BuildLog implements CommandLog, AutoCloseable {
 
     private final Path file;
     /** The entries' lines, kept only for {@code --verbose}: the file holds them otherwise. */
-    private final List<String> lines;
+    private final List<TerminalText> lines;
     private boolean recorded;
     private Writer writer;
     private String failure;
@@ -113,9 +114,11 @@ final class BuildLog implements CommandLog, AutoCloseable {
             if (writer == null && lines == null) return;
         }
         // Made before the lock: repositories prime in parallel, and the scrub reads all the output
-        String entry;
+        ScrubbedText printed;
+        String footer;
         try {
-            entry = entry(step, command, result, took);
+            printed = printed(step, command, result);
+            footer = footer(result, took);
         } catch (RuntimeException e) {
             // Keeping the log must never fail the command it records; close() says what is missing
             synchronized (this) {
@@ -125,13 +128,21 @@ final class BuildLog implements CommandLog, AutoCloseable {
             return;
         }
         synchronized (this) {
-            if (lines != null) entry.lines().forEach(lines::add);
-            write(entry);
+            if (lines != null) {
+                lines.addAll(List.of(TerminalText.guestLines(printed)));
+                footer.lines().map(TerminalText::line).forEach(lines::add);
+            }
+            write(printed.text() + footer);
         }
     }
 
     /** One command as a shell shows it, between a header naming its step and a footer saying how it ended. */
     static String entry(String step, String command, IncusClient.ExecResult result, Duration took) {
+        return printed(step, command, result).text() + footer(result, took);
+    }
+
+    /** The entry but for its footer: the header, the command and what it printed. */
+    private static ScrubbedText printed(String step, String command, IncusClient.ExecResult result) {
         var header = "─── " + OutputFormat.oneLine(step) + " ───\n"
                 + RepoCloner.prompted(RepoCloner.commandSource(command)) + "\n";
         var printed = new ArrayList<String>();
@@ -141,12 +152,15 @@ final class BuildLog implements CommandLog, AutoCloseable {
         // shape (#1878, #1886). The footer is isx's own, after the scrub: a key header the command
         // printed with no end after it is redacted to the end of what it printed, never through
         // how the command ended
-        return SecretRedactor.scrubGuest(printed.toArray(String[]::new))
-                + "─── exit " + result.exitCode() + " after " + BuildOutput.formatElapsed(took.toMillis()) + " ───\n\n";
+        return SecretRedactor.scrubGuest(printed.toArray(String[]::new));
+    }
+
+    private static String footer(IncusClient.ExecResult result, Duration took) {
+        return "─── exit " + result.exitCode() + " after " + BuildOutput.formatElapsed(took.toMillis()) + " ───\n\n";
     }
 
     /** Every entry's lines, in the order the commands ended, when it keeps them; none otherwise. */
-    synchronized List<String> lines() {
+    synchronized List<TerminalText> lines() {
         return lines == null ? List.of() : List.copyOf(lines);
     }
 

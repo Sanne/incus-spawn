@@ -587,9 +587,9 @@ class SecretRedactorTest {
         var armour = "-----";
         // A control byte becomes a space and ends the password; the raw text still shows the URL
         assertEquals("https://u:<isx:redacted:url-credentials>@host/x",
-                SecretRedactor.scrubGuest("https://u:hunter2\u0001secretpw@host/x"));
+                scrubGuest("https://u:hunter2\u0001secretpw@host/x"));
         // A carriage return drops the key's BEGIN line; the raw text still shows where it starts
-        var key = SecretRedactor.scrubGuest(armour + "BEGIN PRIVATE KEY" + armour + "\rcloning...\nbody\n" + armour + "END PRIVATE KEY" + armour + "\nafter\n");
+        var key = scrubGuest(armour + "BEGIN PRIVATE KEY" + armour + "\rcloning...\nbody\n" + armour + "END PRIVATE KEY" + armour + "\nafter\n");
         assertEquals("<isx:redacted:private-key>\nafter\n", key);
     }
 
@@ -597,7 +597,7 @@ class SecretRedactorTest {
     void aGuestsTextKeepsNoTokenItsColourCutShort() {
         // Raw, the token stops at the escape; shown, the proof is whole: neither half is kept
         var half = "0123456789abcdef";
-        var scrubbed = SecretRedactor.scrubGuest("T=sk-ant-oat01-isx_" + half + "\u001b[m\u001b[K" + half + " next");
+        var scrubbed = scrubGuest("T=sk-ant-oat01-isx_" + half + "\u001b[m\u001b[K" + half + " next");
         assertEquals("T=<isx:redacted:anthropic-key> next", scrubbed);
     }
 
@@ -605,10 +605,10 @@ class SecretRedactorTest {
     void aGuestsTextIsScrubbedAsItIsShownWhenTheRawTextHidesNothing() {
         // Without a control, or when the shown scrub already covers the raw one, it is scrubText's
         var plain = "GH_TOKEN=gho_isx_" + "0123456789abcdef".repeat(2) + "\nAuthorization: Bearer abcdefgh12345\n";
-        assertEquals(SecretRedactor.scrubText(plain, Map.of()).text(), SecretRedactor.scrubGuest(plain));
+        assertEquals(SecretRedactor.scrubText(plain, Map.of()).text(), scrubGuest(plain));
         var coloured = "GH_TOKEN=gho_\u001b[01;31m\u001b[Kisx\u001b[m\u001b[K_" + "0123456789abcdef".repeat(2);
-        assertEquals("GH_TOKEN=gho_<isx:redacted:isx-proof>", SecretRedactor.scrubGuest(coloured));
-        assertEquals("", SecretRedactor.scrubGuest());
+        assertEquals("GH_TOKEN=gho_<isx:redacted:isx-proof>", scrubGuest(coloured));
+        assertEquals("", scrubGuest());
     }
 
     @Test
@@ -617,15 +617,15 @@ class SecretRedactorTest {
         var armour = "-----";
         // A key printed on stdout with its end on stderr is one key; each piece is shown on its own
         assertEquals("$ cat\n<isx:redacted:private-key>\n",
-                SecretRedactor.scrubGuest("$ cat\n", armour + "BEGIN PRIVATE KEY" + armour + "\nbody\n", armour + "END PRIVATE KEY" + armour + "\n"));
+                scrubGuest("$ cat\n", armour + "BEGIN PRIVATE KEY" + armour + "\nbody\n", armour + "END PRIVATE KEY" + armour + "\n"));
     }
 
     @Test
     void aControlInAnyPieceStillGetsTheRawScrub() {
         // Only text shown as printed skips the raw scrub: a control in a later piece does not
         assertEquals("plain\nhttps://u:<isx:redacted:url-credentials>@host\n",
-                SecretRedactor.scrubGuest("plain\n", null, "https://u:hunter2\u0001secretpw@host\n"));
-        assertEquals("plain\n", SecretRedactor.scrubGuest("plain\n", null));
+                scrubGuest("plain\n", null, "https://u:hunter2\u0001secretpw@host\n"));
+        assertEquals("plain\n", scrubGuest("plain\n", null));
     }
 
     @Test
@@ -634,12 +634,12 @@ class SecretRedactorTest {
         var head = "ghp_" + "A".repeat(15);
         var tail = "A".repeat(16);
         for (var control : new String[] {"\u0000", "\u000e", "\u000f", "\b", "\u007f", "\u0085"}) {
-            assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest("x " + head + control + tail + "\n"));
+            assertEquals("x <isx:redacted:github-token>\n", scrubGuest("x " + head + control + tail + "\n"));
         }
         // In pieces, a control ending one piece still joins it to the next
-        assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest("x " + head + "\u0000", tail + "\n"));
+        assertEquals("x <isx:redacted:github-token>\n", scrubGuest("x " + head + "\u0000", tail + "\n"));
         // A few controls in a row are dropped together
-        assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest("x " + head + "\u000e\u000f" + tail + "\n"));
+        assertEquals("x <isx:redacted:github-token>\n", scrubGuest("x " + head + "\u000e\u000f" + tail + "\n"));
     }
 
     @Test
@@ -653,43 +653,43 @@ class SecretRedactorTest {
             bold.append(c).append('\b').append(c);
             underlined.append('_').append('\b').append(c);
         }
-        assertEquals("x <isx:redacted:github-token> y", SecretRedactor.scrubGuest("x " + bold + " y"));
-        assertEquals("x <isx:redacted:github-token> y", SecretRedactor.scrubGuest("x " + underlined + " y"));
+        assertEquals("x <isx:redacted:github-token> y", scrubGuest("x " + bold + " y"));
+        assertEquals("x <isx:redacted:github-token> y", scrubGuest("x " + underlined + " y"));
         // Dropped, a backspace that struck out a character of the token still shows it
-        assertEquals("x <isx:redacted:github-token> y", SecretRedactor.scrubGuest("x gh\bhp_" + "A".repeat(20) + " y"));
-        assertEquals("x <isx:redacted:github-token> y", SecretRedactor.scrubGuest("x gh\bp_" + "A".repeat(20) + " y"));
+        assertEquals("x <isx:redacted:github-token> y", scrubGuest("x gh\bhp_" + "A".repeat(20) + " y"));
+        assertEquals("x <isx:redacted:github-token> y", scrubGuest("x gh\bp_" + "A".repeat(20) + " y"));
         // A backspace moves the cursor back and leaves the cells to its right: the terminal shows
         // the dash overwritten and the token whole (#1895 review)
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "-" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
         // What follows overwrites the cells after it, as on the terminal: " y" takes the first B,
         // which leaves ghp_ and eleven A, too short for a token, on the screen as in the view
         var overwritten = "x ghp_" + "A".repeat(10) + "-" + "B".repeat(10) + "\b".repeat(11) + "A y\n";
-        assertEquals(BuildOutput.guestText(overwritten), SecretRedactor.scrubGuest(overwritten));
+        assertEquals(BuildOutput.guestText(overwritten), scrubGuest(overwritten));
         // A tab moves to the next stop without writing, so the cursor counts it as the cells it skips
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_AA\t" + "\b".repeat(8) + "A".repeat(20) + "\n"));
+                scrubGuest("x ghp_AA\t" + "\b".repeat(8) + "A".repeat(20) + "\n"));
         // A backspace at the start of a line moves nothing: the token stays split, as it is shown
-        var lineStart = SecretRedactor.scrubGuest("g\n\bhp_" + "A".repeat(20) + " y");
+        var lineStart = scrubGuest("g\n\bhp_" + "A".repeat(20) + " y");
         assertEquals("g\n hp_" + "A".repeat(20) + " y", lineStart);
         // A character after a surrogate pair overwrites the whole pair, which a span then redacts.
         // U+10400 takes one cell, as most of the supplementary planes outside emoji and CJK do
         assertEquals("x <isx:redacted:github-token>",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "\uD801\uDC00" + "B".repeat(10) + "\b".repeat(11) + "A"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "\uD801\uDC00" + "B".repeat(10) + "\b".repeat(11) + "A"));
         // A combining mark shares the cell of the character before it: overwriting the dash takes
         // its accent too, and the token shows whole (#1895 review)
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-\u0301" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "-\u0301" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-\u20DD" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "-\u20DD" + "B".repeat(10) + "\b".repeat(11) + "A\n"));
         // One left on a character of the token draws no cell of its own, so the token is whole (#1900)
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-" + "B".repeat(10) + "\b".repeat(11) + "A\u0301\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "-" + "B".repeat(10) + "\b".repeat(11) + "A\u0301\n"));
         // A span the view alone finds that ends on a pair redacts both its halves, never one. The
         // armour is put together at run time, so a secret scanner does not take this for a key
         var armour = "-----";
         assertEquals("<isx:redacted:private-key>",
-                SecretRedactor.scrubGuest(armour + "BEGIN RSA PRIVATE KEY--X\b---\nMIIabc\uD83D\uDE00"));
+                scrubGuest(armour + "BEGIN RSA PRIVATE KEY--X\b---\nMIIabc\uD83D\uDE00"));
     }
 
     @Test
@@ -700,84 +700,84 @@ class SecretRedactorTest {
         var tail = "B".repeat(10);
         var token = "x <isx:redacted:github-token>\n";
         // Cursor left, as the issue found
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b[1D" + tail + "\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u009bD" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b[1D" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u009bD" + tail + "\n"));
         // To column 17, the dash's, from the end of the line
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-" + tail + "\u001b[17GA\n"));
+        assertEquals(token, scrubGuest(head + "-" + tail + "\u001b[17GA\n"));
         // From the start of the line, sixteen cells right. Shown, the line is its last frame, the
         // A that completes the token on the screen
-        assertEquals("<isx:redacted:github-token>\n", SecretRedactor.scrubGuest(head + "-" + tail + "\r\u001b[16CA\n"));
+        assertEquals("<isx:redacted:github-token>\n", scrubGuest(head + "-" + tail + "\r\u001b[16CA\n"));
         // Back to a saved position, in both forms
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\u001b7-" + tail + "\u001b8A\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\u001b[s-" + tail + "\u001b[uA\n"));
+        assertEquals(token, scrubGuest(head + "\u001b7-" + tail + "\u001b8A\n"));
+        assertEquals(token, scrubGuest(head + "\u001b[s-" + tail + "\u001b[uA\n"));
         // Up a line, and to the dash's column there
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest(head + "-" + tail + "\nnext\u001b[1A\u001b[17GA\n"));
+                scrubGuest(head + "-" + tail + "\nnext\u001b[1A\u001b[17GA\n"));
         // Back a tab stop, the dash's, and the 8-bit reverse index up to the token's line
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b[Z" + tail + "\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\n\u008d\u001b[17G" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b[Z" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "\n\u008d\u001b[17G" + tail + "\n"));
         // However far the cursor moved before or after, only written cells are kept, and all modelled
         var far = "\u001b[4000Gx\n".repeat(3);
-        var before = SecretRedactor.scrubGuest(far + head + "-\u001b[1D" + tail + "\n");
+        var before = scrubGuest(far + head + "-\u001b[1D" + tail + "\n");
         assertFalse(before.contains("AAAAAAAAAA") || before.contains("BBBBBBBBBB"), before);
-        var after = SecretRedactor.scrubGuest(head + "-\u001b[1D" + tail + "\n" + far);
+        var after = scrubGuest(head + "-\u001b[1D" + tail + "\n" + far);
         assertFalse(after.contains("AAAAAAAAAA") || after.contains("BBBBBBBBBB"), after);
         // A control inside a sequence is acted on and the sequence carries on: the bell rings, the
         // cursor moves back over the dash, and the token shows whole (#1920)
-        assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest(head + "-\u001b[1\u0007D" + tail + "\n"));
-        assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest(head + "-\u001b\u00076" + tail + "\n"));
+        assertEquals("x <isx:redacted:github-token>\n", scrubGuest(head + "-\u001b[1\u0007D" + tail + "\n"));
+        assertEquals("x <isx:redacted:github-token>\n", scrubGuest(head + "-\u001b\u00076" + tail + "\n"));
         // A control string runs to its terminator across a line feed, which it swallows (#1920)
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\u001b]0;\n\u0007" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "\u001b]0;\n\u0007" + tail + "\n"));
         // DECBI moves back a column, as xterm does
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b6" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b6" + tail + "\n"));
         // However far down the cursor went, a line stays its own: a later one, on the next row,
         // leaves the dash's cell to the backspaced A and the token whole
         var deep = "\u009b4096B".repeat(270_000) + "\n";
-        var piled = SecretRedactor.scrubGuest(deep + head + "-" + tail + "\b".repeat(11) + "A\n" + "Q".repeat(16) + "-\n");
+        var piled = scrubGuest(deep + head + "-" + tail + "\b".repeat(11) + "A\n" + "Q".repeat(16) + "-\n");
         assertFalse(piled.contains("AAAAAAAAAA") || piled.contains("BBBBBBBBBB"), piled.substring(0, Math.min(200, piled.length())));
         // REP draws the character last drawn again: nineteen A and one repeat make the token
-        assertEquals("x <isx:redacted:github-token>\n", SecretRedactor.scrubGuest("x ghp_" + "A".repeat(19) + "\u001b[1b\n"));
+        assertEquals("x <isx:redacted:github-token>\n", scrubGuest("x ghp_" + "A".repeat(19) + "\u001b[1b\n"));
         // An absolute row counts from the piece's first, as from the top of a screen it cleared,
         // and the B are drawn over the dash on the token's row (#1916 review)
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[2J\u001b[H" + head + "-\n\u001b[1;17H" + tail + "\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\n\u001b[1d\u001b[17G" + tail + "\n"));
+        assertEquals(token, scrubGuest("\u001b[2J\u001b[H" + head + "-\n\u001b[1;17H" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\n\u001b[1d\u001b[17G" + tail + "\n"));
         // Two rows apart, as two absolute moves put them
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[3;1H" + head + "-\nnext\n\u001b[3;17H" + tail + "\n"));
+        assertEquals(token, scrubGuest("\u001b[3;1H" + head + "-\nnext\n\u001b[3;17H" + tail + "\n"));
         // Output that has scrolled addresses rows from a top long gone: counted from its first
         // absolute row, row 24 is the line it is on, and the B are drawn over the dash (#1916 review)
         var scrolled = "line\n".repeat(30) + head + "-\u001b[24;17H" + tail + "\n";
-        assertEquals("line\n".repeat(30) + token, SecretRedactor.scrubGuest(scrolled));
+        assertEquals("line\n".repeat(30) + token, scrubGuest(scrolled));
         // A token drawn whole on a row once, then drawn over from another row: the half the last
         // drawing kept is gone, and what it held is redacted with the token it shows now, so no half
         // of the secret is kept. A row repainted from further down takes what lies between with it
         var first = "ghp_" + "A".repeat(16);
         var second = "B".repeat(20);
-        var redrawn = SecretRedactor.scrubGuest("\u001b[21G" + second + "\n\u001b[A\u001b[1G" + first
+        var redrawn = scrubGuest("\u001b[21G" + second + "\n\u001b[A\u001b[1G" + first
                 + "\n\u001b[A\u001b[21G" + "C".repeat(20) + "\n");
         assertFalse(redrawn.contains(second) || redrawn.contains(first), redrawn);
         // xterm's private save and restore, alone or with the alternate screen
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\u001b[?1048h-\u001b[?1048l" + tail + "\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "\u001b[?1049h-\u001b[?1049l" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "\u001b[?1048h-\u001b[?1048l" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "\u001b[?1049h-\u001b[?1049l" + tail + "\n"));
         // What a program draws on the alternate screen does not overwrite the main one: the dash it
         // draws over the token's tenth column is gone when it leaves, and the token is whole
         assertEquals("x <isx:redacted:github-token>-\n",
-                SecretRedactor.scrubGuest(head + "-\u001b[1D" + tail + "\u001b[?1049h\u001b[1;10H-\u001b[?1049l\n"));
+                scrubGuest(head + "-\u001b[1D" + tail + "\u001b[?1049h\u001b[1;10H-\u001b[?1049l\n"));
         // A mode's leading zeros are read as a terminal reads them
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b[1D\u001b[?01048h--\u001b[?01048l" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b[1D\u001b[?01048h--\u001b[?01048l" + tail + "\n"));
         // Each screen keeps its own saved cursor, as xterm does: one saved on the alternate screen
         // is not where leaving it restores the main one's
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b[1D\u001b[?1049h\u001b[1;40H\u001b7\u001b[?1049l" + tail + "\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-\u001b[1D\u001b7\u001b[?47h\u001b[1;40H\u001b7\u001b[?47l\u001b8" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b[1D\u001b[?1049h\u001b[1;40H\u001b7\u001b[?1049l" + tail + "\n"));
+        assertEquals(token, scrubGuest(head + "-\u001b[1D\u001b7\u001b[?47h\u001b[1;40H\u001b7\u001b[?47l\u001b8" + tail + "\n"));
         // 1047 clears the alternate screen as it leaves, so a second visit counts its absolute rows
         // afresh rather than from rows of the first, as the first visit does
         var visit = "\u001b[?1047h\r" + head + "-\n\u001b[A\u001b[5;17H" + tail + "\u001b[?1047l";
-        var twice = SecretRedactor.scrubGuest("a\nb\nc\nd" + visit + "\n" + visit);
+        var twice = scrubGuest("a\nb\nc\nd" + visit + "\n" + visit);
         assertFalse(twice.contains(tail), twice);
         // 47 never clears the alternate screen, so a second visit draws beside what the first left
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[?47h\u001b[H" + head + "\u001b[?47ly\n\u001b[?47h\u001b[1;17H" + tail + "\u001b[?47l\n"));
+        assertEquals(token, scrubGuest("\u001b[?47h\u001b[H" + head + "\u001b[?47ly\n\u001b[?47h\u001b[1;17H" + tail + "\u001b[?47l\n"));
         // A colour code moves nothing: the dash still splits the token, as on the screen
         var coloured = head + "-\u001b[1m" + tail + "\n";
-        assertEquals(BuildOutput.guestText(coloured), SecretRedactor.scrubGuest(coloured));
+        assertEquals(BuildOutput.guestText(coloured), scrubGuest(coloured));
     }
 
     @Test
@@ -788,14 +788,14 @@ class SecretRedactorTest {
         var tail = "B".repeat(10);
         var token = "x <isx:redacted:github-token>\n";
         // Back onto the dash, and deleted: the B close up to the A
-        assertEquals(token, SecretRedactor.scrubGuest(head + "-" + tail + "\u001b[11D\u001b[P\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(head + "--" + tail + "\u001b[12D\u009b2P\n"));
+        assertEquals(token, scrubGuest(head + "-" + tail + "\u001b[11D\u001b[P\n"));
+        assertEquals(token, scrubGuest(head + "--" + tail + "\u001b[12D\u009b2P\n"));
         // Sixteen blanks inserted before the B, and the head drawn in them. Shown, the line is its
         // last frame, which the token's first half ends
-        assertEquals("<isx:redacted:github-token>\n", SecretRedactor.scrubGuest(tail + "\r\u001b[16@" + head + "\n"));
+        assertEquals("<isx:redacted:github-token>\n", scrubGuest(tail + "\r\u001b[16@" + head + "\n"));
         // A deletion larger than a terminal is wide deletes the rest of the line, the B with it
         var rest = head + "-" + tail + "\u001b[11D\u001b[9999999P\u001b[4000GQ\n";
-        assertEquals(BuildOutput.guestText(rest), SecretRedactor.scrubGuest(rest));
+        assertEquals(BuildOutput.guestText(rest), scrubGuest(rest));
     }
 
     @Test
@@ -806,19 +806,19 @@ class SecretRedactorTest {
         var tail = "B".repeat(10);
         var token = "<isx:redacted:github-token>";
         // The junk row deleted, so the head's row is where the cursor goes back to
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("junk\n" + head + "\n\u001b[2A\u001b[M\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("junk\n" + head + "\n\u001b[2A\u001b[M\u001b[16C" + tail + "\n"));
         // A blank row inserted above the head pushes it onto the junk's row
-        assertEquals("x " + token + "\n", SecretRedactor.scrubGuest(head + "\njunk\u001b[A\u001b[L\u001b[B\u001b[16C" + tail + "\n"));
+        assertEquals("x " + token + "\n", scrubGuest(head + "\njunk\u001b[A\u001b[L\u001b[B\u001b[16C" + tail + "\n"));
         // Scrolled up a row, the head's row is two above the cursor, and scrolled down, one below
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("junk\n" + head + "\n\u001b[S\u001b[2A\u001b[16C" + tail + "\n"));
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("junk\n" + head + "\u001b[T\n\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("junk\n" + head + "\n\u001b[S\u001b[2A\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("junk\n" + head + "\u001b[T\n\u001b[16C" + tail + "\n"));
         // DL puts the cursor at the line's start, as xterm does, so sixteen columns on from there
         // is the head's end, not from where the tab left it
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("junk\n" + head + "\t\u001b[A\u001b[M\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("junk\n" + head + "\t\u001b[A\u001b[M\u001b[16C" + tail + "\n"));
         // A token joined on the screen was shown whole, and stays redacted once DL or SU removes its row
         var joined = head + "-" + tail + "\b".repeat(11) + "A";
         for (var removed : new String[] {"\r\u001b[M", "\u001b[S"}) {
-            assertEquals("x " + token + "\n", SecretRedactor.scrubGuest(joined + removed + "\n"), removed.replace("\u001b", "ESC"));
+            assertEquals("x " + token + "\n", scrubGuest(joined + removed + "\n"), removed.replace("\u001b", "ESC"));
         }
     }
 
@@ -830,12 +830,12 @@ class SecretRedactorTest {
         var head = "x ghp_" + "A".repeat(10);
         var tail = "B".repeat(10);
         var token = "<isx:redacted:github-token>";
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("\u001b[5;10rjunk\n" + head + "\n\u001b[2A\u001b[M\u001b[B\u001b[16C" + tail + "\n"));
-        assertEquals("x " + token + "\n", SecretRedactor.scrubGuest(head + "\n\u001b[0T\u001b[A\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("\u001b[5;10rjunk\n" + head + "\n\u001b[2A\u001b[M\u001b[B\u001b[16C" + tail + "\n"));
+        assertEquals("x " + token + "\n", scrubGuest(head + "\n\u001b[0T\u001b[A\u001b[16C" + tail + "\n"));
         // Scrolled off a top above the piece, the head's row is still where the cursor goes back to
-        assertEquals("x " + token + "\n", SecretRedactor.scrubGuest(head + "\n\u001b[S\u001b[2A\u001b[16C" + tail + "\n"));
+        assertEquals("x " + token + "\n", scrubGuest(head + "\n\u001b[S\u001b[2A\u001b[16C" + tail + "\n"));
         // Scrolled two rows from such a top, junk and head move up two with the cursor staying
-        assertEquals("junk\nx " + token + "\n", SecretRedactor.scrubGuest("junk\n" + head + "\n\u001b[2S\u001b[3A\u001b[16C" + tail + "\n"));
+        assertEquals("junk\nx " + token + "\n", scrubGuest("junk\n" + head + "\n\u001b[2S\u001b[3A\u001b[16C" + tail + "\n"));
     }
 
     @Test
@@ -850,11 +850,11 @@ class SecretRedactorTest {
         // on a terminal where the piece starts on row 2
         var absolute = head + "\r\n\u001b[3;1H\u001b[1;1H\u001b[M\u001b[16C" + tail + "\n";
         for (var raw : new String[] {su, dl, absolute}) {
-            var scrubbed = SecretRedactor.scrubGuest(raw);
+            var scrubbed = scrubGuest(raw);
             assertFalse(scrubbed.contains("ghp_") || scrubbed.contains(tail), scrubbed.replace("\u001b", "ESC"));
         }
         // A piece at a terminal's top stops its cursor on its first row, where the B join the head
-        var atTop = SecretRedactor.scrubGuest(head + "\n\u001b[5A\u001b[16C" + tail + "\n");
+        var atTop = scrubGuest(head + "\n\u001b[5A\u001b[16C" + tail + "\n");
         assertFalse(atTop.contains("ghp_") || atTop.contains(tail), atTop);
     }
 
@@ -869,30 +869,30 @@ class SecretRedactorTest {
         // Shown, a line drawn again from its start is its last frame, which the B completes
         var framed = "<isx:redacted:github-token>\n";
         var onlyAtDash = "\u001b[3g\u001b[17G\u001bH\r";
-        assertEquals(framed, SecretRedactor.scrubGuest(onlyAtDash + line + "\r\tB\n"));
-        assertEquals(framed, SecretRedactor.scrubGuest(onlyAtDash + line + "\r\u001b[IB\n"));
-        assertEquals(token, SecretRedactor.scrubGuest(onlyAtDash + line + "\u001b[ZB\n"));
+        assertEquals(framed, scrubGuest(onlyAtDash + line + "\r\tB\n"));
+        assertEquals(framed, scrubGuest(onlyAtDash + line + "\r\u001b[IB\n"));
+        assertEquals(token, scrubGuest(onlyAtDash + line + "\u001b[ZB\n"));
         // The 8-bit HTS sets a stop as ESC H does
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[3g\u001b[17G\u0088\r" + line + "\u001b[ZB\n"));
+        assertEquals(token, scrubGuest("\u001b[3g\u001b[17G\u0088\r" + line + "\u001b[ZB\n"));
         // VTE also clears every stop on TBC 2 and 5, and sets and clears them with CTC, which
         // xterm ignores: a screen for each terminal is scrubbed
         for (var clearAll : new String[] {"\u001b[2g", "\u001b[5g", "\u001b[4W", "\u001b[5W"}) {
-            assertEquals(token, SecretRedactor.scrubGuest(clearAll + "\u001b[17G\u001bH\r" + line + "\u001b[ZB\n"), clearAll);
+            assertEquals(token, scrubGuest(clearAll + "\u001b[17G\u001bH\r" + line + "\u001b[ZB\n"), clearAll);
         }
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[5W\u001b[17G\u001b[0W\r" + line + "\u001b[ZB\n"));
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[5W\u001b[17G\u001b[W\u001b[25G\u001b[2W\r" + line + "\u001b[ZB\n"));
+        assertEquals(token, scrubGuest("\u001b[5W\u001b[17G\u001b[0W\r" + line + "\u001b[ZB\n"));
+        assertEquals(token, scrubGuest("\u001b[5W\u001b[17G\u001b[W\u001b[25G\u001b[2W\r" + line + "\u001b[ZB\n"));
         // And xterm's reading stays: there TBC 5 clears nothing, so CBT from column 32 stops at 24
-        assertEquals(token, SecretRedactor.scrubGuest("\u001b[5g" + line + "QQQQQ\u001b[Z\u001b[8D" + "B\n"));
+        assertEquals(token, scrubGuest("\u001b[5g" + line + "QQQQQ\u001b[Z\u001b[8D" + "B\n"));
         // The stop at column 9 cleared alone: one tab from the start reaches the dash at 17
-        assertEquals(framed, SecretRedactor.scrubGuest("\u001b[9G\u001b[0g\r" + line + "\r\tB\n"));
+        assertEquals(framed, scrubGuest("\u001b[9G\u001b[0g\r" + line + "\r\tB\n"));
         // Back past the first stop is the line's start, and the next stop from there the dash's
-        assertEquals(token, SecretRedactor.scrubGuest(onlyAtDash + line + "\u001b[99Z\u001b[IB\n"));
+        assertEquals(token, scrubGuest(onlyAtDash + line + "\u001b[99Z\u001b[IB\n"));
         // The stops a guest set last across its lines and pieces, until DECST8C or RIS
-        assertEquals("y\n" + framed, SecretRedactor.scrubGuest(onlyAtDash + "y\n", line + "\r\tB\n"));
+        assertEquals("y\n" + framed, scrubGuest(onlyAtDash + "y\n", line + "\r\tB\n"));
         // put back a stop every eight, so the tab stops short of the dash and nothing is redacted
         for (var reset : new String[] {"\u001b[?5W", "\u001bc"}) {
             var again = onlyAtDash + reset + line + "\r\tB\n";
-            assertEquals(BuildOutput.guestText(again), SecretRedactor.scrubGuest(again), reset);
+            assertEquals(BuildOutput.guestText(again), scrubGuest(again), reset);
         }
     }
 
@@ -946,13 +946,13 @@ class SecretRedactorTest {
         var rows = "y\n".repeat(4000) + "\u001b[4000A";
         var rowShifts = rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(150_000) + "\u001b[4096Lx\u001b[4096Tx".repeat(100_000) + "\n";
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
-            SecretRedactor.scrubGuest(shifts);
-            SecretRedactor.scrubGuest(gaps);
-            SecretRedactor.scrubGuest(stops);
-            SecretRedactor.scrubGuest(rowShifts);
+            scrubGuest(shifts);
+            scrubGuest(gaps);
+            scrubGuest(stops);
+            scrubGuest(rowShifts);
             // Every reading at once, sixteen screens: absolute rows, VTE's stops, rows left in place
             // and a cursor above the first row (#1957)
-            SecretRedactor.scrubGuest("\u001b[A\u001b[2g\u001b[3;1H" + rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(30_000) + "\n");
+            scrubGuest("\u001b[A\u001b[2g\u001b[3;1H" + rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(30_000) + "\n");
         });
     }
 
@@ -968,7 +968,7 @@ class SecretRedactorTest {
         var end = line.repeat(50_000) + "[INFO] BUILD SUCCESS ⭐\t2m\n";
 
         assertTrue(SecretRedactor.scrubsRowByRow(start, progress + rewrittenKey, end));
-        var scrubbed = SecretRedactor.scrubGuest(start, progress + rewrittenKey, end);
+        var scrubbed = scrubGuest(start, progress + rewrittenKey, end);
 
         assertFalse(scrubbed.contains(body));
         assertTrue(scrubbed.contains("<isx:redacted:private-key>"));
@@ -981,11 +981,11 @@ class SecretRedactorTest {
         // A wide character takes two cells, so two backspaces after it put the cursor on it, and
         // what follows overwrites it: the token shows whole (#1900)
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(9) + "\u4e00\b\bAA" + "B".repeat(9) + "\n"));
+                scrubGuest("x ghp_" + "A".repeat(9) + "\u4e00\b\bAA" + "B".repeat(9) + "\n"));
         // Twelve backspaces put it on the second cell of the wide character, not on the dash:
         // the dash stays and splits the token, as on the screen (#1895 review)
         var dash = "x ghp_" + "A".repeat(10) + "-\u4e00" + "B".repeat(10) + "\b".repeat(12) + "AA\n";
-        assertEquals(BuildOutput.guestText(dash), SecretRedactor.scrubGuest(dash));
+        assertEquals(BuildOutput.guestText(dash), scrubGuest(dash));
     }
 
     @Test
@@ -995,23 +995,23 @@ class SecretRedactorTest {
         var half = "A".repeat(18);
         for (var zeroWidth : new String[] {"\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u0301", "\ud7b0"}) {
             assertEquals("x <isx:redacted:github-token>\n",
-                    SecretRedactor.scrubGuest("x ghp_" + half + zeroWidth + half + "\n"), zeroWidth);
+                    scrubGuest("x ghp_" + half + zeroWidth + half + "\n"), zeroWidth);
             // The backspace then counts no cell for it, and the dash is what it overwrites
             assertEquals("x <isx:redacted:github-token>\n",
-                    SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-" + zeroWidth + "B".repeat(10) + "\b".repeat(11) + "A\n"), zeroWidth);
+                    scrubGuest("x ghp_" + "A".repeat(10) + "-" + zeroWidth + "B".repeat(10) + "\b".repeat(11) + "A\n"), zeroWidth);
         }
         // A mark written right after a backspace: wherever a terminal puts it, the token is whole
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "-\b\u0301A" + "B".repeat(10) + "\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "-\b\u0301A" + "B".repeat(10) + "\n"));
         // A soft hyphen is drawn one cell wide on most terminals and hidden on some: redacted
         assertEquals("x <isx:redacted:github-token>\n",
-                SecretRedactor.scrubGuest("x ghp_" + "A".repeat(10) + "\u00ad" + "B".repeat(10) + "\n"));
+                scrubGuest("x ghp_" + "A".repeat(10) + "\u00ad" + "B".repeat(10) + "\n"));
     }
 
     @Test
     void aSecretTheShownTextDropsWholeLeavesNothingToRedact() {
         // Only what is shown can be kept: a URL a carriage return drew over is gone either way
-        assertEquals("done", SecretRedactor.scrubGuest("https://u:hunter2\u0001pw@host\rdone"));
+        assertEquals("done", scrubGuest("https://u:hunter2\u0001pw@host\rdone"));
     }
 
     // ---- What a pattern's groups keep: fail closed (#1882 review) ----
@@ -1086,7 +1086,7 @@ class SecretRedactorTest {
     void aMatchThatTakesInAMarkerReplacesItsSpan() {
         // The URL pattern runs after the token one and swallows its marker: one span is left
         assertEquals("https://u:<isx:redacted:url-credentials>@host",
-                SecretRedactor.scrubGuest("https://u:pre\u0001ghp_" + "C".repeat(25) + "@host"));
+                scrubGuest("https://u:pre\u0001ghp_" + "C".repeat(25) + "@host"));
         assertEquals("https://u:<isx:redacted:url-credentials>@host",
                 SecretRedactor.scrubText("https://u:pre-ghp_" + "C".repeat(25) + "-post@host", Map.of()).text());
     }
@@ -1132,5 +1132,9 @@ class SecretRedactorTest {
         for (var pattern : SecretRedactor.PATTERNS) {
             assertTrue(matched.contains(pattern), pattern.label() + " (" + pattern.pattern() + ") has no sample here");
         }
+    }
+
+    private static String scrubGuest(String... raw) {
+        return SecretRedactor.scrubGuest(raw).text();
     }
 }

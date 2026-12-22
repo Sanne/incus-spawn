@@ -135,12 +135,12 @@ class ToolVerifierTest {
     @Test
     void failureReasonFallsBackAndStaysBounded() {
         assertEquals("Verification failed (x): from stdout",
-                ToolVerifier.failure("x", new IncusClient.ExecResult(1, "\n from stdout \n", "  \n")));
+                ToolVerifier.failure("x", new IncusClient.ExecResult(1, "\n from stdout \n", "  \n")).text());
         assertEquals("Verification failed (x): exit code 127",
-                ToolVerifier.failure("x", new IncusClient.ExecResult(127, "", "")));
+                ToolVerifier.failure("x", new IncusClient.ExecResult(127, "", "")).text());
 
         var trace = "java.lang.Error: boom\n" + "\tat Some.frame(Some.java:1)\n".repeat(50);
-        var reason = ToolVerifier.failure("x", new IncusClient.ExecResult(1, "", trace))
+        var reason = ToolVerifier.failure("x", new IncusClient.ExecResult(1, "", trace)).text()
                 .substring("Verification failed (x): ".length());
         assertEquals(ToolVerifier.MAX_REASON, reason.length());
         assertTrue(reason.endsWith("…"));

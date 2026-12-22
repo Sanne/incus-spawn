@@ -23,6 +23,7 @@ import dev.incusspawn.util.RootFile;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.SecretRedactor;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
@@ -2224,7 +2225,7 @@ class HostSetup {
                     CowPoolBacking::runCapturingStderr,
                     () -> runHostQuiet("sudo", "mkdir", "-p", CowPoolBacking.DISKS_DIR),
                     // The explanation can quote what the command printed: shown as text
-                    (msg, details) -> BuildOutput.warn(lines(msg), details.stream().map(TerminalText::guest).toArray(TerminalText[]::new)));
+                    (msg, details) -> BuildOutput.warn(lines(msg), TerminalText.guestLines(SecretRedactor.scrubGuest(String.join("\n", details)))));
             var create = created.result();
             if (create.exitCode() == 0) {
                 BuildOutput.stepDone();
@@ -2241,8 +2242,8 @@ class HostSetup {
             } else {
                 BuildOutput.abandonOwnStep();
                 // The banner prints its lines as given, and the explanation can quote what the command printed
-                var lines = new ArrayList<TerminalText>(CowPoolBacking.failureExplanation(create.stderr()).stream()
-                        .map(TerminalText::guest).toList());
+                var lines = new ArrayList<TerminalText>(List.of(TerminalText.guestLines(
+                        SecretRedactor.scrubGuest(String.join("\n", CowPoolBacking.failureExplanation(create.stderr()))))));
                 lines.add(literal(""));
                 lines.add(literal("Without a copy-on-write pool, copying a template makes a full"));
                 lines.add(literal("copy, using much more disk space and time."));
