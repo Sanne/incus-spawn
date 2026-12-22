@@ -1,5 +1,7 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.util.TerminalText;
+
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -22,11 +24,15 @@ final class McpLog {
 
     private McpLog() {}
 
-    /** {@code message}, then each of {@code details} on a line of its own under it, as one block. */
+    /**
+     * {@code message}, then each of {@code details} on a line of its own under it, as one block
+     * whose controls are spaces but for its line feeds and tabs: an error can quote what a guest
+     * printed, and a person may read the log on a terminal.
+     */
     static synchronized void log(String message, String... details) {
         var block = new StringBuilder(PREFIX).append(message);
         for (var detail : details) block.append('\n').append(detail);
-        sink.accept(block.toString());
+        sink.accept(TerminalText.plain(block.toString()).text());
     }
 
     /** {@code failure}'s stack trace, its lines as they are, for a handler that threw. */

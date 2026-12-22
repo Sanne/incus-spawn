@@ -43,6 +43,7 @@ Rather than teach every helper about MCP, `StdioGuard` hands the raw fd 0/1 to t
 The `Headless` flag makes `TerminalProgress` stop animating and `Prompts.terminal()` return nothing, so no prompt can consume protocol bytes.
 The MCP path never calls `requireInit()` or anything that `System.exit`s: each becomes a tool error telling the agent what to ask the user.
 What the session logs itself goes through `McpLog`, its one gate to stderr as `ProxyLog` is the proxy's (#1703).
+It makes each block safe with `TerminalText.plain`, since an error can quote what a guest printed and a person may read the log on a terminal; a stack trace keeps its lines and tabs.
 It writes a message and its details as one block with one `println`, its first line prefixed `isx mcp: `, so another `System.err` write cannot land inside a stack trace.
 
 **Who is calling.**
