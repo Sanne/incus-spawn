@@ -409,4 +409,25 @@ class YamlSemanticsTest {
                 + " — if they are text, such as a token or a commit id, put them in quotes", friendly(two));
         assertTrue(Jjq.toYaml(Jjq.spawnConfig("acme:\n  token: \"7e12345\"\n")).contains("token: \"7e12345\""));
     }
+
+    // Fixed in jjq 0.3.1 (Hyperfoil/jjq#319, #3286): 0.2.4 read these as strings, and no other YAML parser does.
+    @Test
+    void aQuoteInsideAPlainScalarDoesNotHideAColonThatStartsAMapping() throws Exception {
+        for (var item : new String[] {"sed -n 's/^Main-Class: x//p' f", "echo \"a: b\""}) {
+            var e = assertThrows(java.io.IOException.class, () -> tool("run_as_user:\n  - " + item + "\n"), item);
+            assertTrue(friendly(e).contains("'run_as_user[0]' expects a single value, but got a mapping"), friendly(e));
+            assertEquals(List.of(item + "\n"), tool("run_as_user:\n  - |\n    " + item + "\n").getRunAsUser());
+        }
+        // With '*' after the colon it is an alias no anchor defines
+        assertThrows(java.io.IOException.class, () -> tool("run_as_user:\n  - sed -n 's/^Main-Class: *//p'\n"));
+    }
+
+    /** The same fix ends a plain scalar at {@code " #"} inside quotes, where 0.2.4 read on. */
+    @Test
+    void aQuoteInsideAPlainScalarDoesNotHideAComment() throws Exception {
+        var command = "sed -i 's/ #.*//' /etc/foo.conf";
+        assertEquals(List.of("sed -i 's/"), tool("run:\n  - " + command + "\n").getRun());
+        assertEquals(List.of(command + "\n"), tool("run:\n  - |\n    " + command + "\n").getRun());
+        assertEquals(List.of(command), tool("run:\n  - \"" + command + "\"\n").getRun());
+    }
 }

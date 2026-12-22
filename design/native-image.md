@@ -631,6 +631,10 @@ Jackson's semantics are the ones users' files were written against, so where jjq
 - A strict-parse failure quotes the piece of the document it stopped at (`but found '...'`), which can be part of a credential; messages show `Jjq.brief`, which says what is wrong and where without it.
 - Since 0.3.0 the strict parse refuses nesting deeper than 1,000 levels, a number longer than 1,000 characters and one whose exponent is beyond 10,000, the limits Jackson set too (#3242).
   A YAML value that reads as such a number (`7e12345`) refuses its file when its key binds as an `Object` or is undeclared, where 0.2.4 read it as infinite; `HugeNumber` finds which value it is, and the message says to put it in quotes.
+- Since 0.3.1 a plain YAML scalar ends where YAML says it does, also inside quotes that do not start it (Hyperfoil/jjq#319, #3286).
+  `- echo "a: b"` is a mapping, which a string field refuses, and `- sed -i 's/ #.*//' f` is the string `sed -i 's/`, with the rest a comment.
+  jjq 0.2.4 read both as the whole line.
+  In a tool or template isx follows YAML and does not warn about the second, so a person quotes the whole item or writes it under `- |`.
 - A JSON document with a repeated key is refused, where Jackson kept the last value: a request body, an MCP message or `~/.claude.json` with one fails like malformed JSON rather than being read one way or the other.
   The one exception is the `customApiKeyResponses` approval the login script repeats on the last line of `~/.claude.json`: `ClaudeSetup.parseClaudeJson` drops that line before parsing (#1638).
   It reads the rest as JSON another program wrote (`Jjq.parseForeign`, below), since a merge that cannot read the file drops what earlier layers put there.
