@@ -1,10 +1,10 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
 
 import java.time.Duration;
@@ -35,7 +35,7 @@ public final class InstanceStart {
     /** The preparation itself; {@link InstancePrep#prepare} but in tests. */
     @FunctionalInterface
     interface Preparer {
-        void prepare(IncusClient incus, String name, Output out);
+        void prepare(IncusClient incus, InstanceName name, Output out);
 
         /** {@code isx shell}'s: the preparation, then the GUI passthrough's health (#1720). */
         Preparer FOR_USE = (incus, name, out) -> {
@@ -47,7 +47,7 @@ public final class InstanceStart {
     /** Whether the holder this start waited for left the instance ready, so it needs no preparation. */
     @FunctionalInterface
     interface ReadyCheck {
-        boolean ready(IncusClient incus, String name);
+        boolean ready(IncusClient incus, InstanceName name);
     }
 
     /**
@@ -72,18 +72,18 @@ public final class InstanceStart {
      * and saying once that it waits. Throws {@link InstancePrep.Refused} when the preparation
      * refuses or the lock stays taken.
      */
-    static void start(IncusClient incus, InstanceLockManager locks, String name, Output out,
+    static void start(IncusClient incus, InstanceLockManager locks, InstanceName name, Output out,
                       Preparer preparer, Duration wait) throws InterruptedException {
         start(incus, locks, name, out, preparer, null, wait);
     }
 
     /**
-     * {@link #start(IncusClient, InstanceLockManager, String, Output, Preparer, Duration)}, asking
+     * {@link #start(IncusClient, InstanceLockManager, InstanceName, Output, Preparer, Duration)}, asking
      * {@code readyAfterWait} first when it waited for another holder, and preparing the instance
      * only when that says it is not ready. A start that took the lock at once asks nothing, so it
      * repeats no read.
      */
-    static void start(IncusClient incus, InstanceLockManager locks, String name, Output out,
+    static void start(IncusClient incus, InstanceLockManager locks, InstanceName name, Output out,
                       Preparer preparer, ReadyCheck readyAfterWait, Duration wait) throws InterruptedException {
         var waited = new boolean[1];
         try (var held = lock(locks, name, Metadata.OP_STARTING, out, wait, waited)) {
@@ -97,29 +97,29 @@ public final class InstanceStart {
      * saying once that it waits; {@code isx stop} takes its lock the same way. Throws
      * {@link InstancePrep.Refused} when it stays taken.
      */
-    static InstanceLockManager.LockHandle lock(InstanceLockManager locks, String name, String operation,
+    static InstanceLockManager.LockHandle lock(InstanceLockManager locks, InstanceName name, String operation,
                                                Output out, Duration wait) throws InterruptedException {
         return lock(locks, name, operation, out, wait, new boolean[1]);
     }
 
-    /** {@link #lock(InstanceLockManager, String, String, Output, Duration)}, setting {@code waited[0]} when it waited. */
-    private static InstanceLockManager.LockHandle lock(InstanceLockManager locks, String name, String operation,
+    /** {@link #lock(InstanceLockManager, InstanceName, String, Output, Duration)}, setting {@code waited[0]} when it waited. */
+    private static InstanceLockManager.LockHandle lock(InstanceLockManager locks, InstanceName name, String operation,
                                                        Output out, Duration wait, boolean[] waited) throws InterruptedException {
         var deadline = System.nanoTime() + wait.toNanos();
         var said = false;
         try {
             while (true) {
-                var lock = locks.tryAcquire(name, operation);
+                var lock = locks.tryAcquire(name.value(), operation);
                 if (lock.isPresent()) {
                     if (said) out.stepDone();
                     return lock.get();
                 }
                 if (System.nanoTime() >= deadline) {
-                    throw new InstancePrep.Refused("'" + OutputFormat.oneLine(name) + "' is still in use by another isx process after "
+                    throw new InstancePrep.Refused("'" + name + "' is still in use by another isx process after "
                             + span(wait) + ".\n" + BUSY_ADVICE, false);
                 }
                 if (!said) {
-                    out.stepStart(TerminalText.format("Waiting for another isx process using %s", TerminalText.line(name)));
+                    out.stepStart(TerminalText.format("Waiting for another isx process using %s", name));
                     said = true;
                     waited[0] = true;
                 }

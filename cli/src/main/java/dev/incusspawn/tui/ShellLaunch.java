@@ -3,6 +3,7 @@ package dev.incusspawn.tui;
 import dev.incusspawn.command.InstancePrep;
 import dev.incusspawn.command.McpClientGrant;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.ShellSession;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
@@ -39,8 +40,8 @@ final class ShellLaunch {
         this.healthAddress = healthAddress;
     }
 
-    private Thread startAuthTitleMonitor(String containerName) {
-        var baseTitle = format("isx:%s", line(containerName));
+    private Thread startAuthTitleMonitor(InstanceName containerName) {
+        var baseTitle = format("isx:%s", containerName);
         String healthAddr;
         try {
             healthAddr = healthAddress.get();
@@ -81,8 +82,8 @@ final class ShellLaunch {
      * account selection, proxy refresh, CA and identity repairs (#800). Only the inputs (the
      * modal's fields) and the shell that follows are the TUI's own.
      */
-    void createBranchFromModal(String name) {
-        var request = tui.branch.request(name);
+    void createBranchFromModal(InstanceName name) {
+        var request = tui.branch.request(name.value());
         var source = request.source();
 
         BranchFlow.Preflight preflight;
@@ -97,7 +98,7 @@ final class ShellLaunch {
                 // event says the source changed since: then preflight reads it
                 var known = tui.branchSourceIfCurrent(source);
                 preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs, null, known, tui.branchBridge);
-                try (var block = BuildOutput.branchHeader(line(name), line(source))) {
+                try (var block = BuildOutput.branchHeader(name.shown(), InstanceName.of(source).shown())) {
                     branch = BranchFlow.createHoldingIntegrations(tui.incus, preflight);
                     prefetched = branch.runtime();
                     held.close();
@@ -107,7 +108,7 @@ final class ShellLaunch {
                         McpClientGrant.reportScope(McpClientGrant.scope(preflight));
                         McpClientGrant.check(tui.incus, name);
                     }
-                    block.success(format("%s ready", line(name)));
+                    block.success(format("%s ready", name));
                 }
             }
             var shellPrep = prefetched.toShellPrep();
@@ -118,7 +119,7 @@ final class ShellLaunch {
             }
             // From the instance read before its start, as isx branch does: no request of its own
             ZmxSocketForward.interactiveShell(tui.incus, name, "agentuser", shellPrep,
-                    shellMenu(name, prefetched.instance(), shellPrep));
+                    shellMenu(name.value(), prefetched.instance(), shellPrep));
         } finally {
             // After the shell, which does not wait for herdr, hc or Rex (#3376); the TUI's
             // binding keeps what they said in its log
@@ -134,7 +135,7 @@ final class ShellLaunch {
      * the shell returns to the TUI, and progress goes nowhere. It runs off the UI thread, before
      * the key's shell goes ahead (#3363).
      */
-    void repairBeforeUse(String name, MachineType machineType) {
+    void repairBeforeUse(InstanceName name, MachineType machineType) {
         InstancePrep.repairBeforeUse(tui.incus, name, machineType, new InstancePrep.Notices(tui.drawing,
                 (title, detail) -> tui.setStatusMessage(title.text() + ": " + detail.text())));
     }
@@ -176,28 +177,28 @@ final class ShellLaunch {
         // under the shell.
         boolean wasStopped = "Stopped".equalsIgnoreCase(status);
         // Not waiting for herdr, hc or Rex (#3376): finished after the shell
-        var integrations = InstancePrep.readyForShell(tui.incus, name, instance, machineType, BuildOutput.bound()).integrations();
+        var integrations = InstancePrep.readyForShell(tui.incus, InstanceName.of(name), instance, machineType, BuildOutput.bound()).integrations();
         try {
-            shellIntoReady(name, instance, status, wasStopped, commandOverride, commandOnly, session);
+            shellIntoReady(InstanceName.of(name), instance, status, wasStopped, commandOverride, commandOnly, session);
         } finally {
             integrations.finish(BuildOutput.bound());
         }
     }
 
     /** {@link #shellInto(ActionContext, String, boolean, ShellSession)} once the instance is ready for use. */
-    private void shellIntoReady(String name, io.hyperfoil.tools.jjq.value.JqValue instance, String status, boolean wasStopped,
+    private void shellIntoReady(InstanceName name, io.hyperfoil.tools.jjq.value.JqValue instance, String status, boolean wasStopped,
                                 String commandOverride, boolean commandOnly, ShellSession session) {
         // A start changed its status, and a read that failed above holds nothing to prepare from
         if (wasStopped || status.isEmpty()) {
-            instance = tui.incus.instanceMetadata(name);
+            instance = tui.incus.instanceMetadata(name.value());
         }
         checkGuiHealth(instance, name);
-        BuildOutput.step(format("Connecting to %s", line(name)));
+        BuildOutput.step(format("Connecting to %s", name));
         var titleMonitor = startAuthTitleMonitor(name);
         try {
             // The shell's config and the status bar's menu from the read above, made after any start
             var shell = new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, tui.imageDefs)
-                    .prepareShell(name, instance);
+                    .prepareShell(name.value(), instance);
             var prep = shell.prep();
             if (commandOverride != null) {
                 prep = commandOnly ? prep.withCommandOnly(commandOverride) : prep.withActionCommand(commandOverride);
@@ -214,7 +215,7 @@ final class ShellLaunch {
         }
     }
 
-    private void checkGuiHealth(io.hyperfoil.tools.jjq.value.JqValue instance, String name) {
+    private void checkGuiHealth(io.hyperfoil.tools.jjq.value.JqValue instance, InstanceName name) {
         // The released terminal: the TUI's binding keeps the warning in its log
         GuiPassthrough.checkGuiHealth(instance, name, BuildOutput.bound());
     }

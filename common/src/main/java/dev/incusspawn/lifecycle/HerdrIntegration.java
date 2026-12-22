@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.HostLock;
@@ -174,12 +175,12 @@ public final class HerdrIntegration implements HostIntegration {
      * targets its start alias, which is the one herdr would start it through.
      */
     @Override
-    public void stopping(String name, Output out) {
-        var shown = line(name);
+    public void stopping(InstanceName name, Output out) {
+        var shown = name.shown();
         try {
-            var lines = lines(name);
+            var lines = lines(name.value());
             var id = recordedId(lines);
-            if (id == null || disabled(lines) || !usesStartAlias(name, lines) || !host.onPath(TOOL)) return;
+            if (id == null || disabled(lines) || !usesStartAlias(name.value(), lines) || !host.onPath(TOOL)) return;
             var disabled = host.run(QUICK, List.of(TOOL, "machine", "disable", id));
             if (!disabled.ok()) {
                 out.warn(format("Could not disable %s in herdr: %s", shown, disabled.lastLine()),
@@ -187,7 +188,7 @@ public final class HerdrIntegration implements HostIntegration {
                 return;
             }
             try {
-                record(name, lines.get(0) + "\n" + lines.get(1) + "\n" + DISABLED);
+                record(name.value(), lines.get(0) + "\n" + lines.get(1) + "\n" + DISABLED);
             } catch (IOException e) {
                 IntegrationRecord.warn(out, e, format("Could not record that %s is disabled in herdr", shown),
                         format("Enable it again after starting it: herdr machine enable %s", line(id)));
@@ -198,12 +199,12 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     @Override
-    public void stopFailed(String name, Output out) {
+    public void stopFailed(InstanceName name, Output out) {
         try {
-            var lines = lines(name);
+            var lines = lines(name.value());
             if (disabled(lines)) enable(name, lines, out);
         } catch (RuntimeException e) {
-            out.warn(format("Could not enable %s in herdr: %s", line(name), TerminalText.lines(e.getMessage())));
+            out.warn(format("Could not enable %s in herdr: %s", name, TerminalText.lines(e.getMessage())));
         }
     }
 
@@ -211,11 +212,11 @@ public final class HerdrIntegration implements HostIntegration {
      * Enable the machine isx {@link #stopping disabled}, and forget that it did: once, so a machine
      * the user removed in the meantime is not asked for on every start.
      */
-    private void enable(String name, List<String> lines, Output out) {
+    private void enable(InstanceName name, List<String> lines, Output out) {
         var id = recordedId(lines);
-        var shown = line(name);
+        var shown = name.shown();
         try {
-            record(name, lines.get(0) + "\n" + lines.get(1));
+            record(name.value(), lines.get(0) + "\n" + lines.get(1));
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not record that %s is enabled in herdr", shown));
             return;
@@ -243,11 +244,11 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     @Override
-    public void started(IncusClient incus, String name, JqValue instance, Output out) {
-        var shown = line(name);
+    public void started(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        var shown = name.shown();
         try {
             if (!host.onPath(TOOL)) return;
-            var lines = lines(name);
+            var lines = lines(name.value());
             if (disabled(lines)) {
                 enable(name, lines, out);
                 return;
@@ -255,23 +256,23 @@ public final class HerdrIntegration implements HostIntegration {
             removeOrphans(out);
             // One first start at a time: a branch and an orchestrator's start must not both add it
             try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to herdr", waiting -> out.step(line(waiting)))) {
-                if (done(name)) return;
+                if (done(name.value())) return;
                 if (!HostIntegration.trusted(instance)) {
                     out.step(format("Not adding %s to herdr: its template is project-local or untrusted.", shown));
-                    record(name, NOT_ADDED);
+                    record(name.value(), NOT_ADDED);
                     return;
                 }
                 // Nothing recorded, so a later start, once the alias is in place, adds it
-                if (!alias.resolves(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
+                if (!alias.resolves(name.value(), instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
                     out.step(format("Not adding %s to herdr yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
                     return;
                 }
-                var target = alias.startTarget(name);
+                var target = alias.startTarget(name.value());
                 if (target == null) {
                     out.step(format("Not adding %s to herdr yet: isx could not write its SSH alias.", shown));
                     return;
                 }
-                var previous = recordedId(name);
+                var previous = recordedId(name.value());
                 if (previous != null) {
                     var listed = listedOrNull(previous);
                     if (listed == null) {
@@ -281,26 +282,26 @@ public final class HerdrIntegration implements HostIntegration {
                     }
                     if (listed && !removed(previous, shown, out)) {
                         // Kept as it is, and not tried again: its record now says what it reaches
-                        record(name, previous + "\n" + name);
+                        record(name.value(), previous + "\n" + name);
                         return;
                     }
                 }
-                var retrying = Files.exists(record(name)) && RETRY.equals(Files.readString(record(name)).strip());
-                var added = host.run(ADD_TIMEOUT, List.of(TOOL, "machine", "add", target, "--label", name));
+                var retrying = Files.exists(record(name.value())) && RETRY.equals(Files.readString(record(name.value())).strip());
+                var added = host.run(ADD_TIMEOUT, List.of(TOOL, "machine", "add", target, "--label", name.value()));
                 var id = added.ok() ? addedId(added.output()) : null;
                 if (id == null) {
                     if (!retrying) {
                         // Once more on the next start: the guest's sshd may not have been up yet
                         out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, added.lastLine()));
-                        record(name, RETRY);
+                        record(name.value(), RETRY);
                         return;
                     }
                     out.warn(format("Could not add %s to herdr: %s", shown, added.lastLine()),
                             format("Add it yourself: herdr machine add %s --label %s", line(target), shown));
-                    record(name, NOT_ADDED);
+                    record(name.value(), NOT_ADDED);
                     return;
                 }
-                record(name, id + "\n" + target);
+                record(name.value(), id + "\n" + target);
                 out.step(format("Added %s to herdr.", shown));
             }
         } catch (IOException | RuntimeException e) {
@@ -331,14 +332,14 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     @Override
-    public boolean destroyed(String name, Output out) {
-        var shown = line(name);
+    public boolean destroyed(InstanceName name, Output out) {
+        var shown = name.shown();
         Path record = null;
         var removedMachine = false;
         try {
-            record = record(name);
+            record = record(name.value());
             if (!Files.exists(record)) return false;
-            var id = recordedId(name);
+            var id = recordedId(name.value());
             if (id == null) id = "";
             if (HERDR_ID_PATTERN.matcher(id).matches() && !host.onPath(TOOL)) {
                 // Kept so a later isx with herdr removes it, but not under the name: a new instance

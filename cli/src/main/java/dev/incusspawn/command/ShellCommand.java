@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.NoTerminalForShellException;
 import dev.incusspawn.incus.ShellSession;
@@ -110,12 +111,13 @@ public class ShellCommand extends BaseCommand {
             }
         }
 
-        BuildOutput.step(format("Connecting to %s", line(name)));
-        var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep, shell.menu());
+        var box = InstanceName.of(name);
+        BuildOutput.step(format("Connecting to %s", box));
+        var through = ZmxSocketForward.interactiveShell(incus, box, "agentuser", prep, shell.menu());
         // Not after a task's conversation, whose end the guest reports itself, unless the person
         // left it through the menu: that cuts the guest off before it can say anything
-        if (joined == null) ShellFarewell.say(name, through);
-        else if (through != null) ShellFarewell.sayTask(name, joined.id(), through);
+        if (joined == null) ShellFarewell.say(box, through);
+        else if (through != null) ShellFarewell.sayTask(box, joined.id(), through);
         // The guest said why on the terminal already; its exit status does not reach the host.
         if (joined != null && TaskJoin.refusedInGuest(incus, name, joined.id(), nonce)) return CommandResult.valueOf(1);
         return CommandResult.SUCCESS;
@@ -146,6 +148,7 @@ public class ShellCommand extends BaseCommand {
 
     /** The task {@code --task} names, or null after saying why there is none to join. */
     private TaskJoin.Entry toJoin(IncusClient incus) {
+        var box = InstanceName.of(name);
         List<TaskJoin.Entry> entries;
         try {
             entries = TaskJoin.read(incus, name);
@@ -157,16 +160,16 @@ public class ShellCommand extends BaseCommand {
         if (take && outcome instanceof TaskJoin.Outcome.Busy busy && busy.entry().takeable()) {
             var prompts = Prompts.terminal();
             if (prompts == null) throw new NoTerminalForShellException(name);
-            return take(busy.entry(), name, Instant.now(), prompts, entry -> TaskJoin.take(incus, name, entry), BuildOutput.bound())
+            return take(busy.entry(), box, Instant.now(), prompts, entry -> TaskJoin.take(incus, name, entry), BuildOutput.bound())
                     ? busy.entry() : null;
         }
         if (outcome instanceof TaskJoin.Outcome.Join join) {
-            BuildOutput.step(format("Joining %s (%s) in %s.", line(join.entry().id()), line(join.entry().agent()), line(name)));
+            BuildOutput.step(format("Joining %s (%s) in %s.", line(join.entry().id()), line(join.entry().agent()), box));
             return join.entry();
         }
         var recent = outcome instanceof TaskJoin.Outcome.Busy busy && busy.entry().running()
                 ? recent(incus, busy.entry()) : List.<String>of();
-        explain(outcome, name, Instant.now(), recent, BuildOutput.bound());
+        explain(outcome, box, Instant.now(), recent, BuildOutput.bound());
         return null;
     }
 
@@ -174,10 +177,10 @@ public class ShellCommand extends BaseCommand {
      * {@code --take}: shows who holds {@code entry}'s conversation and asks before ending their
      * agent with {@code reclaim} (null once the conversation is free, else why not). True to join.
      */
-    static boolean take(TaskJoin.Entry entry, String name, Instant now, Prompts prompts,
+    static boolean take(TaskJoin.Entry entry, InstanceName name, Instant now, Prompts prompts,
                         Function<TaskJoin.Entry, String> reclaim, Output out) {
         out.step(format("A person's agent holds %s's conversation in %s: %s.",
-                line(entry.id()), line(name), line(TaskJoin.holder(entry, now))));
+                line(entry.id()), name, line(TaskJoin.holder(entry, now))));
         if (!askYesNo(prompts, "End it with SIGHUP and join " + line(entry.id()).text() + "? Whatever they typed and did not send is lost.", false)) {
             out.step("Did not end it.");
             return false;
@@ -187,7 +190,7 @@ public class ShellCommand extends BaseCommand {
             out.error(TerminalText.lines(why));
             return false;
         }
-        out.step(format("Took %s's conversation back; joining it (%s) in %s.", line(entry.id()), line(entry.agent()), line(name)));
+        out.step(format("Took %s's conversation back; joining it (%s) in %s.", line(entry.id()), line(entry.agent()), name));
         return true;
     }
 
@@ -195,15 +198,15 @@ public class ShellCommand extends BaseCommand {
      * Why {@code outcome} joins nothing, and what to run instead, as an error: each task with the
      * command that joins it, or what a busy one did {@code recent}ly.
      */
-    static void explain(TaskJoin.Outcome outcome, String name, Instant now, List<String> recent, Output out) {
+    static void explain(TaskJoin.Outcome outcome, InstanceName name, Instant now, List<String> recent, Output out) {
         if (outcome instanceof TaskJoin.Outcome.Several several) {
-            out.error(format("%s delegated tasks in %s; join one:", TerminalText.number(several.entries().size()), line(name)),
+            out.error(format("%s delegated tasks in %s; join one:", TerminalText.number(several.entries().size()), name),
                     several.entries().stream()
-                            .map(entry -> format("%s: %s", line(TaskJoin.describe(entry, now)), line(TaskJoin.hostCommand(name, entry.id()))))
+                            .map(entry -> format("%s: %s", line(TaskJoin.describe(entry, now)), line(TaskJoin.hostCommand(name.value(), entry.id()))))
                             .toArray(TerminalText[]::new));
             return;
         }
-        var why = TaskJoin.refusal(outcome, name);
+        var why = TaskJoin.refusal(outcome, name.value());
         if (why == null) return;
         out.error(recent.isEmpty() ? TerminalText.lines(why) : format("%s Lately it:", TerminalText.lines(why)),
                 TerminalText.each(recent.toArray(String[]::new)));

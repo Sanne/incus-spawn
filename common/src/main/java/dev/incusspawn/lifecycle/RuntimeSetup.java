@@ -9,6 +9,7 @@ import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.incus.Metadata;
@@ -54,20 +55,20 @@ public final class RuntimeSetup {
      * Anything the instance needs goes into the post-start setup script instead -- its secret
      * included.
      */
-    public static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType) {
+    public static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType) {
         return prefetchAndStart(incus, name, machineType, null, false);
     }
 
     /**
-     * As {@link #prefetchAndStart(IncusClient, String, MachineType)}, reusing a subnet conflict
+     * As {@link #prefetchAndStart(IncusClient, InstanceName, MachineType)}, reusing a subnet conflict
      * diagnostic that {@link BranchFlow#preflight} already computed so it is not probed twice.
      */
-    public static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+    public static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
                                                  String prefetchedSubnetDiagnostic) {
         return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, true);
     }
 
-    private static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+    private static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
                                                   String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
         return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, hasSubnetDiag,
                 Terminfo.fromHost(System.getenv("TERM")));
@@ -78,10 +79,10 @@ public final class RuntimeSetup {
      *                 begun when the branch began, beside its copy, and taken only by the setup
      *                 script after the start (#3381)
      */
-    static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+    static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
                                           String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
                                           CompletableFuture<String> terminfo) {
-        var prefetched = prefetchRuntimeConfig(incus, name, prefetchedSubnetDiagnostic, hasSubnetDiag, terminfo);
+        var prefetched = prefetchRuntimeConfig(incus, name.value(), prefetchedSubnetDiagnostic, hasSubnetDiag, terminfo);
         BuildOutput.stepStart(machineType == MachineType.VM ? "Starting VM" : "Starting container");
         // The bound output, like the rest of BranchFlow's: the TUI branches on the released terminal
         // and copies its warnings into its log, since the shell after it draws over them.
@@ -192,7 +193,7 @@ public final class RuntimeSetup {
      *         with the start; the caller finishes it before the host integrations and before any
      *         cleanup of a failed branch ({@link SshHostEntry#finish})
      */
-    public static SshHostEntry setupRuntime(IncusClient incus, String name,
+    public static SshHostEntry setupRuntime(IncusClient incus, InstanceName name,
                                    NetworkMode networkMode, RuntimeConfig prefetched, InstanceSecret.Delivery secret,
                                    boolean mcpCaller, boolean workshop, List<ProofToken.Placeholder> placeholders,
                                    Output out) {
@@ -202,18 +203,18 @@ public final class RuntimeSetup {
         // seccomp_notify lock contention during container startup.
         var sshKeys = prefetched.hasSshKeys() ? sshKeysToInject(out) : List.<String>of();
         var setupScript = buildSetupScript(prefetched, prefetched.buildSourceJson(), networkMode, sshKeys, secret != null,
-                GuestHostname.script(name, prefetched.instance()));
+                GuestHostname.script(name.value(), prefetched.instance()));
         out.stepStart("Waiting for the instance to start");
         var env = secret != null ? InstanceSecret.guestEnv(secret, mcpCaller, workshop, placeholders) : Map.<String, String>of();
         long waiting = System.nanoTime();
-        var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS,
+        var answer = incus.pollUntilReadyOutput(name.value(), SETUP_WAIT_SECONDS,
                 setupRunLimit(prefetched.buildSourceJson()), env, "sh", "-c", setupScript);
         if (answer == null) {
             out.stepBreak();
             // What was waited, which a run of the script started near the end can take past SETUP_WAIT_SECONDS
             long waited = Math.max(SETUP_WAIT_SECONDS, (System.nanoTime() - waiting) / 1_000_000_000L);
             out.warn(format("The start-up setup of %s did not finish within %s seconds, so it may not be complete.",
-                    line(name), number(waited)));
+                    name, number(waited)));
         } else {
             out.stepDone();
         }
@@ -502,7 +503,7 @@ public final class RuntimeSetup {
      *     insist on checking
      * @param out where a private key isx cannot read is warned about, on every start while it lasts
      */
-    static void ensureSshHostEntry(String name, JqValue instance, String probeAnswer, Output out) {
+    static void ensureSshHostEntry(InstanceName name, JqValue instance, String probeAnswer, Output out) {
         // Before the pair's check: a key whose .pub is gone too still fails every ssh, and a start
         // makes no key, so nothing else would say so
         warnIfKeyUnreadable(name, out);
@@ -513,15 +514,15 @@ public final class RuntimeSetup {
         // A block running an isx that is gone is stale too, the instance's or another's: isx moved,
         // and the write repoints them all (#2916)
         var isx = SshKeyManager.isxPath();
-        if (SshKeyManager.hostEntryNeedsWrite(name, address, isx)) {
+        if (SshKeyManager.hostEntryNeedsWrite(name.value(), address, isx)) {
             SshKeyManager.ensureSshConfigInclude();
-            SshKeyManager.addHostEntry(name, address, isx);
+            SshKeyManager.addHostEntry(name.value(), address, isx);
         }
         // herdr's machine targets the start alias (#2038), whose block may be lost or stale with the
         // instance's or alone. Only for an instance herdr reaches that way: one record read, then the
         // config read a current block costs
-        if (HostIntegration.anyUsesStartAlias(name) && !SshKeyManager.hasStartEntry(name, isx)) {
-            SshKeyManager.addStartEntry(name, isx);
+        if (HostIntegration.anyUsesStartAlias(name.value()) && !SshKeyManager.hasStartEntry(name.value(), isx)) {
+            SshKeyManager.addStartEntry(name.value(), isx);
         }
     }
 
@@ -537,7 +538,7 @@ public final class RuntimeSetup {
      *     since its interfaces are its own and pinning an address takes it off every other
      *     instance's line.
      */
-    static SshHostEntry configureSshHostEntry(String name, boolean hasSsh, String staticIp,
+    static SshHostEntry configureSshHostEntry(InstanceName name, boolean hasSsh, String staticIp,
                                               List<HostKeys.HostKey> hostKeys) {
         if (!SshKeyManager.exists() || !hasSsh) return SshHostEntry.NONE;
         // The writes' own warnings (a lock wait, a pin not written) are kept for finish, so they
@@ -548,7 +549,7 @@ public final class RuntimeSetup {
                 boolean includeConfigured = SshKeyManager.ensureSshConfigInclude();
                 try {
                     SshKeyManager.pinHostKeys(name, staticIp, hostKeys);
-                    return new SshHostEntry.Written(includeConfigured, SshKeyManager.addHostEntry(name, staticIp), null, warnings);
+                    return new SshHostEntry.Written(includeConfigured, SshKeyManager.addHostEntry(name.value(), staticIp), null, warnings);
                 } catch (RuntimeException e) {
                     return new SshHostEntry.Written(includeConfigured, false, e.getMessage(), warnings);
                 }
@@ -568,11 +569,11 @@ public final class RuntimeSetup {
 
         record Written(boolean includeConfigured, boolean hostConfigured, String failure, List<TerminalText> warnings) {}
 
-        private final String name;
+        private final InstanceName name;
         private final FutureTask<Written> task;
         private boolean finished;
 
-        private SshHostEntry(String name, FutureTask<Written> task) {
+        private SshHostEntry(InstanceName name, FutureTask<Written> task) {
             this.name = name;
             this.task = task;
         }
@@ -592,13 +593,13 @@ public final class RuntimeSetup {
             }
             if (keyUnreadable) {
                 // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
-                BuildOutput.step(format("Connect with: isx shell %s", line(name)));
+                BuildOutput.step(format("Connect with: isx shell %s", name));
             } else if (written.hostConfigured() && written.includeConfigured()) {
-                BuildOutput.step(format("SSH access: ssh %s", line(name)));
+                BuildOutput.step(format("SSH access: ssh %s", name));
             } else if (written.hostConfigured()) {
-                BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", line(name)));
+                BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", name));
             } else {
-                BuildOutput.step(format("SSH is available — connect with: isx shell %s", line(name)));
+                BuildOutput.step(format("SSH is available — connect with: isx shell %s", name));
             }
         }
 
@@ -641,10 +642,10 @@ public final class RuntimeSetup {
      *
      * @return whether it warned
      */
-    private static boolean warnIfKeyUnreadable(String name, Output out) {
+    private static boolean warnIfKeyUnreadable(InstanceName name, Output out) {
         var key = SshKeyManager.unreadableKey();
         if (key == null) return false;
-        out.warn(format("isx cannot read its SSH key %s, so 'ssh %s' fails", line(key), line(name)),
+        out.warn(format("isx cannot read its SSH key %s, so 'ssh %s' fails", line(key), name),
                 line(SshKeyManager.unreadableKeyAdvice()));
         return true;
     }

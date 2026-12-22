@@ -17,6 +17,7 @@ import dev.incusspawn.incus.HostNetworkChecks;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.git.AutoRemoteService;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -525,6 +526,10 @@ public final class BranchFlow {
         var sourceInstance = prefetchedSource != null ? prefetchedSource : incus.instanceMetadata(req.source());
         refusal = vmUnsupportedOnMacOs(req.source(), IncusClient.machineType(sourceInstance));
         if (refusal != null) throw new BranchException(refusal);
+        for (var asked : List.of(req.source(), req.name())) {
+            refusal = InstanceName.problem(asked);
+            if (refusal != null) throw new BranchException(refusal);
+        }
         if (incus.exists(req.name())) {
             throw new BranchException("an instance named '" + req.name() + "' already exists.");
         }
@@ -568,7 +573,7 @@ public final class BranchFlow {
             }
             subnetDiagnostic = hostChecks.warn(bridge);
             trust = caTrust.apply(config);
-            checkCaMismatch(incus, sourceInstance, req.source(), trust);
+            checkCaMismatch(incus, sourceInstance, InstanceName.of(req.source()), trust);
             credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                     loader.allToolSetups(), served);
             // Without anyone to ask, refused here as ever; else asked once nothing else refuses it
@@ -669,8 +674,8 @@ public final class BranchFlow {
      */
     public static Created createHoldingIntegrations(IncusClient incus, Preflight preflight) {
         var req = preflight.request();
-        var name = req.name();
-        var source = req.source();
+        var name = InstanceName.of(req.name());
+        var source = InstanceName.of(req.source());
         var networkMode = req.networkMode();
 
         // The tools the proxy serves, as preflight found them: a tool from the current directory's
@@ -689,7 +694,7 @@ public final class BranchFlow {
         var copyPlan = incus.planCopy(sourceInstance);
         if (!copyPlan.cow()) {
             BuildOutput.warn(format("'%s' will take as much disk as '%s': isx makes a full copy, since the %s.",
-                    line(name), line(source), line(copyPlan.fullCopyReason())), "'isx doctor' gives the details.");
+                    name, source, line(copyPlan.fullCopyReason())), "'isx doctor' gives the details.");
         }
         // The branch's own secret, its hash stamped by the copy request: no extra write, and no
         // moment in which the new instance carries the hash of its source's. The ChatGPT session
@@ -759,8 +764,8 @@ public final class BranchFlow {
             copyConfig.put(Metadata.AIRGAP_MASKED, masks.stamp());
             copyDevices.putAll(masks.devices());
         }
-        BuildOutput.stepStart(format("Copying %s", line(source)));
-        incus.copy(source, name, copyPlan, copyConfig, copyDevices);
+        BuildOutput.stepStart(format("Copying %s", source));
+        incus.copy(source.value(), name.value(), copyPlan, copyConfig, copyDevices);
         BuildOutput.stepDone();
         try {
             return configureAndStart(incus, preflight, delivered, placeholders.join().placeholders());
@@ -777,15 +782,15 @@ public final class BranchFlow {
      * up for it on the host. One that cannot be deleted is named in a warning, and the failure
      * still stands.
      */
-    static void removeFailedCopy(IncusClient incus, String name, Throwable failure) {
+    static void removeFailedCopy(IncusClient incus, InstanceName name, Throwable failure) {
         // The failure may have struck mid-step
         BuildOutput.abandonStep();
         try {
-            incus.delete(name, true);
+            incus.delete(name.value(), true);
         } catch (RuntimeException cleanup) {
             failure.addSuppressed(cleanup);
-            BuildOutput.warn(format("Could not remove %s, the copy of the failed branch: %s", line(name), lines(cleanup.getMessage())),
-                    format("It may not be fully configured; remove it with 'isx destroy %s'.", line(name)));
+            BuildOutput.warn(format("Could not remove %s, the copy of the failed branch: %s", name, lines(cleanup.getMessage())),
+                    format("It may not be fully configured; remove it with 'isx destroy %s'.", name));
             return;
         }
         try {
@@ -796,7 +801,7 @@ public final class BranchFlow {
             // It may have taken a static IP, which the proxy would map to it
             InstanceDestroyer.refreshProxy();
         }
-        BuildOutput.step(format("Removed %s, the copy of the failed branch.", line(name)));
+        BuildOutput.step(format("Removed %s, the copy of the failed branch.", name));
     }
 
     /** The branch after its copy: configured and, unless the request says otherwise, started. */
@@ -804,8 +809,8 @@ public final class BranchFlow {
                                                                 InstanceSecret.Delivery secret,
                                                                 List<ProofToken.Placeholder> placeholders) {
         var req = preflight.request();
-        var name = req.name();
-        var source = req.source();
+        var name = InstanceName.of(req.name());
+        var source = InstanceName.of(req.source());
         var networkMode = req.networkMode();
         var defaults = preflight.defaults();
         // Well before the start; a VM takes its SMBIOS UUID at every boot instead (design/instances.md "Branching")
@@ -821,20 +826,20 @@ public final class BranchFlow {
                 BuildOutput.warn(lines(defaults.mcpClientNote()));
             } else if (defaults.mcpClient()) {
                 BuildOutput.warn(format("'%s' makes coordinators by default, but %s, so MCP control is off.",
-                        line(source), line(mcpClientUnreachable(networkMode))));
+                        source, line(mcpClientUnreachable(networkMode))));
             }
         }
         if (gui(req, defaults)) {
-            var whyNot = GuiPassthrough.configureGui(incus, name, environment.get(), hostPathExists);
+            var whyNot = GuiPassthrough.configureGui(incus, name.value(), environment.get(), hostPathExists);
             if (whyNot != null) {
                 // configureGui may have written GUI devices to the copy before failing: read it
-                GuiPassthrough.removeGui(incus, name);
+                GuiPassthrough.removeGui(incus, name.value());
                 // One warning, its cause and advice with it, which the TUI keeps in its log (#1690)
                 whyNot.warn(BuildOutput.bound(), "Continuing without GUI passthrough.");
             }
         } else {
             // Clean up inherited GUI devices/env from incus copy
-            GuiPassthrough.removeGui(incus, name, preflight.sourceInstance());
+            GuiPassthrough.removeGui(incus, name.value(), preflight.sourceInstance());
         }
 
         var cpuLimit = req.cpu() != null ? req.cpu() : defaults.cpu();
@@ -845,12 +850,12 @@ public final class BranchFlow {
         // What the copy above was given: a note under it, not a line among the steps (#2528)
         BuildOutput.stepNote(format("Resource limits: %s%s memory, %s disk.",
                 cpu != null ? format("%s CPUs, ", line(cpu)) : literal(""), line(memory), line(disk)));
-        warnIfMemoryShort(source, req.memory(), memory, defaults);
+        warnIfMemoryShort(source.value(), req.memory(), memory, defaults);
         if (req.kvm() == null && defaults.kvmNote() != null) BuildOutput.warn(lines(defaults.kvmNote()));
         var enableKvm = req.kvm() != null ? req.kvm() : defaults.kvm();
         var machineType = defaults.machineType();
         var configured = InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
-                cpu, memory, disk, networkMode, source, preflight.accounts(),
+                cpu, memory, disk, networkMode, source.value(), preflight.accounts(),
                 preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start(),
                 new BranchDevices(true, req.inbox(), hostPathExists)), preflight.bridgeOf(incus));
         announceAccountSelection(preflight.accounts(), preflight.proxy());
@@ -892,7 +897,7 @@ public final class BranchFlow {
                                                               List<ProofToken.Placeholder> placeholders,
                                                               MachineType machineType) {
         var req = preflight.request();
-        var name = req.name();
+        var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
         // Its KVM and inbox came in configureBranch's write, before the --no-start return: the
         // inbox is plain device config, so it is there however the instance is later started (#852).
@@ -909,7 +914,7 @@ public final class BranchFlow {
         if (machineType == MachineType.VM) {
             BuildOutput.stepStart("Waiting for VM agent");
             HostSideStart.retryOnce(incus, name, BuildOutput.bound(), () -> {
-                incus.waitForReady(name, MachineType.VM);
+                incus.waitForReady(name.value(), MachineType.VM);
                 return null;
             });
             BuildOutput.stepDone();
@@ -944,25 +949,25 @@ public final class BranchFlow {
                                         List<ProofToken.Placeholder> placeholders, MachineType machineType,
                                         RuntimeSetup.SshHostEntry[] sshEntry) {
         var req = preflight.request();
-        var name = req.name();
+        var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
-        var booted = InstanceLifecycle.withCurrentProofs(incus, name, secret, current -> {
+        var booted = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
             sshEntry[0] = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
             // Or the first shell would take this boot for one isx did not start.
-            return InstanceLifecycle.recordSecretBoot(incus, name, machineType, current.proofGeneration());
+            return InstanceLifecycle.recordSecretBoot(incus, name.value(), machineType, current.proofGeneration());
         });
         // A VM records no boot; its read after the start answers the same questions: nothing
         // since has written the CA fingerprint or the gateway
         if (booted == null) booted = started;
 
         if (networkMode != NetworkMode.AIRGAP) {
-            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, trustSet(preflight),
+            CertificateAuthority.fixContainerCaIfNeeded(incus, name.value(), booted, trustSet(preflight),
                     warning -> BuildOutput.warn(lines(warning)));
             // setupRuntime's script already wrote the nameserver when the branch recorded its gateway
             if (RuntimeSetup.resolvConfFix(prefetched.staticGateway()) == null) {
-                ProxyConfig.fixResolvConfIfNeeded(incus, name, booted);
+                ProxyConfig.fixResolvConfIfNeeded(incus, name.value(), booted);
             }
             // The template baked its own account's identity; a branch pinned to a different one
             // must not commit under it. Re-derived here rather than only on the next
@@ -1214,15 +1219,15 @@ public final class BranchFlow {
                 : CertificateAuthority.collectTrustAnchors();
     }
 
-    private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, String source,
+    private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, InstanceName source,
                                         CertificateAuthority.CaTrust trust) {
         // A source read that failed must not read as a trusted CA: ask Incus again, which throws
         boolean missing = dev.incusspawn.config.Jjq.isMissing(sourceInstance);
         var config = missing ? null : sourceInstance.path("config");
-        var status = trust.classify(missing ? incus.configGet(source, Metadata.CA_FINGERPRINT)
+        var status = trust.classify(missing ? incus.configGet(source.value(), Metadata.CA_FINGERPRINT)
                 : config.path(Metadata.CA_FINGERPRINT).asText(""));
         if (status != CaStatus.FOREIGN && status != CaStatus.REPAIRABLE) return;
-        var profile = missing ? incus.configGet(source, Metadata.PROFILE) : config.path(Metadata.PROFILE).asText("");
+        var profile = missing ? incus.configGet(source.value(), Metadata.PROFILE) : config.path(Metadata.PROFILE).asText("");
 
         // REPAIRABLE is let through, FOREIGN is not — and the difference is provenance, not
         // repairability: InstancePrep pushes the current CA into the instance on first use
@@ -1230,7 +1235,7 @@ public final class BranchFlow {
         // a ~/.config copied from another machine, which is worth stopping for.
         if (status == CaStatus.REPAIRABLE) {
             // A warning, which the TUI keeps in its log of the branch, not a note it drops (#1690)
-            BuildOutput.warn(format("'%s' still carries the pre-upgrade MITM CA certificate.", line(source)),
+            BuildOutput.warn(format("'%s' still carries the pre-upgrade MITM CA certificate.", source),
                     profile.isEmpty() ? literal("The new one is installed into the instance on first use.")
                             : format("The new one is installed into the instance on first use."
                                     + " Rebuild when convenient: isx build %s", line(profile)));
@@ -1239,13 +1244,13 @@ public final class BranchFlow {
 
         if (!profile.isEmpty()) {
             BuildOutput.warnBanner(literal("CA certificate mismatch"),
-                    format("Template '%s' was built with a different CA certificate.", line(source)),
+                    format("Template '%s' was built with a different CA certificate.", source),
                     literal("TLS connections through the proxy will fail in branches."),
                     format("Rebuild the template to fix: %s",
                             TerminalText.styled(BuildOutput.BOLD, format("isx build %s", line(profile)))));
         } else {
             BuildOutput.warnBanner(literal("CA certificate mismatch"),
-                    format("Template '%s' was built with a different CA certificate.", line(source)),
+                    format("Template '%s' was built with a different CA certificate.", source),
                     literal("TLS connections through the proxy will fail in branches."));
         }
         throw new BranchException("template '" + source + "' was built with a different CA "

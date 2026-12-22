@@ -13,7 +13,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.TemplateFinding;
 import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.config.TemplateValidator;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.proxy.ToolProxyResolver;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -802,7 +802,7 @@ public final class OverlayValidator {
         // templates are never mistaken for project-local definitions.
         var baseResult = TemplateValidator.validate(entry.candidateYaml(), entry.targetPath(), overlay);
         var hasDanglingParent = parsed != null && !parsed.isRoot()
-                && InstanceNames.isValid(parsed.getParent())
+                && InstanceName.isValid(parsed.getParent())
                 && !overlay.containsKey(parsed.getParent());
 
         for (var finding : baseResult.findings()) {

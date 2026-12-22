@@ -9,6 +9,7 @@ import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
@@ -62,7 +63,7 @@ public final class InstanceNetwork {
      * @param read the build container, as read by the caller
      * @return the address assigned
      */
-    public static String assignBuildAddress(IncusClient incus, String name, IncusClient.InstanceRead read,
+    public static String assignBuildAddress(IncusClient incus, InstanceName name, IncusClient.InstanceRead read,
                                             Map<String, String> config) {
         var instance = read.metadata();
         if (instance.isMissingNode()) throw new IncusException("Failed to read instance " + name);
@@ -158,11 +159,11 @@ public final class InstanceNetwork {
      * of the bridge's addresses, not correctness -- its copies never carry it, and it is freed
      * when the template is next updated, rebuilt or removed. Never throws.
      */
-    public static void releaseBuildAddressOrWarn(IncusClient incus, String name, Output out) {
+    public static void releaseBuildAddressOrWarn(IncusClient incus, InstanceName name, Output out) {
         try {
-            releaseBuildAddress(incus, name);
+            releaseBuildAddress(incus, name.value());
         } catch (RuntimeException e) {
-            out.warn(format("Could not release the network address the build of %s used: %s", line(name), lines(e.getMessage())),
+            out.warn(format("Could not release the network address the build of %s used: %s", name, lines(e.getMessage())),
                     "The template keeps it until it is next updated, rebuilt or removed.");
         }
     }
@@ -212,7 +213,7 @@ public final class InstanceNetwork {
      * @param pushNetworkConfig whether to push a static {@code .network} file into a container,
      *                          so it boots without asking DHCP; a branch does, a build does not
      */
-    static String claimAndWrite(IncusClient incus, String name, IncusClient.InstanceRead read,
+    static String claimAndWrite(IncusClient incus, InstanceName name, IncusClient.InstanceRead read,
                                         InstanceUpdate update, String nicDevice, BridgeAddress bridge,
                                         Set<String> alsoTaken, boolean pushNetworkConfig) {
         var vm = IncusClient.machineType(read.metadata()) == MachineType.VM;
@@ -232,7 +233,7 @@ public final class InstanceNetwork {
                         bridge.prefixLen(), output);
             }
             try {
-                incus.update(name, read, update);
+                incus.update(name.value(), read, update);
             } catch (IncusClient.InstanceChangedException e) {
                 throw e; // read again by the caller, which builds its update anew
             } catch (IncusException e) {
@@ -242,7 +243,7 @@ public final class InstanceNetwork {
                 // the real one. If it goes through, enable filtering on its own, so a first
                 // failure that had nothing to do with filtering does not leave the instance
                 // without it.
-                incus.update(name, read,
+                incus.update(name.value(), read,
                         update.withoutDeviceProperty(nicDevice, "security.ipv4_filtering"));
                 filteringRefused.set(true);
             }
@@ -395,12 +396,12 @@ public final class InstanceNetwork {
      * it warns rather than failing the branch: the instance still works, it is only the
      * separation between instances that is not enforced, in one warning to {@code out}.
      */
-    private static void applyIpFiltering(IncusClient incus, String name, String nicDevice,
+    private static void applyIpFiltering(IncusClient incus, InstanceName name, String nicDevice,
                                          Output out) {
         try {
-            incus.deviceConfigSet(name, nicDevice, "security.ipv4_filtering", "true");
+            incus.deviceConfigSet(name.value(), nicDevice, "security.ipv4_filtering", "true");
         } catch (RuntimeException e) {
-            out.warn(format("Could not turn on IP spoofing protection for %s: %s", line(name), lines(e.getMessage())),
+            out.warn(format("Could not turn on IP spoofing protection for %s: %s", name, lines(e.getMessage())),
                     SPOOFING_RISK);
         }
     }
@@ -443,17 +444,17 @@ public final class InstanceNetwork {
         return false;
     }
 
-    static boolean disableIpFiltering(IncusClient incus, String name, Output out) {
+    static boolean disableIpFiltering(IncusClient incus, InstanceName name, Output out) {
         try {
-            var nic = incus.findNic(name, BridgeAddress.BRIDGE);
+            var nic = incus.findNic(name.value(), BridgeAddress.BRIDGE);
             if (nic == null || !"true".equals(nic.config().get("security.ipv4_filtering"))) {
                 return false;
             }
             // A host that cannot install the per-NIC rules cannot install a proxy-only ACL either,
             // and that instance must not start without it: its failure stands (#1137)
             if (ProxyOnlyAcl.anyKey(nic.config())) return false;
-            incus.deviceConfigSet(name, nic.name(), "security.ipv4_filtering", "false");
-            out.warn(format("This host cannot enforce IP spoofing protection, so %s runs without it.", line(name)),
+            incus.deviceConfigSet(name.value(), nic.name(), "security.ipv4_filtering", "false");
+            out.warn(format("This host cannot enforce IP spoofing protection, so %s runs without it.", name),
                     SPOOFING_RISK);
             return true;
         } catch (RuntimeException ignored) {
@@ -465,7 +466,7 @@ public final class InstanceNetwork {
         return BridgeAddress.read(incus).map(BridgeAddress::prefixLen).orElse(24);
     }
 
-    static void pushStaticNetworkConfig(IncusClient incus, String name,
+    static void pushStaticNetworkConfig(IncusClient incus, InstanceName name,
                                         String ip, String gateway, int prefixLen) {
         pushStaticNetworkConfig(incus, name, CONTAINER_NIC_MATCH, ip, gateway, prefixLen, BuildOutput.bound());
     }
@@ -522,17 +523,17 @@ public final class InstanceNetwork {
      *              container, the MAC address for a VM (see {@link #pushVmNetworkConfig})
      * @return whether the file was pushed
      */
-    static boolean pushStaticNetworkConfig(IncusClient incus, String name, String match, String ip,
+    static boolean pushStaticNetworkConfig(IncusClient incus, InstanceName name, String match, String ip,
                                         String gateway, int prefixLen, Output out) {
         var content = "[Match]\n" + match + "\n\n[Network]\n"
                 + "Address=" + ip + "/" + prefixLen + "\n"
                 + "Gateway=" + gateway + "\n"
                 + "DNS=" + gateway + "\n";
         try {
-            incus.filePushContent(content, name, NETWORK_FILE, "0", "0", "0644");
+            incus.filePushContent(content, name.value(), NETWORK_FILE, "0", "0", "0644");
             return true;
         } catch (IOException | RuntimeException e) {
-            out.warn(format("Could not write the network settings of %s, so it may not reach the network: %s", line(name), lines(e.getMessage())));
+            out.warn(format("Could not write the network settings of %s, so it may not reach the network: %s", name, lines(e.getMessage())));
             return false;
         }
     }
@@ -545,15 +546,15 @@ public final class InstanceNetwork {
      * @return the instance as read after its start, for the checks that follow; null when nothing
      *         was read
      */
-    public static JqValue pushDeferredVmFiles(IncusClient incus, String name, NetworkMode networkMode) {
+    public static JqValue pushDeferredVmFiles(IncusClient incus, InstanceName name, NetworkMode networkMode) {
         return pushDeferredVmFiles(incus, name, networkMode, null);
     }
 
-    /** {@link #pushDeferredVmFiles(IncusClient, String, NetworkMode)} reusing a flow's bridge read. */
-    public static JqValue pushDeferredVmFiles(IncusClient incus, String name, NetworkMode networkMode,
+    /** {@link #pushDeferredVmFiles(IncusClient, InstanceName, NetworkMode)} reusing a flow's bridge read. */
+    public static JqValue pushDeferredVmFiles(IncusClient incus, InstanceName name, NetworkMode networkMode,
                                               BridgeRead bridge) {
         if (networkMode == NetworkMode.AIRGAP) return null;
-        var instance = incus.instanceMetadata(name);
+        var instance = incus.instanceMetadata(name.value());
         int prefixLen = bridge != null
                 ? bridge.address().map(BridgeAddress::prefixLen).orElse(24)
                 : bridgePrefixLen(incus);
@@ -573,7 +574,7 @@ public final class InstanceNetwork {
      *
      * @param instance the instance as read; none of what is used here changes across a start
      */
-    private static VmPush pushVmNetworkConfig(IncusClient incus, String name, JqValue instance,
+    private static VmPush pushVmNetworkConfig(IncusClient incus, InstanceName name, JqValue instance,
                                               int prefixLen, Output out) {
         var config = instance.path("config");
         var ip = config.path(Metadata.STATIC_IP).asText("");
@@ -586,7 +587,7 @@ public final class InstanceNetwork {
         if (!MAC.matcher(mac).matches()) {
             // A file matching no link is inert, and one matching every link would put the
             // address on a nested bridge too: leave the VM on DHCP, which gives it the same one.
-            out.warn(format("Could not find the MAC address of the network card of %s, so it keeps the address DHCP gives it.", line(name)));
+            out.warn(format("Could not find the MAC address of the network card of %s, so it keeps the address DHCP gives it.", name));
             return VmPush.NOTHING_TO_PUSH;
         }
         return pushStaticNetworkConfig(incus, name, "PermanentMACAddress=" + mac, ip, gateway,
@@ -608,59 +609,59 @@ public final class InstanceNetwork {
      *
      * @return true if a fix was applied
      */
-    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name) {
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, InstanceName name) {
         return fixStaticIpIfNeeded(incus, name, BuildOutput.bound());
     }
 
     /** @param output where the reassignment, and any wait for the allocation lock, is reported */
-    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name,
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, InstanceName name,
                                               Output output) {
         return fixStaticIpIfNeeded(incus, name, output, null);
     }
 
-    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name,
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, InstanceName name,
                                               Output output,
                                               MachineType machineType) {
-        var storedIp = incus.configGet(name, Metadata.STATIC_IP);
+        var storedIp = incus.configGet(name.value(), Metadata.STATIC_IP);
         if (storedIp.isEmpty()) return false;
         var bridge = BridgeAddress.read(incus);
         return bridge.isPresent() && fixStaticIp(incus, name, storedIp, bridge.get(), output, machineType);
     }
 
     /**
-     * {@link #fixStaticIpIfNeeded(IncusClient, String, Output, MachineType)} for a caller that has
+     * {@link #fixStaticIpIfNeeded(IncusClient, InstanceName, Output, MachineType)} for a caller that has
      * read the instance's {@link Metadata#STATIC_IP} ({@code listedIp}) earlier in its flow and
      * holds its flow's one read of the bridge ({@code isx shell}'s preparation). Only when the
      * listed address is off the bridge's subnet is it read again: the flow may have waited for the
      * proxy since its listing, while another isx moved the address, and repairing from the listing
      * would take a second one.
      */
-    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name, String listedIp, BridgeRead bridgeRead,
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, InstanceName name, String listedIp, BridgeRead bridgeRead,
                                               Output output, MachineType machineType) {
         if (listedIp.isEmpty()) return false;
         var bridge = bridgeRead.address();
         if (bridge.isEmpty() || CidrUtils.isInSubnet(listedIp, bridge.get().subnet())) return false;
-        return fixStaticIp(incus, name, incus.configGet(name, Metadata.STATIC_IP), bridge.get(), output, machineType);
+        return fixStaticIp(incus, name, incus.configGet(name.value(), Metadata.STATIC_IP), bridge.get(), output, machineType);
     }
 
-    private static boolean fixStaticIp(IncusClient incus, String name, String storedIp,
+    private static boolean fixStaticIp(IncusClient incus, InstanceName name, String storedIp,
                                        BridgeAddress bridge, Output output,
                                        MachineType machineType) {
         if (storedIp.isEmpty() || CidrUtils.isInSubnet(storedIp, bridge.subnet())) return false;
 
         var newGateway = bridge.gateway();
-        var nicDevice = StaticIpAllocator.findNicDevice(incus, name);
+        var nicDevice = StaticIpAllocator.findNicDevice(incus, name.value());
 
         var newIp = StaticIpAllocator.claim(incus, bridge, output, ip -> {
-            output.step(format("Reassigning %s: %s → %s", line(name), line(storedIp), line(ip)));
-            incus.deviceConfigSet(name, nicDevice, "ipv4.address", ip);
+            output.step(format("Reassigning %s: %s → %s", name, line(storedIp), line(ip)));
+            incus.deviceConfigSet(name.value(), nicDevice, "ipv4.address", ip);
         });
         applyIpFiltering(incus, name, nicDevice, output);
 
         var updates = new HashMap<String, String>();
         updates.put(Metadata.STATIC_IP, newIp);
         updates.put(Metadata.STATIC_GATEWAY, newGateway);
-        var proxyGw = incus.configGet(name, Metadata.PROXY_GATEWAY);
+        var proxyGw = incus.configGet(name.value(), Metadata.PROXY_GATEWAY);
         if (!proxyGw.isEmpty()) {
             updates.put(Metadata.PROXY_GATEWAY, newGateway);
             // The ACL allows the old gateway only, so until it is rewritten this instance reaches
@@ -672,10 +673,10 @@ public final class InstanceNetwork {
                         "Proxy-only instances cannot reach anything until the next proxy-only branch writes it again.");
             }
         }
-        var resolvedType = machineType != null ? machineType : incus.machineType(name);
+        var resolvedType = machineType != null ? machineType : incus.machineType(name.value());
         // The VM's file still holds the old address and is only pushed while it runs
         if (resolvedType == MachineType.VM) updates.put(Metadata.NETWORK_PUSH_PENDING, "true");
-        incus.configSetAll(name, updates);
+        incus.configSetAll(name.value(), updates);
 
         if (resolvedType == MachineType.CONTAINER) {
             pushStaticNetworkConfig(incus, name, CONTAINER_NIC_MATCH, newIp, newGateway,
@@ -704,7 +705,7 @@ public final class InstanceNetwork {
             if (bridge.isEmpty()) return 0;
             for (var stale : staleStaticIps(incus, bridge.get()).entrySet()) {
                 try {
-                    var name = stale.getKey();
+                    var name = InstanceName.of(stale.getKey());
                     var listed = stale.getValue();
                     var type = MachineType.fromIncus(listed);
                     var storedIp = listed.path("config").pathText(Metadata.STATIC_IP, "");
@@ -714,21 +715,21 @@ public final class InstanceNetwork {
                     var status = listed.pathText("status", "");
                     if ("Frozen".equalsIgnoreCase(status)) {
                         // Paused on purpose, and a stop would wait on a guest that cannot answer
-                        output.warn(format("%s is paused, so it stays on the bridge's old subnet.", line(name)),
-                                format("Once it is resumed and stopped, 'isx shell %s' moves it.", line(name)));
+                        output.warn(format("%s is paused, so it stays on the bridge's old subnet.", name),
+                                format("Once it is resumed and stopped, 'isx shell %s' moves it.", name));
                         continue;
                     }
                     var running = "Running".equalsIgnoreCase(status);
                     if (running) {
-                        output.warn(format("Stopping %s to move it onto the bridge's new subnet.", line(name)),
+                        output.warn(format("Stopping %s to move it onto the bridge's new subnet.", name),
                                 "It is started again once it is moved.");
                         try {
-                            ZmxSocketForward.aroundStop(name, () -> incus.stop(name));
+                            ZmxSocketForward.aroundStop(name, () -> incus.stop(name.value()));
                         } catch (RuntimeException e) {
                             // Never forced: a guest that ignores the shutdown is left running, and one
                             // that stops later is moved by its next shell
-                            output.warn(format("%s did not stop in time, so it stays on the bridge's old subnet: %s", line(name), lines(e.getMessage())),
-                                    format("Once it is stopped, 'isx shell %s' moves it.", line(name)));
+                            output.warn(format("%s did not stop in time, so it stays on the bridge's old subnet: %s", name, lines(e.getMessage())),
+                                    format("Once it is stopped, 'isx shell %s' moves it.", name));
                             continue;
                         }
                     }
@@ -756,17 +757,17 @@ public final class InstanceNetwork {
      * runs. A failure is a warning, since the next shell starts it and pushes what it owes. The stopped branch of
      * {@link InstanceLifecycle#ensureReady}, without its bridge read: the caller already has the prefix length.
      */
-    private static void startAgain(IncusClient incus, String name, MachineType type, boolean moved,
+    private static void startAgain(IncusClient incus, InstanceName name, MachineType type, boolean moved,
                                    int prefixLen, Output out) {
         try {
             InstanceLifecycle.startForUse(incus, name, type, out);
             // Read after the fix, which wrote the address the file needs
             if (moved && type == MachineType.VM) {
-                pushDeferredNetworkConfig(incus, name, incus.instanceMetadata(name), prefixLen, out);
+                pushDeferredNetworkConfig(incus, name, incus.instanceMetadata(name.value()), prefixLen, out);
             }
         } catch (Exception e) {
-            out.warn(format("Could not start %s again after moving it: %s", line(name), lines(e.getMessage())),
-                    format("'isx shell %s' starts it and finishes the move.", line(name)));
+            out.warn(format("Could not start %s again after moving it: %s", name, lines(e.getMessage())),
+                    format("'isx shell %s' starts it and finishes the move.", name));
         }
     }
 
@@ -777,7 +778,7 @@ public final class InstanceNetwork {
      *
      * @param instance the instance as read after its address was reassigned
      */
-    static void pushDeferredNetworkConfig(IncusClient incus, String name, JqValue instance,
+    static void pushDeferredNetworkConfig(IncusClient incus, InstanceName name, JqValue instance,
                                           int prefixLen, Output out) {
         var settled = switch (pushVmNetworkConfig(incus, name, instance, prefixLen, out)) {
             case FAILED -> false;
@@ -787,16 +788,16 @@ public final class InstanceNetwork {
             // and reconfigures every link whose file changed, so it needs no interface
             // name; reconfigure alone would re-apply the config networkd already had.
             case PUSHED -> {
-                if (execSucceeds(incus, name, "networkctl", "reload")) yield true;
+                if (execSucceeds(incus, name.value(), "networkctl", "reload")) yield true;
                 // Still pending: its old address is dropped until a reboot applies the file
-                out.warn(format("Could not apply the new network settings in %s.", line(name)),
-                        format("Restart it, or the next 'isx shell %s' tries again.", line(name)));
+                out.warn(format("Could not apply the new network settings in %s.", name),
+                        format("Restart it, or the next 'isx shell %s' tries again.", name));
                 yield false;
             }
         };
         if (!settled) return;
         try {
-            incus.configUnset(name, Metadata.NETWORK_PUSH_PENDING);
+            incus.configUnset(name.value(), Metadata.NETWORK_PUSH_PENDING);
         } catch (Exception ignored) {
         }
     }
@@ -840,7 +841,7 @@ public final class InstanceNetwork {
      * instance are not reliably applied. Reads the instance the other repairs already read, so
      * an instance that has it (every one branched since) costs no request at all.
      */
-    static void rearmIpFiltering(IncusClient incus, String name, JqValue instance, Output out) {
+    static void rearmIpFiltering(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         // Airgapped: a bridge NIC it gained is about to be masked (AirgapGuard), not filtered
         if (NetworkMode.isAirgapped(instance)) return;
         var nic = IncusClient.nic(instance, BridgeAddress.BRIDGE);

@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
@@ -153,11 +154,11 @@ final class GuestFlushes {
     }
 
     /** Take the preload off {@code instance}, which a failed build left on it, without failing. */
-    static void clearPreload(IncusClient incus, String instance) {
+    static void clearPreload(IncusClient incus, InstanceName instance) {
         try {
-            incus.configUnset(instance, PRELOAD_KEY);
+            incus.configUnset(instance.value(), PRELOAD_KEY);
         } catch (RuntimeException e) {
-            var shown = line(instance);
+            var shown = instance.shown();
             BuildOutput.warn(format("The instance %s still skips disk flushes in the"
                     + " commands isx runs in it, so a host crash can lose what they write.", shown),
                     format("'isx destroy %s' deletes it.", shown));

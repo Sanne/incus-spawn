@@ -5,6 +5,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.ProxyHealthCheck;
@@ -135,7 +136,7 @@ class BranchHostIntegrationsTest {
         }
 
         @Override
-        public void started(IncusClient incus, String name, JqValue instance, Output out) {
+        public void started(IncusClient incus, InstanceName name, JqValue instance, Output out) {
             try {
                 if (waits.get() && !release.await(10, TimeUnit.SECONDS)) throw new AssertionError("never released");
             } catch (InterruptedException e) {
@@ -151,7 +152,7 @@ class BranchHostIntegrationsTest {
         }
 
         @Override
-        public boolean destroyed(String name, Output out) {
+        public boolean destroyed(InstanceName name, Output out) {
             return false;
         }
 

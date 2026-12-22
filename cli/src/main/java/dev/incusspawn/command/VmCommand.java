@@ -6,6 +6,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusDiagnostics;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.util.BuildOutput;
@@ -376,7 +377,8 @@ public class VmCommand extends BaseCommand {
                 var gone = lost == null ? List.<String>of() : lost.all();
                 for (var name : gone) {
                     try {
-                        InstanceDestroyer.saidRemoved(name, InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound()),
+                        var instance = InstanceName.of(name);
+                        InstanceDestroyer.saidRemoved(instance, InstanceLifecycle.removeHostIntegration(instance, BuildOutput.bound()),
                                 BuildOutput.bound());
                     } catch (Exception e) {
                         BuildOutput.warn(format("Could not remove host integration for %s: %s", line(name), lines(e.getMessage())));

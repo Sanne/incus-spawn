@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ActionResult;
@@ -48,6 +49,7 @@ public class RunCommand extends BaseCommand {
         if (prepared == null) {
             return CommandResult.valueOf(1);
         }
+        var box = InstanceName.of(name);
         var parent = prepared.templateName();
 
         // Build the action resolver
@@ -74,9 +76,9 @@ public class RunCommand extends BaseCommand {
                 if (ref == null) BuildOutput.step(format("%s, opening a shell", line(noDefault)));
                 else BuildOutput.warn(format("%s.", line(noDefault)), "Opening a shell instead.");
                 var prep = prepared.shellPrep();
-                var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
+                var through = ZmxSocketForward.interactiveShell(incus, box, "agentuser", prep,
                         resolver.shellMenu(name, instance, parent, prep.workdir()));
-                ShellFarewell.say(name, through);
+                ShellFarewell.say(box, through);
                 return CommandResult.SUCCESS;
             }
             toolAction = ActionResolver.findActionByRef(ref, allActions).orElseThrow();
@@ -105,7 +107,7 @@ public class RunCommand extends BaseCommand {
                 }
                 BuildOutput.error(format(available.isEmpty() ? "action '%s' not found for instance '%s'."
                                 : "action '%s' not found for instance '%s'. Available actions:",
-                        line(action), line(name)), available.toArray(TerminalText[]::new));
+                        line(action), box), available.toArray(TerminalText[]::new));
                 return CommandResult.valueOf(1);
             }
             toolAction = namedAction.get();
@@ -118,7 +120,7 @@ public class RunCommand extends BaseCommand {
         var cmd = toolAction.shellCommand(context);
         if (cmd.isPresent()) {
             // Action wants to run a shell command
-            BuildOutput.step(format("Connecting to %s", line(name)));
+            BuildOutput.step(format("Connecting to %s", box));
             var prep = prepared.shellPrep();
             var shellCmd = cmd.get();
             var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
@@ -126,8 +128,8 @@ public class RunCommand extends BaseCommand {
                     prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName(),
                     dev.incusspawn.incus.ShellSession.DEFAULT, prep.instanceId());
             var menu = ShellMenu.of(allActions, prep.workdir(), context);
-            var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", updatedPrep, menu);
-            ShellFarewell.say(name, through);
+            var through = ZmxSocketForward.interactiveShell(incus, box, "agentuser", updatedPrep, menu);
+            ShellFarewell.say(box, through);
             return CommandResult.SUCCESS;
         }
 

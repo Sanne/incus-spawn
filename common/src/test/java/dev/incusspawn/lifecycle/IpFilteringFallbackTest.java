@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import org.junit.jupiter.api.Test;
@@ -61,7 +62,7 @@ class IpFilteringFallbackTest {
         var incus = withFilteringOn();
         doThrow(new IncusException(failure)).doNothing().when(incus).start(NAME);
 
-        InstanceLifecycle.startInstance(incus, NAME);
+        InstanceLifecycle.startInstance(incus, InstanceName.of(NAME));
 
         verify(incus).deviceConfigSet(NAME, "eth0", "security.ipv4_filtering", "false");
         verify(incus, times(2)).start(NAME);
@@ -74,7 +75,7 @@ class IpFilteringFallbackTest {
         var warnings = new ArrayList<String>();
 
         // The TUI's warning log: stderr would be drawn over while the TUI owns the terminal.
-        InstanceLifecycle.startInstance(incus, NAME, RecordingOutput.into(warnings));
+        InstanceLifecycle.startInstance(incus, InstanceName.of(NAME), RecordingOutput.into(warnings));
 
         assertEquals(1, warnings.size(), warnings.toString());
         assertTrue(warnings.get(0).contains("cannot enforce IP spoofing protection, so box runs without it"),
@@ -91,7 +92,7 @@ class IpFilteringFallbackTest {
         var incus = withFilteringOn();
         doThrow(new IncusException(NFT_BRIDGE_FAILURE)).doNothing().when(incus).start(NAME);
 
-        var bound = RecordingOutput.during(() -> InstanceLifecycle.startInstance(incus, NAME));
+        var bound = RecordingOutput.during(() -> InstanceLifecycle.startInstance(incus, InstanceName.of(NAME)));
 
         assertEquals(List.of("This host cannot enforce IP spoofing protection, so box runs without it.\n"
                 + InstanceNetwork.SPOOFING_RISK), bound.warnings());
@@ -104,7 +105,7 @@ class IpFilteringFallbackTest {
         doThrow(new IncusException(NFT_BRIDGE_FAILURE)).doNothing().when(incus).start(NAME);
         var out = new RecordingOutput();
 
-        InstanceLifecycle.startInstance(incus, NAME, out);
+        InstanceLifecycle.startInstance(incus, InstanceName.of(NAME), out);
 
         assertEquals(out.lines(), out.warnings(), "nothing but the warning");
         assertEquals(1, out.warnings().size(), out.warnings().toString());
@@ -123,7 +124,7 @@ class IpFilteringFallbackTest {
         doThrow(new IncusException("Failed to start device \"gpu\": no such device"))
                 .when(incus).start(NAME);
 
-        assertThrows(IncusException.class, () -> InstanceLifecycle.startInstance(incus, NAME));
+        assertThrows(IncusException.class, () -> InstanceLifecycle.startInstance(incus, InstanceName.of(NAME)));
 
         verify(incus, never()).deviceConfigSet(any(), any(), eq("security.ipv4_filtering"), any());
         verify(incus, times(1)).start(NAME);
@@ -136,14 +137,14 @@ class IpFilteringFallbackTest {
                 .thenReturn(new IncusClient.NicDevice("eth0", Map.of()));
         doThrow(new IncusException(EBTABLES_FAILURE)).when(incus).start(NAME);
 
-        assertThrows(IncusException.class, () -> InstanceLifecycle.startInstance(incus, NAME));
+        assertThrows(IncusException.class, () -> InstanceLifecycle.startInstance(incus, InstanceName.of(NAME)));
         verify(incus, times(1)).start(NAME);
     }
 
     @Test
     void aNormalStartDoesNotTouchTheNic() {
         var incus = mock(IncusClient.class);
-        InstanceLifecycle.startInstance(incus, NAME);
+        InstanceLifecycle.startInstance(incus, InstanceName.of(NAME));
 
         verify(incus).start(NAME);
         verify(incus, never()).findNic(any(), any());
@@ -158,7 +159,7 @@ class IpFilteringFallbackTest {
                         .put(Metadata.TYPE, Metadata.TYPE_CLONE).build()).build();
 
         assertThrows(IllegalArgumentException.class,
-                () -> InstanceLifecycle.startTemplate(incus, NAME, new IncusClient.InstanceRead(instance, null), RecordingOutput.QUIET));
+                () -> InstanceLifecycle.startTemplate(incus, InstanceName.of(NAME), new IncusClient.InstanceRead(instance, null), RecordingOutput.QUIET));
         verify(incus, never()).start(any());
     }
 

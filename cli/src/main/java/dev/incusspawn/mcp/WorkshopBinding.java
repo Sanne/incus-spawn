@@ -1,6 +1,6 @@
 package dev.incusspawn.mcp;
 
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.workshop.StagingStore;
@@ -44,7 +44,7 @@ final class WorkshopBinding {
      */
     static WorkshopBinding bind(Function<String, Map<String, String>> metadata, String instance, StagingStore store)
             throws Refused {
-        if (instance == null || !InstanceNames.isValid(instance)) {
+        if (instance == null || !InstanceName.isValid(instance)) {
             throw new Refused("isx mcp --workshop serves one workshop instance, named by --caller-instance; "
                     + "the proxy runs it for each connection to mcp.isx.internal/workshop");
         }

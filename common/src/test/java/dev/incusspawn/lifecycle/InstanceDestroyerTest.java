@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.RecordingOutput;
@@ -35,7 +36,7 @@ class InstanceDestroyerTest {
                 underStep.events());
 
         var named = RecordingOutput.during(() ->
-                InstanceDestroyer.saidRemoved("ws", List.of("herdr", "Rex"), BuildOutput.bound()));
+                InstanceDestroyer.saidRemoved(InstanceName.of("ws"), List.of("herdr", "Rex"), BuildOutput.bound()));
         assertEquals(List.of(
                 new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed ws from herdr"),
                 new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed ws from Rex")),
@@ -47,7 +48,7 @@ class InstanceDestroyerTest {
         var daemon = new FakeIncusDaemon().container("orphan", Map.of(Metadata.MCP_SESSION, "3-300"));
         daemon.clearRequests();
 
-        assertFalse(InstanceDestroyer.deleteHeldIf(daemon.client(), "orphan",
+        assertFalse(InstanceDestroyer.deleteHeldIf(daemon.client(), InstanceName.of("orphan"),
                 instance -> "2-200".equals(instance.path("config").path(Metadata.MCP_SESSION).asText())).isPresent());
 
         var requests = daemon.requests().stream().filter(r -> !r.startsWith("GET /1.0/operations/")).toList();
@@ -61,14 +62,14 @@ class InstanceDestroyerTest {
     @Test
     void aMarkThatCannotBeWrittenDeletesNothing() {
         var daemon = new FakeIncusDaemon();
-        assertThrows(IncusException.class, () -> InstanceDestroyer.deleteHeldIf(daemon.client(), "gone", config -> true));
+        assertThrows(IncusException.class, () -> InstanceDestroyer.deleteHeldIf(daemon.client(), InstanceName.of("gone"), config -> true));
     }
 
     @Test
     void aFailedReadUnderTheMarkTakesTheMarkBack() {
         var daemon = new FakeIncusDaemon().container("orphan", Map.of(Metadata.MCP_SESSION, "2-200"))
                 .failInstanceReads(500);
-        assertThrows(IncusException.class, () -> InstanceDestroyer.deleteHeldIf(daemon.client(), "orphan", config -> true));
+        assertThrows(IncusException.class, () -> InstanceDestroyer.deleteHeldIf(daemon.client(), InstanceName.of("orphan"), config -> true));
         daemon.failInstanceReads(0);
         // Left behind, the mark would leave the orphan busy for good: never reaped, never adopted.
         assertTrue(daemon.instance("orphan").path("config").path(Metadata.PENDING_OP).asText("").isEmpty());
@@ -79,7 +80,7 @@ class InstanceDestroyerTest {
         var daemon = new FakeIncusDaemon().container("orphan", Map.of(Metadata.MCP_SESSION, "2-200"));
         daemon.clearRequests();
 
-        assertTrue(InstanceDestroyer.deleteHeldIf(daemon.client(), "orphan", instance -> true).isPresent());
+        assertTrue(InstanceDestroyer.deleteHeldIf(daemon.client(), InstanceName.of("orphan"), instance -> true).isPresent());
 
         long instanceGets = daemon.requests().stream().filter("GET /1.0/instances/orphan"::equals).count();
         assertEquals(1, instanceGets, () -> "should read the instance once under the mark:\n  "
@@ -97,7 +98,7 @@ class InstanceDestroyerTest {
 
         try (var batch = incus.deleteBatch()) {
             for (var name : List.of("a", "b", "c")) {
-                InstanceDestroyer.deleteHeld(incus, name);
+                InstanceDestroyer.deleteHeld(incus, InstanceName.of(name));
             }
         }
 

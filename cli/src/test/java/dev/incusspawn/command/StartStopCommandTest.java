@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.RecordingOutput;
@@ -49,10 +50,10 @@ class StartStopCommandTest {
         var command = new StartCommand();
         command.name = "dev";
         command.preparer = (incus, name, out) -> {
-            assertTrue(locks.isHeldByOther(name), "prepared under the lock");
+            assertTrue(locks.isHeldByOther(name.value()), "prepared under the lock");
             // Shared start code opens the same header when called standalone; StartCommand suppresses the duplicate
             try (var ignored = out.header("Starting " + name, null)) {
-                prepared.add(name);
+                prepared.add(name.value());
             }
         };
 
@@ -65,6 +66,17 @@ class StartStopCommandTest {
         assertEquals(List.of("Starting dev"), recorded.events(RecordingOutput.Kind.HEADER).stream()
                 .map(RecordingOutput.Event::msg).toList(), "header printed once even when shared code opens the same one");
         assertEquals(List.of("dev ready"), recorded.events(RecordingOutput.Kind.SUCCESS).stream()
+                .map(RecordingOutput.Event::msg).toList());
+    }
+
+    /** A name Incus could never have is an instance that is not there, not a failure of isx's own (#3163). */
+    @Test
+    void startSaysANameIncusWouldNotAcceptIsNoInstance() throws Exception {
+        var command = new StartCommand();
+        command.name = "no_\u001b[2Jsuch";
+        var recorded = RecordingOutput.during(() -> assertEquals(1,
+                assertDoesNotThrow(() -> command.start(new FakeIncusDaemon().client(), new Locks())).getResultValue()));
+        assertEquals(List.of("no instance named 'no_ [2Jsuch' found."), recorded.events(RecordingOutput.Kind.ERROR).stream()
                 .map(RecordingOutput.Event::msg).toList());
     }
 
@@ -89,7 +101,7 @@ class StartStopCommandTest {
         var locks = new Locks();
         locks.held.add("dev");
         var recorded = RecordingOutput.during(() -> {
-            var refused = assertThrows(InstancePrep.Refused.class, () -> InstanceStart.start(daemon.client(), locks, "dev",
+            var refused = assertThrows(InstancePrep.Refused.class, () -> InstanceStart.start(daemon.client(), locks, InstanceName.of("dev"),
                     dev.incusspawn.util.BuildOutput.bound(), (i, n, o) -> fail("never prepared without the lock"),
                     Duration.ofMillis(300)));
             assertEquals("'dev' is still in use by another isx process after 0 seconds.\n" + InstanceStart.BUSY_ADVICE, refused.getMessage());

@@ -5,6 +5,7 @@ import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 
@@ -123,15 +124,15 @@ final class GuestUpdate {
      * Not a step that fails: a leftover it cannot remove is no reason to keep the old template,
      * so it is only warned about.
      */
-    static void emptyTmp(IncusClient incus, String name) {
+    static void emptyTmp(IncusClient incus, InstanceName name) {
         try {
-            var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
+            var result = GuestExec.in(incus, name.value()).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
             if (!result.success()) {
-                BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
+                BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", name),
                         TerminalText.guest(SecretRedactor.scrubGuest(result.stderr()).strip()));
             }
         } catch (RuntimeException e) {
-            BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
+            BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", name),
                     lines(e.getMessage()));
         }
     }

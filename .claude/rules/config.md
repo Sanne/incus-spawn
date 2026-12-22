@@ -128,7 +128,7 @@ The TUI stays resilient (surfaces the conflict as a status warning but still lis
 `isx doctor` reports both conflicts (warnings) and cross-layer overrides (informational -- this explains the "built image doesn't match the file I'm editing" confusion).
 Plain `ImageDef.loadAll()` still returns the resolved map (last-writer-wins) and emits a one-line conflict warning via its warnings consumer, so existing callers are unaffected.
 Files that fail to parse are recorded too (`LayeredDefinitions.parseFailures()`, `ToolDefLoader.parseFailures()`).
-So are image definitions refused at load because their `name:` or `parent:` is not a valid Incus instance name (`InstanceNames`).
+So are image definitions refused at load because their `name:` or `parent:` is not a valid Incus instance name (`InstanceName`).
 So are image definitions on a parent cycle (#1443), found once every layer is loaded since an override can close one: one warning names the cycle and its files, and every template on it is dropped (`LayeredDefinitions.refuse`), so no chain walk (`ImageDef.ancestors`, `inheritTypes`) can loop.
 So are tool definitions refused at load because a credential namespace they name is not an identifier (`ToolDefValidator.invalidNamespace`).
 So are tool files with no `name:`, or a blank one, as a template without one is.

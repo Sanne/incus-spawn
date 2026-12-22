@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -36,18 +37,18 @@ public interface HostIntegration {
      * every such start, so it must cost nothing once done; {@code instance} is a read the caller
      * already holds. Never throws: what failed is a warning to {@code out}.
      */
-    void started(IncusClient incus, String name, JqValue instance, Output out);
+    void started(IncusClient incus, InstanceName name, JqValue instance, Output out);
 
     /**
      * Before isx stops the instance ({@code isx stop}, the TUI, {@code isx mcp}), under its stop
      * mark: a tool that would start it again, such as herdr reconnecting, is told to leave it be.
      * Must cost nothing but a read of host state when there is nothing to do. Never throws.
      */
-    default void stopping(String name, Output out) {
+    default void stopping(InstanceName name, Output out) {
     }
 
     /** After a stop that {@link #stopping} preceded failed: undo it, the instance still runs. Never throws. */
-    default void stopFailed(String name, Output out) {
+    default void stopFailed(InstanceName name, Output out) {
     }
 
     /** How the tool is named in what isx prints, such as {@code Rex}. */
@@ -66,7 +67,7 @@ public interface HostIntegration {
      * Returns whether it removed the instance from the tool, which the caller says once its own
      * live step has ended, as the first start said it added it; a warning goes to {@code out}.
      */
-    boolean destroyed(String name, Output out);
+    boolean destroyed(InstanceName name, Output out);
 
     /**
      * Whether this integration registered the instance with its tool and has not removed it: what
@@ -94,8 +95,8 @@ public interface HostIntegration {
             new RexIntegration(HostCommands.SYSTEM, dev.incusspawn.Environment::rexHostsDir));
 
     /** {@link #started} of every integration whose tool the instance's build installed. */
-    static void startedAll(IncusClient incus, String name, JqValue instance, Output out) {
-        for (var integration : due(BUILT_IN, name, instance)) integration.started(incus, name, instance, out);
+    static void startedAll(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        for (var integration : due(BUILT_IN, name.value(), instance)) integration.started(incus, name, instance, out);
     }
 
     /**
@@ -103,14 +104,14 @@ public interface HostIntegration {
      * (#3376): the caller {@linkplain Pending#finish finishes} it, which reports what they said.
      * Only the integrations not yet {@link #done} run, so a start with nothing to do starts no thread.
      */
-    static Pending startedAllInBackground(IncusClient incus, String name, JqValue instance) {
+    static Pending startedAllInBackground(IncusClient incus, InstanceName name, JqValue instance) {
         return startedInBackground(BUILT_IN, incus, name, instance);
     }
 
     /** {@link #startedAllInBackground} of {@code integrations}. */
-    static Pending startedInBackground(List<HostIntegration> integrations, IncusClient incus, String name,
+    static Pending startedInBackground(List<HostIntegration> integrations, IncusClient incus, InstanceName name,
                                        JqValue instance) {
-        var due = due(integrations, name, instance);
+        var due = due(integrations, name.value(), instance);
         if (due.isEmpty()) return Pending.NONE;
         var held = new HeldOutput();
         var task = new java.util.concurrent.FutureTask<Void>(() -> {
@@ -200,19 +201,19 @@ public interface HostIntegration {
     }
 
     /** {@link #stopping} of every integration: what it recorded for the instance decides, not its build. */
-    static void stoppingAll(String name, Output out) {
+    static void stoppingAll(InstanceName name, Output out) {
         for (var integration : BUILT_IN) integration.stopping(name, out);
         // Not an integration, but told at the same point of every stop isx makes
-        ZmxSocketForward.stopping(name);
+        ZmxSocketForward.stopping(name.value());
     }
 
     /**
      * {@link #stopFailed} of every integration, unless the instance stopped after all: a stop that
      * failed late, such as on its timeout, may still have stopped it. Never throws.
      */
-    static void stopFailedAll(IncusClient incus, String name, Output out) {
+    static void stopFailedAll(IncusClient incus, InstanceName name, Output out) {
         try {
-            var instance = incus.instanceMetadataOrThrow(name);
+            var instance = incus.instanceMetadataOrThrow(name.value());
             if (instance == null || "Stopped".equals(instance.path("status").asText(""))) return;
         } catch (RuntimeException e) {
             // Taken as still running: a machine left disabled for a running instance is the worse outcome
@@ -226,7 +227,7 @@ public interface HostIntegration {
      * Run {@code stop}, the caller's stop of the instance under its lock and mark, between
      * {@link #stoppingAll} and, when it throws, {@link #stopFailedAll}.
      */
-    static void stopAll(IncusClient incus, String name, Output out, Runnable stop) {
+    static void stopAll(IncusClient incus, InstanceName name, Output out, Runnable stop) {
         stoppingAll(name, out);
         try {
             stop.run();
@@ -237,7 +238,7 @@ public interface HostIntegration {
     }
 
     /** {@link #destroyed} of every integration; returns the {@link #shownName}s of those that removed the instance. */
-    static List<String> destroyedAll(String name, Output out) {
+    static List<String> destroyedAll(InstanceName name, Output out) {
         var removedFrom = new java.util.ArrayList<String>();
         for (var integration : BUILT_IN) {
             if (integration.destroyed(name, out)) removedFrom.add(integration.shownName());

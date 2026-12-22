@@ -4,6 +4,7 @@ import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
@@ -125,42 +126,42 @@ public final class HcIntegration implements HostIntegration {
     }
 
     @Override
-    public void started(IncusClient incus, String name, JqValue instance, Output out) {
-        var shown = line(name);
+    public void started(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        var shown = name.shown();
         // Never throws: an error here is a warning, never a failed branch or start
         try {
             if (!host.onPath(HC)) return;
             // Decided before any hc runs, so a start that adds nothing yet costs no host command
             if (!HostIntegration.trusted(instance)) {
                 out.step(format("Not adding %s to hc: its template is project-local or untrusted.", shown));
-                recordQuietly(name, NOT_ADDED, shown, out);
+                recordQuietly(name.value(), NOT_ADDED, shown, out);
                 return;
             }
             // Nothing recorded, so a later start, once the Host block is in place, adds it
-            if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
+            if (!reachable.test(name.value(), instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
                 out.step(format("Not adding %s to hc yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
                 return;
             }
             removeOrphans(out);
             // One first start at a time: a branch and an orchestrator's start must not both add it
             try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", waiting -> out.step(line(waiting)))) {
-                if (done(name)) return;
-                var retrying = RETRY.equals(firstLine(name));
-                var added = add(name);
+                if (done(name.value())) return;
+                var retrying = RETRY.equals(firstLine(name.value()));
+                var added = add(name.value());
                 var answer = lastJson(added.output());
                 if ("already_added".equals(errorKind(answer))) {
                     // A copy of an instance isx added answers with that instance's core id: its own core
                     // then gets a new id, as hc's hint says, and is added once more
-                    var source = copiedFrom(name);
-                    if (source != null && resetCopiedCore(name, source.id())) {
+                    var source = copiedFrom(name.value());
+                    if (source != null && resetCopiedCore(name.value(), source.id())) {
                         out.step(format("Giving %s its own id in hc: it is a copy of %s.", shown, line(source.name())));
-                        added = add(name);
+                        added = add(name.value());
                         answer = lastJson(added.output());
                     }
                 }
                 var id = added.ok() && answer != null ? answer.pathText("id", "") : "";
                 if (HC_ID.matcher(id).matches()) {
-                    record(name, id);
+                    record(name.value(), id);
                     out.step(format("Added %s to hc.", shown));
                     return;
                 }
@@ -168,31 +169,31 @@ public final class HcIntegration implements HostIntegration {
                     // hc saved a machine but did not say which: never removed by isx, so said once
                     out.warn(format("Added %s to hc, but could not read the id hc gave it.", shown),
                             format("isx does not remove it when the instance is destroyed: hc machine rm %s", shown));
-                    record(name, NOT_ADDED);
+                    record(name.value(), NOT_ADDED);
                     return;
                 }
                 if ("name_taken".equals(errorKind(answer))) {
                     // A first add that timed out after hc saved the machine: isx's own, at the instance's name
-                    var earlier = retrying ? listedIdOrNull(name) : null;
+                    var earlier = retrying ? listedIdOrNull(name.value()) : null;
                     if (earlier != null) {
-                        record(name, earlier);
+                        record(name.value(), earlier);
                         out.step(format("Added %s to hc.", shown));
                         return;
                     }
                     // The user's own machine of that name, which isx never replaces or removes
                     out.step(format("Not adding %s to hc: it already has a machine of that name.", shown));
-                    record(name, NOT_ADDED);
+                    record(name.value(), NOT_ADDED);
                     return;
                 }
                 var why = failure(added, answer);
                 if (!retrying) {
                     // Once more on the next start: the guest's sshd may not have been up yet
                     out.step(format("Could not add %s to hc yet (%s); isx tries again on its next start.", shown, why));
-                    record(name, RETRY);
+                    record(name.value(), RETRY);
                     return;
                 }
                 out.warn(format("Could not add %s to hc: %s", shown, why), advice(answer, shown));
-                record(name, NOT_ADDED);
+                record(name.value(), NOT_ADDED);
             }
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to hc", shown));
@@ -263,18 +264,18 @@ public final class HcIntegration implements HostIntegration {
     }
 
     @Override
-    public boolean destroyed(String name, Output out) {
+    public boolean destroyed(InstanceName name, Output out) {
         Path record;
         try {
-            record = record(name);
+            record = record(name.value());
         } catch (IllegalArgumentException e) {
             return false;
         }
         if (!Files.exists(record)) return false;
-        var shown = line(name);
+        var shown = name.shown();
         var removedMachine = false;
         try {
-            var id = recordedId(name);
+            var id = recordedId(name.value());
             if (id != null && !host.onPath(HC)) {
                 // Kept so a later isx with hc removes it, but not under the name: a new instance
                 // of that name must not be taken as already added (review of #1823)
@@ -287,7 +288,7 @@ public final class HcIntegration implements HostIntegration {
             }
             if (host.onPath(HC)) removeOrphans(out);
             if (id != null) {
-                var current = listedName(listed(), id, name);
+                var current = listedName(listed(), id, name.value());
                 if (current != null) {
                     var removed = host.run(QUICK, List.of(HC, "machine", "rm", current, "--json"));
                     if (!removed.ok()) {

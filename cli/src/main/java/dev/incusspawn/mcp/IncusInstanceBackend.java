@@ -13,6 +13,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.HostIntegration;
@@ -28,7 +29,6 @@ import dev.incusspawn.tool.OpencodeSetup;
 import dev.incusspawn.tool.PiSetup;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.HostLock;
 
 import java.io.InputStream;
@@ -222,7 +222,7 @@ final class IncusInstanceBackend implements InstanceBackend {
             throw new ToolError(ToolError.Code.REFUSED, "cannot create an instance from " + template + ": " + e.getMessage());
         }
         RuntimeSetup.RuntimeConfig runtime;
-        try (var ignored = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(template))) {
+        try (var ignored = BuildOutput.branchHeader(InstanceName.of(name).shown(), InstanceName.of(template).shown())) {
             runtime = BranchFlow.create(incus, preflight);
         } catch (RuntimeException e) {
             // A half-made branch is useless to the agent and invisible to the user; take it away.
@@ -270,7 +270,7 @@ final class IncusInstanceBackend implements InstanceBackend {
         var lock = locks.tryAcquire(name, Metadata.OP_DELETING);
         if (lock.isEmpty()) throw inUse(name);
         try (var held = lock.get()) {
-            InstanceDestroyer.deleteHeld(incus, name);
+            InstanceDestroyer.deleteHeld(incus, InstanceName.of(name));
             vmBootsHoldingSecret.remove(name);
             bootsUnread.remove(name);
         }
@@ -281,7 +281,7 @@ final class IncusInstanceBackend implements InstanceBackend {
         var lock = locks.tryAcquire(name, Metadata.OP_DELETING);
         if (lock.isEmpty()) throw inUse(name);
         try (var held = lock.get()) {
-            return InstanceDestroyer.deleteHeldIf(incus, name,
+            return InstanceDestroyer.deleteHeldIf(incus, InstanceName.of(name),
                     instance -> session.equals(instance.path("config").path(Metadata.MCP_SESSION).asText(null))
                             // Started since the caller saw it stopped: someone may be in it now.
                             && (!onlyIfStopped || "Stopped".equals(instance.path("status").asText())))
@@ -309,11 +309,11 @@ final class IncusInstanceBackend implements InstanceBackend {
                     // Stamped first: stopped without it, the next sweep would destroy it as any stopped orphan.
                     () -> {
                         incus.configUpdate(name, new java.util.HashMap<String, Object>(stamps));
-                        HostIntegration.stoppingAll(name, BuildOutput.bound());
+                        HostIntegration.stoppingAll(InstanceName.of(name), BuildOutput.bound());
                         kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
                     },
                     () -> {
-                        HostIntegration.stopFailedAll(incus, name, BuildOutput.bound());
+                        HostIntegration.stopFailedAll(incus, InstanceName.of(name), BuildOutput.bound());
                         unstampIfRunning(name, stamps);
                     });
         } catch (IncusException e) {
@@ -351,7 +351,7 @@ final class IncusInstanceBackend implements InstanceBackend {
         try (var held = lock.get()) {
             incus.setPendingOperation(name, Metadata.OP_STOPPING);
             try {
-                HostIntegration.stopAll(incus, name, BuildOutput.bound(), () -> {
+                HostIntegration.stopAll(incus, InstanceName.of(name), BuildOutput.bound(), () -> {
                     kept.get().beforeStop(incus, name, incarnation, lastUsed);
                     incus.stop(name);
                 });
@@ -368,7 +368,7 @@ final class IncusInstanceBackend implements InstanceBackend {
         var lock = locks.tryAcquire(name, Metadata.OP_STARTING);
         if (lock.isEmpty()) throw inUse(name);
         try (var held = lock.get()) {
-            InstancePrep.prepare(incus, name, dev.incusspawn.util.BuildOutput.bound());
+            InstancePrep.prepare(incus, InstanceName.of(name), dev.incusspawn.util.BuildOutput.bound());
         } catch (InstancePrep.Refused e) {
             if (e.missing()) throw new ToolError(ToolError.Code.NOT_FOUND, "'" + name + "' does not exist.");
             throw new ToolError(ToolError.Code.REFUSED, "could not start '" + name + "': " + e.getMessage());
@@ -458,7 +458,7 @@ final class IncusInstanceBackend implements InstanceBackend {
             // A missed boot only: the delivery wants the whole instance, and this read is its first request
             var instance = incus.instanceMetadataOrThrow(name);
             if (instance == null) return;
-            var found = InstanceLifecycle.giveSecretIfMissing(incus, name, instance, dev.incusspawn.util.BuildOutput.bound());
+            var found = InstanceLifecycle.giveSecretIfMissing(incus, InstanceName.of(name), instance, dev.incusspawn.util.BuildOutput.bound());
             var asked = instance.pathText("last_used_at", "");
             if (found == InstanceLifecycle.BootSecret.UNREAD) {
                 if (bootsUnread.size() >= 1024) {

@@ -9,6 +9,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ClaudeSetup;
 import dev.incusspawn.tool.GhSetup;
@@ -412,7 +413,7 @@ class UnbakedGitIdentityTest {
         var gh = new RecordingGh();
         var warnings = new ArrayList<String>();
 
-        InstanceLifecycle.reconcileAccountIdentities(incus, NAME, withToken(), Map.of("github", gh),
+        InstanceLifecycle.reconcileAccountIdentities(incus, InstanceName.of(NAME), withToken(), Map.of("github", gh),
                 Output.diagnosticsTo(warnings::add));
 
         assertEquals(List.of(), warnings);
@@ -437,7 +438,7 @@ class UnbakedGitIdentityTest {
             gh.lacks = true;
             var warnings = new ArrayList<String>();
 
-            InstanceLifecycle.reconcileAccountIdentities(incus, NAME, withToken(), Map.of("github", gh),
+            InstanceLifecycle.reconcileAccountIdentities(incus, InstanceName.of(NAME), withToken(), Map.of("github", gh),
                     Output.diagnosticsTo(warnings::add));
 
             assertEquals(List.of(), warnings, stamps.toString());
@@ -449,7 +450,7 @@ class UnbakedGitIdentityTest {
 
     private static void reconcile(FakeIncusDaemon daemon, RecordingGh gh) throws Exception {
         var warnings = new ArrayList<String>();
-        InstanceLifecycle.reconcileAccountIdentities(readyClient(daemon), NAME, withToken(), Map.of("github", gh),
+        InstanceLifecycle.reconcileAccountIdentities(readyClient(daemon), InstanceName.of(NAME), withToken(), Map.of("github", gh),
                 Output.diagnosticsTo(warnings::add));
         assertEquals(List.of(), warnings);
     }
@@ -462,7 +463,7 @@ class UnbakedGitIdentityTest {
         var gh = new RecordingGh();
         var warnings = new ArrayList<String>();
 
-        InstanceLifecycle.reconcileAccountIdentities(incus, NAME, withToken(), Map.of("github", gh),
+        InstanceLifecycle.reconcileAccountIdentities(incus, InstanceName.of(NAME), withToken(), Map.of("github", gh),
                 Output.diagnosticsTo(warnings::add));
 
         assertEquals(List.of("me"), gh.rebaked);
@@ -471,7 +472,7 @@ class UnbakedGitIdentityTest {
                 daemon.instance(NAME).path("config").path(Metadata.accountIdentityKey("github")).asText(),
                 "the stamp now says what was derived, so the next start does not do it again");
 
-        InstanceLifecycle.reconcileAccountIdentities(incus, NAME, withToken(), Map.of("github", gh),
+        InstanceLifecycle.reconcileAccountIdentities(incus, InstanceName.of(NAME), withToken(), Map.of("github", gh),
                 Output.diagnosticsTo(warnings::add));
         assertEquals(List.of("me"), gh.rebaked, "repaired once");
     }
@@ -485,7 +486,7 @@ class UnbakedGitIdentityTest {
         gh.fail = true;
         var warnings = new ArrayList<String>();
 
-        InstanceLifecycle.reconcileAccountIdentities(readyClient(daemon), NAME, withToken(),
+        InstanceLifecycle.reconcileAccountIdentities(readyClient(daemon), InstanceName.of(NAME), withToken(),
                 Map.of("github", gh), Output.diagnosticsTo(warnings::add));
 
         assertEquals(1, warnings.size(), warnings.toString());
@@ -504,13 +505,13 @@ class UnbakedGitIdentityTest {
         var gh = new RecordingGh();
         gh.fail = true;
         var failed = RecordingOutput.during(() -> InstanceLifecycle.reconcileAccountIdentities(
-                readyClient(new FakeIncusDaemon().container(NAME, stamps)), NAME, withToken(), Map.of("github", gh),
+                readyClient(new FakeIncusDaemon().container(NAME, stamps)), InstanceName.of(NAME), withToken(), Map.of("github", gh),
                 dev.incusspawn.util.BuildOutput.bound()));
         assertEquals(List.of(RecordingOutput.Kind.STEP_START, RecordingOutput.Kind.ABANDON_STEP, RecordingOutput.Kind.WARN),
                 failed.events().stream().map(RecordingOutput.Event::kind).toList(), failed.events()::toString);
 
         var noAddress = RecordingOutput.during(() -> InstanceLifecycle.reconcileAccountIdentities(
-                addresslessClient(new FakeIncusDaemon().container(NAME, stamps)), NAME, withToken(),
+                addresslessClient(new FakeIncusDaemon().container(NAME, stamps)), InstanceName.of(NAME), withToken(),
                 Map.of("github", new RecordingGh()), dev.incusspawn.util.BuildOutput.bound()));
         assertEquals(List.of(RecordingOutput.Kind.WARN),
                 noAddress.events().stream().map(RecordingOutput.Event::kind).toList(), noAddress.events()::toString);

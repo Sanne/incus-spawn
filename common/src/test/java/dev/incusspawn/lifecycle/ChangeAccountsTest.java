@@ -4,6 +4,7 @@ import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,7 +57,7 @@ class ChangeAccountsTest {
 
     private static Map<String, String> change(FakeIncusDaemon daemon, Map<String, String> changes) throws Exception {
         var config = Jjq.spawnConfig(CONFIG);
-        return InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        return InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 dev.incusspawn.config.AccountSelection.namespaceSetups(config), changes, RecordingOutput.QUIET).pins();
     }
 
@@ -199,7 +200,7 @@ class ChangeAccountsTest {
         var config = Jjq.spawnConfig(CONFIG);
         var out = new RecordingOutput();
 
-        var after = InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        var after = InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 AccountSelection.namespaceSetups(config), Map.of("github", "bot"), out).pins();
 
         assertEquals("bot", after.get("github"), "the token stays in use: the move is made");
@@ -218,7 +219,7 @@ class ChangeAccountsTest {
         var config = Jjq.spawnConfig(CONFIG);
         var out = new RecordingOutput();
 
-        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 AccountSelection.namespaceSetups(config), Map.of("claude", "other-sub"), out);
 
         assertEquals(List.of(), out.events(RecordingOutput.Kind.WARN));
@@ -234,7 +235,7 @@ class ChangeAccountsTest {
         var config = Jjq.spawnConfig(CONFIG);
         var out = new RecordingOutput();
 
-        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 AccountSelection.namespaceSetups(config), Map.of("github", "me"), out);
 
         assertEquals("me", get(daemon, Metadata.accountKey("github")));
@@ -267,7 +268,7 @@ class ChangeAccountsTest {
         var out = new RecordingOutput();
         var changes = new HashMap<String, String>();
         changes.put("github", null);
-        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 AccountSelection.namespaceSetups(config), changes, out);
         return out.events(RecordingOutput.Kind.WARN);
     }
@@ -297,7 +298,7 @@ class ChangeAccountsTest {
         var daemon = new FakeIncusDaemon().instance(NAME, "container", "Stopped", Map.of(Metadata.PROFILE, "tpl-copilot"));
         var config = Jjq.spawnConfig(CONFIG);
 
-        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+        InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
                 AccountSelection.namespaceSetups(config), Map.of("github", "bot"), new RecordingOutput());
 
         var instance = "/1.0/instances/" + NAME;

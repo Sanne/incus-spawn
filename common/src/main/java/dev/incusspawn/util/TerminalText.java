@@ -27,11 +27,12 @@ import java.util.Objects;
  *       carriage-return frame kept ({@link BuildOutput#guestText}), after the credential shapes in
  *       it were scrubbed: it takes a {@link ScrubbedText}.</li>
  * </ul>
- * {@link #concat}, {@link #join} and {@link #format} join only {@code TerminalText}, so
+ * {@link #concat}, {@link #join} and {@link #format} join only {@code TerminalText} and what
+ * {@link ShowsAsText}, such as a validated instance name, so
  * {@code "x" + text} is a plain {@code String} again, which a call site cannot hand the seam: a
  * mistake fails to compile, or fails the gate, instead of reaching the terminal.
  */
-public final class TerminalText {
+public final class TerminalText implements ShowsAsText {
 
     private final String text;
 
@@ -150,9 +151,9 @@ public final class TerminalText {
     }
 
     /** The parts, one after the other. */
-    public static TerminalText concat(TerminalText... parts) {
+    public static TerminalText concat(ShowsAsText... parts) {
         var joined = new StringBuilder();
-        for (var part : parts) joined.append(part.text);
+        for (var part : parts) joined.append(part.shown().text);
         return new TerminalText(joined.toString());
     }
 
@@ -167,7 +168,7 @@ public final class TerminalText {
      * a number is first made a {@link #number}, so no conversion can show something the arguments
      * do not hold.
      */
-    public static TerminalText format(String template, TerminalText... args) {
+    public static TerminalText format(String template, ShowsAsText... args) {
         var out = new StringBuilder(template.length() + 16 * args.length);
         int next = 0;
         for (int i = 0; i < template.length(); i++) {
@@ -182,7 +183,7 @@ public final class TerminalText {
                 out.append('%');
             } else if (conversion == 's') {
                 if (next >= args.length) throw new IllegalArgumentException("too few arguments for " + template);
-                out.append(args[next++].text);
+                out.append(args[next++].shown().text);
             } else {
                 throw new IllegalArgumentException("only %s and %% are TerminalText conversions: " + template);
             }
@@ -194,6 +195,11 @@ public final class TerminalText {
     /** Whether nothing but whitespace is drawn. */
     public boolean isBlank() {
         return text.isBlank();
+    }
+
+    @Override
+    public TerminalText shown() {
+        return this;
     }
 
     /** The text, safe to draw. */

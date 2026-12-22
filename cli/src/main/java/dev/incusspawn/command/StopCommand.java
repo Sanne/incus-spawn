@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.HostIntegration;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
@@ -54,8 +55,9 @@ public class StopCommand extends BaseCommand {
             BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
             return CommandResult.valueOf(1);
         }
+        var box = InstanceName.of(name);
         try (var block = BuildOutput.header(format("Stopping %s", shown))) {
-            try (var held = InstanceStart.lock(locks, name, Metadata.OP_STOPPING, BuildOutput.bound(), wait)) {
+            try (var held = InstanceStart.lock(locks, box, Metadata.OP_STOPPING, BuildOutput.bound(), wait)) {
                 boolean stopped;
                 // The status as the marked read saw it: no request of its own
                 var status = new java.util.concurrent.atomic.AtomicReference<String>("");
@@ -72,10 +74,10 @@ public class StopCommand extends BaseCommand {
                     }, () -> {
                         BuildOutput.stepStart("Shutting down instance");
                         shuttingDown.set(true);
-                        HostIntegration.stoppingAll(name, BuildOutput.bound());
+                        HostIntegration.stoppingAll(box, BuildOutput.bound());
                         kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
                     },
-                            () -> HostIntegration.stopFailedAll(incus, name, BuildOutput.bound()));
+                            () -> HostIntegration.stopFailedAll(incus, box, BuildOutput.bound()));
                 } catch (RuntimeException e) {
                     if (shuttingDown.get()) BuildOutput.stepBreak();
                     BuildOutput.error(format("could not stop %s: %s", shown, lines(failure(e))));

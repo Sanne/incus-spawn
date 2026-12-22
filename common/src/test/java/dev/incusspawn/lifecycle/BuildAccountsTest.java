@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -75,7 +76,7 @@ class BuildAccountsTest {
         var incus = daemon.client();
         var seenByTheProxy = new ArrayList<String>();
 
-        var started = BuildAccounts.start(incus, "tpl-q-rebuilding", Map.of("github", "bot"), "tpl-q", () -> {
+        var started = BuildAccounts.start(incus, InstanceName.of("tpl-q-rebuilding"), Map.of("github", "bot"), "tpl-q", () -> {
             var instance = daemon.instance("tpl-q-rebuilding");
             seenByTheProxy.add(instance.path("status").asText() + " "
                     + instance.path("config").path(Metadata.STATIC_IP).asText() + " "
@@ -97,7 +98,7 @@ class BuildAccountsTest {
         var daemon = new FakeIncusDaemon().container("tpl-q-rebuilding",
                 Map.of(Metadata.accountIdentityKey("claude"), "oauth"));
         var refreshes = new ArrayList<String>();
-        var started = BuildAccounts.start(daemon.client(), "tpl-q-rebuilding", Map.of(), "tpl-q",
+        var started = BuildAccounts.start(daemon.client(), InstanceName.of("tpl-q-rebuilding"), Map.of(), "tpl-q",
                 () -> refreshes.add("refresh"));
         assertNotNull(started.address());
         assertEquals(List.of("refresh"), refreshes);
@@ -116,7 +117,7 @@ class BuildAccountsTest {
         var daemon = new FakeIncusDaemon().container("tpl-q-rebuilding",
                 Map.of(Metadata.accountKey("github"), "bot"));
 
-        var started = BuildAccounts.start(daemon.client(), "tpl-q-rebuilding", Map.of(), "tpl-q", () -> {});
+        var started = BuildAccounts.start(daemon.client(), InstanceName.of("tpl-q-rebuilding"), Map.of(), "tpl-q", () -> {});
 
         assertNotNull(started.address());
     }

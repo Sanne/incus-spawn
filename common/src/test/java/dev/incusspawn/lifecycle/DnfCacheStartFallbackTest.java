@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +46,7 @@ class DnfCacheStartFallbackTest {
             var daemon = withCache(failure);
             var out = new RecordingOutput();
 
-            InstanceLifecycle.startInstance(daemon.client(), NAME, out);
+            InstanceLifecycle.startInstance(daemon.client(), InstanceName.of(NAME), out);
 
             assertFalse(daemon.instanceDevices(NAME).containsKey(DnfCacheDevice.NAME), failure);
             assertEquals(List.of(NAME + " start", NAME + " start"), daemon.stateActions(), failure);
@@ -62,7 +63,7 @@ class DnfCacheStartFallbackTest {
     void aStartThatFailsOnAnIdMappingClashNamesTheOtherInstance() {
         var out = new RecordingOutput();
 
-        InstanceLifecycle.startInstance(withCache(IDMAP_CONFLICT).client(), NAME, out);
+        InstanceLifecycle.startInstance(withCache(IDMAP_CONFLICT).client(), InstanceName.of(NAME), out);
 
         var details = out.events().stream().filter(e -> e.kind() == RecordingOutput.Kind.WARN)
                 .findFirst().orElseThrow().details();
@@ -79,7 +80,7 @@ class DnfCacheStartFallbackTest {
                 .failStartWithDevice("repo", "Failed to start device \"repo\": Missing source path \"/src\"");
 
         var e = assertThrows(IncusException.class,
-                () -> InstanceLifecycle.startInstance(daemon.client(), NAME, RecordingOutput.FAIL_ON_WARN));
+                () -> InstanceLifecycle.startInstance(daemon.client(), InstanceName.of(NAME), RecordingOutput.FAIL_ON_WARN));
 
         assertTrue(e.getMessage().contains("\"repo\""), e.getMessage());
         assertTrue(daemon.instanceDevices(NAME).containsKey(DnfCacheDevice.NAME));
@@ -97,7 +98,7 @@ class DnfCacheStartFallbackTest {
                 .doThrow(new IncusException("Failed to start device \"eth0\": Failed to run: ebtables -t filter"))
                 .doNothing().when(incus).start(NAME);
 
-        InstanceLifecycle.startInstance(incus, NAME, new RecordingOutput());
+        InstanceLifecycle.startInstance(incus, InstanceName.of(NAME), new RecordingOutput());
 
         verify(incus).deviceRemove(NAME, DnfCacheDevice.NAME);
         verify(incus).deviceConfigSet(NAME, "eth0", "security.ipv4_filtering", "false");

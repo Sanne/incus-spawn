@@ -9,6 +9,7 @@ import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.MachineType;
@@ -587,7 +588,7 @@ public final class HostResourceSetup {
      * that read does not hold, one an earlier start removed, is not removed again, and the rest go
      * in one write, since each removal is a read and a write of the instance.
      */
-    public static void removeStaleDevices(IncusClient incus, String container,
+    public static void removeStaleDevices(IncusClient incus, InstanceName container,
                                           JqValue instanceMetadata, Output out) {
         var hrJson = instanceMetadata.getField("config").pathText(Metadata.HOST_RESOURCES, "");
         var resources = deserialize(hrJson, out);
@@ -601,18 +602,18 @@ public final class HostResourceSetup {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
                 stale.addAll(names.stale(hr, instanceMetadata));
-                warnings.add(() -> out.warn(lines(e.getMessage()), format("%s starts without it.", line(container))));
+                warnings.add(() -> out.warn(lines(e.getMessage()), format("%s starts without it.", container)));
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
                 stale.addAll(names.stale(hr, instanceMetadata));
                 warnings.add(() -> out.warn(format("The host resource %s is no longer on the host, so %s starts without it.",
-                                line(hr.getSource()), line(container)),
+                                line(hr.getSource()), container),
                         "A branch made after it is back mounts it again."));
             }
         }
-        removeHeldDevices(incus, container, instanceMetadata, stale);
+        removeHeldDevices(incus, container.value(), instanceMetadata, stale);
         warnings.forEach(Runnable::run);
     }
 
@@ -653,7 +654,7 @@ public final class HostResourceSetup {
      *
      * @return what to report once the write is made, in the resources' order
      */
-    public static List<Runnable> planForInstance(String container, List<ImageDef.HostResource> resources,
+    public static List<Runnable> planForInstance(InstanceName container, List<ImageDef.HostResource> resources,
                                                  MachineType machineType, JqValue instance, InstanceUpdate update) {
         resources.forEach(HostResourceSetup::requireAllowedMountTarget);
         var names = HostDeviceNames.of(resources);
@@ -664,7 +665,7 @@ public final class HostResourceSetup {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
                     removeHeld(names.held(hr), instance, update);
-                    reports.add(() -> BuildOutput.warn(lines(e.getMessage()), format("%s is made without it.", line(container))));
+                    reports.add(() -> BuildOutput.warn(lines(e.getMessage()), format("%s is made without it.", container)));
                     continue;
                 }
             }

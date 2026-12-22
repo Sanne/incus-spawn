@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +46,7 @@ class StaleInboxTest {
         var daemon = withInbox(deleted);
 
         // The overload without an output reports to the bound one
-        var out = RecordingOutput.during(() -> InstanceLifecycle.prepareForStart(daemon.client(), NAME));
+        var out = RecordingOutput.during(() -> InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME)));
         var said = String.join("\n", out.warnings());
 
         assertTrue(daemon.instance(NAME).path("devices").path(InstanceLifecycle.INBOX_DEVICE).isMissingNode(),
@@ -61,11 +62,11 @@ class StaleInboxTest {
         var inbox = tmp.resolve("inbox");
         var daemon = withInbox(inbox);
         var said = new java.util.ArrayList<String>();
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(said));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(said));
 
         Files.createDirectories(inbox);
         said.clear();
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(said));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(said));
 
         var device = daemon.instance(NAME).path("devices").path(InstanceLifecycle.INBOX_DEVICE);
         assertEquals("disk", device.path("type").asText(), device.toString());
@@ -82,10 +83,10 @@ class StaleInboxTest {
     void inboxStillMissingStaysRememberedAndQuiet(@TempDir Path tmp) {
         var daemon = withInbox(tmp.resolve("deleted"));
         var said = new java.util.ArrayList<String>();
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(said));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(said));
         said.clear();
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(said));
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), RecordingOutput.into(said));
 
         assertEquals(java.util.List.of(), said, "the warning was given once, at the removal");
         assertTrue(daemon.instance(NAME).path("devices").path(InstanceLifecycle.INBOX_DEVICE).isMissingNode());
@@ -99,7 +100,7 @@ class StaleInboxTest {
         var out = new RecordingOutput();
 
         // Only there: the bound output, the terminal under the TUI, hears nothing
-        var bound = RecordingOutput.during(() -> InstanceLifecycle.prepareForStart(daemon.client(), NAME, out));
+        var bound = RecordingOutput.during(() -> InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME), out));
 
         assertEquals(List.of(), bound.events());
         var warned = out.events(RecordingOutput.Kind.WARN);
@@ -113,7 +114,7 @@ class StaleInboxTest {
     void healthyInboxIsKeptAtNoExtraRequest(@TempDir Path tmp) throws Exception {
         var daemon = withInbox(Files.createDirectories(tmp.resolve("inbox")));
 
-        InstanceLifecycle.prepareForStart(daemon.client(), NAME);
+        InstanceLifecycle.prepareForStart(daemon.client(), InstanceName.of(NAME));
 
         assertFalse(daemon.instance(NAME).path("devices").path(InstanceLifecycle.INBOX_DEVICE).isMissingNode());
         assertEquals(1, daemon.requests().size(), String.join("\n", daemon.requests()));

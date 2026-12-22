@@ -4,7 +4,7 @@ import dev.incusspawn.util.Output;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.IncusClient;
-import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.HostLock;
 
 import java.io.IOException;
@@ -48,7 +48,7 @@ public final class TemplateLock {
 
     /** One file per template name, kept: deleting it would let two processes lock different files. */
     static Path lockFile(String template) {
-        if (!InstanceNames.isValid(template)) {
+        if (!InstanceName.isValid(template)) {
             throw new IllegalArgumentException("'" + template + "' is not an instance name");
         }
         return Environment.lockDir().resolve("templates").resolve(template + ".lock");
@@ -64,7 +64,7 @@ public final class TemplateLock {
      */
     public static Optional<Held> building(String template) {
         // As for reading: no instance has such a name, so no other build can be under way on it
-        if (!InstanceNames.isValid(template)) return Optional.of(() -> {});
+        if (!InstanceName.isValid(template)) return Optional.of(() -> {});
         var file = Environment.lockDir().resolve("template-builds").resolve(template + ".lock");
         try {
             Held held = HostLock.acquireOrDegrade(file, "building or updating template '" + template + "'",
@@ -96,7 +96,7 @@ public final class TemplateLock {
      * @throws HostLock.HostLockException if a swap holds it past {@link HostLock#TIMEOUT}
      */
     public static Held reading(String template, Output out) {
-        if (!InstanceNames.isValid(template)) return () -> {};
+        if (!InstanceName.isValid(template)) return () -> {};
         return HostLock.acquireShared(lockFile(template), "replacing template '" + template + "'", waiting -> out.note(line(waiting)), degraded -> Warnings.warn(lines(degraded)))::close;
     }
 
@@ -107,7 +107,7 @@ public final class TemplateLock {
      * @return the hold, released by closing it; empty while a swap holds the template
      */
     public static Optional<Held> tryReading(String template) {
-        if (!InstanceNames.isValid(template)) return Optional.of(() -> {});
+        if (!InstanceName.isValid(template)) return Optional.of(() -> {});
         try {
             Held held = HostLock.acquireShared(lockFile(template), "replacing template '" + template + "'",
                     message -> {}, degraded -> Warnings.warn(lines(degraded)), Duration.ZERO)::close;
@@ -165,7 +165,7 @@ public final class TemplateLock {
      * modification time; null when it cannot be read, which matches nothing.
      */
     public static String swapMark(String template) {
-        if (!InstanceNames.isValid(template)) return null;
+        if (!InstanceName.isValid(template)) return null;
         var file = lockFile(template);
         // Made as a reader makes it, so the next reader making it does not move the mark
         if (!Files.exists(file)) tryReading(template).ifPresent(Held::close);

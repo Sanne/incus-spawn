@@ -4,6 +4,7 @@ import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
@@ -133,10 +134,10 @@ class InstanceSecretConcurrencyTest {
         var a = process(daemon, guest, signalThenHoldBack(started, secondDone), NOTHING);
         var b = process(daemon, guest, NOTHING, NOTHING);
 
-        runBoth(() -> InstanceLifecycle.startForUse(a, NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET),
+        runBoth(() -> InstanceLifecycle.startForUse(a, InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET),
                 () -> {
                     assertTrue(started.await(10, TimeUnit.SECONDS));
-                    InstanceLifecycle.ensureReady(b, NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
                 }, secondDone);
 
         assertGuestHoldsTheRecordedSecret(daemon, guest);
@@ -159,10 +160,10 @@ class InstanceSecretConcurrencyTest {
         var a = process(daemon, guest, NOTHING, signalThenHoldBack(rotated, secondDone));
         var b = process(daemon, guest, NOTHING, NOTHING);
 
-        runBoth(() -> InstanceLifecycle.ensureReady(a, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET),
+        runBoth(() -> InstanceLifecycle.ensureReady(a, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET),
                 () -> {
                     assertTrue(rotated.await(10, TimeUnit.SECONDS));
-                    InstanceLifecycle.ensureReady(b, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET);
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET);
                 }, secondDone);
 
         assertGuestHoldsTheRecordedSecret(daemon, guest);
@@ -183,10 +184,10 @@ class InstanceSecretConcurrencyTest {
         var a = process(daemon, guest, NOTHING, signalThenHoldBack(started, secondDone));
         var b = process(daemon, guest, NOTHING, NOTHING);
 
-        runBoth(() -> InstanceLifecycle.ensureReady(a, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET),
+        runBoth(() -> InstanceLifecycle.ensureReady(a, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET),
                 () -> {
                     assertTrue(started.await(10, TimeUnit.SECONDS));
-                    InstanceLifecycle.ensureReady(b, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET);
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET);
                 }, secondDone);
 
         assertGuestHoldsTheRecordedSecret(daemon, guest);
@@ -208,11 +209,11 @@ class InstanceSecretConcurrencyTest {
         var b = process(daemon, guest, NOTHING, NOTHING);
 
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> InstanceLifecycle.ensureReady(a, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET));
+            var first = pool.submit(() -> InstanceLifecycle.ensureReady(a, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET));
             var second = pool.submit(() -> {
                 try {
                     assertTrue(started.await(10, TimeUnit.SECONDS));
-                    InstanceLifecycle.ensureReady(b, NAME, listing, MachineType.CONTAINER, RecordingOutput.QUIET);
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), listing, MachineType.CONTAINER, RecordingOutput.QUIET);
                 } finally {
                     secondDone.countDown();
                 }
@@ -241,8 +242,8 @@ class InstanceSecretConcurrencyTest {
         var a = process(daemon, guest, NOTHING, NOTHING);
         var b = process(daemon, guest, NOTHING, NOTHING);
 
-        InstanceLifecycle.ensureReady(a, NAME, listing, type, RecordingOutput.QUIET);
-        InstanceLifecycle.ensureReady(b, NAME, listing, type, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(a, InstanceName.of(NAME), listing, type, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), listing, type, RecordingOutput.QUIET);
 
         assertGuestHoldsTheRecordedSecret(daemon, guest);
         assertEquals(2, guest.deliveries.get(), "the second start's hash went to the guest too");
@@ -255,7 +256,7 @@ class InstanceSecretConcurrencyTest {
         var guest = new Guest();
         var incus = process(daemon, guest, () -> { throw new IncusException("Operation wait failed"); }, NOTHING);
 
-        InstanceLifecycle.ensureReady(incus, NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(incus, InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
 
         assertGuestHoldsTheRecordedSecret(daemon, guest);
         assertEquals(1, guest.deliveries.get(), "delivered by the readiness probe, with no second rotation");
@@ -271,7 +272,7 @@ class InstanceSecretConcurrencyTest {
         doThrow(new IncusException("refused")).when(incus).start(NAME);
 
         var e = assertThrows(IncusException.class, () -> InstanceLifecycle.ensureReady(
-                incus, NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET));
+                incus, InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET));
         assertEquals("refused", e.getMessage());
     }
 }

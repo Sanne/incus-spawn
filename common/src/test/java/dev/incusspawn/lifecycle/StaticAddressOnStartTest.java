@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
@@ -92,7 +93,7 @@ class StaticAddressOnStartTest {
                 Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()));
         // FakeIncusDaemon serves no exec, so the wait times out; the probe it sent is what matters
         assertThrows(IncusException.class,
-                () -> VmAgentRecovery.restartForAgent(daemon.clientWithShortReadyWait(), NAME, RecordingOutput.QUIET));
+                () -> VmAgentRecovery.restartForAgent(daemon.clientWithShortReadyWait(), InstanceName.of(NAME), RecordingOutput.QUIET));
         var probes = daemon.execs().stream().map(e -> String.join(" ", e.command()))
                 .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
         assertFalse(probes.isEmpty(), "the restart's readiness probe ran");
@@ -107,7 +108,7 @@ class StaticAddressOnStartTest {
     void anAirgappedBoxGivenItsSecretLateDropsItsCopiedStaticFile() {
         for (var mode : new NetworkMode[] {NetworkMode.AIRGAP, NetworkMode.FULL}) {
             var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.NETWORK_MODE, mode.name()));
-            InstanceLifecycle.giveSecretHeld(daemon.client(), NAME, daemon.instance(NAME), null, false,
+            InstanceLifecycle.giveSecretHeld(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), null, false,
                     RecordingOutput.QUIET);
             var deliveries = daemon.execs().stream().map(e -> String.join(" ", e.command()))
                     .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
@@ -182,13 +183,13 @@ class StaticAddressOnStartTest {
         var stopped = spy(new FakeIncusDaemon().container(NAME, Map.of(Metadata.STATIC_GATEWAY, "10.166.11.1"))
                 .ipFiltering(NAME, "true").client());
         doReturn("").when(stopped).waitForReady(eq(NAME), eq(MachineType.CONTAINER), anyString(), anyMap());
-        assertEquals("10.166.11.1", InstanceLifecycle.startForUseReporting(stopped, NAME, MachineType.CONTAINER,
+        assertEquals("10.166.11.1", InstanceLifecycle.startForUseReporting(stopped, InstanceName.of(NAME), MachineType.CONTAINER,
                 RecordingOutput.QUIET).nameserver());
 
         var stamps = new java.util.HashMap<String, String>(Map.of(Metadata.STATIC_GATEWAY, "10.166.11.1"));
         dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
         var running = new FakeIncusDaemon().instance(NAME, "container", "Running", stamps);
-        var reported = InstanceLifecycle.startForUseReporting(running.ipFiltering(NAME, "true").client(), NAME,
+        var reported = InstanceLifecycle.startForUseReporting(running.ipFiltering(NAME, "true").client(), InstanceName.of(NAME),
                 MachineType.CONTAINER, RecordingOutput.QUIET);
         assertNull(reported.nameserver());
     }
@@ -198,7 +199,7 @@ class StaticAddressOnStartTest {
         var incus = spy(daemon.ipFiltering(NAME, "true").client());
         var script = ArgumentCaptor.forClass(String.class);
         doReturn("").when(incus).waitForReady(eq(NAME), eq(machineType), script.capture(), anyMap());
-        InstanceLifecycle.startForUse(incus, NAME, machineType, RecordingOutput.QUIET);
+        InstanceLifecycle.startForUse(incus, InstanceName.of(NAME), machineType, RecordingOutput.QUIET);
         return script.getValue();
     }
 }

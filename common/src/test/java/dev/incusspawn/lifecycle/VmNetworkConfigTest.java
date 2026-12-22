@@ -6,6 +6,7 @@ import dev.incusspawn.config.NetworkMode;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,7 @@ class VmNetworkConfigTest {
     void matchesTheVmNicByMacNotByName() {
         var daemon = runningVm(Map.of(Metadata.STATIC_IP, "10.166.11.7",
                 Metadata.STATIC_GATEWAY, "10.166.11.1", "volatile.eth0.hwaddr", MAC));
-        InstanceNetwork.pushDeferredVmFiles(daemon.client(), "vm", NetworkMode.FULL);
+        InstanceNetwork.pushDeferredVmFiles(daemon.client(), InstanceName.of("vm"), NetworkMode.FULL);
 
         var content = daemon.pushedContent("vm", FILE);
         // Permanent: a VLAN or bridge built on the NIC takes over its MAC, not its permanent one
@@ -61,7 +62,7 @@ class VmNetworkConfigTest {
     void oneInstanceReadForAddressGatewayAndMac() {
         var daemon = runningVm(Map.of(Metadata.STATIC_IP, "10.166.11.7",
                 Metadata.STATIC_GATEWAY, "10.166.11.1", "volatile.eth0.hwaddr", MAC));
-        InstanceNetwork.pushDeferredVmFiles(daemon.client(), "vm", NetworkMode.FULL);
+        InstanceNetwork.pushDeferredVmFiles(daemon.client(), InstanceName.of("vm"), NetworkMode.FULL);
         assertEquals(List.of("GET /1.0/instances/vm", "GET /1.0/networks/incusbr0",
                 "POST /1.0/instances/vm/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network"),
                 daemon.requests());
@@ -71,7 +72,7 @@ class VmNetworkConfigTest {
     void aVmWithoutAKnownMacKeepsItsDhcpConfig() {
         var daemon = runningVm(Map.of(Metadata.STATIC_IP, "10.166.11.7",
                 Metadata.STATIC_GATEWAY, "10.166.11.1"));
-        InstanceNetwork.pushDeferredVmFiles(daemon.client(), "vm", NetworkMode.FULL);
+        InstanceNetwork.pushDeferredVmFiles(daemon.client(), InstanceName.of("vm"), NetworkMode.FULL);
         // A file matching no link would be as inert as Name=eth0 was, and one matching every
         // link would put the address on a nested bridge too.
         assertNull(daemon.pushedContent("vm", FILE));
@@ -83,7 +84,7 @@ class VmNetworkConfigTest {
                 Metadata.STATIC_GATEWAY, "10.166.11.1"))
                 .device("vm", "eth0", Map.of("type", "nic", "network", "incusbr0", "name", "eth0",
                         "hwaddr", "10:66:6A:00:00:02"));
-        InstanceNetwork.pushDeferredVmFiles(daemon.client(), "vm", NetworkMode.FULL);
+        InstanceNetwork.pushDeferredVmFiles(daemon.client(), InstanceName.of("vm"), NetworkMode.FULL);
         assertTrue(daemon.pushedContent("vm", FILE).contains("PermanentMACAddress=10:66:6a:00:00:02\n"));
     }
 
@@ -106,11 +107,11 @@ class VmNetworkConfigTest {
 
         // The next isx shell finds nothing left to reassign -- so no "Reassigned" banner --
         // but ensureReady still owes the guest its file (see aRunningVmStillGetsAPendingFile)
-        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "vm",
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("vm"),
                 BuildOutput.bound(),
                 MachineType.VM));
         var warnings = new ArrayList<String>();
-        InstanceNetwork.pushDeferredNetworkConfig(incus, "vm", daemon.instance("vm"), 24, RecordingOutput.into(warnings));
+        InstanceNetwork.pushDeferredNetworkConfig(incus, InstanceName.of("vm"), daemon.instance("vm"), 24, RecordingOutput.into(warnings));
         var content = daemon.pushedContent("vm", FILE);
         assertTrue(content.contains("Address=10.166.11.2/24\n"), content);
 
@@ -131,7 +132,7 @@ class VmNetworkConfigTest {
     @Test
     void aRunningVmStillGetsAPendingFile() throws Exception {
         var incus = agentAnsweringVm(Map.of("volatile.eth0.hwaddr", MAC, Metadata.NETWORK_PUSH_PENDING, "true"));
-        InstanceLifecycle.ensureReady(incus, "vm", incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(incus, InstanceName.of("vm"), incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.QUIET);
 
         verify(incus).filePushContent(anyString(), eq("vm"), eq(FILE), eq("0"), eq("0"), eq("0644"));
         verify(incus).shellExecWithin("vm", InstanceNetwork.EXEC_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, "networkctl", "reload");
@@ -144,7 +145,7 @@ class VmNetworkConfigTest {
     void aPendingVmWithoutAMacIsNotRetriedForever() throws Exception {
         var incus = agentAnsweringVm(Map.of(Metadata.NETWORK_PUSH_PENDING, "true"));
         var warnings = new ArrayList<String>();
-        InstanceLifecycle.ensureReady(incus, "vm", incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.into(warnings));
+        InstanceLifecycle.ensureReady(incus, InstanceName.of("vm"), incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.into(warnings));
 
         verify(incus, never()).filePushContent(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
         verify(incus).configUnset("vm", Metadata.NETWORK_PUSH_PENDING);
@@ -201,7 +202,7 @@ class VmNetworkConfigTest {
     @Test
     void aVmOwingNothingIsNotTouched() throws Exception {
         var incus = agentAnsweringVm(Map.of("volatile.eth0.hwaddr", MAC));
-        InstanceLifecycle.ensureReady(incus, "vm", incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.QUIET);
+        InstanceLifecycle.ensureReady(incus, InstanceName.of("vm"), incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.QUIET);
 
         verify(incus, never()).filePushContent(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
         verify(incus, never()).configUnset(anyString(), anyString());
@@ -234,7 +235,7 @@ class VmNetworkConfigTest {
     void containersStillMatchEth0() {
         // Incus names a container's NIC after the device's name, so eth0 is right there.
         var daemon = new FakeIncusDaemon().container("c", Map.of());
-        InstanceNetwork.pushStaticNetworkConfig(daemon.client(), "c", "10.166.11.8", "10.166.11.1", 24);
+        InstanceNetwork.pushStaticNetworkConfig(daemon.client(), InstanceName.of("c"), "10.166.11.8", "10.166.11.1", 24);
         var content = daemon.pushedContent("c", FILE);
         assertTrue(content.startsWith("[Match]\nName=eth0\n"), content);
         assertFalse(content.contains("MACAddress"));

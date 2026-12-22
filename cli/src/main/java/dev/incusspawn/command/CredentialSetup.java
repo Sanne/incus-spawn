@@ -15,6 +15,7 @@ import dev.incusspawn.tool.GhSetup;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.proxy.InstanceRegistry;
 import dev.incusspawn.proxy.ToolProxyResolver;
@@ -2558,9 +2559,10 @@ class CredentialSetup {
         var setups = dev.incusspawn.config.AccountSelection.namespaceSetups(config);
         for (var instance : instances) {
             try {
-                InstanceLifecycle.changeAccounts(incus, instance, config, setups, Map.of(namespace, account),
+                var box = InstanceName.of(instance);
+                InstanceLifecycle.changeAccounts(incus, box, config, setups, Map.of(namespace, account),
                         // Its warnings alone, as before, each naming the instance
-                        (msg, details) -> BuildOutput.warn(naming(instance, msg), details));
+                        (msg, details) -> BuildOutput.warn(naming(box, msg), details));
             } catch (RuntimeException e) {
                 failures.add("Could not pin " + instance + " (" + e.getMessage() + "); it will switch.");
             }
@@ -2569,30 +2571,31 @@ class CredentialSetup {
     }
 
     /** {@code msg} led by the instance it is about; null for none. */
-    private static TerminalText naming(String instance, TerminalText msg) {
-        return msg == null ? null : TerminalText.format("%s: %s", TerminalText.line(instance), msg);
+    private static TerminalText naming(InstanceName instance, TerminalText msg) {
+        return msg == null ? null : TerminalText.format("%s: %s", instance, msg);
     }
 
     /** Bring running instances' baked git identity in line with their new account. Overridden in tests. */
     void refreshIdentities(List<String> instances) {
         var incus = incus();
         for (var instance : instances) {
+            var box = InstanceName.of(instance);
             // Each names its instance, so it is said as it is
-            var restarts = InstanceLifecycle.reconcileAccountIdentities(incus, instance, new dev.incusspawn.util.Output() {
+            var restarts = InstanceLifecycle.reconcileAccountIdentities(incus, box, new dev.incusspawn.util.Output() {
                 @Override
                 public void step(TerminalText msg) {
-                    BuildOutput.step(naming(instance, msg));
+                    BuildOutput.step(naming(box, msg));
                 }
 
                 @Override
                 public void warn(TerminalText msg, TerminalText... details) {
-                    BuildOutput.warn(naming(instance, msg), details);
+                    BuildOutput.warn(naming(box, msg), details);
                 }
 
                 // The re-derive is a live step, which the defaults would drop
                 @Override
                 public void stepStart(TerminalText msg) {
-                    BuildOutput.stepStart(naming(instance, msg));
+                    BuildOutput.stepStart(naming(box, msg));
                 }
 
                 @Override

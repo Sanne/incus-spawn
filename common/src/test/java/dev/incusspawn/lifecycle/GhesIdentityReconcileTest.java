@@ -5,6 +5,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.GhEnterpriseSetup;
 import dev.incusspawn.util.Output;
@@ -102,7 +103,7 @@ class GhesIdentityReconcileTest {
         var incus = spy(daemon.client());
         doReturn(true).when(incus).pollUntilReady(eq(NAME), anyInt(), any(String[].class));
         var warnings = new ArrayList<String>();
-        InstanceLifecycle.reconcileAccountIdentities((IncusClient) incus, NAME, config, Map.of(NS, ghes),
+        InstanceLifecycle.reconcileAccountIdentities((IncusClient) incus, InstanceName.of(NAME), config, Map.of(NS, ghes),
                 Output.diagnosticsTo(warnings::add));
         assertEquals(List.of(), warnings);
     }

@@ -13,6 +13,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.InstanceSubvolumes;
 import dev.incusspawn.incus.Metadata;
@@ -132,7 +133,7 @@ class BuildCommandTest {
             var cmd = new BuildCommand();
             cmd.incus = incus;
 
-            cmd.reportBuildFailure("tpl-minimal-rebuilding", "tpl-minimal",
+            cmd.reportBuildFailure("tpl-minimal-rebuilding", InstanceName.of("tpl-minimal"),
                     "Build failed for tpl-minimal: boom");
 
             verify(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
@@ -158,7 +159,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -196,7 +197,7 @@ class BuildCommandTest {
                 container.runDeclared("tool 'sdkman' run", "curl -sL https://get.sdkman.io | bash", "sdkman failed");
                 container.shDeclaredAsUser("repo 'app' prime", "agentuser", "cd ~/app && ./gradlew dependencies");
                 throw new IncusException("Failed to prepare 1 repo(s)");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-app");
 
@@ -226,7 +227,7 @@ class BuildCommandTest {
                 Container.forBuildSteps(incus, "tpl-app-rebuilding", BuildOutput.bound(), cmd.commandLog())
                         .runDeclared("tool 'x' run", "echo done", "x failed");
                 throw new IncusException("a later step failed");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-app");
 
@@ -246,7 +247,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
@@ -270,7 +271,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             doThrow(new IncusException("busy")).when(incus).configUnset("tpl-minimal-rebuilding", GuestFlushes.PRELOAD_KEY);
             when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
@@ -294,7 +295,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
@@ -330,7 +331,7 @@ class BuildCommandTest {
                 var cmd = spy(new BuildCommand());
                 cmd.incus = incus;
                 cmd.yes = true;
-                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
                 var imageDef = new ImageDef();
                 imageDef.setName("tpl-minimal");
 
@@ -363,7 +364,7 @@ class BuildCommandTest {
             cmd.yes = true;
             doThrow(new IncusException("Failed to download base image from https://example.invalid/base.tar.xz: "
                     + "Download failed: unable to find valid certification path"))
-                    .when(cmd).buildInto(any(), any(), anyString());
+                    .when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -397,7 +398,7 @@ class BuildCommandTest {
             doAnswer(invocation -> {
                 out[0] = bothStreams(cmd::reportInterruptedBuild);
                 throw new BuildCommand.BuildFailedException("tpl-minimal");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
 
             assertThrows(BuildCommand.BuildFailedException.class,
                     () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
@@ -422,7 +423,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -450,7 +451,7 @@ class BuildCommandTest {
             cmd.incus = incus;
             doReturn(true).when(cmd).hostLacksVirtiofsd();
 
-            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", NO_VIRTIOFSD_LINE));
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"), NO_VIRTIOFSD_LINE));
 
             var errors = recorded.events(RecordingOutput.Kind.ERROR);
             assertEquals(1, errors.size(), recorded.lines().toString());
@@ -479,7 +480,7 @@ class BuildCommandTest {
             doReturn(false).when(cmd).hostLacksVirtiofsd();
             doReturn("").when(cmd).printBuildDiagnostics(anyString(), anyBoolean());
 
-            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", NO_VIRTIOFSD_LINE));
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"), NO_VIRTIOFSD_LINE));
 
             var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst();
             assertEquals(NO_VIRTIOFSD_LINE, error.msg());
@@ -501,7 +502,7 @@ class BuildCommandTest {
             var cause = new IncusException("Failed to prepare 1 repo(s):\n  my-repo: prime failed")
                     .withStepOutput("─── prepare output: my-repo ───\nFATAL: npm ERR! could not resolve\n─── end prepare output: my-repo ───\n\n");
 
-            cmd.reportBuildFailure("tpl-java-rebuilding", "tpl-java",
+            cmd.reportBuildFailure("tpl-java-rebuilding", InstanceName.of("tpl-java"),
                     "Build failed for tpl-java: " + cause.getMessage(), cause);
 
             var log = Environment.buildFailureLogFile("tpl-java");
@@ -532,7 +533,7 @@ class BuildCommandTest {
             var cause = new IncusException("prime failed")
                     .withStepOutput("─── prime output: app ───\n$ env\nGH_TOKEN=" + proof + "\n─── end prime output: app ───\n\n");
 
-            cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev", "Build failed for tpl-dev: prime failed", cause);
+            cmd.reportBuildFailure("tpl-dev-rebuilding", InstanceName.of("tpl-dev"), "Build failed for tpl-dev: prime failed", cause);
 
             var report = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-dev")));
             assertFalse(report.contains(proof) || report.contains(lxcProof), report);
@@ -570,7 +571,7 @@ class BuildCommandTest {
             var cause = new IncusException("prime failed")
                     .withStepOutput("$ env | grep --color=always isx\nGH_TOKEN=gho_isx_" + digest + "\n");
 
-            var recorder = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev",
+            var recorder = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-dev-rebuilding", InstanceName.of("tpl-dev"),
                     "Build failed for tpl-dev: prime failed:\nGH_TOKEN=gho_" + coloured + "\n"
                             + "fetching https://u:" + urlPassword + "@host/repo\n"
                             + "-----BEGIN PRIVATE KEY-----\rcloning...\n" + keyBody + "\n-----END PRIVATE KEY-----", cause));
@@ -596,7 +597,7 @@ class BuildCommandTest {
         InitCommandTest.withHome(tmp, () -> {
             var cmd = spy(new BuildCommand());
             cmd.incus = mock(IncusClient.class);
-            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm",
+            var recorded = RecordingOutput.during(() -> cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"),
                     "Build failed for tpl-vm: download failed: 10%\r 50%\r\ncurl: (56) reset"));
             var error = recorded.events(RecordingOutput.Kind.ERROR).getFirst();
             assertEquals("Build failed for tpl-vm: download failed: 10%", error.msg());
@@ -633,7 +634,7 @@ class BuildCommandTest {
                     new IncusClient.ExecResult(1, "fetching https://u:hunter2\u0001secretpw@host/repo\n",
                             armour + "BEGIN PRIVATE KEY" + armour + "\rcloning...\nfake-key-body\n" + armour + "END PRIVATE KEY" + armour + "\n"));
 
-            cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev",
+            cmd.reportBuildFailure("tpl-dev-rebuilding", InstanceName.of("tpl-dev"),
                     "Build failed for tpl-dev: CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-isx_" + half + "\u001b[m\u001b[K" + half, cause);
 
             var report = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-dev")));
@@ -665,7 +666,7 @@ class BuildCommandTest {
                 return instance("container", Map.of());
             });
 
-            cmd.reportBuildFailure("tpl-dev-rebuilding", "tpl-dev",
+            cmd.reportBuildFailure("tpl-dev-rebuilding", InstanceName.of("tpl-dev"),
                     "Build failed for tpl-dev: prime failed", cause);
 
             assertTrue(earlyContent[0].contains("connection refused"),
@@ -691,7 +692,7 @@ class BuildCommandTest {
             doAnswer(invocation -> {
                 cmd.reportInterruptedBuild();
                 throw new IncusException("Failed to install packages");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -734,7 +735,7 @@ class BuildCommandTest {
                 hook.start();
                 assertTrue(hookKeeping.await(10, TimeUnit.SECONDS));
                 throw new IncusException("Failed to install packages");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -762,7 +763,7 @@ class BuildCommandTest {
             doAnswer(invocation -> {
                 cmd.reportInterruptedBuild();
                 throw new BuildCommand.BuildFailedException("tpl-minimal");
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
             imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "readonly")));
@@ -791,7 +792,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var hook = new AtomicReference<Thread>();
             var hookDoneDuringKeep = new AtomicBoolean(true);
             doAnswer(invocation -> {
@@ -831,7 +832,7 @@ class BuildCommandTest {
             cmd.yes = true;
             doThrow(new IncusException("prime failed")
                     .withStepOutput("npm ERR! could not resolve\n"))
-                    .when(cmd).buildInto(any(), any(), anyString());
+                    .when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
 
             var called = new AtomicBoolean();
             doAnswer(invocation -> {
@@ -869,7 +870,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = mock(IncusClient.class);
             cmd.yes = true;
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var root = new ImageDef();
             root.setName("tpl-root");
             var old = new ImageDef();
@@ -928,7 +929,7 @@ class BuildCommandTest {
                 assertThrows(BuildCommand.BuildFailedException.class,
                         () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)), stranded.toString());
 
-                verify(cmd, never()).buildInto(any(), any(), anyString());
+                verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
                 verify(incus, never()).delete(anyString(), anyBoolean());
             });
         }
@@ -942,7 +943,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -980,7 +981,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             doReturn(prompts).when(cmd).prompts();
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
 
             // Both streams into one, as a terminal shows them: the warnings are on stderr.
             var text = bothStreams(() -> cmd.buildWithParents(List.of(child), defs));
@@ -1020,7 +1021,7 @@ class BuildCommandTest {
             cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef));
 
             prompts.assertFullyConsumed();
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             verify(incus, never()).rename(anyString(), anyString());
         });
     }
@@ -1046,7 +1047,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             doReturn(prompts).when(cmd).prompts();
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
 
             cmd.buildChain(child, defs);
 
@@ -1079,7 +1080,7 @@ class BuildCommandTest {
 
             prompts.assertFullyConsumed();
             assertEquals(Set.of(), cmd.builtInRun);
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             verify(incus, never()).rename(anyString(), anyString());
         });
     }
@@ -1149,7 +1150,7 @@ class BuildCommandTest {
         var cmd = spy(new BuildCommand());
         cmd.incus = incus;
         doReturn(prompts).when(cmd).prompts();
-        doNothing().when(cmd).buildInto(any(), any(), anyString());
+        doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
         return cmd;
     }
 
@@ -1162,7 +1163,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("no vsock")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("no vsock")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
             imageDef.setHostResources(List.of(
@@ -2491,7 +2492,7 @@ class BuildCommandTest {
             var cmd = new BuildCommand();
             cmd.incus = vmBuildThatStopped(FakeIncusDaemon.HOST_QUIT_QMP_LOG, "");
 
-            cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", "Build failed for tpl-vm: VM died");
+            cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"), "Build failed for tpl-vm: VM died");
 
             var saved = Environment.buildFailureQmpLogFile("tpl-vm");
             try {
@@ -2510,10 +2511,10 @@ class BuildCommandTest {
         InitCommandTest.withHome(tmp, () -> {
             var cmd = new BuildCommand();
             cmd.incus = vmBuildThatStopped(FakeIncusDaemon.HOST_QUIT_QMP_LOG, "");
-            cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", "Build failed for tpl-vm: VM died");
+            cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"), "Build failed for tpl-vm: VM died");
 
             cmd.incus = vmBuildThatStopped(null, "");
-            cmd.reportBuildFailure("tpl-vm-rebuilding", "tpl-vm", "Build failed for tpl-vm: VM died again");
+            cmd.reportBuildFailure("tpl-vm-rebuilding", InstanceName.of("tpl-vm"), "Build failed for tpl-vm: VM died again");
 
             assertFalse(Files.exists(Environment.buildFailureQmpLogFile("tpl-vm")));
         });
@@ -3011,7 +3012,7 @@ class BuildCommandTest {
                 var def = trusted("tpl-x");
                 result.set(cmd.launchBuildInstance(image, "tpl-x-rebuilding", MachineType.CONTAINER, "tpl-x",
                         reimportable, () -> new BuildCommand.Launched(
-                                cmd.startBuild("tpl-x-rebuilding", def, Map.of("tpl-x", def)), null)));
+                                cmd.startBuild(InstanceName.of("tpl-x-rebuilding"), def, Map.of("tpl-x", def)), null)));
             });
         } finally {
             dev.incusspawn.FileTrees.deleteQuietly(home);
@@ -3046,7 +3047,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doNothing().when(cmd).buildInto(any(), any(), anyString());
+            doNothing().when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -3301,7 +3302,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             when(incus.instanceMetadataOrThrow(buildName)).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, buildName)));
             var imageDef = new ImageDef();
             imageDef.setName(name);
@@ -3323,7 +3324,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("Instance already exists")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("Instance already exists")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             // Made under the name between the build's check and its create
             when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container",
                     Map.of(Metadata.TYPE, Metadata.TYPE_CLONE)));
@@ -3378,7 +3379,7 @@ class BuildCommandTest {
             verify(incus, never()).delete(eq("web-rebuilding"), anyBoolean());
             verify(incus, never()).delete(eq("web-rebuilding"), anyBoolean(), any());
             verify(incus, never()).deleteIfExists("web-rebuilding");
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             assertTrue(said.events(RecordingOutput.Kind.ERROR).getFirst().msg()
                     .contains("has the name isx works under to build web"), said::toString);
         });
@@ -3396,7 +3397,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "web-rebuilding")));
             when(incus.instanceMetadataOrThrow("web-failed-build")).thenReturn(instance("container",
                     Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "web")));
@@ -3428,7 +3429,7 @@ class BuildCommandTest {
                 var cmd = spy(new BuildCommand());
                 cmd.incus = incus;
                 cmd.yes = true;
-                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
                 when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "web-rebuilding")));
                 var held = instance("container", earlier);
                 when(incus.instanceMetadataOrThrow("web-failed-build")).thenReturn(held);
@@ -3457,10 +3458,10 @@ class BuildCommandTest {
     /** {@link #HOSTILE} as a local image alias, which has no colon (a colon names a remote image). */
     private static final String HOSTILE_ALIAS = "base\u001b]0;pwned\u0007\u009b2J\nfake\u202Egnp";
 
-    /** A project-local template named, sourced and resourced with {@link #HOSTILE} text. */
+    /** A project-local template sourced and resourced with {@link #HOSTILE} text; its name is one Incus accepts, or it would not have loaded. */
     private static ImageDef hostileProjectTemplate(Path project, ImageDef.HostResource... resources) {
         var def = new ImageDef();
-        def.setName("tpl-" + HOSTILE);
+        def.setName("tpl-evil");
         def.setSource(project.resolve(".incus-spawn/images/evil" + HOSTILE + ".yaml").toString());
         def.setProjectRoot(project);
         def.setHostResources(List.of(resources));
@@ -3527,9 +3528,19 @@ class BuildCommandTest {
     void aNameTooLongIsRefusedInOneSafeLinePerLine(@TempDir Path tmp) throws Exception {
         var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
         var def = hostileProjectTemplate(project);
-        def.setName(def.getName() + "-" + "t".repeat(BuildCommand.MAX_TEMPLATE_NAME_LENGTH));
+        def.setName("tpl-" + HOSTILE + "-" + "t".repeat(BuildCommand.MAX_TEMPLATE_NAME_LENGTH));
         var out = refusal(def);
         assertTrue(out.contains("too long to build"), out);
+        assertSafe(out);
+    }
+
+    /** A project's name reaches the build as it was typed, so the build refuses one Incus would not accept (#3163). */
+    @Test
+    void aNameIncusWouldNotAcceptIsRefusedInOneSafeLine(@TempDir Path tmp) {
+        var def = hostileProjectTemplate(tmp);
+        def.setName("tpl-" + HOSTILE);
+        var out = refusal(def);
+        assertTrue(out.contains("is not a name Incus accepts for an instance"), out);
         assertSafe(out);
     }
 
@@ -3555,7 +3566,7 @@ class BuildCommandTest {
             doAnswer(inv -> {
                 refuse.accept(cmd);
                 return null;
-            }).when(cmd).buildInto(any(), any(), anyString());
+            }).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             out[0] = bothStreams(() -> assertThrows(BuildCommand.BuildFailedException.class,
                     () -> cmd.buildSingleImage(def, Map.of(def.getName(), def))));
         });
@@ -3622,16 +3633,16 @@ class BuildCommandTest {
     }
 
     /**
-     * An error isx did not build itself -- Incus quoting the instance name, say -- is printed one
+     * An error isx did not build itself -- Incus quoting a name, say -- is printed one
      * safe line at a time. Its line breaks stay, since a forged one cannot be told from the
      * message's own once it is assembled; nothing else reaches the terminal.
      */
     @Test
-    void aMidBuildErrorQuotingTheNameIsPrintedSafely(@TempDir Path tmp) throws Exception {
+    void aMidBuildErrorIsPrintedSafely(@TempDir Path tmp) throws Exception {
         var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
         var def = hostileProjectTemplate(project);
         var out = refusalDuringBuild(tmp.resolve("home"), def, mock(IncusClient.class), cmd -> {
-            throw new IncusException("Invalid instance name '" + def.getName() + "-rebuilding'");
+            throw new IncusException("Invalid instance name '" + HOSTILE + "-rebuilding'");
         });
         assertTrue(out.contains("Invalid instance name"), out);
         out.codePoints().filter(c -> c != '\n').forEach(c -> assertFalse(
@@ -3639,27 +3650,25 @@ class BuildCommandTest {
                 () -> "U+%04X printed raw:%n%s".formatted(c, out)));
     }
 
-    /** Ctrl-C mid-build: the shutdown hook's report names the template in one safe line. */
+    /** Ctrl-C mid-build: the shutdown hook's report names the template. */
     @Test
-    void anInterruptedBuildIsReportedInOneSafeLinePerLine(@TempDir Path tmp) throws Exception {
+    void anInterruptedBuildIsReportedByItsTemplatesName(@TempDir Path tmp) throws Exception {
         var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
         var def = hostileProjectTemplate(project);
         var out = refusalDuringBuild(tmp.resolve("home"), def, mock(IncusClient.class), cmd -> {
             cmd.reportInterruptedBuild();
             throw new BuildCommand.BuildFailedException(def.getName());
         });
-        assertTrue(out.contains("Build interrupted for tpl- ]0;pwned  2J fake: all clear gnp"), out);
-        assertSafe(out);
+        assertTrue(out.contains("Build interrupted for tpl-evil"), out);
     }
 
     @Test
-    void strandedStorageIsRefusedInOneSafeLinePerLine() {
-        var name = "tpl-" + HOSTILE;
+    void strandedStorageIsRefusedByItsTemplatesName() {
+        var name = "tpl-evil";
         var incus = mock(IncusClient.class);
         when(incus.scanSubvolumes()).thenReturn(Optional.of(scan(Set.of(name), Set.of(name + "-rebuilding"))));
-        var out = bothStreams(() -> assertTrue(BuildCommand.reportStrandedStorage(incus, name, name + "-rebuilding")));
-        assertTrue(out.contains("Cannot build tpl- ]0;pwned"), out);
-        assertSafe(out);
+        var out = bothStreams(() -> assertTrue(BuildCommand.reportStrandedStorage(incus, InstanceName.of(name), name + "-rebuilding")));
+        assertTrue(out.contains("Cannot build tpl-evil"), out);
     }
 
     /** #1391: a VM template on a daemon without VMs is refused before anything is downloaded or created. */
@@ -3681,7 +3690,7 @@ class BuildCommandTest {
 
             assertTrue(out.contains("Cannot build tpl-isx-vm: it is a VM template, and this Incus cannot run VMs"), out);
             assertTrue(out.contains("Use a container template instead."), out);
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             verify(incus, never()).delete(anyString(), anyBoolean());
         });
     }
@@ -3706,7 +3715,7 @@ class BuildCommandTest {
             assertTrue(out.contains("Cannot build tpl-isx as a VM (--type vm): this Incus cannot run VMs"), out);
             assertTrue(out.contains("Leave out --type vm to build it as a container."), out);
             assertFalse(out.contains("it is a VM template"), out);
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
         });
     }
 
@@ -3714,8 +3723,8 @@ class BuildCommandTest {
     void aVmTemplateGoesAheadWhereIncusRunsVmsOrDoesNotSay() {
         var incus = mock(IncusClient.class);
         when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true), Optional.empty());
-        assertFalse(BuildCommand.reportNoVmSupport(incus, "tpl-isx-vm", MachineType.VM, false));
-        assertFalse(BuildCommand.reportNoVmSupport(incus, "tpl-isx-vm", MachineType.VM, false));
+        assertFalse(BuildCommand.reportNoVmSupport(incus, InstanceName.of("tpl-isx-vm"), MachineType.VM, false));
+        assertFalse(BuildCommand.reportNoVmSupport(incus, InstanceName.of("tpl-isx-vm"), MachineType.VM, false));
     }
 
     /**
@@ -3744,7 +3753,7 @@ class BuildCommandTest {
                     .anyMatch(e -> e.msg().startsWith("Cannot build tpl-isx: the storage pool 'cow' has 3.0 GiB free")),
                     recorded::toString);
             verify(cmd, never()).askPendingAccounts();
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             verify(incus, never()).delete(anyString(), anyBoolean());
         });
     }
@@ -3771,14 +3780,14 @@ class BuildCommandTest {
             cmd.incus = incus;
             cmd.yes = true;
             // Stops the build once it is past the check: nothing after it is under test
-            doThrow(new IllegalStateException("past the pool check")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IllegalStateException("past the pool check")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-isx");
 
             var recorded = RecordingOutput.during(() -> assertThrows(BuildCommand.BuildFailedException.class,
                     () -> cmd.buildSingleImage(imageDef, Map.of("tpl-isx", imageDef))));
 
-            verify(cmd).buildInto(any(), any(), eq("tpl-isx-rebuilding"));
+            verify(cmd).buildInto(any(), any(), eq(InstanceName.of("tpl-isx-rebuilding")));
             assertTrue(recorded.events(RecordingOutput.Kind.ERROR).stream()
                     .noneMatch(e -> e.msg().contains("storage pool")), recorded::toString);
         });
@@ -3792,18 +3801,18 @@ class BuildCommandTest {
         when(incus.findCowPool()).thenReturn("cow");
         when(incus.getPoolUsageBytes("cow")).thenReturn(
                 new IncusClient.PoolUsage(57 * gib, 60 * gib), new IncusClient.PoolUsage(50 * gib, 60 * gib));
-        var recorded = RecordingOutput.during(() -> assertTrue(BuildCommand.reportPoolTooFull(incus, "tpl-isx")));
+        var recorded = RecordingOutput.during(() -> assertTrue(BuildCommand.reportPoolTooFull(incus, InstanceName.of("tpl-isx"))));
         var errors = recorded.events(RecordingOutput.Kind.ERROR);
         assertEquals(1, errors.size(), recorded::toString);
         assertTrue(errors.getFirst().msg().startsWith("Cannot build tpl-isx: the storage pool 'cow' has 3.0 GiB free"),
                 errors.getFirst().msg());
-        assertFalse(BuildCommand.reportPoolTooFull(incus, "tpl-isx"));
+        assertFalse(BuildCommand.reportPoolTooFull(incus, InstanceName.of("tpl-isx")));
     }
 
     @Test
     void aContainerTemplateNeverAsksWhetherIncusRunsVms() {
         var incus = mock(IncusClient.class);
-        assertFalse(BuildCommand.reportNoVmSupport(incus, "tpl-isx", MachineType.CONTAINER, false));
+        assertFalse(BuildCommand.reportNoVmSupport(incus, InstanceName.of("tpl-isx"), MachineType.CONTAINER, false));
         verify(incus, never()).supportsVirtualMachines();
     }
 
@@ -3828,8 +3837,8 @@ class BuildCommandTest {
             var cmd = new BuildCommand() {
                 @Override dev.incusspawn.baseimage.BaseImageReleases baseImageReleases(String imageUrl) { return null; }
 
-                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(String buildName, ImageDef def, Map<String, ImageDef> defs) {
-                    configAtStart.set(daemon.instance(buildName));
+                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(InstanceName buildName, ImageDef def, Map<String, ImageDef> defs) {
+                    configAtStart.set(daemon.instance(buildName.value()));
                     throw new IllegalStateException("stop at the first start");
                 }
             };
@@ -3869,8 +3878,8 @@ class BuildCommandTest {
             var cmd = new BuildCommand() {
                 @Override dev.incusspawn.baseimage.BaseImageReleases baseImageReleases(String imageUrl) { return null; }
 
-                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(String buildName, ImageDef def, Map<String, ImageDef> defs) {
-                    configAtStart.set(daemon.instance(buildName));
+                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(InstanceName buildName, ImageDef def, Map<String, ImageDef> defs) {
+                    configAtStart.set(daemon.instance(buildName.value()));
                     return super.startBuild(buildName, def, defs);
                 }
             };
@@ -4019,7 +4028,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
             imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "overlay")));
@@ -4054,7 +4063,7 @@ class BuildCommandTest {
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
-            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
             imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "readonly")));

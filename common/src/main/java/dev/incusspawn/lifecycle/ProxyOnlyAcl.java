@@ -4,6 +4,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -202,9 +203,9 @@ public final class ProxyOnlyAcl {
      * @throws NotEnforceableException when the host cannot enforce it: the instance must not be
      *         started, or used, as if it were restricted
      */
-    static void enforce(IncusClient incus, String name, JqValue instance, Output out) {
+    static void enforce(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         if (!NetworkMode.isProxyOnly(instance)) return;
-        var passthrough = InstanceNetwork.passthroughRefusal(name, "proxy-only", instance);
+        var passthrough = InstanceNetwork.passthroughRefusal(name.value(), "proxy-only", instance);
         if (passthrough != null) throw new NotEnforceableException(passthrough);
         requireOneNic("'" + name + "' is proxy-only, but it", instance, "isx will not use it until such a device is no longer"
                 + " on it or its profile; 'isx destroy " + name + "' removes it.");
@@ -216,12 +217,12 @@ public final class ProxyOnlyAcl {
             // The bridge's gateway, not the one the instance recorded: the ACL is every proxy-only
             // instance's, and a stale record would take the proxy away from all of them
             ensure(incus, BridgeAddress.require(incus).gateway());
-            incus.deviceConfigSetAll(name, nic.name(), NIC_KEYS);
+            incus.deviceConfigSetAll(name.value(), nic.name(), NIC_KEYS);
         } catch (RuntimeException e) {
-            throw notEnforceable(name, e.getMessage());
+            throw notEnforceable(name.value(), e.getMessage());
         }
         // A warning, not a step: the TUI's log keeps it, and isolation never changes unsaid
-        out.warn(format("The proxy-only restriction of %s is now enforced on the host.", line(name)));
+        out.warn(format("The proxy-only restriction of %s is now enforced on the host.", name));
     }
 
     /**

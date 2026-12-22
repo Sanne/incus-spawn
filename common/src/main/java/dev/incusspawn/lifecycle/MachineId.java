@@ -1,13 +1,13 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.BuildOutput;
 
 import java.io.IOException;
 import java.util.UUID;
 
 import static dev.incusspawn.util.TerminalText.format;
-import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
 
 /**
@@ -40,13 +40,13 @@ public final class MachineId {
      * Give a stopped container branch a fresh ID, before its first start. Only warns on failure:
      * the branch works, and shares its source's ID unless that was cleared.
      */
-    static void giveOwn(IncusClient incus, String name) {
+    static void giveOwn(IncusClient incus, InstanceName name) {
         try {
             // The format systemd itself writes: a random v4 UUID, lowercase, without dashes
-            incus.filePushContent(UUID.randomUUID().toString().replace("-", "") + "\n", name, PATH, "0", "0", "0444");
+            incus.filePushContent(UUID.randomUUID().toString().replace("-", "") + "\n", name.value(), PATH, "0", "0", "0444");
         } catch (IOException | RuntimeException e) {
             BuildOutput.warn(format("Could not give %s a machine ID of its own, so it may share the ID of the"
-                    + " instance it was copied from: %s", line(name), lines(e.getMessage())));
+                    + " instance it was copied from: %s", name, lines(e.getMessage())));
         }
     }
 }

@@ -250,7 +250,7 @@ An unparsable file's `name:` is unknown.
 So it may have been the target, a parent, or an override.
 Building anyway would silently use whatever it was meant to replace, such as a lower layer's definition.
 Read-only commands keep warning and carry on.
-A definition whose `name:` or `parent:` is not a name Incus accepts for an instance (`InstanceNames`, Incus's own rule: letters, digits and `-`, not starting or ending with `-`, not only digits, at most 63 characters) is refused at load, with one warning that shows the name through `oneLine` (#1274).
+A definition whose `name:` or `parent:` is not a name Incus accepts for an instance (`InstanceName`, Incus's own rule: letters, digits and `-`, not starting or ending with `-`, not only digits, at most 63 characters) is refused at load, with one warning that shows the name through `oneLine` (#1274).
 Such a template could never be built.
 Refusing it where definitions load keeps a cloned repository's name from every place isx prints one, including places added later.
 That name could carry escape sequences or line breaks.
@@ -1333,7 +1333,7 @@ The manifest carries session metadata, the session's read-permission tier (`buil
 `kind` is `template` or `tool`: custom YAML tools share the same store ("Custom tools in the workshop" below).
 
 Every target path is decided on the host by `DestinationPolicy`, never accepted from an agent.
-Template names are checked through `InstanceNames`, and path syntax is refused.
+Template names are checked through `InstanceName`, and path syntax is refused.
 New templates default to `~/.config/incus-spawn/images/`, or to the directory named by `workshop.templates-dir` in `config.yaml` (`WorkshopConfig`), which is restricted to `~/.config/incus-spawn/images/` or a configured writable `searchPaths` `images/` directory.
 Staging a new template may also target any other configured writable trusted destination directory explicitly, so the agent can place a file in a `searchPaths` Git checkout when asked.
 Edits and deletes resolve to the definition's real source file on disk rather than writing a shadowing copy into `~/.config/incus-spawn/images/`, and record the base file's SHA-256.

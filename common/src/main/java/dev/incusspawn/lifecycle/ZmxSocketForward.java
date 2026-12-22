@@ -4,6 +4,7 @@ import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -167,14 +168,14 @@ public final class ZmxSocketForward {
      * is a container-only feature in Incus, and a host Unix socket cannot be
      * shared over a VM's virtiofs mount.
      */
-    public static void configureIfShared(IncusClient incus, String name, MachineType machineType,
+    public static void configureIfShared(IncusClient incus, InstanceName name, MachineType machineType,
                                          String buildSourceJson, Output out) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir != null) configureIfShared(incus, name, machineType, buildSourceJson, HostDirs.of(zmxDir), out);
     }
 
     /** Whether the device was added. */
-    static boolean configureIfShared(IncusClient incus, String name, MachineType machineType,
+    static boolean configureIfShared(IncusClient incus, InstanceName name, MachineType machineType,
                                      String buildSourceJson, HostDirs dirs, Output out) {
         if (machineType != MachineType.CONTAINER || !isZmxInstalled(buildSourceJson)) return false;
         return configure(incus, name, dirs, out);
@@ -186,19 +187,19 @@ public final class ZmxSocketForward {
      * @return what to do once the write is made: link the device's directory or say why there is
      *         none; null when the branch gets no device
      */
-    static Runnable planIfShared(String name, MachineType machineType, String buildSourceJson, InstanceUpdate update) {
+    static Runnable planIfShared(InstanceName name, MachineType machineType, String buildSourceJson, InstanceUpdate update) {
         var zmxDir = sharedHostZmxDir();
         return zmxDir == null ? null : planIfShared(name, machineType, buildSourceJson, HostDirs.of(zmxDir), update);
     }
 
-    static Runnable planIfShared(String name, MachineType machineType, String buildSourceJson, HostDirs dirs,
+    static Runnable planIfShared(InstanceName name, MachineType machineType, String buildSourceJson, HostDirs dirs,
                                  InstanceUpdate update) {
         if (machineType != MachineType.CONTAINER || !isZmxInstalled(buildSourceJson)) return null;
         int uid;
         Path instanceDir;
         try {
             uid = dirs.processUid().call();
-            instanceDir = ownInstanceDir(dirs, name, uid);
+            instanceDir = ownInstanceDir(dirs, name.value(), uid);
         } catch (Exception e) {
             // Fails closed: a guest's sessions go nowhere others can reach
             update.removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true");
@@ -208,7 +209,7 @@ public final class ZmxSocketForward {
         return () -> {
             // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
             try {
-                link(dirs, name, instanceDir, uid, true);
+                link(dirs, name.value(), instanceDir, uid, true);
             } catch (IOException ignored) {
             }
         };
@@ -223,34 +224,34 @@ public final class ZmxSocketForward {
      * device, is stamped {@link Metadata#ZMX_WITHHELD} so a later start tries
      * again, and {@code out} is told why.  Returns whether the device was added.</p>
      */
-    static boolean configure(IncusClient incus, String name, HostDirs dirs, Output out) {
+    static boolean configure(IncusClient incus, InstanceName name, HostDirs dirs, Output out) {
         return configure(incus, name, dirs, false, out);
     }
 
     /** {@code withheld}: the instance already has no device and the stamp, so a refusal writes nothing. */
-    private static boolean configure(IncusClient incus, String name, HostDirs dirs, boolean withheld, Output out) {
+    private static boolean configure(IncusClient incus, InstanceName name, HostDirs dirs, boolean withheld, Output out) {
         int uid;
         Path instanceDir;
         try {
             uid = dirs.processUid().call();
-            instanceDir = ownInstanceDir(dirs, name, uid);
+            instanceDir = ownInstanceDir(dirs, name.value(), uid);
         } catch (Exception e) {
             // Said first, so a failed write below still leaves why
             warnNotShared(name, e, out);
             // Fails closed: a guest's sessions go nowhere others can reach
             if (!withheld) {
-                incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME)
+                incus.updateFresh(name.value(), new InstanceUpdate().removeDevice(DEVICE_NAME)
                         .config(Metadata.ZMX_WITHHELD, "true"));
             }
             return false;
         }
 
         // One write: the device whole, and the stamp of an earlier refusal gone
-        incus.updateFresh(name, new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir)));
+        incus.updateFresh(name.value(), new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir)));
 
         // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
         try {
-            link(dirs, name, instanceDir, uid, true);
+            link(dirs, name.value(), instanceDir, uid, true);
         } catch (IOException ignored) {
         }
         return true;
@@ -270,10 +271,10 @@ public final class ZmxSocketForward {
                 "shift", "true");
     }
 
-    private static void warnNotShared(String name, Exception e, Output out) {
+    private static void warnNotShared(InstanceName name, Exception e, Output out) {
         var why = e instanceof OwnDirectory.NotOwn ? "its directory " + e.getMessage()
                 : "could not make its directory: " + e;
-        out.warn(format("The zmx sessions of %s are not shared with the host: %s", line(name), lines(why)),
+        out.warn(format("The zmx sessions of %s are not shared with the host: %s", name, lines(why)),
                 "isx keeps them only in a directory that only you can change.",
                 "Once that is fixed, its next start through isx shares them.");
     }
@@ -344,13 +345,13 @@ public final class ZmxSocketForward {
      *        {@link IncusClient#instanceMetadata} — shared with the other
      *        pre-start repairs so a start pays for only one round-trip
      */
-    public static void ensureHostDirForStart(IncusClient incus, String name,
+    public static void ensureHostDirForStart(IncusClient incus, InstanceName name,
                                              JqValue instanceMetadata, Output out) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir != null) ensureHostDirForStart(incus, name, HostDirs.of(zmxDir), instanceMetadata, out);
     }
 
-    static void ensureHostDirForStart(IncusClient incus, String name, HostDirs dirs,
+    static void ensureHostDirForStart(IncusClient incus, InstanceName name, HostDirs dirs,
                                       JqValue instanceMetadata, Output out) {
         if (IncusClient.machineType(instanceMetadata) != MachineType.CONTAINER) return;
         var device = instanceMetadata.path("devices").path(DEVICE_NAME);
@@ -368,7 +369,7 @@ public final class ZmxSocketForward {
         // elsewhere.  A device added before it was optional (#1044) is
         // upgraded too.  Anything else is handed to configure(), which is
         // idempotent and withholds the device from a directory others can change.
-        var instanceDir = dirs.instanceDir(name);
+        var instanceDir = dirs.instanceDir(name.value());
         var optional = "false".equals(device.path("required").asText(""));
         if (optional && source.equals(instanceDir.toString())) {
             try {
@@ -396,17 +397,17 @@ public final class ZmxSocketForward {
      *
      * @param instanceMetadata the instance as already read
      */
-    public static void remountAfterForeignBoot(IncusClient incus, String name,
+    public static void remountAfterForeignBoot(IncusClient incus, InstanceName name,
                                                JqValue instanceMetadata, Output out) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir != null) remountAfterForeignBoot(incus, name, HostDirs.of(zmxDir), instanceMetadata, out);
     }
 
-    static void remountAfterForeignBoot(IncusClient incus, String name, HostDirs dirs,
+    static void remountAfterForeignBoot(IncusClient incus, InstanceName name, HostDirs dirs,
                                         JqValue instanceMetadata, Output out) {
         if (IncusClient.machineType(instanceMetadata) != MachineType.CONTAINER) return;
         if (instanceMetadata.path("devices").path(DEVICE_NAME).path("source").asText("").isEmpty()) return;
-        incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true"));
+        incus.updateFresh(name.value(), new InstanceUpdate().removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true"));
         // Withheld already: a directory refused now costs no second write
         configure(incus, name, dirs, true, out);
     }
@@ -417,7 +418,7 @@ public final class ZmxSocketForward {
      * Cheap — no API calls.  Warns when the host zmx dir is not the user's
      * alone: the link is not made there, and host zmx cannot see the instance.
      */
-    public static void ensureSymlink(String name, Output out) {
+    public static void ensureSymlink(InstanceName name, Output out) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir != null) ensureSymlink(name, HostDirs.of(zmxDir), out);
     }
@@ -439,10 +440,10 @@ public final class ZmxSocketForward {
      *
      * @return the entry of the bar's menu the person left the session through, or null
      */
-    public static dev.incusspawn.incus.ShellStatusBar.Leave interactiveShell(IncusClient incus, String name, String user,
+    public static dev.incusspawn.incus.ShellStatusBar.Leave interactiveShell(IncusClient incus, InstanceName name, String user,
                                         IncusClient.ShellPrep prep, dev.incusspawn.tool.ShellMenu menu) {
         var through = new java.util.concurrent.atomic.AtomicReference<dev.incusspawn.incus.ShellStatusBar.Leave>();
-        Runnable shell = () -> through.set(incus.interactiveShell(name, user, prep, menu));
+        Runnable shell = () -> through.set(incus.interactiveShell(name.value(), user, prep, menu));
         var zmxDir = sharedHostZmxDir();
         if (zmxDir == null) {
             shell.run();
@@ -453,7 +454,7 @@ public final class ZmxSocketForward {
     }
 
     /** {@code shell} with the instance's links kept current while it runs and once it returns. */
-    static void watched(String name, HostDirs dirs, Runnable shell) {
+    static void watched(InstanceName name, HostDirs dirs, Runnable shell) {
         try (var watch = watch(name, dirs, WATCH_PAUSE, POLL_PAUSE, false)) {
             shell.run();
         } finally {
@@ -467,7 +468,7 @@ public final class ZmxSocketForward {
     static final java.time.Duration POLL_PAUSE = java.time.Duration.ofSeconds(2);
 
     /** {@code poll}: a seam for tests, which take the fallback without a watch that fails. */
-    static Watch watch(String name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
+    static Watch watch(InstanceName name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
         var watch = new Watch();
         watch.thread = Thread.ofVirtual().name("zmx-links-" + name).start(() -> watch.run(name, dirs, pause, pollPause, poll));
         return watch;
@@ -482,8 +483,8 @@ public final class ZmxSocketForward {
 
         private Watch() {}
 
-        private void run(String name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
-            var dir = dirs.instanceDir(name);
+        private void run(InstanceName name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
+            var dir = dirs.instanceDir(name.value());
             // One stat for an instance that shares no sessions
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
             Runnable pass = () -> ensureSymlink(name, dirs, false, Output.diagnosticsTo(said -> { }));
@@ -556,7 +557,7 @@ public final class ZmxSocketForward {
      * {@code stop}, a stop or restart of the instance, after {@link #stopping}: when it throws, the
      * instance may well still run, so its links are made again before the exception goes on.
      */
-    public static void aroundStop(String name, Runnable stop) {
+    public static void aroundStop(InstanceName name, Runnable stop) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir == null) {
             stop.run();
@@ -565,8 +566,8 @@ public final class ZmxSocketForward {
         }
     }
 
-    static void aroundStop(String name, HostDirs dirs, Runnable stop) {
-        stopping(name, dirs);
+    static void aroundStop(InstanceName name, HostDirs dirs, Runnable stop) {
+        stopping(name.value(), dirs);
         try {
             stop.run();
         } catch (RuntimeException | Error e) {
@@ -586,7 +587,7 @@ public final class ZmxSocketForward {
         }
     }
 
-    static void ensureSymlink(String name, HostDirs dirs, Output out) {
+    static void ensureSymlink(InstanceName name, HostDirs dirs, Output out) {
         ensureSymlink(name, dirs, true, out);
     }
 
@@ -595,8 +596,8 @@ public final class ZmxSocketForward {
      * listens on it.  The watch's own passes do not ask: each connection is a client connecting
      * and leaving in the session's own log, and the watch would make one a pass, every pass.
      */
-    private static void ensureSymlink(String name, HostDirs dirs, boolean recheck, Output out) {
-        var instanceDir = dirs.instanceDir(name);
+    private static void ensureSymlink(InstanceName name, HostDirs dirs, boolean recheck, Output out) {
+        var instanceDir = dirs.instanceDir(name.value());
         // One stat for an instance that shares no sessions
         if (!Files.isDirectory(instanceDir, LinkOption.NOFOLLOW_LINKS)) return;
         int uid;
@@ -608,9 +609,9 @@ public final class ZmxSocketForward {
             return;
         }
         try {
-            link(dirs, name, instanceDir, uid, recheck);
+            link(dirs, name.value(), instanceDir, uid, recheck);
         } catch (OwnDirectory.NotOwn e) {
-            out.warn(format("zmx on the host cannot see the sessions of %s: its directory %s", line(name), lines(e.getMessage())),
+            out.warn(format("zmx on the host cannot see the sessions of %s: its directory %s", name, lines(e.getMessage())),
                     literal("isx links them only into a directory that only you can change."),
                     format("Set ZMX_DIR to a directory of your own, or remove %s if it is not yours.", line(dirs.zmx())));
         } catch (Exception ignored) {
@@ -932,16 +933,16 @@ public final class ZmxSocketForward {
      * instance's directory, with the logs zmx keeps there, and the link.
      * The disk device itself is auto-removed by Incus on instance deletion.
      */
-    public static void cleanup(String name, Output out) {
+    public static void cleanup(InstanceName name, Output out) {
         var zmxDir = sharedHostZmxDir();
         if (zmxDir != null) cleanup(name, HostDirs.of(zmxDir), out);
     }
 
-    static void cleanup(String name, HostDirs dirs, Output out) {
+    static void cleanup(InstanceName name, HostDirs dirs, Output out) {
         var zmxDir = dirs.zmx();
         var link = SYMLINK_PREFIX + name;
-        var instanceDir = dirs.instanceDir(name);
-        var links = dirs.linksDir(name);
+        var instanceDir = dirs.instanceDir(name.value());
+        var links = dirs.linksDir(name.value());
         // Only a stat each: nothing of this instance's, nothing to check or say
         if (!Files.exists(zmxDir.resolve(link), LinkOption.NOFOLLOW_LINKS)
                 && !Files.exists(instanceDir, LinkOption.NOFOLLOW_LINKS)
@@ -955,7 +956,7 @@ public final class ZmxSocketForward {
             uid = dirs.processUid().call();
         } catch (Exception e) {
             // Fails closed: no uid, no walk (id -u would fall back to a guess)
-            out.warn(format("The zmx sessions of %s stay on the host: could not read which user isx runs as: %s", line(name), lines(e.getMessage())));
+            out.warn(format("The zmx sessions of %s stay on the host: could not read which user isx runs as: %s", name, lines(e.getMessage())));
             return;
         }
         // On the /tmp fallback another user can have made the host zmx dir,
@@ -965,12 +966,12 @@ public final class ZmxSocketForward {
         try {
             if (Files.isDirectory(zmxDir, LinkOption.NOFOLLOW_LINKS) && uid == OwnDirectory.uidOf(zmxDir)) {
                 deleteLinkQuietly(zmxDir.resolve(link));
-                deleteSessionLinks(zmxDir, name);
+                deleteSessionLinks(zmxDir, name.value());
             } else {
                 var dir = ownDir(zmxDir, uid);
                 if (dir != null) {
                     deleteLinkQuietly(dir.resolve(link));
-                    deleteSessionLinks(dir, name);
+                    deleteSessionLinks(dir, name.value());
                 }
             }
         } catch (IOException | RuntimeException notOurs) {
@@ -984,25 +985,25 @@ public final class ZmxSocketForward {
         } catch (OwnDirectory.NotOwn e) {
             // zmx/ gone since the stat above, as by a second cleanup: nothing left to say
             if (!Files.exists(instanceDir.getParent(), LinkOption.NOFOLLOW_LINKS)) return;
-            out.warn(format("The zmx sessions of %s stay on the host: their directory %s", line(name), lines(e.getMessage())),
+            out.warn(format("The zmx sessions of %s stay on the host: their directory %s", name, lines(e.getMessage())),
                     "isx deletes them only through directories that only you can change.");
             return;
         } catch (IOException | RuntimeException e) {
-            out.warn(format("The zmx sessions of %s stay on the host: could not check their directory: %s", line(name), lines(e)));
+            out.warn(format("The zmx sessions of %s stay on the host: could not check their directory: %s", name, lines(e)));
             return;
         }
         // isx's own hard links go with it, as no guest can reach them
         try {
             HostFile.delete(links).under(dirs.instances()).tree();
         } catch (IOException e) {
-            out.warn(format("Could not remove the zmx links of %s, %s: %s", line(name), line(links), lines(e.getMessage())));
+            out.warn(format("Could not remove the zmx links of %s, %s: %s", name, line(links), lines(e.getMessage())));
         }
         // zmx keeps its logs/ in the shared dir, so the tree goes, and no
         // symlink a guest left in it is followed (#1772)
         try {
             HostFile.delete(instanceDir).under(dirs.instances()).tree();
         } catch (IOException e) {
-            out.warn(format("Could not remove the directory of the zmx sessions of %s, %s: %s", line(name), line(instanceDir), lines(e.getMessage())),
+            out.warn(format("Could not remove the directory of the zmx sessions of %s, %s: %s", name, line(instanceDir), lines(e.getMessage())),
                     literal("A guest whose user is not yours on the host can leave files you cannot delete."),
                     format("Remove what is left with: sudo rm -r %s", line(instanceDir)));
         }

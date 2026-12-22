@@ -62,6 +62,8 @@ Never hand such output to `line` or `lines` instead: they take any `String`, so 
 `Output.stepProgress` takes a `Supplier<TerminalText>`, since a `Supplier<String>` twin would erase to the same method; `BuildOutput` adapts the `String` forms.
 A helper's lines a warning shows as its details become `TerminalText.each(...)`; a lock's `Consumer<String>` warning becomes `degraded -> Warnings.warn(lines(degraded))`.
 `literal`, `format`'s template, `styled`'s style and `join`'s separator must be constants, and a constant template's `%s` count must match its arguments.
+An `InstanceName` goes into `format` and `concat` as it is, never through `line`.
+Make one with `InstanceName.of` only where the name was checked or Incus has the instance: it throws on any other, so check a typed name first (`InstancePrep.named`, `InstanceName.isValid`).
 A helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
 `TerminalText.lines` is a static import that a class's own `lines` method shadows: call it qualified there.
 A question or said line with a link or a colour is handed to `Prompts` and `askYesNo` as `TerminalText`, since their `String` forms go through `lines`, and an implementation of `Prompts` overrides the `TerminalText` `show` and `say` alone.

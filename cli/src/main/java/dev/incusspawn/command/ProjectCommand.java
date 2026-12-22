@@ -6,6 +6,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.ProjectConfig;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
@@ -113,18 +114,18 @@ public class ProjectCommand extends BaseCommand {
                 return 1;
             }
             try (var held = building.get()) {
-                return createHeld(incus, projectConfig, imageName);
+                return createHeld(incus, projectConfig, InstanceName.of(imageName));
             }
         }
 
         /** {@link #create} once this process alone works under the build's name ({@link TemplateLock#building}). */
-        private static int createHeld(IncusClient incus, ProjectConfig projectConfig, String imageName) {
+        private static int createHeld(IncusClient incus, ProjectConfig projectConfig, InstanceName imageName) {
             var parent = projectConfig.getParent();
             // Read before the parent is locked: loading definitions is I/O the lock need not wait for
-            var deprecation = deprecation(imageName, parent);
+            var deprecation = deprecation(imageName.value(), parent);
             boolean exists;
             boolean built;
-            var buildName = imageName + BuildCommand.REBUILDING_SUFFIX;
+            var buildName = InstanceName.of(imageName + BuildCommand.REBUILDING_SUFFIX);
             // Held from the lookup until the copy is made, so a rebuild of the parent cannot swap it
             // away meanwhile (#1212)
             try (var parentHeld = TemplateLock.reading(parent, BuildOutput.bound())) {
@@ -134,20 +135,20 @@ public class ProjectCommand extends BaseCommand {
                     return 1;
                 }
 
-                try (var block = BuildOutput.header(format("Creating project template %s", line(imageName)))) {
+                try (var block = BuildOutput.header(format("Creating project template %s", imageName))) {
                     BuildOutput.note(format("Parent: %s", line(parent)));
                     deprecation.ifPresent(BuildCommand::warnDeprecation);
 
-                    exists = incus.exists(imageName);
+                    exists = incus.exists(imageName.value());
                     if (exists) {
-                        BuildOutput.note(format("'%s' already exists. It will be replaced if the create succeeds.", line(imageName)));
+                        BuildOutput.note(format("'%s' already exists. It will be replaced if the create succeeds.", imageName));
                     }
 
-                    if (BuildCommand.reportStrandedStorage(incus, imageName, buildName, true)) return 1;
+                    if (BuildCommand.reportStrandedStorage(incus, imageName, buildName.value(), true)) return 1;
                     // What a create that died before its swap left behind; an instance none made there is not (#3224)
-                    var leftover = BuildCommand.holderOf(incus, buildName);
+                    var leftover = BuildCommand.holderOf(incus, buildName.value());
                     if (BuildCommand.reportNameHeld(imageName, buildName, leftover)) return 1;
-                    if (leftover != null) incus.delete(buildName, true, leftover);
+                    if (leftover != null) incus.delete(buildName.value(), true, leftover);
                     // After that delete: a create killed once it filled the pool would otherwise refuse every retry (#2555)
                     if (BuildCommand.reportPoolTooFull(incus, "create", imageName)) return 1;
                     try {
@@ -155,16 +156,16 @@ public class ProjectCommand extends BaseCommand {
                         BuildOutput.stepStart(format("Cloning from %s", line(parent)));
                         // Untrusted from the copy on, and for good: what a project's setup ran is never
                         // its parent template, done or not (#936)
-                        incus.copy(parent, buildName, projectBuild(buildName));
+                        incus.copy(parent, buildName.value(), projectBuild(buildName.value()));
                         // Copied: another isx's rebuild of the parent may go ahead
                         parentHeld.close();
                         // The parent's own settings are the project template's, but not its Secure Boot
-                        if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName);
-                        built = build(incus, buildName, imageName, parent, machineType, projectConfig);
+                        if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName.value());
+                        built = build(incus, buildName, imageName.value(), parent, machineType, projectConfig);
                     } catch (RuntimeException e) {
                         try {
                             // Only its own: a copy refused because another instance took the name made nothing (#3224)
-                            BuildCommand.deleteIfMadeByBuild(incus, buildName);
+                            BuildCommand.deleteIfMadeByBuild(incus, buildName.value());
                         } catch (RuntimeException deleteFailed) {
                             e.addSuppressed(deleteFailed);
                         }
@@ -172,19 +173,19 @@ public class ProjectCommand extends BaseCommand {
                     }
                     if (!built) {
                         BuildOutput.stepStart("Deleting the incomplete template");
-                        incus.delete(buildName, true);
+                        incus.delete(buildName.value(), true);
                         BuildOutput.stepDone();
                         BuildOutput.error(format(exists ? "project template %s was not replaced; the previous one is kept."
-                                        : "project template %s was not created.", line(imageName)),
+                                        : "project template %s was not created.", imageName),
                                 literal("Fix the failure above and run 'isx project create' again."));
                         return 1;
                     }
                     // Measured before the swap deletes the previous template's subvolume, as a build's is
-                    var referenced = BuildCommand.probeReferencedSize(incus, buildName);
+                    var referenced = BuildCommand.probeReferencedSize(incus, buildName.value());
                     // Not deleted if this fails: by then it may be the only build there is
-                    TemplateLock.replace(incus, buildName, imageName, BuildOutput.bound());
-                    BuildCommand.stampReferencedSize(incus, imageName, referenced);
-                    block.success(format("Project template %s created", line(imageName)));
+                    TemplateLock.replace(incus, buildName.value(), imageName.value(), BuildOutput.bound());
+                    BuildCommand.stampReferencedSize(incus, imageName.value(), referenced);
+                    block.success(format("Project template %s created", imageName));
                     return 0;
                 }
             }
@@ -194,15 +195,15 @@ public class ProjectCommand extends BaseCommand {
          * Starts and builds {@code buildName}, just copied from {@code parent}, into the template
          * {@code imageName}, and stops it; false, after the failed step reported why, when one failed.
          */
-        private static boolean build(IncusClient incus, String buildName, String imageName, String parent,
+        private static boolean build(IncusClient incus, InstanceName buildName, String imageName, String parent,
                                      MachineType machineType, ProjectConfig projectConfig) {
-            try (var credentials = BuildAccounts.project(incus, buildName)) {
+            try (var credentials = BuildAccounts.project(incus, buildName.value())) {
                 credentials.start(machineType);
                 BuildOutput.stepDone();
                 // The clones need the network, and the guest's DHCP lease may not be in place yet
                 // (#1734). An address only: create runs no dnf, so it never needs the Fedora mirror
                 BuildOutput.stepStart("Waiting for network");
-                var offline = GuestNetwork.waitForAddress(incus, buildName, machineType);
+                var offline = GuestNetwork.waitForAddress(incus, buildName.value(), machineType);
                 if (offline != null) {
                     BuildOutput.stepFail(TerminalText.guest(SecretRedactor.scrubGuest(offline)));
                     return false;
@@ -212,16 +213,16 @@ public class ProjectCommand extends BaseCommand {
                 // Clone repos
                 for (var repo : projectConfig.getRepos()) {
                     BuildOutput.stepStart(format("Cloning %s", line(repo)));
-                    var cloned = GuestExec.in(incus, buildName).unbounded(GuestExec.BUILD_STEP)
+                    var cloned = GuestExec.in(incus, buildName.value()).unbounded(GuestExec.BUILD_STEP)
                             .loginShell("agentuser", "git clone " + shellQuote(repo)).captureEnds().orThrow();
                     if (!GuestUpdate.finish(cloned, "git clone " + repo)) return false;
                 }
 
-                if (!preBuild(incus, buildName, projectConfig.getPreBuild())) return false;
+                if (!preBuild(incus, buildName.value(), projectConfig.getPreBuild())) return false;
                 GuestUpdate.emptyTmp(incus, buildName);
 
-                InstanceLifecycle.tagMetadata(incus, buildName, Metadata.TYPE_PROJECT, parent);
-                incus.configSet(buildName, Metadata.PROJECT, imageName);
+                InstanceLifecycle.tagMetadata(incus, buildName.value(), Metadata.TYPE_PROJECT, parent);
+                incus.configSet(buildName.value(), Metadata.PROJECT, imageName);
 
                 return true;
             }
@@ -279,44 +280,45 @@ public class ProjectCommand extends BaseCommand {
                 return 1;
             }
 
-            try (var block = BuildOutput.header(format("Updating project template %s", line(name)))) {
+            var template = InstanceName.of(name);
+            try (var block = BuildOutput.header(format("Updating project template %s", template))) {
                 var failedSteps = new ArrayList<String>();
                 // In a copy that replaces the template only once every step succeeded (#1760)
-                var result = TemplateUpdate.run(incus, name, incus.readInstance(name), copy -> {
-                    runSteps(incus, copy, projectConfig, failedSteps);
+                var result = TemplateUpdate.run(incus, template, incus.readInstance(name), copy -> {
+                    runSteps(incus, InstanceName.of(copy), projectConfig, failedSteps);
                     return failedSteps.isEmpty();
                 });
 
                 if (!failedSteps.isEmpty()) {
                     BuildOutput.warn(format("Failed: %s. Re-run 'isx project update %s' to retry.",
-                            line(String.join(", ", failedSteps)), line(name)));
+                            line(String.join(", ", failedSteps)), template));
                     return 1;
                 }
                 if (result != TemplateUpdate.Result.UPDATED) return 1;
-                block.success(format("Project template %s updated", line(name)));
+                block.success(format("Project template %s updated", template));
 
                 return 0;
             }
         }
 
         /** Runs the update's steps in {@code copy}, adding each that failed to {@code failedSteps}. */
-        private static void runSteps(IncusClient incus, String copy, ProjectConfig projectConfig, List<String> failedSteps) {
-            var machineType = incus.machineType(copy);
-            var flushes = GuestUpdate.flushes(incus, copy, machineType);
-            try (var credentials = BuildAccounts.project(incus, copy)) {
+        private static void runSteps(IncusClient incus, InstanceName copy, ProjectConfig projectConfig, List<String> failedSteps) {
+            var machineType = incus.machineType(copy.value());
+            var flushes = GuestUpdate.flushes(incus, copy.value(), machineType);
+            try (var credentials = BuildAccounts.project(incus, copy.value())) {
                 credentials.start(machineType);
                 // Every step below needs the network: without one, each would only fail the same way
-                if (!GuestUpdate.network(incus, copy, machineType)) {
+                if (!GuestUpdate.network(incus, copy.value(), machineType)) {
                     failedSteps.add("network wait");
                 } else {
-                    if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system update");
+                    if (!GuestUpdate.system(incus, copy.value(), flushes)) failedSteps.add("system update");
                     // Update globally installed npm packages (coding tools, etc.)
-                    if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm update");
+                    if (!NpmUpdate.run(incus, copy.value())) failedSteps.add("npm update");
                     // Git fetch in all repos: no prime runs here, so no checkout moves (#3285)
-                    if (!GuestUpdate.gitRepos(incus, copy, false)) failedSteps.add("git fetch");
+                    if (!GuestUpdate.gitRepos(incus, copy.value(), false)) failedSteps.add("git fetch");
 
                     // Re-run pre-build if config available
-                    if (projectConfig != null && !preBuild(incus, copy, projectConfig.getPreBuild())) {
+                    if (projectConfig != null && !preBuild(incus, copy.value(), projectConfig.getPreBuild())) {
                         failedSteps.add("pre-build");
                     }
                 }

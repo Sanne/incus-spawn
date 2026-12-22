@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.AfterEach;
@@ -75,7 +76,7 @@ class BuildLeftoverVmTest {
             var shown = text(out);
             assertTrue(shown.contains("Cannot build tpl-agent-vm: QEMU process 1557979, the VM of an earlier build of it, is still running."), shown);
             assertTrue(shown.contains("End it with 'sudo kill 1557979'"), shown);
-            verify(cmd, never()).buildInto(any(), any(), anyString());
+            verify(cmd, never()).buildInto(any(), any(), org.mockito.ArgumentMatchers.any());
             verify(incus, never()).scanSubvolumes();
         });
     }
@@ -88,7 +89,7 @@ class BuildLeftoverVmTest {
         when(incus.scanSubvolumes()).thenReturn(Optional.empty());
 
         var out = RecordingOutput.during(() ->
-                assertFalse(BuildCommand.reportStrandedStorage(incus, "tpl-agent-vm", "tpl-agent-vm-rebuilding")));
+                assertFalse(BuildCommand.reportStrandedStorage(incus, InstanceName.of("tpl-agent-vm"), "tpl-agent-vm-rebuilding")));
 
         assertEquals(List.of(), out.events());
     }
@@ -100,7 +101,7 @@ class BuildLeftoverVmTest {
         var incus = mock(IncusClient.class);
         when(incus.instanceMetadataOrThrow(anyString())).thenReturn(status("Stopped"));
 
-        assertFalse(BuildCommand.reportLeftoverVm(incus, "tpl-agent-vm", "tpl-agent-vm-rebuilding", true, 0));
+        assertFalse(BuildCommand.reportLeftoverVm(incus, InstanceName.of("tpl-agent-vm"), "tpl-agent-vm-rebuilding", true, 0));
         assertEquals(2, looks.get());
     }
 
@@ -112,7 +113,7 @@ class BuildLeftoverVmTest {
             when(incus.instanceMetadataOrThrow(anyString())).thenReturn(status("Stopped"));
             try (var other = dev.incusspawn.lifecycle.TemplateLock.building("tpl-agent-vm").orElseThrow()) {
                 var out = RecordingOutput.during(() ->
-                        assertFalse(BuildCommand.reportLeftoverVm(incus, "tpl-agent-vm", "tpl-agent-vm-rebuilding", false, 0)));
+                        assertFalse(BuildCommand.reportLeftoverVm(incus, InstanceName.of("tpl-agent-vm"), "tpl-agent-vm-rebuilding", false, 0)));
                 assertEquals(List.of(), out.events());
             }
         });
@@ -124,7 +125,7 @@ class BuildLeftoverVmTest {
         var incus = mock(IncusClient.class);
         when(incus.instanceMetadataOrThrow(anyString())).thenThrow(new dev.incusspawn.incus.IncusException("HTTP 500"));
 
-        assertFalse(BuildCommand.reportLeftoverVm(incus, "tpl-agent-vm", "tpl-agent-vm-rebuilding", true, 0));
+        assertFalse(BuildCommand.reportLeftoverVm(incus, InstanceName.of("tpl-agent-vm"), "tpl-agent-vm-rebuilding", true, 0));
     }
 
     @Test
@@ -132,7 +133,7 @@ class BuildLeftoverVmTest {
         BuildCommand.leftoverHost = () -> LeftoverVm.Host.NONE;
         var incus = mock(IncusClient.class);
 
-        assertFalse(BuildCommand.reportLeftoverVm(incus, "tpl-agent-vm", "tpl-agent-vm-rebuilding", false, 0));
+        assertFalse(BuildCommand.reportLeftoverVm(incus, InstanceName.of("tpl-agent-vm"), "tpl-agent-vm-rebuilding", false, 0));
         verifyNoInteractions(incus);
     }
 

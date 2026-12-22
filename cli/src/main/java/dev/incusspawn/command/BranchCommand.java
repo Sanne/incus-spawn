@@ -10,6 +10,7 @@ import dev.incusspawn.config.ProjectConfig;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.DiskHint;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.PoolSpace;
 import dev.incusspawn.lifecycle.BranchFlow;
@@ -173,10 +174,11 @@ public class BranchCommand extends BaseCommand {
             diskHint(created, false);
             return CommandResult.SUCCESS;
         }
+        var box = InstanceName.of(name);
         if (!IncusClient.hasTerminal()) {
             finished(created);
             // The branch is done; only the shell needs a terminal (#1027).
-            BuildOutput.step(format("isx did not open a shell, since this is not a terminal. From a terminal: isx shell %s", line(name)));
+            BuildOutput.step(format("isx did not open a shell, since this is not a terminal. From a terminal: isx shell %s", box));
             return CommandResult.SUCCESS;
         }
 
@@ -194,10 +196,10 @@ public class BranchCommand extends BaseCommand {
         // From the instance read before its start: its static address, and no request of its own
         var prefetched = created.prefetched();
         var menu = resolver.shellMenu(name, prefetched.instance(), prefetched.templateName(), prefetched.workdir());
-        var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", shellPrep, menu);
+        var through = ZmxSocketForward.interactiveShell(incus, box, "agentuser", shellPrep, menu);
         // After the shell, which an action clears the screen for, so the person sees it
         diskHint(created, true);
-        ShellFarewell.say(name, through);
+        ShellFarewell.say(box, through);
         return CommandResult.SUCCESS;
     }
 
@@ -439,7 +441,8 @@ public class BranchCommand extends BaseCommand {
 
         BranchFlow.Created branch = null;
         McpScope mcpScope = null;
-        try (var block = BuildOutput.branchHeader(line(name), line(named))) {
+        var box = InstanceName.of(name);
+        try (var block = BuildOutput.branchHeader(box.shown(), InstanceName.of(named).shown())) {
             try {
                 branch = BranchFlow.createHoldingIntegrations(incus, preflight);
             } catch (BranchFlow.BranchException e) {
@@ -450,9 +453,9 @@ public class BranchCommand extends BaseCommand {
             if (preflight.request().grantsMcpClient()) {
                 mcpScope = McpClientGrant.scope(preflight);
                 McpClientGrant.reportScope(mcpScope);
-                if (!noStart) McpClientGrant.check(incus, name);
+                if (!noStart) McpClientGrant.check(incus, box);
             }
-            block.success(format("%s ready", line(name)));
+            block.success(format("%s ready", box));
         } catch (RuntimeException | Error e) {
             // A failure after the branch: what the integrations said still reaches the person
             if (branch != null) branch.integrations().finish(BuildOutput.bound());

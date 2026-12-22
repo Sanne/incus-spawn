@@ -4,6 +4,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.ProxyService;
 
@@ -33,8 +34,8 @@ public final class InstanceDestroyer {
      * Returns the host tools it was removed from, for the caller to say after its step
      * ({@link #saidRemoved}).
      */
-    public static List<String> deleteHeld(IncusClient incus, String name) {
-        incus.setPendingOperation(name, Metadata.OP_DELETING);
+    public static List<String> deleteHeld(IncusClient incus, InstanceName name) {
+        incus.setPendingOperation(name.value(), Metadata.OP_DELETING);
         return deleteMarked(incus, name, null);
     }
 
@@ -58,8 +59,8 @@ public final class InstanceDestroyer {
      * Say which host tools {@code name} was removed from under a block that covers several
      * instances without per-instance steps (such as {@code isx vm reset}).
      */
-    public static void saidRemoved(String name, List<String> removedFrom, Output out) {
-        var shown = line(name);
+    public static void saidRemoved(InstanceName name, List<String> removedFrom, Output out) {
+        var shown = name.shown();
         for (var tool : removedFrom) out.ok(format("Removed %s from %s", shown, line(tool)));
     }
 
@@ -74,8 +75,8 @@ public final class InstanceDestroyer {
      * the instance busy for good. Returns empty when the instance was not deleted, else the
      * host tools it was removed from, as {@link #deleteHeld} does.
      */
-    public static Optional<List<String>> deleteHeldIf(IncusClient incus, String name, Predicate<JqValue> stillWanted) {
-        var instance = markIfRead(incus, name, Metadata.OP_DELETING, stillWanted);
+    public static Optional<List<String>> deleteHeldIf(IncusClient incus, InstanceName name, Predicate<JqValue> stillWanted) {
+        var instance = markIfRead(incus, name.value(), Metadata.OP_DELETING, stillWanted);
         if (instance == null) return Optional.empty();
         return Optional.of(deleteMarked(incus, name, instance));
     }
@@ -131,12 +132,12 @@ public final class InstanceDestroyer {
         return true;
     }
 
-    private static List<String> deleteMarked(IncusClient incus, String name, JqValue meta) {
+    private static List<String> deleteMarked(IncusClient incus, InstanceName name, JqValue meta) {
         try {
-            incus.delete(name, true, meta);
+            incus.delete(name.value(), true, meta);
             return InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound());
         } catch (RuntimeException e) {
-            incus.clearPendingOperation(name);
+            incus.clearPendingOperation(name.value());
             throw e;
         }
     }

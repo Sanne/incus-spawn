@@ -4,6 +4,7 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.HostSideStartFailure;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class HostSideStartTest {
 
     private String startAndWait() {
         incus.start("vm1");
-        return HostSideStart.retryOnce(incus, "vm1", out,
+        return HostSideStart.retryOnce(incus, InstanceName.of("vm1"), out,
                 () -> incus.waitForReady("vm1", MachineType.VM, null, Map.of()));
     }
 
@@ -153,7 +154,7 @@ class HostSideStartTest {
         doThrow(new HostSideStartFailure("VM vm1 died during startup (status: Stopped), before its guest printed anything."))
                 .doReturn("").when(spied).waitForReady(eq("vm1"), eq(MachineType.VM), any(), anyMap());
 
-        InstanceLifecycle.startForUse(spied, "vm1", MachineType.VM, out);
+        InstanceLifecycle.startForUse(spied, InstanceName.of("vm1"), MachineType.VM, out);
 
         assertEquals(List.of("vm1 start", "vm1 start"), daemon.stateActions());
         assertTrue(out.events().stream().anyMatch(e -> e.msg().contains("so isx is starting it again")),

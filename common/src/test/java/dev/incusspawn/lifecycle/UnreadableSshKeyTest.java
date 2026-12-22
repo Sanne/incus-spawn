@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -61,7 +62,7 @@ class UnreadableSshKeyTest {
     void aStartWarnsWithTheChownThatFixesIt() throws IOException {
         makeKeyUnreadable();
         var out = new RecordingOutput();
-        RuntimeSetup.ensureSshHostEntry("dev", JqValues.parse(INSTANCE), null, out);
+        RuntimeSetup.ensureSshHostEntry(InstanceName.of("dev"), JqValues.parse(INSTANCE), null, out);
         assertUnreadableKeyWarning(out.warnings());
     }
 
@@ -70,7 +71,7 @@ class UnreadableSshKeyTest {
         Files.delete(keyFile.resolveSibling("id_ed25519.pub"));
         makeKeyUnreadable();
         var out = new RecordingOutput();
-        RuntimeSetup.ensureSshHostEntry("dev", JqValues.parse(INSTANCE), null, out);
+        RuntimeSetup.ensureSshHostEntry(InstanceName.of("dev"), JqValues.parse(INSTANCE), null, out);
         assertUnreadableKeyWarning(out.warnings());
     }
 
@@ -78,7 +79,7 @@ class UnreadableSshKeyTest {
     void aBranchWarnsWithTheChownThatFixesIt() throws IOException {
         makeKeyUnreadable();
         var out = new RecordingOutput();
-        var printed = RecordingOutput.during(() -> RuntimeSetup.configureSshHostEntry("dev", true, "10.0.0.5", List.of()).finish(out));
+        var printed = RecordingOutput.during(() -> RuntimeSetup.configureSshHostEntry(InstanceName.of("dev"), true, "10.0.0.5", List.of()).finish(out));
         assertUnreadableKeyWarning(out.warnings());
         assertEquals(List.of("Connect with: isx shell dev"),
                 printed.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList(),
@@ -88,7 +89,7 @@ class UnreadableSshKeyTest {
     @Test
     void aReadableKeyIsNoWarning() {
         var out = new RecordingOutput();
-        RuntimeSetup.ensureSshHostEntry("dev", JqValues.parse(INSTANCE), null, out);
+        RuntimeSetup.ensureSshHostEntry(InstanceName.of("dev"), JqValues.parse(INSTANCE), null, out);
         assertEquals(List.of(), out.warnings());
         assertNull(SshKeyManager.unreadableKey());
     }

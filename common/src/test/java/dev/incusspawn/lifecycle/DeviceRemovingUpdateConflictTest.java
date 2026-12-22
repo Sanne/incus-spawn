@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,7 +28,7 @@ class DeviceRemovingUpdateConflictTest {
     void releasingABuildAddressKeepsADeviceAddedMeanwhile() {
         var daemon = new FakeIncusDaemon().container("tpl-rebuilding", Map.of());
         var incus = daemon.client();
-        InstanceNetwork.assignBuildAddress(incus, "tpl-rebuilding", incus.readInstance("tpl-rebuilding"), Map.of());
+        InstanceNetwork.assignBuildAddress(incus, InstanceName.of("tpl-rebuilding"), incus.readInstance("tpl-rebuilding"), Map.of());
         daemon.clearRequests();
         daemon.writeAfterRead("tpl-rebuilding", () -> daemon.device("tpl-rebuilding", "added", DISK));
 
@@ -48,7 +49,7 @@ class DeviceRemovingUpdateConflictTest {
                 .device("dev-1", "kvm", Map.of("type", "unix-char", "source", "/dev/kvm", "path", "/dev/kvm"));
         daemon.writeAfterRead("dev-1", () -> daemon.device("dev-1", "added", DISK));
 
-        InstanceLifecycle.configureBranch(daemon.client(), "dev-1", new InstanceLifecycle.BranchSettings(
+        InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of("dev-1"), new InstanceLifecycle.BranchSettings(
                 null, "8GiB", "20GiB", NetworkMode.FULL, "tpl", Map.of(), false));
 
         var instance = daemon.instance("dev-1");

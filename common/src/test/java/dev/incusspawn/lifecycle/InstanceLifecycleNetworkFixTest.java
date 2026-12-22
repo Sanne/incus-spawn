@@ -1,6 +1,7 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ class InstanceLifecycleNetworkFixTest {
         var incus = mock(IncusClient.class);
         when(incus.configGet("test", Metadata.STATIC_IP)).thenReturn("");
 
-        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test"));
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test")));
         verify(incus, never()).deviceConfigSet(any(), any(), any(), any());
     }
 
@@ -30,7 +31,7 @@ class InstanceLifecycleNetworkFixTest {
         when(incus.configGet("test", Metadata.STATIC_IP)).thenReturn("172.20.0.5");
         when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("172.20.0.1/24");
 
-        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test"));
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test")));
         verify(incus, never()).deviceConfigSet(any(), any(), any(), any());
     }
 
@@ -46,7 +47,7 @@ class InstanceLifecycleNetworkFixTest {
         when(incus.configGet("test", Metadata.PROXY_GATEWAY)).thenReturn("");
         when(incus.machineType("test")).thenReturn(MachineType.CONTAINER);
 
-        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, "test"));
+        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test")));
 
         verify(incus).deviceConfigSet(eq("test"), eq("eth0"), eq("ipv4.address"),
                 argThat(ip -> ip.startsWith("172.21.0.")));
@@ -65,7 +66,7 @@ class InstanceLifecycleNetworkFixTest {
         when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("172.21.0.1/24");
         when(incus.configGet("test", Metadata.STATIC_IP)).thenReturn("172.21.0.7");
 
-        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test", "172.20.0.5",
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test"), "172.20.0.5",
                 dev.incusspawn.incus.BridgeRead.of(incus), dev.incusspawn.util.BuildOutput.bound(), MachineType.CONTAINER));
         verify(incus, never()).deviceConfigSet(any(), any(), any(), any());
         verify(incus, never()).configSetAll(any(), any());
@@ -76,7 +77,7 @@ class InstanceLifecycleNetworkFixTest {
         var incus = mock(IncusClient.class);
         when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("172.21.0.1/24");
 
-        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test", "172.21.0.5",
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test"), "172.21.0.5",
                 dev.incusspawn.incus.BridgeRead.of(incus), dev.incusspawn.util.BuildOutput.bound(), MachineType.CONTAINER));
         verify(incus, never()).configGet(any(), any());
     }
@@ -91,7 +92,7 @@ class InstanceLifecycleNetworkFixTest {
         when(incus.configGet("test", Metadata.PROXY_GATEWAY)).thenReturn("172.20.0.1");
         when(incus.machineType("test")).thenReturn(MachineType.CONTAINER);
 
-        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, "test"));
+        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test")));
 
         verify(incus).configSetAll(eq("test"), argThat(map ->
                 map.containsKey(Metadata.PROXY_GATEWAY)
@@ -111,7 +112,7 @@ class InstanceLifecycleNetworkFixTest {
         when(incus.configGet("test", Metadata.PROXY_GATEWAY)).thenReturn("");
         when(incus.machineType("test")).thenReturn(MachineType.VM);
 
-        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, "test"));
+        assertTrue(InstanceNetwork.fixStaticIpIfNeeded(incus, InstanceName.of("test")));
 
         verify(incus, never()).filePushContent(any(), eq("test"), any(), any(), any(), any());
         // ...so the file is pushed once the VM runs (#997)

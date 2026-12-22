@@ -287,7 +287,7 @@ class SshProxyCommandTest {
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
-        command.preparer = (incus, name, out) -> prepared.add(name);
+        command.preparer = (incus, name, out) -> prepared.add(name.value());
 
         var recorded = RecordingOutput.during(() -> assertTrue(
                 assertDoesNotThrow(() -> command.ensureRunning(daemon.client(), locks))));
@@ -311,7 +311,7 @@ class SshProxyCommandTest {
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
-        command.preparer = (incus, name, out) -> prepared.add(name);
+        command.preparer = (incus, name, out) -> prepared.add(name.value());
         var locks = new StartStopCommandTest.Locks();
 
         daemon.clearRequests();
@@ -390,7 +390,7 @@ class SshProxyCommandTest {
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
-        command.preparer = (incus, name, out) -> prepared.add(name);
+        command.preparer = (incus, name, out) -> prepared.add(name.value());
 
         var recorded = RecordingOutput.during(() -> assertEquals(1, assertDoesNotThrow(() -> command.run(daemon.client(),
                 locks, Map.of(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1"))).getResultValue()));
@@ -416,7 +416,7 @@ class SshProxyCommandTest {
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
-        command.preparer = (incus, name, out) -> prepared.add(name);
+        command.preparer = (incus, name, out) -> prepared.add(name.value());
 
         RecordingOutput.during(() -> assertTrue(assertDoesNotThrow(
                 () -> command.ensureRunning(daemon.client(), new StartStopCommandTest.Locks()))));

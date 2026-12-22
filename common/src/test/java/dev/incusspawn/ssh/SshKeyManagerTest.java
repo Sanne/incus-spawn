@@ -1,5 +1,6 @@
 package dev.incusspawn.ssh;
 
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
@@ -292,7 +293,7 @@ class SshKeyManagerTest {
 
     @Test
     void hostKeysArePinnedUnderTheNameAndTheAddress() throws IOException {
-        assertTrue(SshKeyManager.pinHostKeys("dev", "10.0.0.5", List.of(ED25519, ECDSA)));
+        assertTrue(SshKeyManager.pinHostKeys(InstanceName.of("dev"), "10.0.0.5", List.of(ED25519, ECDSA)));
 
         assertEquals(List.of(pin("dev", "10.0.0.5", ED25519), pin("dev", "10.0.0.5", ECDSA)),
                 Files.readAllLines(knownHosts()));
@@ -303,15 +304,15 @@ class SshKeyManagerTest {
 
     @Test
     void withoutAnAddressTheKeyIsPinnedUnderTheNameAlone() throws IOException {
-        SshKeyManager.pinHostKeys("dev", "", List.of(ED25519));
-        SshKeyManager.pinHostKeys("box", "not-an-address", List.of(ECDSA));
+        SshKeyManager.pinHostKeys(InstanceName.of("dev"), "", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("box"), "not-an-address", List.of(ECDSA));
 
         assertEquals(List.of(pin("dev", "", ED25519), pin("box", "", ECDSA)), Files.readAllLines(knownHosts()));
     }
 
     @Test
     void noKeysPinNothing() {
-        assertFalse(SshKeyManager.pinHostKeys("dev", "10.0.0.5", List.of()));
+        assertFalse(SshKeyManager.pinHostKeys(InstanceName.of("dev"), "10.0.0.5", List.of()));
         assertFalse(Files.exists(knownHosts()));
         assertFalse(SshKeyManager.hasHostKeys("dev"));
     }
@@ -319,10 +320,10 @@ class SshKeyManagerTest {
     @Test
     void aChangedKeyReplacesTheInstancesLinesWhereTheyStood() throws IOException {
         // In place, so two instances' starts never move each other's lines and rewrite the file
-        SshKeyManager.pinHostKeys("a", "10.0.0.1", List.of(ED25519, ECDSA));
-        SshKeyManager.pinHostKeys("b", "10.0.0.2", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("a"), "10.0.0.1", List.of(ED25519, ECDSA));
+        SshKeyManager.pinHostKeys(InstanceName.of("b"), "10.0.0.2", List.of(ED25519));
 
-        SshKeyManager.pinHostKeys("a", "10.0.0.1", List.of(OTHER));
+        SshKeyManager.pinHostKeys(InstanceName.of("a"), "10.0.0.1", List.of(OTHER));
 
         assertEquals(List.of(pin("a", "10.0.0.1", OTHER), pin("b", "10.0.0.2", ED25519)),
                 Files.readAllLines(knownHosts()));
@@ -330,12 +331,12 @@ class SshKeyManagerTest {
 
     @Test
     void aCurrentPinIsNotRewritten() throws IOException {
-        SshKeyManager.pinHostKeys("a", "10.0.0.1", List.of(ED25519));
-        SshKeyManager.pinHostKeys("b", "10.0.0.2", List.of(ECDSA));
+        SshKeyManager.pinHostKeys(InstanceName.of("a"), "10.0.0.1", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("b"), "10.0.0.2", List.of(ECDSA));
         var before = FileTime.fromMillis(0);
         Files.setLastModifiedTime(knownHosts(), before);
 
-        assertTrue(SshKeyManager.pinHostKeys("a", "10.0.0.1", List.of(ED25519)));
+        assertTrue(SshKeyManager.pinHostKeys(InstanceName.of("a"), "10.0.0.1", List.of(ED25519)));
 
         assertEquals(before, Files.getLastModifiedTime(knownHosts()), "the pins must not be rewritten");
     }
@@ -344,9 +345,9 @@ class SshKeyManagerTest {
     void aRecycledAddressLeavesItsEarlierTenantPinnedByName() throws IOException {
         // The address is the instance's only while it holds it: a stopped instance whose address
         // went to another keeps its pin by name, and the address now names the new holder's key
-        SshKeyManager.pinHostKeys("old", "10.0.0.7", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("old"), "10.0.0.7", List.of(ED25519));
 
-        SshKeyManager.pinHostKeys("new", "10.0.0.7", List.of(OTHER));
+        SshKeyManager.pinHostKeys(InstanceName.of("new"), "10.0.0.7", List.of(OTHER));
 
         assertEquals(List.of(pin("old", "", ED25519), pin("new", "10.0.0.7", OTHER)),
                 Files.readAllLines(knownHosts()));
@@ -359,8 +360,8 @@ class SshKeyManagerTest {
                 "|1|c2FsdA==|aGFzaA== " + OTHER.type() + " " + OTHER.blob(), "");
         Files.write(knownHosts(), foreign);
 
-        SshKeyManager.pinHostKeys("dev", "10.0.0.5", List.of(ED25519));
-        SshKeyManager.cleanupInstance("dev");
+        SshKeyManager.pinHostKeys(InstanceName.of("dev"), "10.0.0.5", List.of(ED25519));
+        SshKeyManager.cleanupInstance(InstanceName.of("dev"));
 
         assertEquals(foreign, Files.readAllLines(knownHosts()));
     }
@@ -371,7 +372,7 @@ class SshKeyManagerTest {
         Files.createDirectories(knownHosts().getParent());
         Files.writeString(knownHosts(), "dev " + OTHER.type() + " " + OTHER.blob() + "\n");
 
-        SshKeyManager.pinHostKeys("dev", "10.0.0.5", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("dev"), "10.0.0.5", List.of(ED25519));
 
         assertEquals(List.of(pin("dev", "10.0.0.5", ED25519)), Files.readAllLines(knownHosts()));
     }
@@ -379,10 +380,10 @@ class SshKeyManagerTest {
     @Test
     void destroyingAnInstanceRemovesItsPinsOnly() throws IOException {
         SshKeyManager.addHostEntry("gone", "10.0.0.1");
-        SshKeyManager.pinHostKeys("gone", "10.0.0.1", List.of(ED25519));
-        SshKeyManager.pinHostKeys("kept", "10.0.0.2", List.of(ECDSA));
+        SshKeyManager.pinHostKeys(InstanceName.of("gone"), "10.0.0.1", List.of(ED25519));
+        SshKeyManager.pinHostKeys(InstanceName.of("kept"), "10.0.0.2", List.of(ECDSA));
 
-        SshKeyManager.cleanupInstance("gone");
+        SshKeyManager.cleanupInstance(InstanceName.of("gone"));
 
         assertFalse(SshKeyManager.hasHostKeys("gone"));
         assertEquals(List.of(pin("kept", "10.0.0.2", ECDSA)), Files.readAllLines(knownHosts()));
@@ -390,8 +391,8 @@ class SshKeyManagerTest {
 
     @Test
     void concurrentPinsKeepEachOthersLines() throws Exception {
-        whileFirstWriterHoldsConfig(() -> SshKeyManager.pinHostKeys("first", "10.0.0.1", List.of(ED25519)),
-                () -> SshKeyManager.pinHostKeys("second", "10.0.0.2", List.of(ECDSA)));
+        whileFirstWriterHoldsConfig(() -> SshKeyManager.pinHostKeys(InstanceName.of("first"), "10.0.0.1", List.of(ED25519)),
+                () -> SshKeyManager.pinHostKeys(InstanceName.of("second"), "10.0.0.2", List.of(ECDSA)));
 
         assertTrue(SshKeyManager.hasHostKeys("first"));
         assertTrue(SshKeyManager.hasHostKeys("second"));
@@ -470,7 +471,7 @@ class SshKeyManagerTest {
     void removeHostEntry() {
         SshKeyManager.addHostEntry("keep-me");
         SshKeyManager.addHostEntry("remove-me");
-        SshKeyManager.removeHostEntry("remove-me");
+        SshKeyManager.removeHostEntry(InstanceName.of("remove-me"));
 
         var content = assertDoesNotThrow(
                 () -> Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config")));
@@ -505,7 +506,7 @@ class SshKeyManagerTest {
         SshKeyManager.addHostEntry("dev", "10.0.0.6");
         assertTrue(SshKeyManager.hasStartEntry("dev"), "a new address rewrites only the instance's block");
 
-        SshKeyManager.removeHostEntry("dev");
+        SshKeyManager.removeHostEntry(InstanceName.of("dev"));
         config = Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config"));
         assertFalse(config.contains("Host dev"), config);
         assertTrue(config.contains("Host keep-me"), config);
@@ -653,7 +654,7 @@ class SshKeyManagerTest {
     @Test
     void removeHostEntryNonexistent() {
         SshKeyManager.addHostEntry("keep-me");
-        SshKeyManager.removeHostEntry("nonexistent");
+        SshKeyManager.removeHostEntry(InstanceName.of("nonexistent"));
 
         var content = assertDoesNotThrow(
                 () -> Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config")));
@@ -703,7 +704,7 @@ class SshKeyManagerTest {
         SshKeyManager.addHostEntry("my-instance");
         SshKeyManager.addHostEntry("other-instance");
 
-        SshKeyManager.cleanupInstance("my-instance");
+        SshKeyManager.cleanupInstance(InstanceName.of("my-instance"));
 
         var config = assertDoesNotThrow(
                 () -> Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config")));
@@ -713,7 +714,7 @@ class SshKeyManagerTest {
 
     @Test
     void cleanupNonexistentInstanceIsNoOp() {
-        assertDoesNotThrow(() -> SshKeyManager.cleanupInstance("nonexistent"));
+        assertDoesNotThrow(() -> SshKeyManager.cleanupInstance(InstanceName.of("nonexistent")));
     }
 
     @Test
@@ -729,7 +730,7 @@ class SshKeyManagerTest {
     @Test
     void concurrentRemoveKeepsAnotherWritersHostBlock() throws Exception {
         SshKeyManager.addHostEntry("gone");
-        whileFirstWriterHoldsConfig(() -> SshKeyManager.removeHostEntry("gone"),
+        whileFirstWriterHoldsConfig(() -> SshKeyManager.removeHostEntry(InstanceName.of("gone")),
                 () -> SshKeyManager.addHostEntry("kept"));
 
         var config = Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config"));
@@ -773,7 +774,7 @@ class SshKeyManagerTest {
         var before = FileTime.fromMillis(0);
         Files.setLastModifiedTime(config, before);
 
-        SshKeyManager.cleanupInstance("without-ssh");
+        SshKeyManager.cleanupInstance(InstanceName.of("without-ssh"));
 
         assertEquals(before, Files.getLastModifiedTime(config), "the config must not be rewritten");
     }

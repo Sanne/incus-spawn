@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -39,8 +40,8 @@ public final class AirgapGuard {
      * @throws NotIsolatedException when it passes hardware through, or a device could not be masked
      *         while it runs
      */
-    static void enforce(IncusClient incus, String name, JqValue instance, Output out) {
-        refusePassthrough(name, instance);
+    static void enforce(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        refusePassthrough(name.value(), instance);
         if (NetworkMode.isAirgapped(instance)
                 && !InstanceNetwork.expandedDevices(instance, IncusClient::isNetworkDevice).isEmpty()) {
             maskGained(incus, name, out);
@@ -60,10 +61,10 @@ public final class AirgapGuard {
      * Mask the network devices the instance has, from a read of its own, and say which. One that
      * is no longer airgapped, or has nothing left to mask, is left alone.
      */
-    private static void maskGained(IncusClient incus, String name, Output out) {
+    private static void maskGained(IncusClient incus, InstanceName name, Output out) {
         var gained = new AtomicReference<List<String>>(List.of());
         IncusClient.retryWhileChanged(() -> {
-            var read = incus.readInstance(name);
+            var read = incus.readInstance(name.value());
             if (read.metadata().isMissingNode()) throw new IncusException("Failed to read instance " + name);
             gained.set(List.of());
             if (!NetworkMode.isAirgapped(read.metadata())) return;
@@ -72,7 +73,7 @@ public final class AirgapGuard {
             var update = new InstanceUpdate();
             InstanceNetwork.maskNics(incus, read.metadata(), update);
             try {
-                incus.update(name, read, update);
+                incus.update(name.value(), read, update);
             } catch (IncusClient.InstanceChangedException e) {
                 throw e; // read again
             } catch (IncusException e) {
@@ -88,6 +89,6 @@ public final class AirgapGuard {
         if (gained.get().isEmpty()) return;
         // A warning, not a step: the TUI's log keeps it, and isolation never changes unsaid
         out.warn(format("Masked %s on %s, which it gained after it was airgapped.",
-                line(String.join(", ", gained.get())), line(name)));
+                line(String.join(", ", gained.get())), name));
     }
 }

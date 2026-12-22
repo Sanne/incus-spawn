@@ -4,6 +4,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.RecordingOutput;
@@ -155,7 +156,7 @@ class WorkshopLaunchTest {
                 if (nestedThrows != null) throw nestedThrows;
                 return nestedAnswer;
             }
-            @Override boolean branch(String source, String instance, String session, String target) {
+            @Override boolean branch(InstanceName source, InstanceName instance, String session, String target) {
                 branched.add(source + " -> " + instance);
                 try {
                     whileBranching.run(session);
@@ -183,7 +184,7 @@ class WorkshopLaunchTest {
                 return null;
             }
             @Override boolean ready(String instance) { return true; }
-            @Override boolean attach(String instance, String command) {
+            @Override boolean attach(InstanceName instance, String command) {
                 attached.add(command);
                 if (attached.size() == attachFailsAt) return false;
                 try {

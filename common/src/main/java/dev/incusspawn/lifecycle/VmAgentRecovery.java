@@ -6,6 +6,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.VmAgentFailure;
@@ -15,7 +16,6 @@ import dev.incusspawn.proxy.ProofToken;
 import java.util.HashMap;
 
 import static dev.incusspawn.util.TerminalText.format;
-import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 
 /**
@@ -51,11 +51,11 @@ public final class VmAgentRecovery {
      * <p>Under the instance's secret lock (#1065), as its restart gives it a new secret. After
      * waiting for another isx, which may have just restarted it, it asks the agent again first.
      */
-    public static void restartForAgent(IncusClient incus, String name, Output out) {
-        try (var lock = InstanceLifecycle.secretLock(incus, name, MachineType.VM, "recovering " + name, out)) {
+    public static void restartForAgent(IncusClient incus, InstanceName name, Output out) {
+        try (var lock = InstanceLifecycle.secretLock(incus, name.value(), MachineType.VM, "recovering " + name, out)) {
             JqValue instance = null;
             if (lock.waited()) {
-                instance = incus.instanceMetadataOrThrow(name);
+                instance = incus.instanceMetadataOrThrow(name.value());
                 var probe = InstanceLifecycle.probeAgent(incus, name, instance, out);
                 // A probe whose answer could not be read was run by the agent: no restart for it
                 if (!probe.agentDown()) {
@@ -70,36 +70,36 @@ public final class VmAgentRecovery {
     }
 
     /** @param read the instance as read under the lock, or null to read it before the stop */
-    private static void restartHeld(IncusClient incus, String name, JqValue read, Output out) {
-        if (!incus.agentFailureLines(name).isEmpty()) {
+    private static void restartHeld(IncusClient incus, InstanceName name, JqValue read, Output out) {
+        if (!incus.agentFailureLines(name.value()).isEmpty()) {
             // systemd may still be restarting the agent: waitForReady gives it that grace,
             // then reports the failure it logged.
             try {
-                incus.waitForReady(name, MachineType.VM);
+                incus.waitForReady(name.value(), MachineType.VM);
                 return;
             } catch (IncusException failed) {
-                throw refusal(name, failed.getMessage()
+                throw refusal(name.value(), failed.getMessage()
                         + "\nNot restarting " + name + ": the next boot would most likely fail the same way.");
             }
         }
         // One read serves both the stamp and the device repairs before the start: a stop
         // changes neither config nor devices. A stamp is never "0", so a pid the daemon
         // cannot report never matches it.
-        var instance = read != null ? read : incus.instanceMetadata(name);
-        if (Long.toString(incus.pid(name)).equals(instance.path("config").path(Metadata.AGENT_RESTART_BOOT).asText())) {
-            throw refusal(name, "The incus-agent in VM " + name + " is not responding, and isx"
+        var instance = read != null ? read : incus.instanceMetadata(name.value());
+        if (Long.toString(incus.pid(name.value())).equals(instance.path("config").path(Metadata.AGENT_RESTART_BOOT).asText())) {
+            throw refusal(name.value(), "The incus-agent in VM " + name + " is not responding, and isx"
                     + " already restarted " + name + " once to recover it; not restarting it again."
-                    + VmAgentFailure.pointer("Its boot log may say why: ", VmAgentFailure.save(name, incus.consoleLog(name))));
+                    + VmAgentFailure.pointer("Its boot log may say why: ", VmAgentFailure.save(name.value(), incus.consoleLog(name.value()))));
         }
 
-        try (var ignored = out.header(format("Restarting %s", line(name)), literal("VM agent not responding"))) {
+        try (var ignored = out.header(format("Restarting %s", name), literal("VM agent not responding"))) {
             var declared = ProofToken.declaredInBackground();
             try {
-                incus.stop(name, GRACEFUL_STOP_SECONDS);
+                incus.stop(name.value(), GRACEFUL_STOP_SECONDS);
             } catch (RuntimeException guestIgnoredShutdown) {
-                incus.forceStop(name);
+                incus.forceStop(name.value());
             }
-            ProxyOnlyAcl.explaining(incus, name, instance, () -> {
+            ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
                 InstanceLifecycle.prepareForStart(incus, name, instance, out);
                 InstanceLifecycle.startInstance(incus, name, out);
                 return null;
@@ -108,14 +108,14 @@ public final class VmAgentRecovery {
             // however the wait ends. The boot's new secret (#934) in the same write: nothing in the
             // guest has it before the probe below puts it there.
             var stamps = new HashMap<String, String>();
-            long restarted = incus.pid(name);
+            long restarted = incus.pid(name.value());
             if (restarted > 0) stamps.put(Metadata.AGENT_RESTART_BOOT, Long.toString(restarted));
-            var secret = InstanceLifecycle.rotateInstanceSecret(incus, name, instance, stamps, declared.join());
-            InstanceLifecycle.withCurrentProofs(incus, name, secret, current -> {
+            var secret = InstanceLifecycle.rotateInstanceSecret(incus, name.value(), instance, stamps, declared.join());
+            InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
                 // As every start of an airgapped instance does (InstanceLifecycle.awaitReady)
                 var guestScript = (NetworkMode.isAirgapped(instance)
-                        ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "") + GuestHostname.afterSecret(name, instance);
-                incus.waitForReady(name, MachineType.VM, guestScript,
+                        ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "") + GuestHostname.afterSecret(name.value(), instance);
+                incus.waitForReady(name.value(), MachineType.VM, guestScript,
                         InstanceSecret.guestEnv(current, Metadata.isMcpCaller(instance),
                                 Metadata.isWorkshopInstance(instance), declared.join().placeholders()));
                 return null;
