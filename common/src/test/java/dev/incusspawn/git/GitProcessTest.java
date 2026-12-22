@@ -3,6 +3,7 @@ package dev.incusspawn.git;
 import dev.incusspawn.util.Eventually;
 import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.util.SessionProbe;
+import dev.incusspawn.util.Subprocess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -97,6 +98,11 @@ class GitProcessTest {
 
     @Test
     void quietButBusyLocalWorkIsNotAStall() throws Exception {
+        // The first start of the PATH's perl (on macOS not always OwnSession's /usr/bin/perl, which earlier
+        // tests start) can spend the whole budget on loading, waiting rather than using the CPU, and macOS
+        // shows the watch no I/O: it happens here, before anything is watched (#3527).
+        assertInstanceOf(Subprocess.Outcome.Exited.class, Subprocess.command(List.of("perl", "-MTime::HiRes=time", "-e", "time"))
+                .timeout(Duration.ofMinutes(1)).noInput().capture(1024, 1024).run());
         // Like resolving deltas: no output for two and a half times the stall budget, but using the CPU
         // throughout, then a last line as Git prints one.
         var result = GitProcess.run(GitProcess.Command.merged(List.of("perl", "-MTime::HiRes=time", "-e",
