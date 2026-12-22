@@ -5,22 +5,22 @@
 # One `key: id` per line, no nesting: the watch reads every value.
 
 # What isx itself sends.
-ai-help-anthropic: claude-sonnet-5-5
-ai-help-vertex: claude-sonnet-5-5
+ai-help-anthropic: claude-sonnet-5-6
+ai-help-vertex: claude-sonnet-5-6
 ai-help-openai: gpt-6-sol
 ai-help-gemini: gemini-helium
 # The overview's merged summary of several agent sessions, on the instance's own Claude account.
-overview-merge-anthropic: claude-sonnet-5-5
-overview-merge-vertex: claude-sonnet-5-5
-vertex-probe: claude-sonnet-5-5
-vertex-rewriter-default: claude-sonnet-5-5
+overview-merge-anthropic: claude-sonnet-5-6
+overview-merge-vertex: claude-sonnet-5-6
+vertex-probe: claude-sonnet-5-6
+vertex-rewriter-default: claude-sonnet-5-6
 # What a coding agent starts with when its tool names no model.
-pi-default: claude-sonnet-5-5
-opencode-default: claude-sonnet-5-5
+pi-default: claude-sonnet-5-6
+opencode-default: claude-sonnet-5-6
 
 # Suggestions in help text and error messages.
 example-claude-opus: claude-opus-5-6
-example-claude-sonnet: claude-sonnet-5-5
+example-claude-sonnet: claude-sonnet-5-6
 example-claude-haiku: claude-haiku-5-5
 example-openai: gpt-6-luna
 example-gemini-flash: gemini-3.8-flash

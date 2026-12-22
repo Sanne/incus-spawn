@@ -151,7 +151,7 @@ class OpencodeSetupTest {
     void theDefaultProviderGetsSonnetAndTheClaudeProof() {
         // Unpinned, opencode 1.19 picks claude-sonnet-4-6
         var config = config(Map.of());
-        assertEquals("anthropic/claude-sonnet-5-5", config.getField("model").toJsonString().replace("\"", ""));
+        assertEquals("anthropic/" + OpencodeSetup.DEFAULT_MODEL, config.getField("model").toJsonString().replace("\"", ""));
         assertEquals("\"{env:OPENCODE_ANTHROPIC_API_KEY}\"", ((JqObject) ((JqObject) ((JqObject) config.getField("provider")).getField("anthropic"))
                         .getField("options")).getField("apiKey").toJsonString());
         assertEquals(List.of("OPENCODE_ANTHROPIC_API_KEY=sk-ant-placeholder"), env(Map.of()));
@@ -201,7 +201,7 @@ class OpencodeSetupTest {
             assertEquals("high", entry.pathText("variant", null), agent);
         }
         // The default provider's model counts as set
-        assertEquals("anthropic/claude-sonnet-5-5",
+        assertEquals("anthropic/" + OpencodeSetup.DEFAULT_MODEL,
                 config(Map.of("effort", "max")).getField("agent").getField("build").pathText("model", null));
     }
 
@@ -240,7 +240,7 @@ class OpencodeSetupTest {
                 ((JqObject) ((JqObject) providers.getField("anthropic")).getField("options")).getField("apiKey").toJsonString());
         // The default provider alone decides the model
         assertFalse(config(given).keys().contains("model"));
-        assertEquals("\"anthropic/claude-sonnet-5-5\"", config(Map.of("providers", "openai")).getField("model").toJsonString());
+        assertEquals("\"anthropic/" + OpencodeSetup.DEFAULT_MODEL + "\"", config(Map.of("providers", "openai")).getField("model").toJsonString());
     }
 
     @Test

@@ -486,7 +486,7 @@ opencode prefers a stored list to the one its release bundles, however old, so a
 When they cannot fetch it, they delete the old list if the update changed opencode's release, and keep it otherwise.
 It writes `~/.config/opencode/opencode.json` in the forms opencode 1.x reads (`permission`, `autoupdate`): 1.19.5 refuses the newer `permissions` the published schema describes.
 Its permissions allow what opencode asks about by default (`.env` reads, external directories, the loop guard) rather than `"*": "allow"`, since a global rule comes after the plan agent's own and would give it edits.
-Unpinned, opencode 1.19.5 picks `claude-sonnet-4-6`, so the `anthropic` provider gets `claude-sonnet-5-5` as Pi does, and another provider opencode's own default.
+Unpinned, opencode 1.19.5 picks `claude-sonnet-4-6`, so the `anthropic` provider gets the model `opencode-default` names in `models.yaml`, and another provider opencode's own default.
 The `small-model` parameter alone writes `small_model` (the model for session titles), under the same provider; setting `model` does not (#2220).
 The `effort` parameter is written as the variant of the `build` and `plan` agents, each naming the template's model, because opencode applies an agent's variant only while that agent runs its own model (#2530).
 A model picked in a session therefore starts at its own default variant.

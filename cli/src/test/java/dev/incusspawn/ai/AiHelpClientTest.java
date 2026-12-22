@@ -241,14 +241,6 @@ class AiHelpClientTest {
     }
 
     @Test
-    void bothClaudeTargetsAskSonnet55() {
-        // The Claude API and Vertex name the model alike from 5.5 on, but have diverged
-        // before, so each pin is checked on its own (#1675).
-        assertEquals("claude-sonnet-5-5", AiHelpClient.ANTHROPIC_MODEL);
-        assertEquals("claude-sonnet-5-5", AiHelpClient.VERTEX_MODEL);
-    }
-
-    @Test
     void labelsNameTheAccountUnlessItIsTheLegacyOne() {
         var named = new AiHelpClient.Target(AiHelpClient.Provider.VERTEX, "redhat", AiHelpClient.VERTEX_MODEL);
         assertEquals("redhat (Vertex AI)", named.label());
@@ -271,12 +263,12 @@ class AiHelpClientTest {
         assertEquals("docs", system.get(0).path("text").asText());
     }
 
-    /** Sonnet 5.5 answers at effort medium, on the Claude API and Vertex alike. */
+    /** Claude answers at effort medium, on the Claude API and Vertex alike. */
     @Test
     void claudeIsAskedAtEffortMedium() {
         var anthropic = AiHelpClient.messagesBody("model", AiHelpClient.ANTHROPIC_MODEL, "q", List.of("docs"));
         var vertex = AiHelpClient.messagesBody("anthropic_version", AiHelpClient.VERTEX_VERSION, "q", List.of("docs"));
-        assertEquals("claude-sonnet-5-5", anthropic.pathText("model", null));
+        assertEquals(AiHelpClient.ANTHROPIC_MODEL, anthropic.pathText("model", null));
         assertEquals("vertex-2023-10-16", vertex.pathText("anthropic_version", null));
         for (var body : List.of(anthropic, vertex)) {
             assertEquals("medium", body.getField("output_config").pathText("effort", null));

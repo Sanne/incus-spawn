@@ -80,7 +80,7 @@ class PiSetupTest {
                         arg.contains("defaultProvider") &&
                         arg.contains("anthropic") &&
                         arg.contains("defaultModel") &&
-                        arg.contains("claude-sonnet-5-5") &&
+                        arg.contains(PiSetup.DEFAULT_MODEL) &&
                         !arg.contains("defaultThinkingLevel")));
     }
 
