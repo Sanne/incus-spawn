@@ -223,7 +223,8 @@ final class WorkshopTools {
                 .string("snippet", "The line the first word was found on", true);
         return new McpTool("search_docs",
                 "Search the isx documentation and the template and tool schemas this isx ships. "
-                        + "Returns the sections holding every word of the query, best first; read one with read_doc.",
+                        + "Returns the sections holding every word of the query, or, when there is no such "
+                        + "section, those holding most of the words, best first; read one with read_doc.",
                 Schema.object()
                         .string("query", "Words to find, such as 'prime repos' or 'host-resources'", true)
                         .integer("limit", "How many sections to return, at most " + WorkshopDocs.MAX_HITS, false)
@@ -251,7 +252,8 @@ final class WorkshopTools {
                         + "('schema/template.json', 'schema/tool.json'). Without doc it lists the pages.",
                 Schema.object()
                         .string("doc", "The page, as search_docs names it: 'docs/TEMPLATES.md', 'schema/template.json'", false)
-                        .string("heading", "Read only the section under this heading", false)
+                        .string("heading", "Read only the section under this heading, after its parent when the page "
+                                + "repeats it: 'Gemini CLI > Parameters'", false)
                         .integer("offset", "Where to go on reading from: the next_offset of the previous read", false)
                         .build(),
                 Schema.object()
@@ -276,6 +278,12 @@ final class WorkshopTools {
                     var offset = args.integer("offset");
                     var read = docs.get().read(doc.strip(), args.string("heading"), offset == null ? 0 : offset);
                     if (read == null) {
+                        var same = docs.get().sameHeading(doc.strip(), args.string("heading"));
+                        if (!same.isEmpty()) {
+                            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "Several sections of '"
+                                    + OutputFormat.oneLine(doc) + "' have that heading. Pass one of these as heading: '"
+                                    + String.join("', '", same) + "'.");
+                        }
                         throw new ToolError(ToolError.Code.NOT_FOUND, "There is no page '" + OutputFormat.oneLine(doc)
                                 + "'" + (args.string("heading") == null ? "" : " with that heading")
                                 + ". read_doc without doc lists the pages, and search_docs finds a section.");

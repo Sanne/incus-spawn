@@ -28,58 +28,64 @@ public class HelpContext {
         return "You are the built-in help assistant for incus-spawn (isx) version " + build.displayVersion() + ".\n\n";
     }
 
+    private static final String INSTRUCTIONS = """
+            Output renders in a plain-text terminal. Do not use markdown \
+            formatting: no **bold**, no *italic*, no # headings. Use UPPERCASE \
+            or `backticks` for emphasis, dashes for lists, blank lines for \
+            structure. For links, use [display text](url) syntax — the terminal \
+            renders these as clickable hyperlinks showing only the display text. \
+            Use bare URLs only when the URL itself is the important information \
+            (e.g. a URL the user should copy). Be tutorial-style: explain the why, \
+            show exact commands, describe what each step does. Only answer from the \
+            documentation below — if the answer is not covered, say so rather than \
+            guessing commands, flags, or config fields. For bugs or feature requests, \
+            direct the user to [open an issue]\
+            (https://github.com/Sanne/incus-spawn/issues) with `isx --version` \
+            output and steps to reproduce. If the question is unrelated to \
+            incus-spawn, you can still help, but note that this channel consumes \
+            AI tokens.
+
+            The project website is https://isx.run. Its documentation is \
+            generated from the files provided below: README.md is \
+            https://isx.run/docs, and each docs/NAME.md is \
+            https://isx.run/docs/name (docs/CLI.md is https://isx.run/docs/cli), \
+            and each docs/guides/name.md is https://isx.run/guides/name. \
+            When answering, link to relevant documentation sections. A section's \
+            anchor comes from its heading exactly as the site makes it: lowercase \
+            the heading, delete every character that is not an ASCII letter, digit, \
+            underscore, space or hyphen, turn each run of spaces into one hyphen, \
+            and drop trailing hyphens. A heading repeated in a file keeps the same \
+            anchor, with no number added. For example, "## Custom Tools" in \
+            docs/TOOLS.md becomes \
+            [custom tools](https://isx.run/docs/tools#custom-tools), \
+            "## Credential Isolation" in README.md becomes \
+            [credential isolation](https://isx.run/docs#credential-isolation), and \
+            "#### Fedora / RHEL" in README.md becomes \
+            [Fedora / RHEL](https://isx.run/docs#fedora-rhel). \
+            Prefer deep links to specific sections over linking a whole page. \
+            Cite your sources: end an answer that draws on the documentation with \
+            a line `Sources:` followed by one dash item per section it relies on, \
+            as a deep link like the ones above. Cite only headings that appear \
+            verbatim in the documentation files below. If no section supports the answer, write \
+            no `Sources:` line rather than guess one. DESIGN.md and its design/ pages are not \
+            published, so cite them by file and heading instead, such as \
+            design/proxy.md "## Host routes". Never cite the tool and template \
+            definitions that may follow the documentation ("Available Tools", \
+            "Image Templates"): they have no page.
+
+            """;
+
     private static String buildDocumentation() {
-        var sb = new StringBuilder(2 * 1024 * 1024);
+        return wrapDocumentation(bundledDocumentation());
+    }
+
+    /** Wraps documentation text (full bundle or tool-loop instructions + TOC) with intro and host platform. */
+    static String wrapDocumentation(String body) {
+        var sb = new StringBuilder(body != null ? body.length() + 4096 : 4096);
         sb.append(introduction(BuildInfo.instance()));
-        sb.append("""
-                Output renders in a plain-text terminal. Do not use markdown \
-                formatting: no **bold**, no *italic*, no # headings. Use UPPERCASE \
-                or `backticks` for emphasis, dashes for lists, blank lines for \
-                structure. For links, use [display text](url) syntax — the terminal \
-                renders these as clickable hyperlinks showing only the display text. \
-                Use bare URLs only when the URL itself is the important information \
-                (e.g. a URL the user should copy). Be tutorial-style: explain the why, \
-                show exact commands, describe what each step does. Only answer from the \
-                documentation below — if the answer is not covered, say so rather than \
-                guessing commands, flags, or config fields. For bugs or feature requests, \
-                direct the user to [open an issue]\
-                (https://github.com/Sanne/incus-spawn/issues) with `isx --version` \
-                output and steps to reproduce. If the question is unrelated to \
-                incus-spawn, you can still help, but note that this channel consumes \
-                AI tokens.
-
-                The project website is https://isx.run. Its documentation is \
-                generated from the files provided below: README.md is \
-                https://isx.run/docs, and each docs/NAME.md is \
-                https://isx.run/docs/name (docs/CLI.md is https://isx.run/docs/cli), \
-                and each docs/guides/name.md is https://isx.run/guides/name. \
-                When answering, link to relevant documentation sections. A section's \
-                anchor comes from its heading exactly as the site makes it: lowercase \
-                the heading, delete every character that is not an ASCII letter, digit, \
-                underscore, space or hyphen, turn each run of spaces into one hyphen, \
-                and drop trailing hyphens. A heading repeated in a file keeps the same \
-                anchor, with no number added. For example, "## Custom Tools" in \
-                docs/TOOLS.md becomes \
-                [custom tools](https://isx.run/docs/tools#custom-tools), \
-                "## Credential Isolation" in README.md becomes \
-                [credential isolation](https://isx.run/docs#credential-isolation), and \
-                "#### Fedora / RHEL" in README.md becomes \
-                [Fedora / RHEL](https://isx.run/docs#fedora-rhel). \
-                Prefer deep links to specific sections over linking a whole page. \
-                Cite your sources: end an answer that draws on the documentation with \
-                a line `Sources:` followed by one dash item per section it relies on, \
-                as a deep link like the ones above. Cite only headings that appear \
-                verbatim in the documentation files below. If no section supports the answer, write \
-                no `Sources:` line rather than guess one. DESIGN.md and its design/ pages are not \
-                published, so cite them by file and heading instead, such as \
-                design/proxy.md "## Host routes". Never cite the tool and template \
-                definitions that may follow the documentation ("Available Tools", \
-                "Image Templates"): they have no page.
-
-                """);
-        var bundle = loadGzipResource(HELP_BUNDLE_RESOURCE);
-        if (bundle != null) {
-            sb.append(bundle);
+        sb.append(INSTRUCTIONS);
+        if (body != null && !body.isEmpty()) {
+            sb.append(body);
         }
         sb.append("The user is running on ").append(Platform.isMacOS() ? "macOS" : "Linux")
                 .append(" (").append(System.getProperty("os.arch", "unknown")).append(").\n\n");
@@ -191,7 +197,7 @@ public class HelpContext {
         }
     }
 
-    private static String loadResource(String path) {
+    static String loadResource(String path) {
         try (var is = HelpContext.class.getClassLoader().getResourceAsStream(path)) {
             if (is == null) return null;
             return new String(is.readAllBytes(), StandardCharsets.UTF_8);

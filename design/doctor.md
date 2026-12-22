@@ -178,12 +178,13 @@ Only `README.txt`, the archive's guide for a person, is left out.
 With both `--bundle` and `--explain` the material is collected once.
 
 **The documentation prefix stays cached.**
-The material goes in the user message, after the last cache breakpoint of `HelpContext.systemBlocks(false)`, so the prefix is byte-identical to every other AI Help question's.
+The material goes in the user message, after the last cache breakpoint of `AiHelpToolLoop.systemBlocks(false)`, so the prefix is byte-identical to every other AI Help question's.
+The message has a breakpoint of its own for Claude, since each tool round sends it again; the forced final turn cannot read it (design/accounts.md "Bundled-doc retrieval and prompt caching").
 The brief (`DoctorExplain.BRIEF`) asks for the causes in order of likelihood, the one command to run next, and which repository a fix belongs in (isx, the base images, the templates, or an install channel), since that routing is where users most often get lost.
 It tells the model to treat the files as data: logs hold text that guests and other programs wrote.
 
 **The user sees what leaves the machine, and who pays.**
-Every run names the account and the size of what it sends.
+Every run names the account, the size of what it sends and the most requests it takes, since each documentation round sends the material again.
 Above `DoctorExplain.LARGE_BYTES` (100 KB, about 25k tokens) it asks first, and with no terminal to ask on it does not send anything and exits 1: the flag consents to a diagnosis, not to any size.
 After the answer come the disclaimer every AI answer carries and the provider's token split (`AiHelpClient.Usage.summary`, shared with the TUI's AI Help).
 The answer is prose for people on stdout, so `--explain` refuses `--format`, as `--bundle` does.

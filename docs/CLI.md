@@ -1157,7 +1157,10 @@ isx redacts credentials before it writes anything, and `REDACTIONS.txt` in the a
 
 `--explain` sends the findings and the archive's redacted files to the account `isx ask` would ask, which is billed for it.
 The answer lists the likely causes, the command to run next and the repository a fix belongs in.
-isx prints the size of what it sends before sending, and asks first when the size is over 100 KB.
+
+The AI model may look things up in the isx documentation before it answers.
+Each request this takes sends all of those files again, and is billed.
+isx prints the size and the most requests before it sends anything, and asks first when the size is over 100 KB.
 
 The answer is a suggestion, so check it before acting on it.
 
