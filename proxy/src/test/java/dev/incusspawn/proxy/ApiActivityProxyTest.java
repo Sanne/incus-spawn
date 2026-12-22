@@ -232,8 +232,8 @@ class ApiActivityProxyTest {
                 .setPort(443)
                 .setURI(uri);
         return client.request(options)
-                .compose(req -> req.putHeader("Accept-Encoding", "gzip, br").send(Buffer.buffer("{}")))
-                .compose(resp -> resp.body().map(b -> resp.statusCode()));
+                .compose(req -> req.putHeader("Accept-Encoding", "gzip, br").send(Buffer.buffer("{}"))
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())));
     }
 
     static JqValue activity() throws Exception {
@@ -331,8 +331,8 @@ class ApiActivityProxyTest {
                     .setHost(ANTHROPIC).setPort(443).setURI("/v1/messages");
             assertEquals(200, client.request(options)
                     .compose(req -> req.putHeader("x-api-key", "sk-ant-isx_" + ProofToken.derive(secret, "claude"))
-                            .send(Buffer.buffer("{}")))
-                    .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                            .send(Buffer.buffer("{}"))
+                            .compose(resp -> resp.body().map(b -> resp.statusCode())))
                     .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
             var after = activity();
 
@@ -381,8 +381,8 @@ class ApiActivityProxyTest {
                     .setServer(SocketAddress.inetSocketAddress(mitmPort, "127.0.0.1"))
                     .setHost(ProxyConfig.MCP_DOMAIN).setPort(443).setURI(McpBridge.PATH);
             assertEquals(status, client.request(options)
-                    .compose(req -> req.putHeader(InstanceSecret.HEADER, secret).send())
-                    .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                    .compose(req -> req.putHeader(InstanceSecret.HEADER, secret).send()
+                            .compose(resp -> resp.body().map(b -> resp.statusCode())))
                     .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
             var after = activity();
 
@@ -570,8 +570,8 @@ class ApiActivityProxyTest {
                 .setServer(SocketAddress.inetSocketAddress(mitmPort, "127.0.0.1"))
                 .setHost(ANTHROPIC).setPort(443).setURI("/v1/messages");
         return client.request(options)
-                .compose(req -> req.putHeader("x-api-key", key).send(Buffer.buffer("{}")))
-                .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                .compose(req -> req.putHeader("x-api-key", key).send(Buffer.buffer("{}"))
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
@@ -680,8 +680,8 @@ class ApiActivityProxyTest {
                 .setServer(SocketAddress.inetSocketAddress(mitmPort, "127.0.0.1")).setHost(host).setPort(443).setURI(uri);
         return client.request(options)
                 .compose(req -> req.putHeader("Accept-Encoding", "gzip, br").putHeader("Content-Type", contentType)
-                        .send(Buffer.buffer(body)))
-                .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                        .send(Buffer.buffer(body))
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 

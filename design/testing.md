@@ -331,6 +331,16 @@ In a loop, a pause stays only where the pause is the test: it paces a producer, 
 Such a pause says so on its line with a `// pause is the test:` comment.
 `PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
 
+## Reading a response's body where it arrives
+
+A Vert.x client drops the parts of a response that arrive before a handler is set, and `body()` then answers an empty buffer, not a failure.
+A test that chains `client.request(...).compose(req -> req.send()).compose(resp -> resp.body())` from its own thread attaches the second step from that thread.
+When a busy host holds the thread between the two, the response has come and gone, and the test sees a `200` with an empty body, as if the proxy had lost it (#3537).
+So the read is nested in the step that sends, `.compose(req -> req.send().compose(resp -> resp.body()))`, or the whole chain runs on the client's context.
+Either way the read is attached on the event loop that delivers the response, before it can deliver anything.
+`ResponseBodyReadGateTest` fails any other such chain in the proxy's tests, since the race was fixed in one test class at a time before (#2824) and the others kept it.
+It reads the source as text, so it does not see a response future kept in a variable and read later.
+
 ## A test moves the clock instead of waiting it out
 
 Most of `mvn test`'s time once went to tests waiting for real time to pass: a backoff, a `Retry-After`, a stall budget (#3425).
