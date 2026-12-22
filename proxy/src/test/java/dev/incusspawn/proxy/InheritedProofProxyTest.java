@@ -174,8 +174,8 @@ class InheritedProofProxyTest {
                 .setPort(443)
                 .setURI(path);
         return client.request(options)
-                .compose(req -> req.putHeader("Authorization", authorization).send())
-                .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                .compose(req -> req.putHeader("Authorization", authorization).send()
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
@@ -291,8 +291,8 @@ class InheritedProofProxyTest {
                     .setHost(API).setPort(443).setURI("/user");
             int status = client.request(options)
                     .compose(req -> req.putHeader("Authorization", "token " + INSTANCE_PROOF)
-                            .putHeader("X-Other", extraProof).send())
-                    .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                            .putHeader("X-Other", extraProof).send()
+                            .compose(resp -> resp.body().map(b -> resp.statusCode())))
                     .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
 
             assertEquals(200, status);

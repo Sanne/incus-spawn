@@ -193,12 +193,12 @@ class MavenMirrorProxyTest {
                 .setPort(443)
                 .setURI(JAR);
         return client.request(options)
-                .compose(req -> req.putHeader("Authorization", "Bearer guest-own").send())
-                .compose(resp -> {
-                    lastChecksumHeader = resp.getHeader("X-Checksum-SHA1");
-                    lastContentEncoding = resp.getHeader("Content-Encoding");
-                    return resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8)));
-                })
+                .compose(req -> req.putHeader("Authorization", "Bearer guest-own").send()
+                        .compose(resp -> {
+                            lastChecksumHeader = resp.getHeader("X-Checksum-SHA1");
+                            lastContentEncoding = resp.getHeader("Content-Encoding");
+                            return resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8)));
+                        }))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 

@@ -197,11 +197,11 @@ class MavenMirrorPortProxyTest {
                 .setPort(443)
                 .setURI(path);
         return client.request(options)
-                .compose(req -> req.send())
-                .compose(resp -> resp.body().map(b -> {
-                    if (path.equals(JAR)) assertEquals(CONTENT, b.toString(StandardCharsets.UTF_8));
-                    return resp.statusCode();
-                }))
+                .compose(req -> req.send()
+                        .compose(resp -> resp.body().map(b -> {
+                            if (path.equals(JAR)) assertEquals(CONTENT, b.toString(StandardCharsets.UTF_8));
+                            return resp.statusCode();
+                        })))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 

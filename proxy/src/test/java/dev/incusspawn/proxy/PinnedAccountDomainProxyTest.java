@@ -133,8 +133,8 @@ class PinnedAccountDomainProxyTest {
                 .setPort(443)
                 .setURI("/v1/me");
         int status = client.request(options)
-                .compose(req -> req.putHeader("Authorization", "Bearer " + ProofTestSupport.token("xt", "xt-")).send())
-                .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                .compose(req -> req.putHeader("Authorization", "Bearer " + ProofTestSupport.token("xt", "xt-")).send()
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
 
         assertEquals(200, status);

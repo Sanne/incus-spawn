@@ -220,12 +220,12 @@ class ConfirmedCacheProxyTest {
                 .setHost(HOST).setPort(443).setURI(path + query);
         return client.request(options).compose(req -> {
             headers.forEach(req::putHeader);
-            return req.send();
-        }).compose(resp -> resp.body().map(b -> {
-            var seen = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
-            resp.headers().forEach(h -> seen.put(h.getKey(), h.getValue()));
-            return new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8), seen);
-        })).toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+            return req.send().compose(resp -> resp.body().map(b -> {
+                var seen = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+                resp.headers().forEach(h -> seen.put(h.getKey(), h.getValue()));
+                return new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8), seen);
+            }));
+        }).toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
     static Answer get(String query) throws Exception {
@@ -388,7 +388,7 @@ class ConfirmedCacheProxyTest {
         var options = new RequestOptions().setMethod(HttpMethod.GET)
                 .setServer(SocketAddress.inetSocketAddress(proxy.mitmPort(), "127.0.0.1"))
                 .setHost(HOST.toUpperCase(java.util.Locale.ROOT)).setPort(443).setURI(BLOB + GOOD);
-        var status = client.request(options).compose(req -> req.send()).compose(resp -> resp.body().map(b -> resp.statusCode()))
+        var status = client.request(options).compose(req -> req.send().compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
 
         assertEquals(200, status);

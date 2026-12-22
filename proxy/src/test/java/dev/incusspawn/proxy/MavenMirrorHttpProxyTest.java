@@ -147,11 +147,11 @@ class MavenMirrorHttpProxyTest {
                 .setPort(443)
                 .setURI(path);
         var status = client.request(options)
-                .compose(req -> req.send())
-                .compose(resp -> resp.body().map(b -> {
-                    assertEquals(CONTENT, b.toString(StandardCharsets.UTF_8));
-                    return resp.statusCode();
-                }))
+                .compose(req -> req.send()
+                        .compose(resp -> resp.body().map(b -> {
+                            assertEquals(CONTENT, b.toString(StandardCharsets.UTF_8));
+                            return resp.statusCode();
+                        })))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
         var copy = Environment.mavenCacheDir().resolve(CENTRAL).resolve(path.substring(1));
         var checksum = copy.resolveSibling(copy.getFileName() + ".sha1");
