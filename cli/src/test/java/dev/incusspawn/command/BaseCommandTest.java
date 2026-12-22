@@ -64,6 +64,18 @@ class BaseCommandTest {
                 .anyMatch(e -> e.msg().equals("Aborted.")));
     }
 
+    /** A question and a said line often name an account, a path or what was typed: no control in them reaches the terminal (#3163). */
+    @Test
+    void whatAQuestionNamesIsShownAsText() {
+        var recorded = dev.incusspawn.util.RecordingOutput.during(() -> {
+            var prompts = ScriptedPrompts.lines("y");
+            prompts.say("No account named 'a\033]0;owned\007'.");
+            assertTrue(BaseCommand.askYesNo(prompts, "Rename 'a\033[2J'?", false));
+        });
+        assertEquals(java.util.List.of("No account named 'a ]0;owned '.", "Rename 'a [2J'? (y/N): "),
+                recorded.events().stream().map(dev.incusspawn.util.RecordingOutput.Event::msg).toList());
+    }
+
     @Test
     void parseConfirmationAcceptsYesAndNoCaseInsensitively() {
         assertEquals(true, BaseCommand.parseConfirmation(" y ", false));

@@ -5,8 +5,8 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.git.GitRemoteUtils;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalStreams;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.invocation.CommandInvocation;
@@ -15,6 +15,10 @@ import org.aesh.command.option.Argument;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "git-remote-helper",
@@ -40,7 +44,7 @@ public class GitRemoteHelperCommand extends BaseCommand {
         var incus = dev.incusspawn.RuntimeServices.incus();
 
         if (!ALLOWED_SERVICES.contains(service)) {
-            BuildOutput.error("unknown git service: " + OutputFormat.oneLine(service));
+            BuildOutput.error(format("unknown git service: %s", line(service)));
             return CommandResult.valueOf(1);
         }
 
@@ -70,18 +74,18 @@ public class GitRemoteHelperCommand extends BaseCommand {
         try {
             var meta = incus.instanceMetadata(instance);
             if (Jjq.isMissing(meta)) {
-                BuildOutput.error("no instance named '" + OutputFormat.oneLine(instance) + "' found.", "Run 'isx list' to see available instances.");
+                BuildOutput.error(format("no instance named '%s' found.", line(instance)), "Run 'isx list' to see available instances.");
                 return false;
             }
             var status = meta.path("status").asText("");
             if (!"Running".equalsIgnoreCase(status)) {
-                BuildOutput.error("'" + OutputFormat.oneLine(instance) + "' is not running: its status is " + OutputFormat.oneLine(status) + ".",
-                        "Start it with 'isx start " + OutputFormat.oneLine(instance) + "', then run git again.");
+                BuildOutput.error(format("'%s' is not running: its status is %s.", line(instance), line(status)),
+                        format("Start it with 'isx start %s', then run git again.", line(instance)));
                 return false;
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.error("could not read the status of '" + OutputFormat.oneLine(instance) + "': " + OutputFormat.oneLine(BaseCommand.failure(e)));
+            BuildOutput.error(format("could not read the status of '%s': %s", line(instance), line(BaseCommand.failure(e))));
             return false;
         }
     }
@@ -93,21 +97,19 @@ public class GitRemoteHelperCommand extends BaseCommand {
         // An error, which writes nothing to stdout: that is git's protocol stream, which a
         // warning's closing blank line would reach
         var hints = repoHints(instance, resolvedPath, repos);
-        BuildOutput.error(hints.getFirst(), hints.subList(1, hints.size()).toArray(String[]::new));
+        BuildOutput.error(hints.getFirst(), hints.subList(1, hints.size()).toArray(TerminalText[]::new));
     }
 
     /**
      * The hint for a path that is not a repository, as text: a template, project-local included,
      * decides its repositories' paths and URLs, and a clone's remote URL the requested path (#1624).
      */
-    static List<String> repoHints(String instance, String path, List<ImageDef.RepoEntry> repos) {
-        var lines = new ArrayList<String>();
-        lines.add("The path '" + OutputFormat.oneLine(path) + "' is not a git repository in instance '"
-                + OutputFormat.oneLine(instance) + "'.");
-        lines.add("Known repositories:");
+    static List<TerminalText> repoHints(String instance, String path, List<ImageDef.RepoEntry> repos) {
+        var lines = new ArrayList<TerminalText>();
+        lines.add(format("The path '%s' is not a git repository in instance '%s'.", line(path), line(instance)));
+        lines.add(literal("Known repositories:"));
         for (var repo : repos) {
-            lines.add("  " + OutputFormat.oneLine(String.valueOf(repo.getPath()))
-                    + "  (" + OutputFormat.oneLine(String.valueOf(repo.sourceDescription())) + ")");
+            lines.add(format("  %s  (%s)", line(repo.getPath()), line(repo.sourceDescription())));
         }
         return lines;
     }

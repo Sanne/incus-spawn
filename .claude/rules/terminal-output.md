@@ -63,6 +63,7 @@ A helper's lines a warning shows as its details become `TerminalText.each(...)`;
 In cli and common, `literal`, `format`'s template and `styled`'s style must be constants, and a constant template's `%s` count must match its arguments.
 A file moved to the type is added to that list in the same change; a helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
 `TerminalText.lines` is a static import that a class's own `lines` method shadows: call it qualified there.
+A question or said line with a link or a colour is handed to `Prompts` and `askYesNo` as `TerminalText`, since their `String` forms go through `lines`, and an implementation of `Prompts` overrides the `TerminalText` `show` and `say` alone.
 The rationale is design/terminal.md "Text the seam draws is typed".
 
 **Clean off a terminal (#1037).**

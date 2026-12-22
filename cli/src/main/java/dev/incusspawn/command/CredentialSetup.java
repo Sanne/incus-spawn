@@ -28,7 +28,6 @@ import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
-import dev.incusspawn.util.TerminalLink;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Platform;
 
@@ -53,7 +52,6 @@ import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import static dev.incusspawn.util.BuildOutput.BOLD;
-import static dev.incusspawn.util.BuildOutput.styled;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
@@ -2016,7 +2014,7 @@ class CredentialSetup {
         prompts.say("  1. Sign in to GitHub as " + account + " account, in a");
         prompts.say("     private window or another browser profile.");
         prompts.say("     If that account does not exist yet, create it first:");
-        prompts.say("     " + TerminalLink.link("https://github.com/signup"));
+        prompts.say(format("     %s", TerminalText.link("https://github.com/signup")));
         prompts.say("  2. In that window, create a fine-grained token. Paste");
         prompts.say("     this address there rather than click it:");
         prompts.say("     " + GH_PAT_NEW_URL);
@@ -2031,7 +2029,7 @@ class CredentialSetup {
         prompts.say("     A new account does not own any yet, so its list is");
         prompts.say("     empty. \"All repositories\" also covers later ones.");
         prompts.say("     How the account reaches your repositories:");
-        prompts.say("     " + TerminalLink.link(GITHUB_ACCOUNTS_DOCS));
+        prompts.say(format("     %s", TerminalText.link(GITHUB_ACCOUNTS_DOCS)));
         prompts.say("  4. Set an expiry date, click \"Generate token\" and copy");
         prompts.say("     the token. It starts with github_pat_.");
         BuildOutput.gap();

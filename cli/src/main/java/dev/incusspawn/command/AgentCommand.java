@@ -15,6 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 /**
  * {@code isx agent [<agent>]} (#2409): show or set the coding agent the person prefers, which
  * the example template is written for once init offers it (#2412). The preference limits nothing:
@@ -58,19 +61,19 @@ public class AgentCommand extends BaseCommand {
                 return 0;
             }
             if (!names.contains(agent)) {
-                BuildOutput.error("no coding agent named '" + OutputFormat.oneLine(agent) + "'.",
-                        "Agents: " + String.join(", ", names) + ", or none.");
+                BuildOutput.error(format("no coding agent named '%s'.", line(agent)),
+                        format("Agents: %s, or none.", line(String.join(", ", names))));
                 return 1;
             }
             config.setPreferredAgent(agent);
             config.save();
-            BuildOutput.step("Preferred agent: " + agent);
+            BuildOutput.step(format("Preferred agent: %s", line(agent)));
             BuildOutput.note("It changes no template: a template installs the agent its tools: list names.");
             return 0;
         }
         var preferred = SpawnConfig.load().getPreferredAgent();
         if (preferred != null && !names.contains(preferred)) {
-            BuildOutput.warn("preferred-agent in config.yaml names '" + OutputFormat.oneLine(preferred) + "', which is not a coding agent isx supports.",
+            BuildOutput.warn(format("preferred-agent in config.yaml names '%s', which is not a coding agent isx supports.", line(preferred)),
                     "Set one with 'isx agent <agent>', or remove it with 'isx agent none'.");
         }
         var records = agents.stream().map(a -> record(a, preferred, found)).toList();

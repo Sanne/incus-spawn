@@ -4,10 +4,14 @@ import dev.incusspawn.ai.AiHelpChoice;
 import dev.incusspawn.ai.AiHelpClient;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.Collection;
 import java.util.Optional;
 import java.util.function.Supplier;
+
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * What follows when the AI Help account asked failed before any answer came (#2605): a quota
@@ -62,22 +66,22 @@ final class AiHelpRecovery {
         var rest = AiHelpClient.targets(config).stream().filter(t -> !tried.contains(t)).toList();
         var instead = rest.isEmpty() ? new String[] {AiHelpClient.ADD_ONE} : AiHelpChoice.others(rest);
         if (prompts == null) {
-            BuildOutput.error(failed(asked, e), AskCommand.joined(advice, instead));
+            BuildOutput.error(lines(failed(asked, e)), TerminalText.each(AskCommand.joined(advice, instead)));
             return Optional.empty();
         }
         // A warning starts a sentence of its own, where an error follows its "Error:" label
         var warning = failed(asked, e);
-        BuildOutput.warn(Character.toUpperCase(warning.charAt(0)) + warning.substring(1), advice);
+        BuildOutput.warn(lines(Character.toUpperCase(warning.charAt(0)) + warning.substring(1)), TerminalText.each(advice));
         if (!rest.isEmpty()) {
             var next = rest.getFirst();
             if (BaseCommand.askYesNo(prompts, "Ask " + next.label() + " instead?", false)) {
                 return Optional.of(new Next(config, next));
             }
-            BuildOutput.error(NOT_ASKED, instead);
+            BuildOutput.error(literal(NOT_ASKED), TerminalText.each(instead));
             return Optional.empty();
         }
         if (!BaseCommand.askYesNo(prompts, "Add another account to answer?", false)) {
-            BuildOutput.error(NOT_ASKED, instead);
+            BuildOutput.error(literal(NOT_ASKED), TerminalText.each(instead));
             return Optional.empty();
         }
         var setup = credentials.get();

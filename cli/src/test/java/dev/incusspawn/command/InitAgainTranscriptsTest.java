@@ -164,8 +164,8 @@ class InitAgainTranscriptsTest {
         init.prompts = flow.terminal() ? new Prompts() {
             @Override public String readLine() { return echoing.readLine(); }
             @Override public char[] readPassword() { return echoing.readPassword(); }
-            @Override public void show(String question) { flow.answers().show(question); }
-            @Override public void say(String line) { flow.answers().say(line); }
+            @Override public void show(dev.incusspawn.util.TerminalText question) { flow.answers().show(question); }
+            @Override public void say(dev.incusspawn.util.TerminalText line) { flow.answers().say(line); }
         } : null;
         try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
             dev.incusspawn.Platform.wordedAs(flow.macOs(), () -> {

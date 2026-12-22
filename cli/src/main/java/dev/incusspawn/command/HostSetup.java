@@ -36,7 +36,6 @@ import java.util.function.Predicate;
 
 import static dev.incusspawn.util.BuildOutput.BOLD;
 import static dev.incusspawn.util.BuildOutput.YELLOW;
-import static dev.incusspawn.util.BuildOutput.styled;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
@@ -1739,7 +1738,7 @@ class HostSetup {
                 if (prompts != null) {
                     prompts.say(path + " contains an unexpected entry: " + conflicting);
                     prompts.say("isx expects: " + entry);
-                    if (askYesNo(prompts, styled(BOLD + YELLOW, "Replace it?"), false)) {
+                    if (askYesNo(prompts, TerminalText.styled(BOLD + YELLOW, literal("Replace it?")), false)) {
                         yield writeSubidFile(path, replaceSubidLine(content, result.conflictingEntry(), entry));
                     }
                     // The entries were just shown with the question
@@ -2255,7 +2254,7 @@ class HostSetup {
 
                 var prompts = init.prompts();
                 if (prompts != null) {
-                    if (!askYesNo(prompts, styled(BOLD + YELLOW, "Continue without copy-on-write storage?"), false)) {
+                    if (!askYesNo(prompts, TerminalText.styled(BOLD + YELLOW, literal("Continue without copy-on-write storage?")), false)) {
                         BuildOutput.step("Aborted. Run 'isx init' again after creating a storage pool.");
                         System.exit(0);
                     }

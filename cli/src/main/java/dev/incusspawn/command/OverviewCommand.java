@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static dev.incusspawn.command.InstanceListing.collectEntries;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * {@code isx overview} (#2241): what was done in each instance, from the proxy's event log. Beside
@@ -230,7 +232,7 @@ public class OverviewCommand extends BaseCommand {
         try {
             print(RuntimeServices.incus(), BuildOutput.results(), ZoneId.systemDefault());
         } catch (IncusException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return CommandResult.FAILURE;
         }
         return CommandResult.SUCCESS;
@@ -246,8 +248,9 @@ public class OverviewCommand extends BaseCommand {
         var host = config.get();
         var summaries = cache.get();
         var readings = kept.get();
-        var reading = read(incus, instances, eventLog, host, github, readings, BuildOutput::warn);
-        reading = reading.withMerged(SessionMerge.mergeAll(instances, reading.guests(), host, model, summaries, BuildOutput::warn));
+        java.util.function.Consumer<String> warn = message -> BuildOutput.warn(lines(message));
+        var reading = read(incus, instances, eventLog, host, github, readings, warn);
+        reading = reading.withMerged(SessionMerge.mergeAll(instances, reading.guests(), host, model, summaries, warn));
         // Only a listing of every instance says which were destroyed
         if (wanted == null) {
             summaries.prune(instances);
@@ -257,7 +260,7 @@ public class OverviewCommand extends BaseCommand {
             case PLAIN, JSON -> {
                 outputFormat.print(out, records(instances, reading, zone));
                 var note = coverage(reading.log(), zone);
-                if (note != null) BuildOutput.note(note);
+                if (note != null) BuildOutput.note(line(note));
             }
             case TABLE -> printTable(instances, reading, out, zone);
         }

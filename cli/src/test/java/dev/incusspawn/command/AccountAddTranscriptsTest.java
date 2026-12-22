@@ -220,8 +220,8 @@ class AccountAddTranscriptsTest {
         init.prompts = new Prompts() {
             @Override public String readLine() { return echoing.readLine(); }
             @Override public char[] readPassword() { return echoing.readPassword(); }
-            @Override public void show(String question) { branch.answers().show(question); }
-            @Override public void say(String line) { branch.answers().say(line); }
+            @Override public void show(dev.incusspawn.util.TerminalText question) { branch.answers().show(question); }
+            @Override public void say(dev.incusspawn.util.TerminalText line) { branch.answers().say(line); }
         };
         try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
             out.println("⟪isx account add " + (branch.credential() == null ? "" : branch.credential()) + ": " + branch.about() + "⟫");

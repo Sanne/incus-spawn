@@ -1,12 +1,18 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.Command;
 import org.aesh.command.CommandResult;
 import org.aesh.command.invocation.CommandInvocation;
 
 import java.util.concurrent.Callable;
 import java.util.function.Supplier;
+
+import static dev.incusspawn.util.TerminalText.concat;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 public abstract class BaseCommand implements Command<CommandInvocation> {
 
@@ -22,7 +28,7 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
             throw e;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.error(failure(e));
+            BuildOutput.error(lines(failure(e)));
             return CommandResult.valueOf(1);
         } finally {
             // A step an exception cut short must not stay animated, nor keep the streams guarded
@@ -51,15 +57,21 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
      * reads the answer: empty takes {@code defaultValue}, EOF {@code eofValue}, and anything else
      * is asked again (#1703). Callers decide how to handle an unavailable console.
      */
-    protected static boolean askYesNo(Prompts prompts, String question, boolean defaultValue, boolean eofValue) {
+    protected static boolean askYesNo(Prompts prompts, TerminalText question, boolean defaultValue, boolean eofValue) {
+        var asked = concat(question, literal(defaultValue ? " (Y/n): " : " (y/N): "));
         while (true) {
-            var answer = prompts.ask(question + (defaultValue ? " (Y/n): " : " (y/N): "));
+            var answer = prompts.ask(asked);
             if (answer == null) return eofValue;
 
             var parsed = parseConfirmation(answer, defaultValue);
             if (parsed != null) return parsed;
             prompts.say("Please answer y or n.");
         }
+    }
+
+    /** {@link #askYesNo(Prompts, TerminalText, boolean, boolean)}, the question made safe with {@link TerminalText#lines}. */
+    protected static boolean askYesNo(Prompts prompts, String question, boolean defaultValue, boolean eofValue) {
+        return askYesNo(prompts, lines(question), defaultValue, eofValue);
     }
 
     /**
@@ -76,6 +88,11 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
                 default -> prompts.say("Please answer y or n.");
             }
         }
+    }
+
+    /** {@link #askYesNo(Prompts, TerminalText, boolean, boolean)}, EOF declining. */
+    protected static boolean askYesNo(Prompts prompts, TerminalText question, boolean defaultValue) {
+        return askYesNo(prompts, question, defaultValue, false);
     }
 
     /** {@link #askYesNo(Prompts, String, boolean, boolean)}, EOF declining. */
@@ -109,10 +126,8 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
     /** {@code items}, each on its own line, in a group under {@code title}; nothing when there are none. */
     protected static void groupOfSteps(String title, java.util.List<String> items) {
         if (items.isEmpty()) return;
-        // Titles count what they list and items name instances and images, all made one line
-        // here, so no caller's run-time text reaches the terminal unfiltered (#3163)
-        try (var group = BuildOutput.group(dev.incusspawn.util.OutputFormat.oneLine(title), null)) {
-            items.forEach(item -> BuildOutput.step(dev.incusspawn.util.TerminalText.line(item)));
+        try (var group = BuildOutput.group(line(title), null)) {
+            items.forEach(item -> BuildOutput.step(line(item)));
         }
     }
 
