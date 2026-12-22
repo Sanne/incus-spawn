@@ -85,8 +85,9 @@ Its `problem()` hook is the only per-namespace judgement: unusable accounts are 
 Tree-taking resolver methods take the shape explicitly (the proxy passes the setups it holds -- never scan tool YAMLs on the event loop); `SpawnConfig`-taking ones look it up, built-in Java tools first.
 **Do not add `if (namespace is claude)` branches** -- a namespace that needs different rules needs a different shape.
 Namespaces that *do* have a class (`ClaudeConfig`, `GitHubConfig`, `BobConfig`, `OpenaiConfig`) extend `SpawnConfig.NamespaceConfig` to preserve undeclared keys; without that an `accounts:` block deserializes to nothing and the next `save()` **deletes it**.
-The map lives in the package-private superclass `UndeclaredKeys`, which `SpawnConfig` and `ClaudeAccount` extend as well: the generated mapping counts every field a class declares itself as a known key, `@JqIgnore` or not, so a map declared there would drop a key named `extras` from the file.
-The same holds for any field a class with a `@JqAnySetter` does not bind (#1889): `McpConfig`'s collected keys, `ImageDef`'s `source` and `projectRoot` and `ToolDef`'s fingerprint cache live in superclasses (`McpUndeclaredKeys`, `DefinitionOrigin`, `FingerprintCache`), and `JjqGeneratedMappingTest` fails on a `@JqIgnore` or `transient` field declared in such a class.
+The map lives in the package-private superclass `UndeclaredKeys`, which `SpawnConfig` and `ClaudeAccount` extend as well.
+It is `transient`: the generated mapping counts any other field with a public accessor as a known key, an inherited or `@JqIgnore` one too, and would drop a key named `extras` from the file.
+The same holds for any field a class with a `@JqAnySetter` does not bind (#1889), such as `ImageDef`'s `source` and `projectRoot`: mark it `transient`, never `@JqIgnore`, which `JjqGeneratedMappingTest` refuses in such a class and its superclasses.
 Any new nested config class holding credentials must extend it for the same reason, and its "is this configured" accessors must go through `NamespaceConfig.defaultValue()` -- the typed field is empty once the credential lives in an account.
 `ClaudeConfig` overrides `defaultValue()` to apply the account type (a field of another type, such as an OAuth account's stale `apiKey`, reads as `""`), and refuses a key that is not a Claude credential field.
 `ClaudeConfig` keeps a typed API (`accountNamed`, `accountFor`) only to *interpret* accounts (`effectiveType`, `servesDirectApi`).
@@ -139,6 +140,7 @@ Walk a parent chain through `ancestors` or `chain` so that guard covers it; a ha
 `YamlErrors.friendly()` names the offending field for shape mismatches (list vs. single value vs. mapping), with the line jjq reports on the binding failure.
 
 Definitions and `config.yaml` bind through jjq (`Jjq`), not Jackson (design/native-image.md "jjq rather than Jackson"):
+- A private field `x` with neither a public `getX` nor a public `setX` is bound only when it carries `@JqName`; without one its key is an unknown key.
 - A new DTO is `@JqMapped`; `jjq-mapper-processor` generates its mapping and `Jjq` registers it, so the native image needs no registration for it.
   That holds only while `Jjq` and the generated `*_JqMapping` classes are initialized at build time: their static initializers look up private `Field`s, which the image heap keeps; keep them off the `--initialize-at-run-time` lists in both `application.properties`.
   An enum a DTO binds is the exception: jjq reads its `@JqEnum`/`@JqName` by reflection, so it carries `@RegisterForReflection` (`ClaudeAccountType`), or the native image binds every value to null.

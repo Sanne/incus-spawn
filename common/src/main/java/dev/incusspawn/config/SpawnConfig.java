@@ -330,7 +330,9 @@ public class SpawnConfig extends UnreadableFile {
         private String oauthToken = "";
 
         // Written by isx up to v0.3.8, which serialized isOauthMode() by mistake, and never
-        // meant anything: declared so it is dropped on load, not kept as an unread key.
+        // meant anything: declared so it is dropped on load, not kept as an unread key. @JqName
+        // because the mapping skips a private field that has no getter or setter.
+        @JqName("oauthMode")
         @JqAccess(JqAccess.Access.WRITE_ONLY)
         private Object oauthMode;
 

@@ -2,7 +2,6 @@ package dev.incusspawn.config;
 
 import dev.incusspawn.util.OutputFormat;
 import io.hyperfoil.tools.jjq.mapper.JqAnySetter;
-import io.hyperfoil.tools.jjq.mapper.JqIgnore;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -21,8 +20,7 @@ import java.util.Map;
  */
 public abstract class MappedDefinition {
 
-    @JqIgnore
-    private List<String> unknownKeys = List.of();
+    private transient List<String> unknownKeys = List.of();
 
     @JqAnySetter
     public void setUnknown(String key, Object value) {
