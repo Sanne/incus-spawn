@@ -215,6 +215,24 @@ class WorkshopReviewTest {
 
     // ── the flows ────────────────────────────────────────────────────────────
 
+    /** #3477: the id shown is the one the instance's name holds, which every command takes. */
+    @Test
+    void theReviewNamesItsSessionByTheShortId() throws Exception {
+        var session = "0123abcd".repeat(4);
+        store.createSession(session, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.stageCreate(session, DefinitionKind.TEMPLATE, "tpl-web",
+                policy().resolveCreate(DefinitionKind.TEMPLATE, "tpl-web", null, live()),
+                "name: tpl-web\nparent: tpl-minimal\n", "");
+
+        var left = run("short-id-left", ScriptedPrompts.lines(""), Map.of(), false, session).text();
+        var noTerminal = run("short-id-no-terminal", null, Map.of(), false, session).text();
+
+        assertTrue(left.contains("Workshop session 0123abcd: 1 proposal, from workshop-0123abcd"), left);
+        assertTrue(left.contains("isx workshop review 0123abcd"), left);
+        assertTrue(noTerminal.contains("isx workshop review 0123abcd"), noTerminal);
+        assertFalse((left + noTerminal).contains(session), left + noTerminal);
+    }
+
     @Test
     void aNewTemplateIsShownWholeThenWrittenAndBuilt() throws Exception {
         stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ndescription: A web stack\n", "A template for the web app");
@@ -728,7 +746,8 @@ class WorkshopReviewTest {
         var run = run("14-no-terminal", null, Map.of(), false, "s1");
 
         assertEquals(WorkshopReview.Outcome.LEFT, run.outcome());
-        assertTrue(run.text().contains("Run 'isx workshop review s1' at a terminal to apply or discard them."), run.text());
+        assertTrue(run.text().contains("To apply or discard them, run this at a terminal:"), run.text());
+        assertTrue(run.text().contains("isx workshop review s1"), run.text());
         assertFalse(Files.exists(userImages.resolve("tpl-web.yaml")));
     }
 

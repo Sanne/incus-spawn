@@ -156,7 +156,7 @@ public final class WorkshopDesk {
                 waiting.add(new Waiting(id, manifest.metadata().instanceName(), manifest.metadata().updatedAt(),
                         manifest.stagedEntries().size(), manifest.pendingReadRequests().size()));
             } catch (IOException | RuntimeException e) {
-                unreadable.add("workshop session " + id + " could not be read: " + WorkshopReview.messageOf(e));
+                unreadable.add("workshop session " + StagingStore.shortId(id) + " could not be read: " + WorkshopReview.messageOf(e));
             }
         }
         return new Summary(List.copyOf(waiting), List.copyOf(unreadable));
@@ -299,7 +299,7 @@ public final class WorkshopDesk {
     /** What a person calls the workshop: its instance, else the start of its session's id. */
     public static String label(String instance, String sessionId) {
         if (instance != null && !instance.isBlank()) return instance;
-        return sessionId.length() > 8 ? sessionId.substring(0, 8) : sessionId;
+        return StagingStore.shortId(sessionId);
     }
 
     /** The command that makes an instance of {@code template}, as the review's build ends with it. */

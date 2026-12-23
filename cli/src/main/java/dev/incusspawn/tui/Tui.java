@@ -4838,7 +4838,8 @@ public class Tui {
                 sessionKept.set(!WorkshopDesk.endSession(store, id));
             } catch (java.io.IOException | RuntimeException e) {
                 Warnings.warn(drawing, format("The session of %s could not be removed: %s."
-                        + " 'isx workshop review --discard %s' removes it.", line(instance), lines(BaseCommand.failure(e)), line(id)));
+                        + " 'isx workshop review --discard %s' removes it.", line(instance), lines(BaseCommand.failure(e)),
+                        line(dev.incusspawn.workshop.StagingStore.shortId(id))));
             }
         };
         Runnable refuseWhileWaiting = () -> {

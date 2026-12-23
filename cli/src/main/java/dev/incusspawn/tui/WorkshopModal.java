@@ -5,6 +5,7 @@ import dev.incusspawn.command.WorkshopDesk;
 import dev.incusspawn.command.WorkshopDesk.Session;
 import dev.incusspawn.command.WorkshopDesk.Summary;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.workshop.StagingStore;
 import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import dev.tamboui.layout.Constraint;
@@ -396,7 +397,7 @@ final class WorkshopModal {
                 confirmingProxy = null;
                 said.clear();
                 say(Kind.WARN, "Nothing was written: the proxy rules were not confirmed."
-                        + " Pick the other files with 'isx workshop review " + session.id() + "', or ask the agent"
+                        + " Pick the other files with 'isx workshop review " + StagingStore.shortId(session.id()) + "', or ask the agent"
                         + " to leave out the 'proxy:' section.");
             }
             return true;
@@ -499,7 +500,7 @@ final class WorkshopModal {
         if (session.hasErrors()) {
             said.clear();
             say(Kind.ERROR, "The proposals have errors, so they cannot be saved as they are."
-                    + " Ask the agent to fix them, or edit or pick them with 'isx workshop review " + session.id() + "'.");
+                    + " Ask the agent to fix them, or edit or pick them with 'isx workshop review " + StagingStore.shortId(session.id()) + "'.");
             return;
         }
         if (!proxyConfirmed && !session.proxyChanges().isEmpty()) {
@@ -584,7 +585,7 @@ final class WorkshopModal {
             }
             if (end.sessionKept()) {
                 say(Kind.WARN, "The agent proposed or asked for something just before, which is still on the host."
-                        + " This shows it: isx workshop review " + id);
+                        + " This shows it: isx workshop review " + StagingStore.shortId(id));
             }
         });
     }
@@ -593,7 +594,7 @@ final class WorkshopModal {
     private static List<Said> kept(Session session) {
         return List.of(new Said(Kind.PLAIN, session.instance() + " is kept, with its agent and your conversation."),
                 new Said(Kind.PLAIN, "Return to it: isx run " + session.instance()),
-                new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + session.id()));
+                new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + StagingStore.shortId(session.id())));
     }
 
     private void discard() {
