@@ -11,7 +11,7 @@
   │   it.                                                                    │
   │                                                                          │
   │   workshop-s1 is kept, with its agent and your conversation.             │
-  │   Return to it: isx run workshop-s1                                      │
+  │   Return to it: isx workshop --resume workshop-s1                        │
   │   End it later: isx workshop review --discard s1                         │
   │                                                                          │
   │  Esc Close                                                               │

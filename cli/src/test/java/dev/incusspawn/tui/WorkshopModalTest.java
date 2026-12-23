@@ -292,7 +292,7 @@ class WorkshopModalTest {
         var screen = screen(100, 40);
         assertTrue(screen.contains("they were not built") && screen.contains("isx branch web-1 --from tpl-web"), screen);
         assertFalse(screen.contains("End the workshop"), screen);
-        assertTrue(screen.contains("workshop-s1 is kept") && screen.contains("isx run workshop-s1")
+        assertTrue(screen.contains("workshop-s1 is kept") && screen.contains("isx workshop --resume workshop-s1")
                 && screen.contains("isx workshop review --discard s1"), screen);
         press(KeyEvent.ofKey(KeyCode.ENTER));
         assertEquals(List.of(), endings);

@@ -593,7 +593,7 @@ final class WorkshopModal {
     /** That the instance is kept, and the commands that return to it and end it. */
     private static List<Said> kept(Session session) {
         return List.of(new Said(Kind.PLAIN, session.instance() + " is kept, with its agent and your conversation."),
-                new Said(Kind.PLAIN, "Return to it: isx run " + session.instance()),
+                new Said(Kind.PLAIN, "Return to it: isx workshop --resume " + session.instance()),
                 new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + StagingStore.shortId(session.id())));
     }
 
