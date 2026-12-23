@@ -434,16 +434,21 @@ public final class StagingStore {
 
     /** Approve reading one definition and add it to the session's per-file allowlist. */
     public WorkshopManifest approveRead(String sessionId, DefinitionKind kind, String name, String path) throws IOException {
-        checkBytes("allowed read name", name, MAX_LABEL_BYTES);
-        checkBytes("allowed read path", path, MAX_PATH_BYTES);
+        return approveReads(sessionId, List.of(new AllowedRead(kind, name, path)));
+    }
+
+    /** Adds {@code reads} to the session's allowlist in one write: all of them, or none past a limit. */
+    public WorkshopManifest approveReads(String sessionId, List<AllowedRead> reads) throws IOException {
+        for (var read : reads) {
+            checkBytes("allowed read name", read.name(), MAX_LABEL_BYTES);
+            checkBytes("allowed read path", read.path(), MAX_PATH_BYTES);
+        }
         return locked(sessionId, () -> {
-            var manifest = loadRequired(sessionId);
-            var replacing = manifest.readAllowlist().stream()
-                    .anyMatch(a -> a.kind() == kind && a.name().equals(name));
-            if (!replacing && manifest.readAllowlist().size() >= DEFAULT_MAX_ALLOWED_READS) {
+            var updated = loadRequired(sessionId);
+            for (var read : reads) updated = updated.withAllowedRead(read, clock.instant());
+            if (updated.readAllowlist().size() > DEFAULT_MAX_ALLOWED_READS) {
                 throw new StagingLimitException("Read allowlist limit reached (" + DEFAULT_MAX_ALLOWED_READS + ")");
             }
-            var updated = manifest.withAllowedRead(new AllowedRead(kind, name, path), clock.instant());
             writeManifest(updated);
             return updated;
         });

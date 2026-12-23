@@ -135,7 +135,7 @@ public abstract class MappedDefinition {
      * key that is a known one plus a word ({@code github-enterprise}) or a short key is as likely
      * another tool's own: only a key of five letters or more, one or two letters off, is matched.
      */
-    static String closest(String key, Collection<String> known, boolean words) {
+    public static String closest(String key, Collection<String> known, boolean words) {
         var typed = normalized(key);
         String best = null;
         int bestScore = Integer.MAX_VALUE;

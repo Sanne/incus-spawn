@@ -73,6 +73,8 @@ class WorkshopLaunchTest {
     boolean realBundle;
     /** The built templates whose instances are virtual machines. */
     Set<String> vms = Set.of();
+    /** The file of each template the working directory's project defines. */
+    Map<String, Path> projectFiles = Map.of();
     /** Whether the launcher runs as on macOS. */
     boolean macOS;
     /** What the host's Incus says of virtual machines. */
@@ -136,6 +138,7 @@ class WorkshopLaunchTest {
         return launched = new WorkshopLaunch(store, prompts) {
             @Override SpawnConfig config() { return config; }
             @Override Path workingDirectory() { return tmp; }
+            @Override Path projectFile(String template) { return projectFiles.get(template); }
             @Override WorkshopRepo.Checkout detectCheckout(Path dir) { return checkout; }
             @Override Map<String, WorkshopLaunch.Built> builtTemplates() {
                 var listed = new LinkedHashMap<String, WorkshopLaunch.Built>();
@@ -362,7 +365,7 @@ class WorkshopLaunchTest {
         assertEquals(0, run.exit());
         assertFalse(run.text().contains("What should the workshop work on?"), run.text());
         assertTrue(scripts.getFirst().contains("'https://github.com/quarkusio/quarkus.git' \"$HOME/workspace/quarkus\""), scripts.getFirst());
-        assertTrue(brief().contains("Goal: the template 'tpl-quarkus', new or improved."), brief());
+        assertTrue(brief().contains("Goal: a new template 'tpl-quarkus'."), brief());
     }
 
     @Test
@@ -433,6 +436,179 @@ class WorkshopLaunchTest {
         assertFalse(run.text().contains("What may the agent read?"), run.text());
 
         assertEquals(1, run("09-read-unknown", new WorkshopLaunch.Options(null, null, null, "everything")).exit());
+    }
+
+    // ── the template it is about (#3475) ─────────────────────────────────────
+
+    private static void writeTambouiOnTplAgent() throws IOException {
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\nparent: tpl-minimal\n");
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-tamboui.yaml"), "name: tpl-tamboui\nparent: tpl-agent\n");
+    }
+
+    private static WorkshopLaunch.Options improving(String template) {
+        return new WorkshopLaunch.Options(template, null, null, null);
+    }
+
+    /** What the session lets the agent read past its tier, as {@code name=tier}. */
+    private List<String> allowed(String session) throws IOException {
+        return store.loadRequired(session).readAllowlist().stream().map(a -> a.name() + "=" + a.tier().wireName()).toList();
+    }
+
+    /** Naming the template is what lets the agent read it: said on the host, and not asked (Sanne on #3475). */
+    @Test
+    void theAgentMayReadTheTemplateItIsAskedToImproveWithoutAQuestion() throws Exception {
+        writeTambouiOnTplAgent();
+        agent = session -> {
+            assertEquals(ReadTier.BUILTIN, store.loadRequired(session).readTier());
+            assertEquals(Set.of("tpl-agent=metadata", "tpl-tamboui=full"), Set.copyOf(allowed(session)));
+        };
+
+        var run = run("70-improve", improving("tpl-tamboui"), "", "3");
+
+        assertTrue(run.text().contains("You asked the agent to improve tpl-tamboui,"), run.text());
+        assertTrue(run.text().contains("so it may read the whole file."), run.text());
+        assertTrue(run.text().contains("the templates yours builds on: tpl-agent."), run.text());
+        assertTrue(run.text().contains("You have 1 other file of templates"), run.text());
+        assertTrue(run.text().contains("What else may the agent read?"), run.text());
+        assertTrue(brief().contains("Goal: improve the user's template 'tpl-tamboui' ("), brief());
+        assertTrue(brief().contains("read it first with read_template"), brief());
+        assertTrue(brief().contains("Start by reading the template"), brief());
+    }
+
+    /** With the named file the person's only one, nothing is left to ask, and its credential is still warned of. */
+    @Test
+    void aCredentialInTheNamedTemplateIsWarnedOf() throws Exception {
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-api.yaml"),
+                "name: tpl-api\nparent: tpl-minimal\ndescription: token ghp_" + "a".repeat(36) + "\n");
+
+        var run = run("71-improve-with-secret", improving("tpl-api"), "3");
+
+        assertTrue(run.text().contains("One of your files holds text that looks like a credential."), run.text());
+        assertFalse(run.text().contains("may the agent read?"), run.text());
+    }
+
+    /** --read is the person's own answer, for the named template too, and one built into isx needs none. */
+    @Test
+    void readOptionAndABuiltInTemplateShowNothingMore() throws Exception {
+        writeTambouiOnTplAgent();
+        agent = session -> assertEquals(List.of(), allowed(session));
+
+        var option = run("73-improve-read-option", new WorkshopLaunch.Options("tpl-tamboui", null, null, "builtin"), "3");
+        assertFalse(option.text().contains("may read the whole file"), option.text());
+        assertTrue(brief().contains("The user has not let you read the file"), brief());
+
+        stdins.clear();
+        var builtin = run("74-improve-built-in", improving("tpl-minimal"), "", "3");
+        assertFalse(builtin.text().contains("may read the whole file"), builtin.text());
+        assertTrue(brief().contains("'tpl-minimal', which is built into isx"), brief());
+    }
+
+    @Test
+    void aNameCloseToATemplateIsAskedAbout() throws Exception {
+        writeTambouiOnTplAgent();
+
+        var meant = run("75-close-name-meant", improving("tpl-tambui"), "", "", "3");
+        assertTrue(meant.text().contains("You have no template tpl-tambui, but there is tpl-tamboui."), meant.text());
+        assertTrue(brief().contains("Goal: improve the user's template 'tpl-tamboui'"), brief());
+
+        stdins.clear();
+        run("76-close-name-new", improving("tpl-tambui"), "2", "", "3");
+        assertTrue(brief().contains("Goal: a new template 'tpl-tambui'."), brief());
+
+        // Short names a letter apart are two names, not a typo
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-ts.yaml"), "name: tpl-ts\nparent: tpl-minimal\n");
+        stdins.clear();
+        run("77-short-name-new", improving("tpl-js"), "", "3");
+        assertTrue(brief().contains("Goal: a new template 'tpl-js'."), brief());
+    }
+
+    /** Its file is there, so it is no new template, and the close name is not what the person meant. */
+    @Test
+    void aTemplateWhoseFileDoesNotLoadIsNotTakenForANewOne() throws Exception {
+        writeTambouiOnTplAgent();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-tambouis.yaml"), "name: [\n");
+
+        var run = run("78-improve-broken", improving("tpl-tambouis"));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("the file of template 'tpl-tambouis' could not be loaded."), run.text());
+        assertEquals(List.of(), branched);
+    }
+
+    /** A file that does not parse still says which template it is for. */
+    @Test
+    void aBrokenFileIsFoundByTheNameItDeclares() throws Exception {
+        Files.writeString(ImageDef.userImagesDir().resolve("tamboui.yaml"), "name: tpl-tamboui  # mine\npackages: [\n");
+
+        var run = run("80-improve-broken-other-file-name", improving("tpl-tamboui"));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("the file of template 'tpl-tamboui' could not be loaded."), run.text());
+    }
+
+    /** The search path's file is the one in effect once it loads; a broken file below the one in effect changes nothing. */
+    @Test
+    void aBrokenFileIsRefusedOnlyWhereItOverridesTheOneThatLoads() throws Exception {
+        writeTambouiOnTplAgent();
+        var shared = Files.createDirectories(tmp.resolve("shared/images")).resolve("tpl-tamboui.yaml");
+        config.setSearchPaths(List.of(tmp.resolve("shared").toString()));
+        Files.writeString(shared, "name: tpl-tamboui\npackages: [\n");
+
+        var above = run("81-improve-broken-override", improving("tpl-tamboui"));
+        assertEquals(1, above.exit());
+        assertTrue(above.text().contains("shared/images/tpl-tamboui.yaml"), above.text());
+
+        Files.writeString(shared, "name: tpl-tamboui\nparent: tpl-minimal\n");
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-tamboui.yaml"), "name: tpl-tamboui\npackages: [\n");
+        assertEquals(0, run("82-improve-over-broken", improving("tpl-tamboui"), "", "3").exit());
+    }
+
+    /** The workshop still starts, since the named template loads, but its build would be refused. */
+    @Test
+    void aParentWhoseFileDoesNotLoadIsWarnedOf() throws Exception {
+        writeTambouiOnTplAgent();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\npackages: [\n");
+
+        var run = run("86-improve-broken-parent", improving("tpl-tamboui"), "3");
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("The file of template 'tpl-agent' could not be loaded."), run.text());
+        assertTrue(run.text().contains("tpl-agent.yaml"), run.text());
+        assertTrue(run.text().contains("tpl-tamboui builds on it"), run.text());
+    }
+
+    /** The TUI lists the project's templates, which take the place of the person's own of the same name. */
+    @Test
+    void aTemplateTheProjectDefinesIsRefused() throws Exception {
+        writeTambouiOnTplAgent();
+        projectFiles = Map.of("tpl-proj", tmp.resolve("tpl-proj.yaml"), "tpl-tamboui", tmp.resolve("tpl-tamboui.yaml"));
+
+        var only = run("79-improve-project-local", improving("tpl-proj"));
+        assertEquals(1, only.exit());
+        assertTrue(only.text().contains("template 'tpl-proj' belongs to this project."), only.text());
+        assertFalse(only.text().contains("outside the project"), only.text());
+
+        var both = run("83-improve-project-and-own", improving("tpl-tamboui"));
+        assertEquals(1, both.exit());
+        assertTrue(both.text().contains("run it outside the project."), both.text());
+        assertEquals(List.of(), branched);
+
+        // A search path that names the project's own directory: its files are the person's
+        projectFiles = Map.of("tpl-tamboui", ImageDef.userImagesDir().resolve("tpl-tamboui.yaml"));
+        assertEquals(0, run("84-improve-project-on-search-path", improving("tpl-tamboui"), "", "3").exit());
+    }
+
+    /** The project's file decides for its name even while it does not load, so the name is no new template. */
+    @Test
+    void aProjectFileThatDoesNotLoadStillBelongsToTheProject() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("project/.incus-spawn/images"));
+        var broken = Files.writeString(dir.resolve("proj.yaml"), "name: tpl-proj\npackages: [\n");
+        var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
+        layers.parseFailed(broken);
+
+        assertEquals(broken, WorkshopLaunch.projectFile(layers, dir, "tpl-proj"));
+        assertNull(WorkshopLaunch.projectFile(layers, dir, "tpl-other"));
+        assertNull(WorkshopLaunch.projectFile(layers, tmp, "tpl-proj"), "a broken file outside the project is not the project's");
     }
 
     // ── the source ───────────────────────────────────────────────────────────
@@ -1423,6 +1599,19 @@ class WorkshopLaunchTest {
         assertEquals(WorkshopNested.definition() + "\n", Files.readString(file));
         assertEquals(List.of("tpl-workshop-vm"), builtByLaunch);
         assertTrue(branched.getFirst().startsWith("tpl-workshop-vm -> "), branched.toString());
+    }
+
+    /** A template the workshop refuses is refused before the offer, whose build takes minutes. */
+    @Test
+    void verifyBuildsRefusesTheNamedTemplateBeforeOfferingToBuild() throws Exception {
+        writeAgentTemplate();
+        projectFiles = Map.of("tpl-proj", tmp.resolve("tpl-proj.yaml"));
+
+        var run = run("85-verify-builds-project-local", new WorkshopLaunch.Options("tpl-proj", null, null, null, true));
+
+        assertEquals(1, run.exit());
+        assertTrue(run.text().contains("template 'tpl-proj' belongs to this project."), run.text());
+        assertTrue(builtByLaunch.isEmpty());
     }
 
     /** Without tpl-agent, which the written definition builds on, nothing is offered to write. */

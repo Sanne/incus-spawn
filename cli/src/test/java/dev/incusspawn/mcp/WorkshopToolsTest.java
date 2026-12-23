@@ -478,6 +478,22 @@ class WorkshopToolsTest {
         assertTrue(failed(call("read_template", "{\"name\":\"tpl-app\"}"), "refused"));
     }
 
+    /** The parents of the template a workshop improves are listed, and their files stay unread (#3475). */
+    @Test
+    void anAllowlistEntryAtTheMetadataLevelListsTheTemplateWithoutItsFile() throws Exception {
+        var file = userImages.resolve("tpl-app.yaml").toAbsolutePath().normalize().toString();
+        store.approveReads(session, List.of(new dev.incusspawn.workshop.WorkshopManifest.AllowedRead(
+                DefinitionKind.TEMPLATE, "tpl-app", file, ReadTier.METADATA)));
+        // An older isx takes every readAllowlist entry for a whole file, so this one is not among them
+        assertTrue(store.loadRequired(session).toJson().contains("\"readAllowlist\":[]"));
+
+        var app = call("list_templates", "{}").path("structuredContent").path("templates").asList().stream()
+                .filter(t -> t.path("name").asText().equals("tpl-app")).findFirst().orElseThrow();
+
+        assertEquals("metadata", app.path("access").asText());
+        assertTrue(failed(call("read_template", "{\"name\":\"tpl-app\"}"), "refused"));
+    }
+
     @Test
     void theFullTierReadsEveryUserFileStillScrubbed() throws Exception {
         store.setReadTier(session, ReadTier.FULL);

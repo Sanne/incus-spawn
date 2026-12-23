@@ -1,7 +1,10 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.LayeredDefinitions;
+import dev.incusspawn.config.MappedDefinition;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
@@ -22,12 +25,14 @@ import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.DestinationPolicy;
 import dev.incusspawn.workshop.StagingStore;
 import dev.incusspawn.workshop.WorkshopManifest;
+import dev.incusspawn.workshop.WorkshopManifest.AllowedRead;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -46,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -80,7 +86,7 @@ class WorkshopLaunch {
     private static final int CLONE_OUTPUT = 64 * 1024;
 
     /** The agent's first message: the brief is in the instance, at {@link WorkshopAgent#BRIEF_PATH}. */
-    static final String KICKOFF = "Read ~/WORKSHOP.md and follow it, then ask what the template is for.";
+    static final String KICKOFF = "Read ~/WORKSHOP.md and follow it.";
 
     /** What the command line asked for. */
     record Options(String target, String repo, String from, String read, boolean verifyBuilds) {
@@ -94,6 +100,17 @@ class WorkshopLaunch {
 
     /** The template a workshop branches, and the agent it runs. */
     record Source(String template, WorkshopAgent agent) {}
+
+    /**
+     * The template the workshop is about: {@code live} is its definition, null for a new one, and
+     * {@code reads} what naming it lets the agent read (#3475).
+     */
+    record Target(String name, ImageDef live, List<AllowedRead> reads) {
+        /** Whether the agent may read the file, one built into isx included; false for a new template. */
+        boolean readable(ReadTier tier) {
+            return live != null && (live.isBuiltIn() || tier == ReadTier.FULL || !reads.isEmpty());
+        }
+    }
 
     /** How one round in the workshop ended. */
     enum Next { RETURN, END }
@@ -391,10 +408,23 @@ class WorkshopLaunch {
                 return 1;
             }
         }
+        var config = config();
+        Target target = null;
+        if (options.target() != null) {
+            // Before the source, whose offer can build a VM template for minutes, only for the name to be refused
+            target = resolveTarget(options.target(), config);
+            if (target == null) return 1;
+        }
         var source = chooseSource(options.from(), options.verifyBuilds());
         if (source == null) return 1;
-        var config = config();
-        if (tier == null) tier = askTier(config);
+        if (target != null) {
+            // Read again: that offer can have written the very template the workshop is about
+            target = new Target(target.name(), definitions(config).get(target.name()), List.of());
+            warnOfBrokenParents(target, config);
+            // --read says what the agent may read, the named template included
+            if (tier == null) target = shown(target, config);
+        }
+        if (tier == null) tier = askTier(config, target);
         if (tier == null) return 1;
         if (repo == null && options.repo() == null) repo = askRepo();
 
@@ -402,18 +432,20 @@ class WorkshopLaunch {
         var instance = InstanceName.of(INSTANCE_PREFIX + StagingStore.shortId(session));
         var chosenRepo = repo;
         var chosenTier = tier;
+        var chosenTarget = target;
         // Held until this process ends, however it ends: what says a kept session from an open one (#3478)
         try (var open = store.open(session)) {
-            return endingWithNextSteps(() -> launch(options, session, instance, source, chosenRepo, chosenTier, config));
+            return endingWithNextSteps(() -> launch(options, chosenTarget, session, instance, source, chosenRepo, chosenTier, config));
         }
     }
 
     /** Makes {@code session} and its instance, readies it, and gives the person its agent. */
-    private int launch(Options options, String session, InstanceName instance, Source source, WorkshopRepo.Choice repo,
+    private int launch(Options options, Target target, String session, InstanceName instance, Source source, WorkshopRepo.Choice repo,
                        ReadTier tier, SpawnConfig config) throws IOException {
         store.createSession(session, tier, instance.value(), source.template(), repo == null ? null : repo.label(),
                 source.agent().tool, repo == null ? null : repo.dir());
-        if (!branch(InstanceName.of(source.template()), instance, session, options.target())) {
+        if (target != null && !target.reads().isEmpty()) store.approveReads(session, target.reads());
+        if (!branch(InstanceName.of(source.template()), instance, session, target == null ? null : target.name())) {
             store.discardSession(session);
             return 1;
         }
@@ -431,7 +463,7 @@ class WorkshopLaunch {
             var handed = repo != null && handOver(instance.value(), repo) ? repo : null;
             if (handed != null) trustClone(instance.value(), handed);
             var nested = options.verifyBuilds() && readyNestedIsx(instance.value(), config);
-            var brief = brief(options.target(), repo, handed, tier, nested);
+            var brief = brief(target, repo, handed, tier, nested);
             var briefFailure = runAsAgent(instance.value(), "umask 077; cat > " + WorkshopAgent.BRIEF_PATH,
                     new ByteArrayInputStream(brief.getBytes(StandardCharsets.UTF_8)), BRIEF_LIMIT);
             if (briefFailure != null) {
@@ -915,12 +947,88 @@ class WorkshopLaunch {
      * {@code --from} check and the read question both read them before the agent's first screen.
      */
     Map<String, ImageDef> definitions(SpawnConfig config) {
-        if (loadedDefinitions == null) loadedDefinitions = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        return layers(config).defs();
+    }
+
+    private LayeredDefinitions<ImageDef> layers(SpawnConfig config) {
+        if (loadedDefinitions == null) loadedDefinitions = ImageDef.loadTrustedLayers(config.getSearchPaths(), ignored -> {});
         return loadedDefinitions;
     }
 
+    /**
+     * The person's file for {@code template} that isx could not load, or null: the template then
+     * looks missing, or an earlier layer's definition that this file overrides looks like the one
+     * in effect, so the workshop would be about another template than theirs.
+     */
+    private Path notLoaded(SpawnConfig config, String template) {
+        var live = definitions(config).get(template);
+        var dirs = new ArrayList<Path>();
+        dirs.add(ImageDef.userImagesDir().toAbsolutePath().normalize());
+        for (var path : config.getSearchPaths()) {
+            dirs.add(Path.of(HostResourceSetup.expandHostTilde(path)).resolve("images").toAbsolutePath().normalize());
+        }
+        var liveLayer = live == null || live.isBuiltIn() ? -1
+                : dirs.lastIndexOf(Path.of(live.getSource()).toAbsolutePath().normalize().getParent());
+        for (var failed : layers(config).parseFailures()) {
+            if (template.equals(likelyName(failed)) && dirs.lastIndexOf(failed.getParent()) >= liveLayer) return failed;
+        }
+        return null;
+    }
+
+    /** Names each file {@code target} builds on that does not load: the workshop can go on, but the template's build cannot. */
+    private void warnOfBrokenParents(Target target, SpawnConfig config) {
+        if (target.live() == null) return;
+        // The chain ends at a parent that is missing, so each layer is asked for its parent
+        for (var def : ImageDef.chain(target.live(), definitions(config))) {
+            if (def.isRoot()) continue;
+            var broken = notLoaded(config, def.getParent());
+            if (broken == null) continue;
+            BuildOutput.warn(format("The file of template '%s' could not be loaded.", line(def.getParent())), WorkshopReview.shown(broken),
+                    format("%s builds on it, so isx build refuses until it is fixed.", line(def.getName())),
+                    literal("'isx templates list' says what to fix in it."));
+        }
+    }
+
+    /** A top-level {@code name:} of a definition file that need not parse as YAML. */
+    private static final Pattern DECLARED_NAME = Pattern.compile("(?m)^name:[ \\t]*[\"']?([A-Za-z0-9._-]+)");
+
+    /** The template a file that did not load is for: the name it declares, else the built-in's or its own file name. */
+    private static String likelyName(Path file) {
+        try {
+            if (Files.size(file) <= SCAN_MAX_BYTES) {
+                var declared = DECLARED_NAME.matcher(HostFile.readStringIfPresent(file).orElse(""));
+                if (declared.find()) return declared.group(1);
+            }
+        } catch (IOException | RuntimeException e) {
+            // Its file name still says what it is for
+        }
+        var fileName = file.getFileName().toString();
+        for (var builtin : ImageDef.builtinNames()) {
+            if (fileName.equals(ImageDef.builtinFilenameFor(builtin))) return builtin;
+        }
+        return fileName.substring(0, fileName.lastIndexOf('.'));
+    }
+
+    /**
+     * The file of the working directory's project that defines {@code template}, or would once it
+     * loads, and so takes the place of the person's; null for none.
+     */
+    Path projectFile(String template) {
+        return projectFile(ImageDef.loadLayers(ignored -> {}), Path.of(".incus-spawn/images").toAbsolutePath().normalize(), template);
+    }
+
+    /** {@link #projectFile(String)} among {@code layers}, whose project keeps its templates in {@code dir}. */
+    static Path projectFile(LayeredDefinitions<ImageDef> layers, Path dir, String template) {
+        var def = layers.defs().get(template);
+        if (def != null && def.getProjectRoot() != null) return Path.of(def.getSource());
+        for (var failed : layers.parseFailures()) {
+            if (dir.equals(failed.getParent()) && template.equals(likelyName(failed))) return failed;
+        }
+        return null;
+    }
+
     /** {@link #definitions}, once loaded; null again once this launch writes a definition. */
-    private Map<String, ImageDef> loadedDefinitions;
+    private LayeredDefinitions<ImageDef> loadedDefinitions;
 
     /** What each tool requires, by name, as a build adds it; a seam for tests. */
     Map<String, List<String>> toolRequires() {
@@ -1035,9 +1143,14 @@ class WorkshopLaunch {
 
     // ── the questions ────────────────────────────────────────────────────────
 
-    /** What the agent may read of the person's own definitions, asked only when there are some; null at the end of input. */
-    ReadTier askTier(SpawnConfig config) {
-        var own = ownDefinitions(config);
+    /**
+     * What the agent may read of the person's own definitions, the file of {@code target} aside once it
+     * may read that one; asked only when there are some, null at the end of input.
+     */
+    private ReadTier askTier(SpawnConfig config, Target target) {
+        var named = target != null && !target.reads().isEmpty();
+        var own = new ArrayList<>(ownDefinitions(config));
+        if (named) own.remove(Path.of(target.live().getSource()));
         if (own.isEmpty()) return ReadTier.BUILTIN;
         var options = List.of(
                 "Only isx's built-in templates and tools",
@@ -1045,8 +1158,8 @@ class WorkshopLaunch {
                 "Also every template and tool file of yours, whole");
         while (true) {
             BuildOutput.step(format("You have %s of templates and tools of your own.",
-                    line(own.size() == 1 ? "1 file" : own.size() + " files")));
-            var answer = prompts.chooseDefault("What may the agent read?",
+                    line(own.size() + (named ? " other" : "") + (own.size() == 1 ? " file" : " files"))));
+            var answer = prompts.chooseDefault(named ? "What else may the agent read?" : "What may the agent read?",
                     options, "The agent can ask to read more as it works, and you answer here.", 1);
             if (answer == null) return null;
             var tier = switch (answer.strip()) {
@@ -1062,6 +1175,101 @@ class WorkshopLaunch {
             if (tier == ReadTier.FULL) warnOfSecrets(config, own);
             return tier;
         }
+    }
+
+    /**
+     * The template {@code named} on the command line, not shown to the agent yet; null once it is
+     * said why there is none: its file does not load, the project defines it, or input ended.
+     */
+    private Target resolveTarget(String named, SpawnConfig config) {
+        if (refused(named, config)) return null;
+        var name = askWhichTemplate(named, definitions(config));
+        if (name == null || !name.equals(named) && refused(name, config)) return null;
+        return new Target(name, definitions(config).get(name), List.of());
+    }
+
+    /** Whether a workshop on {@code template} would be about another file than the one in effect, once that is said. */
+    private boolean refused(String template, SpawnConfig config) {
+        var broken = notLoaded(config, template);
+        if (broken != null) {
+            BuildOutput.error(format("the file of template '%s' could not be loaded.", line(template)),
+                    WorkshopReview.shown(broken), literal("'isx templates list' says what to fix in it."));
+            return true;
+        }
+        var live = definitions(config).get(template);
+        var own = live == null || live.isBuiltIn() ? null : Path.of(live.getSource());
+        var project = projectFile(template);
+        // A search path can name the project's own directory, whose files a workshop then does change
+        if (project == null || own != null && sameFile(project, own)) return false;
+        var details = new ArrayList<TerminalText>();
+        details.add(literal("It is defined in the project's .incus-spawn/, and a workshop"));
+        details.add(literal("changes only the templates in your own directories."));
+        if (own != null) details.add(literal("To improve your own of that name, run it outside the project."));
+        BuildOutput.error(format("template '%s' belongs to this project.", line(template)), details.toArray(TerminalText[]::new));
+        return true;
+    }
+
+    private static boolean sameFile(Path a, Path b) {
+        try {
+            return Files.isSameFile(a, b);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * The template the person means by {@code named}: itself when it exists or is close to no other
+     * name, else their answer, since a typo would otherwise start a new template (#3475). Null at the end of input.
+     */
+    String askWhichTemplate(String named, Map<String, ImageDef> definitions) {
+        if (definitions.containsKey(named)) return named;
+        // Compared without the prefix they share, which would make any two short names close
+        var byStem = new java.util.TreeMap<String, String>();
+        for (var name : definitions.keySet()) byStem.put(stem(name), name);
+        var close = MappedDefinition.closest(stem(named), byStem.keySet(), false);
+        if (close == null) return named;
+        var meant = byStem.get(close);
+        BuildOutput.step(format("You have no template %s, but there is %s.", line(named), line(meant)));
+        while (true) {
+            var answer = prompts.chooseDefault("Which one is the workshop for?",
+                    List.of("Improve " + line(meant).text(), "Start a new template, " + line(named).text()), null, 1);
+            if (answer == null) return null;
+            switch (answer.strip()) {
+                case "", "1" -> { return meant; }
+                case "2" -> { return named; }
+                default -> prompts.say("Please answer 1 or 2.");
+            }
+        }
+    }
+
+    private static String stem(String template) {
+        return template.startsWith("tpl-") ? template.substring("tpl-".length()) : template;
+    }
+
+    /**
+     * {@code target} with what naming it lets the agent read (#3475): its whole file, and of the
+     * person's templates it builds on what the {@code metadata} tier shows. Said, never asked:
+     * the person has just asked for that file to be improved.
+     */
+    private Target shown(Target target, SpawnConfig config) {
+        var live = target.live();
+        if (live == null || live.isBuiltIn()) return target;
+        var reads = new ArrayList<AllowedRead>();
+        var parents = new ArrayList<String>();
+        for (var def : ImageDef.chain(live, definitions(config))) {
+            if (def.isBuiltIn() || def.getSource() == null) continue;
+            if (def != live) parents.add(def.getName());
+            reads.add(new AllowedRead(WorkshopManifest.DefinitionKind.TEMPLATE, def.getName(),
+                    Path.of(def.getSource()).toAbsolutePath().normalize().toString(), def == live ? ReadTier.FULL : ReadTier.METADATA));
+        }
+        BuildOutput.step(format("You asked the agent to improve %s,", line(target.name())));
+        BuildOutput.step("so it may read the whole file.");
+        if (!parents.isEmpty()) {
+            BuildOutput.step("It also sees the names, parents, descriptions and tools of");
+            BuildOutput.step(format("the templates yours builds on: %s.", line(String.join(", ", parents))));
+        }
+        warnOfSecrets(config, List.of(Path.of(live.getSource())));
+        return new Target(target.name(), live, reads);
     }
 
     /** Names the files a full read would hand over with a credential in them, which the server replaces before the agent reads it. */
@@ -1197,20 +1405,18 @@ class WorkshopLaunch {
     }
 
     /** The brief left at {@link WorkshopAgent#BRIEF_PATH}: what the workshop is for, what it has, and the playbook. */
-    static String brief(String target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier) {
+    static String brief(Target target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier) {
         return brief(target, asked, handed, tier, false);
     }
 
     /** The brief, with the nested isx's playbook when {@code nested}. */
-    static String brief(String target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier, boolean nested) {
+    static String brief(Target target, WorkshopRepo.Choice asked, WorkshopRepo.Choice handed, ReadTier tier, boolean nested) {
         var text = new StringBuilder();
         text.append("You run in an isx workshop: a disposable isx instance where you help the user write isx templates.\n");
         text.append("The MCP server '").append(McpClientRegistration.WORKSHOP_SERVER_NAME)
                 .append("' gives you isx's documentation and definitions, and stages what you propose.")
                 .append(" Nothing you stage changes the user's host until the user reviews it there.\n\n");
-        text.append(target == null
-                ? "Goal: a template for the user's work, or a better one, as the user describes it.\n"
-                : "Goal: the template '" + target + "', new or improved.\n");
+        text.append(goal(target, tier));
         if (handed instanceof WorkshopRepo.Remote remote) {
             text.append("Repository: ").append(remote.url()).append(", cloned at ~/workspace/").append(remote.dir()).append(".\n");
         } else if (handed instanceof WorkshopRepo.Snapshot snapshot) {
@@ -1222,7 +1428,8 @@ class WorkshopLaunch {
         } else {
             text.append("Repository: none.\n");
         }
-        text.append("You may read the user's own templates and tools: ").append(switch (tier) {
+        text.append(target != null && !target.reads().isEmpty() ? "You may read the user's other templates and tools: "
+                : "You may read the user's own templates and tools: ").append(switch (tier) {
             case BUILTIN -> "not at all, only isx's built-in ones";
             case METADATA -> "their names, parents, descriptions and tools";
             case FULL -> "whole";
@@ -1230,8 +1437,26 @@ class WorkshopLaunch {
         if (nested) text.append(WorkshopNested.brief());
         text.append("Follow this playbook, which the server also serves as its '").append(WorkshopPlaybook.PROMPT_NAME).append("' prompt:\n\n");
         text.append(WorkshopPlaybook.text()).append("\n\n");
-        text.append("Start by saying in two sentences what you will do, then ask the user what the template is for.\n");
+        text.append(target != null && target.readable(tier)
+                ? "Start by reading the template, then say in two sentences what it sets up, and ask the user what to improve.\n"
+                : "Start by saying in two sentences what you will do, then ask the user what the template is for.\n");
         return text.toString();
+    }
+
+    /** The brief's goal: whether the template exists, and whether the agent can read it first (#3475). */
+    private static String goal(Target target, ReadTier tier) {
+        if (target == null) return "Goal: a template for the user's work, or a better one, as the user describes it.\n";
+        if (target.live() == null) return "Goal: a new template '" + target.name() + "'.\n";
+        if (target.live().isBuiltIn()) {
+            return "Goal: improve the template '" + target.name() + "', which is built into isx. Read it first with read_template.\n";
+        }
+        var goal = "Goal: improve the user's template '" + target.name() + "'";
+        if (!target.readable(tier)) {
+            return goal + ". The user has not let you read the file: read_template asks them for it.\n";
+        }
+        return goal + " (" + WorkshopReview.shown(Path.of(target.live().getSource())).text()
+                + "). The user lets you read it: read it first with read_template."
+                + (target.reads().size() > 1 ? " list_templates shows the templates it builds on." : "") + "\n";
     }
 
     private static List<ToolSetup> toList(Iterable<ToolSetup> tools) {
