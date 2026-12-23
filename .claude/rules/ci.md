@@ -94,6 +94,7 @@ Key jobs:
   The bridge is the relay in front of `AF_VSOCK`: it needs only the C and C++ runtime libraries a runner already has.
   The script pins the version and each arch's SHA-256, checked on every run before anything is unpacked, and the upstream watch does not track them, so a newer Swift is a bump by hand.
   A bump takes both sums from archives whose signature it checked, with the commands in the script's header.
+  The archive is cached under the key `install-swift.sh cache-key` prints, saved only by `main`; cache the archive, never the unpacked toolchain, or a hit would skip the SHA-256 check (design/testing.md, same section).
   Never use the runner's own Swift, which changes with the runner image, nor a container from a public registry (design/testing.md "Swift comes from its publisher, not from a registry").
 - **`launcher-macos`** (the Mac Mini or `macos-15`, as `mac-route` picks): the same package's tests with the runner's Xcode toolchain, so the relay's Darwin half (its `kqueue` event loop and `EVFILT_USER` wakeup, `SO_NOSIGPIPE`, how a closed listener ends `accept`) is compiled and tested on every PR.
   It then builds `isx-vm`, the launcher, with `launcher/build-isx-vm.sh`, which signs it ad hoc and fails unless the signature carries `com.apple.security.virtualization` and nothing else, and checks that the binary starts and refuses an option it does not know.
