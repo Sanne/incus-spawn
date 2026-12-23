@@ -2434,28 +2434,32 @@ hc 0.1.23 reconnects to a machine whose core went away by itself, which is why `
 After `hc server stop` on a machine that stays reachable, hc had started the core again within about 1 s, twice in a row (2026-12-09, on Linux, a machine reached through `--via` with its own `HOME`).
 For a machine that could not be reached, the PR's own testing saw hc retry with backoff and reconnect about 30 s after the machine was back; this note did not reproduce that figure.
 
-## The usage tap's JSON body (PR #3091)
+## The usage tap's JSON body (PR #3091, issue #3530)
 
-Measured 2026-12-09 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 32 threads, Fedora 45, kernel 7.3.6), on the JVM (OpenJDK 25.0.5, G1), parsing with jjq 0.2.4.
-`ApiActivity.UsageTap` holds a plain JSON answer in an array that grows as chunks arrive, and `main` copies the body out of it before `Jjq.parseForeign` reads it.
-The array holds the body exactly when the body is as long as the array.
-That happens when it arrived in one chunk of at least 1 KiB, when its last chunk took it to at least twice the array's size, when its chunks happen to end at the array's size, or when it is exactly 4 MiB.
-A harness kept outside the repository parsed bodies shaped like a Messages answer, usage at the start and in `message` at the end, filling their array: copied out first, as on `main`, and parsed in place.
-Each figure is the median of seven samples after three warm-up ones, in two runs.
+`ApiActivity.UsageTap` holds a plain JSON answer in an array that grows as chunks arrive, so the array is usually longer than the body.
+It parses the body where it is, by its offset and length (`Jjq.parseForeign(byte[], int, int, String)`), which jjq offers since 0.3.
+Before, it copied out every body that did not fill its array.
 
-| Body | Copied out | In place |
+Measured 2026-12-23 in an isx instance (AMD Ryzen 9 9950X3D2, Fedora 45, kernel 7.3.9), on the JVM (OpenJDK 25.0.5.1, G1), with jjq 0.3.1.
+A harness outside the repository parsed bodies shaped like a Messages answer, whose text is one string, and read the usage at each end.
+Each cell is the CPU time of its thread, the median of 15 samples, in two runs, and what it allocated.
+
+| Body, in an array of | Copied out | In place |
 |---|---|---|
-| 2 KiB | 0.91 µs | 0.79 to 0.80 µs |
-| 64 KiB | 20.0 to 21.4 µs | 17.7 to 18.7 µs |
-| 1 MiB | 316 to 352 µs | 279 to 320 µs |
-| 4 MiB | 1,257 to 1,273 µs | 1,114 to 1,132 µs |
+| 200 B, 1 KiB | 0.33 to 0.63 µs, 1.2 KB | 0.29 to 0.52 µs, 1.0 KB |
+| 3 KiB, 4 KiB | 1.8 to 2.9 µs, 4.0 KB | 1.7 to 2.8 µs, 1.0 KB |
+| 96 KiB, 128 KiB | 53 to 87 µs, 99 KB | 49 to 75 µs, 1.0 KB |
+| 1 MiB and a byte, 2 MiB | 572 to 892 µs, 1.0 MB | 526 to 865 µs, 1.0 KB |
+| 3 MiB, 4 MiB | 1.71 to 1.73 ms, 3.1 MB | 1.58 to 1.59 ms, 1.0 KB |
 
-Reading it:
-
-- **A body that fills its array parses about 10% faster in place.** The change parses it there, and copies out any other body as `main` does.
-- **Parsing a larger array in place is slower.** A first version of the PR blanked the array's unused tail with spaces and parsed the whole array, so the fill wrote the tail once and `Utf8.validate`, the NUL check and the parse each read it again.
-  The PR's review measured that version against the copy, with jjq 0.2.4: 200 B in a 1 KiB array took 0.4 µs against 0.2 µs, 2 MiB and one byte in 4 MiB took 1,050 µs against 776 µs, and 3 MiB in 4 MiB took 1,195 µs against 1,134 µs.
-- A JIT-compiled JVM is not the native image the proxy ships, so these say how much less work the parse does, not what a model call gains.
+- **In place was faster at every size, by 3 to 17%**, and it saves an allocation as large as the body.
+  A body with more strings and objects allocates its tree on top, either way.
+- **The array's unused tail costs nothing now**, since jjq validates and parses the given range alone.
+  A first version of PR #3091, on jjq 0.2.4, had to blank the tail and parse the whole array, which measured slower than the copy: 2 MiB and one byte in 4 MiB took 1,050 µs against 776 µs.
+- The host was shared and busy, with a load average of 50 to 80 on its 32 threads, so compare the two columns of a run, not the two runs.
+- **In a native image**, built with the box's GraalVM at `-O3 -march=haswell` without a profile, in place was faster at every size too, in two runs of wall time; the load made them too noisy to give a figure.
+- Not measured: the released proxy, which is built with a profile, and a whole call through it.
+  A streamed answer, the usual kind, holds one short line at a time and gains nothing anyone would notice.
 
 ## The Mac relay's Unix-socket buffers (issue #3113)
 

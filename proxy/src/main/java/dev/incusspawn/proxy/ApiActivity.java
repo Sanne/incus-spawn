@@ -628,7 +628,7 @@ final class ApiActivity {
                                 && containsBytes(buf, from + DATA.length, nl, USAGE)) {
                             var slice = new byte[lineLen - DATA.length];
                             buf.getBytes(from + DATA.length, slice);
-                            readBytes(slice);
+                            read(slice, 0, slice.length);
                         }
                     } else {
                         append(buf, from, nl);
@@ -650,7 +650,7 @@ final class ApiActivity {
             if (eventStream) {
                 line();
             } else if (!overflow && count > 0) {
-                readBody();
+                read(pending, 0, count);
             }
             count = 0;
             pending = null;
@@ -702,7 +702,7 @@ final class ApiActivity {
             var whole = !overflow;
             overflow = false;
             if (whole && count >= DATA.length + USAGE.length && startsWith(DATA) && contains(USAGE)) {
-                read(DATA.length, count - DATA.length);
+                read(pending, DATA.length, count - DATA.length);
             }
             count = 0;
         }
@@ -735,28 +735,15 @@ final class ApiActivity {
             return b.toString();
         }
 
-        private void read(int offset, int length) {
-            readBytes(java.util.Arrays.copyOfRange(pending, offset, offset + length));
-        }
-
         /**
-         * The held body: the array itself when the body is exactly as long as the array, else copied
-         * out of it. Parsing a larger array in place would scan its unused tail three times over,
-         * which measured slower than the copy (docs/dev/PERFORMANCE-NOTES.md "The usage tap's JSON
-         * body", which lists when a body fills its array).
+         * Reads the JSON of {@code length} bytes at {@code offset} where it is, without a copy; past
+         * it, {@link #pending} may hold an earlier line's bytes. Everything kept from it is copied out
+         * before this returns, since the next chunk overwrites the array.
          */
-        private void readBody() {
-            if (count == pending.length) {
-                readBytes(pending);
-            } else {
-                read(0, count);
-            }
-        }
-
-        private void readBytes(byte[] slice) {
+        private void read(byte[] json, int offset, int length) {
             JqValue node;
             try {
-                node = Jjq.parseForeign(slice, "the API event");
+                node = Jjq.parseForeign(json, offset, length, "the API event");
             } catch (RuntimeException e) {
                 return;
             }

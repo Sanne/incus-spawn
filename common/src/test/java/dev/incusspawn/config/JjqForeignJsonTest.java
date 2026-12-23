@@ -1,9 +1,12 @@
 package dev.incusspawn.config;
 
+import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -76,6 +79,29 @@ class JjqForeignJsonTest {
         both[both.length - 3] = (byte) 0xC3;
         var again = assertThrows(IllegalArgumentException.class, () -> Jjq.parseForeign(both, "x.json"));
         assertTrue(again.getMessage().startsWith("x.json is not valid JSON: Invalid UTF-8 at line 1"), again.getMessage());
+    }
+
+    /** Cut anywhere, a document is refused as a copy of it would be, whatever the array holds around it. */
+    @Test
+    void aPartOfAnArrayIsReadAsIfItWereAllThereIs() {
+        var json = "{\"é\":\"\\ud83d\\ude00 \\ud83d 😀\",\"a\\n\":[12.5e1,true,null,{}]}".getBytes(StandardCharsets.UTF_8);
+        var array = ("[\"" + "x".repeat(9) + new String(json, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
+        int offset = array.length - json.length;
+        for (int length = 0; length <= json.length; length++) {
+            var copy = Arrays.copyOf(json, length);
+            int at = length;
+            assertEquals(outcome(() -> Jjq.parseForeign(copy, "x.json")),
+                    outcome(() -> Jjq.parseForeign(array, offset, at, "x.json")), "cut to " + length + " bytes");
+        }
+        assertEquals("😀 \ufffd 😀", Jjq.parseForeign(array, offset, json.length, "x.json").path("é").asText());
+    }
+
+    private static String outcome(Supplier<JqValue> parse) {
+        try {
+            return JqValues.serialize(parse.get());
+        } catch (IllegalArgumentException refused) {
+            return refused.getMessage();
+        }
     }
 
     @Test
