@@ -924,6 +924,7 @@ The agent also sees the names, parents, descriptions and tools of the templates 
 `builtin` keeps them from the agent, `metadata` shows their names, parents, descriptions and tools, and `full` shows the files.
 
 isx names each file it shows whole that holds text that looks like a credential, and the agent reads a marker in its place.
+
 The agent can ask to read more as it works, and you answer in the review.
 From another terminal, `isx workshop review` answers while the agent stays open, and an agent waiting for the answer goes on by itself.
 
