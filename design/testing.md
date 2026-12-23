@@ -91,8 +91,14 @@ Docker Hub did so first (#3297), then Amazon ECR Public (#3543), so another publ
 The job now runs on the runner itself, and `.github/scripts/install-swift.sh` downloads the archive that image is built from, from swift.org.
 The SHA-256 the script pins is checked on every run before the archive is unpacked, as the image's digest was.
 What this gives up is the image's fixed set of system packages: the C library, linker and C++ headers are now the runner image's, which GitHub updates.
-The archive is not kept in `actions/cache`: the two archives are about 1.7 GB, which would push the Maven and kernel caches out of the repository's quota.
-So a run still needs swift.org to answer, and the download is retried when it does not.
+The archive is kept in `actions/cache`, so a run that finds it there needs nothing from swift.org.
+The cache holds the archive as published, not the unpacked toolchain, so the pinned SHA-256 is checked on a hit as on a download.
+A cached archive that does not match is dropped with a warning and downloaded again.
+The entry itself stays until someone deletes it: `main` saves only on a miss, so until then every run downloads again.
+Its key holds the version, the platform, the architecture and the SHA-256, so a bump starts a new entry.
+What the cache gives up is room: the two archives are about 1.7 GB of the repository's quota, and GitHub makes that room by dropping the entries unused for longest.
+So only `main` saves them, as for GraalVM, and a pull request reads `main`'s entry.
+When `main` has none, as on a pull request that bumps Swift, each run downloads from swift.org, retried when it fails.
 A copy in GitHub's own registry would need a package that someone sets up and refills at each bump.
 
 **A runner installs packages within a time bound.**

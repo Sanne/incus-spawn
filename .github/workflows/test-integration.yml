@@ -707,11 +707,35 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Read the Swift archive's cache key
+        id: swift_key
+        run: |
+          key=$(.github/scripts/install-swift.sh cache-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # The archive as swift.org publishes it, so install-swift.sh checks its pinned SHA-256 on a
+      # hit too.
+      - name: Restore the Swift archive
+        id: swift_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/swift-archive
+          key: ${{ steps.swift_key.outputs.key }}
+
       - name: Install Swift
         timeout-minutes: 15
         run: |
-          .github/scripts/install-swift.sh "$RUNNER_TEMP/swift"
+          .github/scripts/install-swift.sh "$RUNNER_TEMP/swift" "$HOME/.cache/swift-archive"
           echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+
+      # Only main saves: every branch reads main's entry, and a pull request's own would take
+      # another 0.9 GB of the repository's quota per architecture for itself alone.
+      - name: Cache the Swift archive
+        if: github.ref == 'refs/heads/main' && steps.swift_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/swift-archive
+          key: ${{ steps.swift_key.outputs.key }}
 
       - name: Test the relay
         run: swift test --package-path launcher
