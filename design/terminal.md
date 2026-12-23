@@ -657,6 +657,7 @@ Code that reads a value from the output, or writes it back to a file, asks for `
 **What it covers:** the compiler refuses the stream where a `String` is wanted, so a new caller has to choose, and joining it to a message, which compiles, is the safe choice.
 **What it gives up:** after `forParsing()` the compiler no longer knows the text was printed.
 `PrintedGateTest` refuses `forParsing()` in a statement that throws, logs or shows, and does not follow a value kept in a variable, so that stays a rule.
+A record that hands a command's output on, such as `SudoPrompt.Ran` or `LaunchdJob.Result`, holds the `Printed`, since a message made from its `String` looks the same and is not scrubbed.
 A tool that reads a value with `toString()` gets a stripped and possibly redacted one, and the compiler does not object.
 Incus's own logs (`getLog`, `consoleLog`) are still strings.
 **Alternative:** refuse to join a `Printed` at all.

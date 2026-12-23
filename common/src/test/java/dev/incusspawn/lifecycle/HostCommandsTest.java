@@ -47,6 +47,16 @@ class HostCommandsTest {
         assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 10);
     }
 
+    /** The last line of a key alone has no shape to redact it by, so it is taken from the whole, scrubbed (#3163). */
+    @Test
+    void aTimeoutsLastLineIsNotTheEndOfAKey() {
+        var body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";
+        var result = HostCommands.SYSTEM.run(Duration.ofSeconds(1), List.of("sh", "-c",
+                "echo '-----BEGIN PRIVATE KEY-----'; echo " + body + "; echo " + body + "; sleep 30"));
+        assertFalse(result.output().contains(body), result.output());
+        assertTrue(result.output().endsWith("timed out after 1 seconds"), result.output());
+    }
+
     /**
      * What a command prints while it is being killed is not what it said: on macOS the shell reports
      * its killed child ({@code Killed: 9}) before it is killed too (#2070). {@code Subprocess} keeps
