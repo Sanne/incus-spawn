@@ -351,12 +351,12 @@ class BranchDefaultsTest {
         for (var need : new long[] {12 * GIB, 9 * GIB + GIB / 2}) {
             for (var requested : new String[] {null, "50%", "4GiB"}) {
                 var details = details(memoryWarningOnAMac(requested, need));
-                assertTrue(details.contains("has 10 GiB") && details.contains("ISX_VM_MEMORY"), details);
+                assertTrue(details.contains("has 10 GiB") && details.contains("vm.memory"), details);
                 assertFalse(details.contains("--memory"), details);
             }
         }
         var fits = details(memoryWarningOnAMac(null, 9 * GIB));
-        assertTrue(fits.contains("--memory 9GiB") && !fits.contains("ISX_VM_MEMORY"), fits);
+        assertTrue(fits.contains("--memory 9GiB") && !fits.contains("vm.memory"), fits);
     }
 
     @Test
@@ -371,6 +371,6 @@ class BranchDefaultsTest {
     void aMacTooSmallForTheToolsIsNotToldToEnlargeItsVm() {
         var details = details(memoryWarningOnAMac(null, 40 * GIB));
         assertTrue(details.contains("This Mac has 32 GiB"), details);
-        assertFalse(details.contains("ISX_VM_MEMORY") || details.contains("--memory"), details);
+        assertFalse(details.contains("vm.memory") || details.contains("--memory"), details);
     }
 }

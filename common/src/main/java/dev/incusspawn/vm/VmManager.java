@@ -2,6 +2,7 @@ package dev.incusspawn.vm;
 
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.tool.DownloadCache;
@@ -34,6 +35,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
@@ -187,42 +189,58 @@ public final class VmManager {
         return Math.max(1, ResourceLimits.hostProcessorCount() - 2);
     }
 
-    /** The least memory the VM is given, whatever ISX_VM_MEMORY asks for. */
+    /** The least memory the VM is given, whatever {@code vm.memory} in config.yaml asks for. */
     static final int MIN_MEMORY_MIB = 2048;
 
-    public static int detectMemoryMiB() {
-        var env = System.getenv("ISX_VM_MEMORY");
-        if (env != null && !env.isBlank()) {
-            try {
-                int val = Integer.parseInt(env);
-                if (val < MIN_MEMORY_MIB) {
-                    BuildOutput.warn(format("ISX_VM_MEMORY=%s is less than the " + MIN_MEMORY_MIB
-                            + " MiB the VM needs, so it gets " + MIN_MEMORY_MIB + " MiB.", line(env)));
-                    return MIN_MEMORY_MIB;
-                }
-                return val;
-            } catch (NumberFormatException e) {
-                BuildOutput.warn(format("ISX_VM_MEMORY=%s is not a number, so isx chooses the VM's memory itself.", line(env)));
-            }
-        }
-        long totalBytes = ResourceLimits.totalMemoryBytes();
-        if (totalBytes <= 0) {
-            return 4096;
-        }
-        int pct = Platform.isMacOS() ? 40 : 60;
-        long limitMiB = totalBytes * pct / 100 / (1024 * 1024);
-        return (int) Math.max(MIN_MEMORY_MIB, limitMiB);
+    /** The VM's memory when config.yaml sets none (design/macos-and-vms.md "The VM's memory"). */
+    static final String DEFAULT_MEMORY = "60%";
+
+    /** The VM's memory when config.yaml sets no size and this computer's RAM cannot be read. */
+    private static final int UNKNOWN_HOST_MEMORY_MIB = 4096;
+
+    /** The memory the VM gets at its next start: {@code vm.memory} in config.yaml, or {@link #DEFAULT_MEMORY}. */
+    public static int configuredMemoryMiB() {
+        // Warnings, not BuildOutput.warn, whose closing blank line goes to stdout: isx vm status has output scripts read
+        var setting = SpawnConfig.load().vm(w -> Warnings.warn(lines(w))).memory();
+        return memoryMiB(setting, ResourceLimits.totalMemoryBytes(), Warnings::warn);
     }
 
     /**
-     * The RAM of the VM that runs the instances, in bytes: what its launcher was started with, or
-     * what a start would give it when that cannot be read.
+     * The MiB {@code setting}, a share or a size, gives the VM on a computer with {@code hostBytes}
+     * of RAM (0 or less when unknown); {@code null} is {@link #DEFAULT_MEMORY}. A setting out of
+     * range is moved into it, said through {@code warn}.
      */
-    public static long memoryBytes() {
-        long pid = readPid();
-        int running = pid <= 0 ? -1
-                : memoryArgument(ProcessHandle.of(pid).flatMap(h -> h.info().arguments()).orElse(new String[0]));
-        return (running > 0 ? running : detectMemoryMiB()) * MemorySize.MIB;
+    static int memoryMiB(String setting, long hostBytes, Consumer<TerminalText> warn) {
+        long bytes = MemorySize.ofLimit(setting == null ? DEFAULT_MEMORY : setting, hostBytes);
+        if (bytes < 0) {
+            if (setting != null) {
+                warn.accept(format("isx could not read how much RAM this computer has, so vm.memory: %s in config.yaml has no effect"
+                        + " and the VM gets %s MiB. A size such as 20GiB works.", line(setting), number(UNKNOWN_HOST_MEMORY_MIB)));
+            }
+            return UNKNOWN_HOST_MEMORY_MIB;
+        }
+        if (hostBytes > 0 && bytes > hostBytes) {
+            warn.accept(format("vm.memory: %s in config.yaml is more than the %s of RAM this computer has, so the VM gets all of it.",
+                    line(setting), line(MemorySize.shown(hostBytes))));
+            bytes = hostBytes;
+        }
+        long mib = bytes / MemorySize.MIB;
+        if (mib < MIN_MEMORY_MIB) {
+            if (setting != null) {
+                warn.accept(format("vm.memory: %s in config.yaml is less than the %s MiB the VM needs, so the VM gets %s MiB.",
+                        line(setting), number(MIN_MEMORY_MIB), number(MIN_MEMORY_MIB)));
+            }
+            return MIN_MEMORY_MIB;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, mib);
+    }
+
+    /**
+     * The memory the running launcher gave its VM, in MiB, or -1 when it cannot be read. It is the
+     * launcher's own argument, so it is right for a VM an older isx started too.
+     */
+    private static int runningMemoryMiB(long pid) {
+        return memoryArgument(ProcessHandle.of(pid).flatMap(h -> h.info().arguments()).orElse(new String[0]));
     }
 
     /** The value of {@code --memory} in a launcher's arguments ({@link #launcherCommand}), or -1. */
@@ -234,6 +252,16 @@ public final class VmManager {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    /**
+     * The RAM of the VM that runs the instances, in bytes: what its launcher was started with, or
+     * what a start would give it when that cannot be read.
+     */
+    public static long memoryBytes() {
+        long pid = readPid();
+        int running = pid <= 0 ? -1 : runningMemoryMiB(pid);
+        return (running > 0 ? running : configuredMemoryMiB()) * MemorySize.MIB;
     }
 
     public static String diskSize() {
@@ -711,7 +739,7 @@ public final class VmManager {
                     lines(launcherInstallText(launcher)), literal("Then run 'isx vm restart'."));
         }
         int cpus = detectCpus();
-        int memoryMiB = detectMemoryMiB();
+        int memoryMiB = configuredMemoryMiB();
 
         if (!Files.exists(Environment.vmLogFile())) {
             // The launcher shares the home read-only at the hypervisor, and the appliance mounts it
@@ -729,7 +757,7 @@ public final class VmManager {
         if (!proxyChecked) dev.incusspawn.proxy.ProxyHealthCheck.restartDriftedBeforeVmStart();
 
         BuildOutput.stepStart(format(cpus == 1 ? "Starting VM (%s CPU, %s memory)" : "Starting VM (%s CPUs, %s memory)",
-                number(cpus), line(humanMemorySize(memoryMiB))));
+                number(cpus), line(shownMiB(memoryMiB))));
         try {
             Files.createDirectories(Environment.vmStateDir());
             startLauncher(launcher, cpus, memoryMiB, swapNosync);
@@ -932,13 +960,16 @@ public final class VmManager {
      * of its {@code --format=plain|json}. A fact that is not known is {@code null}, or -1 for a
      * number; a VM that is not running knows none. {@code launcherInstalled} is the installed
      * {@code isx-vm} a restart would start in place of the running one, {@code null} when it is
-     * the same binary or that is not known.
+     * the same binary or that is not known. {@code memoryMiB} is what the running VM has, and
+     * {@code configuredMemoryMiB} what its next start gives it, known for a stopped VM too.
      */
     public record State(boolean running, long pid, String launcher, String controlSocket, String log,
                         String appliance, String applianceInstalled, int vsockConnections,
-                        String launcherInstalled) {
+                        String launcherInstalled, int memoryMiB, int configuredMemoryMiB) {
 
-        static final State NOT_RUNNING = new State(false, -1, null, null, null, null, null, -1, null);
+        static State notRunning(int configuredMemoryMiB) {
+            return new State(false, -1, null, null, null, null, null, -1, null, -1, configuredMemoryMiB);
+        }
 
         public String render() {
             if (!running) return "VM not running";
@@ -958,6 +989,13 @@ public final class VmManager {
                             .append(" — restart to apply)");
                 }
             }
+            if (memoryMiB >= 0) {
+                sb.append("\n  Memory: ").append(shownMiB(memoryMiB));
+                if (memoryMiB != configuredMemoryMiB) {
+                    sb.append("  (configured: ").append(shownMiB(configuredMemoryMiB))
+                            .append(" — 'isx vm restart' applies it and stops the running instances)");
+                }
+            }
             if (vsockConnections >= 0) {
                 sb.append("\n  vsock forwarder connections: ").append(vsockConnections);
                 if (vsockConnections > VSOCK_CONN_WARN_THRESHOLD) {
@@ -973,7 +1011,7 @@ public final class VmManager {
         if (vm == null) {
             // A pid file runningVm() left is a vfkit VM's, which the release that started it stops by.
             if (!Files.exists(Environment.vmPidFile())) cleanupStaleFiles();
-            return State.NOT_RUNNING;
+            return State.notRunning(configuredMemoryMiB());
         }
         long pid = vm.pid();
         var launcher = vm.launcher();
@@ -984,7 +1022,8 @@ public final class VmManager {
         return new State(true, pid, launcher, Files.exists(control) ? control.toString() : null,
                 Environment.vmLogFile().toString(), appliance,
                 skew == null ? null : skew.installed(), vsockForwarderConnectionCount(),
-                launcherSkew == null ? null : launcherSkew.installed());
+                launcherSkew == null ? null : launcherSkew.installed(),
+                runningMemoryMiB(pid), configuredMemoryMiB());
     }
 
     /**
@@ -2317,9 +2356,9 @@ public final class VmManager {
         HostFile.delete(Environment.vmAgentSocket()).insideOwnDirectory().quietly();
     }
 
-    static String humanMemorySize(int memoryMiB) {
-        if (memoryMiB % 1024 == 0) return (memoryMiB / 1024) + " GB";
-        return String.format(java.util.Locale.ROOT, "%.1f GB", memoryMiB / 1024.0);
+    /** In GiB, as config.yaml takes it: there {@code GB} counts in 1000s. */
+    private static String shownMiB(int memoryMiB) {
+        return MemorySize.shown(memoryMiB * MemorySize.MIB);
     }
 
     static String humanDiskSize(long bytes) {

@@ -693,6 +693,32 @@ A download that is not one (a refusal or a challenge page) counts as `net_failed
 `measure-tunnel.sh` takes no latency at a count held at the relay's room (`ROOM`, 192), where every new connection waits for a held one to end.
 It leaves the VM under the new build.
 
+## The VM's memory
+
+Every instance on a Mac shares the memory of one VM.
+Its default was once a lower share than now, with no recorded reason, and eleven instances overloaded a VM of 12.8 GiB on a 32 GiB Mac while 19 GiB stayed outside it (#3562).
+The default is now one share of the Mac's RAM, `VmManager.DEFAULT_MEMORY`, with no lower value for a small Mac (#3568).
+
+**What it gives up is the desktop's memory.**
+The VM's memory is its RAM size, not a ceiling: what the guest has touched, the Mac does not get back while the VM runs, since the machine has no balloon ("The launcher's machine").
+On an 8 GiB Mac the VM can hold 4.8 GiB, which leaves macOS 3.2 GiB.
+How a small Mac's desktop fares beside a build has not been measured; a lower share or a floor kept for macOS would need that measurement.
+
+**`vm.memory` in `config.yaml` is the only override** (`VmConfig`).
+An environment variable once set the size, and the isx that happened to start the VM read it, so the VM's size depended on the shell, the TUI or the login agent that started it.
+The setting is host config alone, so no template or cloned project can size the VM.
+A value out of range is moved into it with a warning rather than refused, so a typo does not leave a person without a VM.
+A number without a unit is ignored with a warning, since it would mean bytes.
+
+**A changed size waits for a restart, which only the person starts**, since it stops every running instance.
+`isx vm status` shows the running size and, when it differs, the configured one and the command that applies it.
+It is not a `RestartReason`: those are for an upgrade the person may not know of, and the TUI's header would show it to everyone whose VM an older isx started.
+
+**The running size is read from the launcher's own `--memory` argument**, as its disks are (`DiskHolders`).
+A state file beside `vm.pid` would know nothing of a VM an older isx started, which is the case every upgrade to the new default meets.
+Asking the control socket would need a new verb, which a launcher already running does not answer.
+It gives up the size when macOS does not show the process's arguments; the text then leaves the line out and `memory_mib` is empty.
+
 ## The macOS VM outlives whatever started it
 
 The launcher is started as the leader of a new session, not as a plain child of `isx`.

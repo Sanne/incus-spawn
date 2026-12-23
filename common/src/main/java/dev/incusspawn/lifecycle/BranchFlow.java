@@ -370,8 +370,8 @@ public final class BranchFlow {
             details.add("The VM that runs the instances has " + MemorySize.shown(vm) + ", too little to give one container that much.");
             details.add(mac > 0 && need.total() >= mac * MAC_VM_USABLE_SHARE
                     ? "This Mac has " + MemorySize.shown(mac) + ", so a larger VM would be too small as well."
-                    : "To give the VM more, run 'ISX_VM_MEMORY=<size in MiB> isx vm restart', which stops every running instance."
-                            + " The VM keeps that size until it next starts without the variable, as after a login.");
+                    : "To give the VM more, set vm.memory in config.yaml, then run 'isx vm restart', which stops every running instance."
+                            + " 'isx vm status' shows whether a larger size is already set and only needs the restart.");
         }
         var shown = percentage ? memory + " (" + MemorySize.shown(given) + ")"
                 : limit > vm ? "at most " + MemorySize.shown(vm) : memory;

@@ -2,6 +2,7 @@ package dev.incusspawn.vm;
 
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
@@ -163,16 +164,77 @@ class VmManagerTest {
         assertTrue(VmManager.detectCpus() >= 1);
     }
 
+    /** #3568: the VM's size for each setting, on computers of 8, 16, 32 and 64 GiB. */
     @Test
-    void detectMemoryReturnsAtLeast2048() {
-        assertTrue(VmManager.detectMemoryMiB() >= 2048);
+    void theVmsMemoryIsTheSettingOrTheDefaultShare() {
+        int[][] expected = {{8, 4915, 4096}, {16, 9830, 8192}, {32, 19660, 16384}, {64, 39321, 32768}};
+        for (var host : expected) {
+            long ram = host[0] * MemorySize.GIB;
+            assertEquals(host[1], memoryWithoutWarning(null, ram), "the default on " + host[0] + " GiB");
+            assertEquals(host[2], memoryWithoutWarning("50%", ram), "half of " + host[0] + " GiB");
+            assertEquals(6144, memoryWithoutWarning("6GiB", ram), "a size on " + host[0] + " GiB");
+            assertEquals(host[0] * 1024, memoryWithoutWarning("100%", ram), "all of " + host[0] + " GiB");
+        }
+        assertEquals(VmManager.MIN_MEMORY_MIB, memoryWithoutWarning(null, 2 * MemorySize.GIB));
+        assertEquals(4096, memoryWithoutWarning(null, -1), "the RAM is not known");
+        assertEquals(6144, memoryWithoutWarning("6GiB", -1), "a size needs no RAM to be known");
+    }
+
+    @Test
+    void aVmMemoryOutOfRangeIsMovedIntoItWithAWarningThatNamesIt() {
+        for (int gib : new int[] {8, 16, 32, 64}) {
+            assertEquals(VmManager.MIN_MEMORY_MIB, memoryWarningOf("1GiB", gib * MemorySize.GIB));
+            assertEquals(gib * 1024, memoryWarningOf("65GiB", gib * MemorySize.GIB));
+            assertEquals(gib * 1024, memoryWarningOf("150%", gib * MemorySize.GIB));
+        }
+        assertEquals(4096, memoryWarningOf("50%", -1));
+    }
+
+    private static int memoryWithoutWarning(String setting, long hostBytes) {
+        return VmManager.memoryMiB(setting, hostBytes, w -> fail(w.toString()));
+    }
+
+    private static int memoryWarningOf(String setting, long hostBytes) {
+        var warnings = new java.util.ArrayList<String>();
+        int mib = VmManager.memoryMiB(setting, hostBytes, w -> warnings.add(w.toString()));
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("vm.memory: " + setting + " in config.yaml"), warnings.toString());
+        return mib;
+    }
+
+    /** {@code isx vm status --format=plain|json} reads the size, so a wrong setting must be said on stderr alone. */
+    @Test
+    void aWrongVmMemoryWarnsOnStderrAlone() throws Exception {
+        var file = dev.incusspawn.config.SpawnConfig.file();
+        Files.createDirectories(file.getParent());
+        var before = Files.exists(file) ? Files.readString(file) : null;
+        try {
+            // Out of range, and not a size: the two warnings
+            for (var size : List.of("1GiB", "8192")) {
+                Files.writeString(file, "vm: {memory: " + size + "}\n");
+                var out = new java.io.ByteArrayOutputStream();
+                var err = new java.io.ByteArrayOutputStream();
+                try (var bound = BuildOutput.bind(dev.incusspawn.util.TerminalOutput.to(
+                        new java.io.PrintStream(out, true), new java.io.PrintStream(err, true)))) {
+                    VmManager.configuredMemoryMiB();
+                }
+                assertTrue(err.toString().contains("vm.memory: " + size), err.toString());
+                assertEquals("", out.toString(), size);
+            }
+        } finally {
+            if (before == null) Files.deleteIfExists(file);
+            else Files.writeString(file, before);
+        }
     }
 
     @Test
     void theRunningVmsMemoryIsReadFromItsLaunchersArguments() {
-        assertEquals(12288, VmManager.memoryArgument("--cpus", "4", "--memory", "12288", "--disk", "a"));
+        var command = VmManager.launcherCommand("/x/isx-vm", 4, 13107, true);
+        assertEquals(13107, VmManager.memoryArgument(command.toArray(String[]::new)));
+        assertEquals(-1, VmManager.memoryArgument());
         assertEquals(-1, VmManager.memoryArgument("-m", "4G"));
         assertEquals(-1, VmManager.memoryArgument("--memory"));
+        assertEquals(-1, VmManager.memoryArgument("--memory", "lots"));
     }
 
     @Test

@@ -240,6 +240,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Where the vsock leak comes from
   - The launcher's relay
   - The launcher's machine
+  - The VM's memory
   - The macOS VM outlives whatever started it
   - A running launcher outlives an upgrade
   - VM Appliance

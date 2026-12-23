@@ -319,10 +319,11 @@ Lifecycle script with subcommands: `start`, `stop`, `status`, `console`.
 **Configuration** via environment variables (overrides adaptive defaults):
 - `ISX_VM_DISK` -- disk size (default: `60G`)
 - `ISX_VM_CPUS` -- vCPU count (default: `vm.sh`'s `detect_cpus()`)
-- `ISX_VM_MEMORY` -- memory in MiB (default: 60% of host RAM, minimum 2048)
 - `ISX_GATEWAY` -- Incus bridge gateway IP (default: `10.166.11.1`), passed via kernel cmdline
 - `ISX_MITM_PORT` -- MITM proxy port (default: `18443`), passed via kernel cmdline
 - `APPLIANCE_DIR` -- path to build artifacts (default: `appliance/build`)
+
+The memory has no variable: `vm.sh` sizes its VM in `detect_memory()`, and isx takes `vm.memory` from `config.yaml`, with its default in `VmManager.DEFAULT_MEMORY` (design/macos-and-vms.md "The VM's memory").
 
 **Stop sequence** (`VmManager.stopLocked`):
 1. Ask the guest to shut itself down: the agent's `shutdown` verb. It runs `poweroff`, so BusyBox init runs `rcK` (`incus admin shutdown --timeout 10`, `sync`), ends what is left and powers the machine off; the hypervisor then exits by itself. Wait up to 30 seconds for that. An idle guest takes about 4 seconds, and so did one with two running containers.

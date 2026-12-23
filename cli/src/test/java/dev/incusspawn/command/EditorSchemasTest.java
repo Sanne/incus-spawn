@@ -131,6 +131,7 @@ class EditorSchemasTest {
         assertEquals(privateSet(WorkshopConfig.class, "KEYS"), keysOf(config.path("workshop")));
         assertEquals(privateSet(dev.incusspawn.config.HostWriteTuning.class, "KEYS"), keysOf(config.path("host-write-tuning")));
         assertEquals(privateSet(dev.incusspawn.config.RexConfig.class, "KEYS"), keysOf(config.path("rex")));
+        assertEquals(privateSet(dev.incusspawn.config.VmConfig.class, "KEYS"), keysOf(config.path("vm")));
         assertEquals(privateSet(McpConfig.class, "HOST_TOOL_KEYS"),
                 keysOf(mcp.path("host-tools").path("additionalProperties")));
     }
@@ -306,12 +307,15 @@ class EditorSchemasTest {
                 workshop: {templates-dir: "~/incus-spawn-templates/images"}
                 host-write-tuning: {offer: false}
                 rex: {tailscale: auto, tailscale-port-range: "41000-41999"}
+                vm: {memory: 50%}
                 artifactory: {token: x}
                 """));
         assertFalse(errors(config, "workshop: {unknown-key: \"x\"}\n").isEmpty(), "an unknown workshop key is flagged");
         assertFalse(errors(config, "host-ca: {propagate: maybe}\n").isEmpty(), "a wrong value is flagged");
         assertFalse(errors(config, "rex: {tailscale: maybe}\n").isEmpty(), "a rex.tailscale isx does not know is flagged");
         assertEquals(List.of(), errors(config, "rex: {tailscale: false}\n"));
+        assertEquals(List.of(), errors(config, "vm: {memory: 20GiB}\n"));
+        assertFalse(errors(config, "vm: {memory: 8192}\n").isEmpty(), "a size without its unit is flagged");
         // What HostCaConfig.of honours
         assertEquals(List.of(), errors(config, "host-ca: true\n"));
         assertEquals(List.of(), errors(config, "host-ca: {propagate: \"true\"}\n"));

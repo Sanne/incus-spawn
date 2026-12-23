@@ -534,6 +534,26 @@ ready-timeouts:
 The same section holds `container` and `vm`: how long a start waits for the instance to answer before the start fails.
 Their defaults are 30s and 2m.
 
+## Memory for the VM on macOS
+
+On a Mac all instances run in one VM and share its memory, which is 60% of the Mac's RAM by default.
+Give it less when your Mac's own programs run short, or more when many agents build at once:
+
+```yaml
+vm:
+  memory: 50%      # a share of the Mac's RAM, or a size such as 20GiB
+```
+
+The size applies when the VM starts.
+Run `isx vm restart` to apply it, which stops the running instances and keeps them.
+`isx vm status` shows the memory the running VM has, and the configured size when it differs.
+
+The Mac does not get back memory the VM has used until the VM stops, even when the instances no longer need it.
+On a Mac with 8 GiB, the default lets the VM hold 4.8 GiB and leaves 3.2 GiB for macOS and your programs.
+
+The VM gets at least 2 GiB and at most the Mac's RAM; isx warns about a size outside that range and uses the nearest one.
+On Linux isx runs no such VM, and the setting has no effect.
+
 ## Storage pool
 
 Every instance lives on one btrfs copy-on-write pool, which `isx init` creates when Incus has none.

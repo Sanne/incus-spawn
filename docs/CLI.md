@@ -1331,6 +1331,11 @@ If the VM still does not answer, `isx vm console` follows its serial console, an
 It asks first.
 Rebuild your templates afterwards with `isx build --all`.
 
+### Memory for the VM
+
+All instances share the VM's memory.
+[Memory for the VM on macOS](CONFIGURATION.md#memory-for-the-vm-on-macos) says how much it gets and how to change it.
+
 ### `isx vm stop`
 
 Ask the guest to shut down, and wait up to 30 s for it.
@@ -1616,7 +1621,7 @@ The fields of each command, in order:
 | `isx proxy status` | `status`, `version`, `git_sha`, `runtime`, `dns_overrides`, `drift`, `auth_error`, `health_endpoint`, `mitm_port`, `service_installed`, `managed_by`, `restart_helps`, `check_error`, `pid`, `pid_owner`, `foreign_holder`, `display_version`, `incus_error`, `config_unreadable` |
 | `isx proxy activity` | one record per instance: `instance`, `counting_since`, `requests`, `in_flight`, `last_activity_at`, `request_bytes`, `response_bytes`, `model_requests`, `model_in_flight`, `last_model_request_at`, `last_model_response_at`, `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `identified_by_proof`, `refused_proofs`, `refused_address_misses`, `registry_stale`, `unplaced_running`, `last_address_miss_at`, `throttled_domains`, `upstream_refusals`, `served_unconfirmed` |
 | `isx doctor` | one record per check: `level`, `label`, `detail`, `remediation` |
-| `isx vm status` | `running`, `pid`, `rest_api` (always empty since the launcher replaced vfkit), `log`, `appliance`, `appliance_pending`, `vsock_connections`, `incus_reachable`, `incus_error`, `vsock_connections_high`, `launcher`, `control_socket`, `launcher_pending` |
+| `isx vm status` | `running`, `pid`, `rest_api` (always empty since the launcher replaced vfkit), `log`, `appliance`, `appliance_pending`, `vsock_connections`, `incus_reachable`, `incus_error`, `vsock_connections_high`, `launcher`, `control_socket`, `launcher_pending`, `memory_mib`, `memory_configured_mib` |
 | `isx update-base --list` | newest first: `tag`, `date`, `latest`, `current`, `pinned`, `listed` |
 | `isx branch <name>` | `name` |
 | `isx validate` (`config.yaml` and `mcp.yaml`) | `kind`, `path`, `valid`, `findings` (each `severity`, `message`) |
@@ -1754,6 +1759,8 @@ In a script format, isx does not offer or apply any fix, and `--bundle` cannot b
 |-------|---------|
 | `appliance_pending` | The installed appliance a restart would apply |
 | `launcher_pending` | The installed `isx-vm` a restart would start in place of the one running the VM, when the VM runs another one |
+| `memory_mib` | The memory the running VM has |
+| `memory_configured_mib` | The memory the next start gives the VM, from [`vm.memory`](CONFIGURATION.md#memory-for-the-vm-on-macos) or its default |
 | `vsock_connections_high` | The in-VM forwarder may be leaking streams; `isx doctor` clears them without a reboot |
 
 It exits 1 when Incus is unreachable.

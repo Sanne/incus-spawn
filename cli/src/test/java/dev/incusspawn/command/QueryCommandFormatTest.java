@@ -491,7 +491,7 @@ class QueryCommandFormatTest {
     @Test
     void vmStatusOfARunningVm() {
         var state = new VmManager.State(true, 4242, "isx-vm", "/home/u/vm.control.sock", "/home/u/vm.log",
-                "2026.10.1", "2026.10.2", 3, "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm");
+                "2026.10.1", "2026.10.2", 3, "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm", 13107, 19660);
         assertEquals("""
                 {
                   "running" : true,
@@ -506,7 +506,9 @@ class QueryCommandFormatTest {
                   "vsock_connections_high" : false,
                   "launcher" : "isx-vm",
                   "control_socket" : "/home/u/vm.control.sock",
-                  "launcher_pending" : "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm"
+                  "launcher_pending" : "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm",
+                  "memory_mib" : 13107,
+                  "memory_configured_mib" : 19660
                 }
                 """, json(VmCommand.Status.record(state, null)));
         assertEquals("""
@@ -514,19 +516,21 @@ class QueryCommandFormatTest {
                   Launcher: isx-vm  (not the installed one — 'isx vm restart' starts the installed one)
                   Log: /home/u/vm.log
                   Appliance: 2026.10.1  (installed: 2026.10.2 — restart to apply)
+                  Memory: 12.8 GiB  (configured: 19.2 GiB — 'isx vm restart' applies it and stops the running instances)
                   vsock forwarder connections: 3""", state.render());
     }
 
     @Test
     void vmStatusSaysWhenTheForwarderLooksLeaky() {
-        var leaky = new VmManager.State(true, 1, null, null, "/l", null, null, VmManager.VSOCK_CONN_WARN_THRESHOLD + 1, null);
+        var leaky = new VmManager.State(true, 1, null, null, "/l", null, null, VmManager.VSOCK_CONN_WARN_THRESHOLD + 1, null, 8192, 8192);
         assertEquals(true, VmCommand.Status.record(leaky, null).get("vsock_connections_high"));
+        assertTrue(leaky.render().contains("Memory: 8 GiB\n"), "no restart is named when the sizes agree: " + leaky.render());
     }
 
     @Test
     void vmStatusOfAStoppedVm() {
-        var state = new VmManager.State(false, -1, null, null, null, null, null, -1, null);
-        assertEquals("false\t-\t-\t-\t-\t-\t-\tfalse\tno socket\t-\t-\t-\t-\n",
+        var state = new VmManager.State(false, -1, null, null, null, null, null, -1, null, -1, 19660);
+        assertEquals("false\t-\t-\t-\t-\t-\t-\tfalse\tno socket\t-\t-\t-\t-\t-\t19660\n",
                 plain(List.of(VmCommand.Status.record(state, "no socket"))));
     }
 
