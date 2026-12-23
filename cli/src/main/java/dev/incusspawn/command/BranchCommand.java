@@ -81,7 +81,7 @@ public class BranchCommand extends BaseCommand {
     @Option(name = "cpu", description = "CPU core limit; any count from 1 up to the host's CPUs (default: unlimited for a container; for a VM the host's CPUs minus 2, at most 8, and on a hybrid host at most its top tier's physical cores)")
     Integer cpuLimit;
 
-    @Option(name = "memory", description = "Memory limit, e.g. '8GB' (default: 80% of host RAM for a container, which may also swap up to the host's RAM; for a VM 25% of it, between 4GiB and 16GiB, raised to what a trusted template's tools need, at most 60%)")
+    @Option(name = "memory", description = "Memory limit, e.g. '8GB' or '50%' (default: 80% of host RAM for a container, on macOS of the VM's, and it may also swap; for a VM 25% of it, between 4GiB and 16GiB, raised to what a trusted template's tools need, at most 60%)")
     String memoryLimit;
 
     @Option(name = "disk", description = "Disk size limit (default: 100GB, a ceiling, not space taken up front)")

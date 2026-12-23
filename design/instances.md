@@ -257,7 +257,7 @@ The measurements are in docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and
 Detected at branch time from host resources (`ResourceLimits`):
 
 - **CPU**: VMs get `available_cores - 2` (host keeps 2 cores), no more than 8, and on a hybrid host no more than its top tier's physical cores, minimum 1 (#1238, see docs/dev/PERFORMANCE-NOTES.md "VM boot: where the wait goes"); containers are not pinned
-- **Memory**: containers a ceiling of `ResourceLimits.CONTAINER_MEMORY_SHARE` of total RAM, to the MiB, with swap allowed up to total RAM; VMs 25% of total RAM, capped at 16 GiB, at least 4 GiB (but never more than `ResourceLimits.VM_MEMORY_SHARE` of it, on hosts too small for that floor)
+- **Memory**: containers a ceiling of `ResourceLimits.CONTAINER_MEMORY_SHARE` of total RAM, to the MiB, with swap allowed up to total RAM (on macOS that share of the VM's RAM, as a percentage, and no swap limit); VMs 25% of total RAM, capped at 16 GiB, at least 4 GiB (but never more than `ResourceLimits.VM_MEMORY_SHARE` of it, on hosts too small for that floor)
 - **Disk**: 100GB root disk (a ceiling: CoW storage is thin-provisioned)
 
 Overridable with `isx branch --cpu/--memory/--disk` and via the TUI branch modal (for VMs, all three fields are shown).
@@ -288,7 +288,18 @@ The appliance's Incus finds no swap accounting (appliance/DESIGN.md "Expected Co
 For the same reason it sets no swap limit of 0 there: without the key `memory.swap.max` is `max`, and a container that allocated 8 GB in a 6.3 GiB VM put 2.4 GiB of it in the VM's swap.
 Chosen: no key on macOS.
 Alternative: make the appliance's Incus find the accounting, by giving it an `init.scope` cgroup to look in; its containers without the key would then get a swap limit of 0, existing ones included.
-The ceiling is a share of the Mac's RAM while the VM has less (`VmManager.detectMemoryMiB`), so by default it never binds: the VM's RAM and swap do, and a runaway there had its process killed by the VM's kernel at 17 GB, with the VM and the container still running.
+
+**On macOS the ceiling is a percentage, which Incus reads against the VM's RAM** (#3569, decided by Sanne).
+A size worked out from the Mac's RAM was larger than the VM, so the ceiling never bound: one runaway could take all of the VM's RAM and swap, and the VM's kernel then chose which process of which instance to kill.
+isx writes `ResourceLimits.CONTAINER_MEMORY_SHARE` as `limits.memory=<n>%`, and Incus works out the bytes at each start from the RAM of the machine it runs in, the VM.
+So a branch needs neither the VM's size nor a request for it, and the ceiling follows the VM when its size changes.
+Incus multiplies the VM's `MemTotal`, which the kernel counts in KiB, by 1000 instead of 1024, so the ceiling is about 2% below the share: 78% of `MemTotal` for a share of 80% (measured on Incus 7.0.2).
+Alternative: a size, from the VM's RAM recorded in a state file when the VM starts; it would be exact, but wrong after the VM's size changes, and a second record of what the VM has.
+What it gives up: a build that needs nearly all of the VM's RAM now reclaims and swaps at the ceiling, where before it could use the rest of the RAM first.
+An instance's ceiling also changes when the VM's size does, without anyone touching the instance.
+The warning that a branch has less memory than its tools need reads a percentage against the VM too, the default's and a person's own `--memory 50%` alike (`VmManager.memoryBytes`).
+A `--memory` that reaches the VM's RAM is a ceiling that never binds, so when the tools need that much the warning asks for a larger VM instead.
+It counts a few percent of the VM's RAM as the kernel's (`BranchFlow.MAC_VM_USABLE_SHARE`), an estimate, since the exact figure would cost a request.
 
 The values apply to new instances only (Sanne's decision on #3372).
 A branch's own write sets them, so a branch or fork made from now on has them, a branch of a template built earlier included, and no template needs a rebuild.

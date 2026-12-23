@@ -36,6 +36,9 @@ set -uo pipefail
 # the host (a network namespace) are refused, and neither an unlisted port nor a --proxy-only
 # instance reaches anything.
 #
+# It checks last that a branch's memory ceiling is a share of the VM's RAM and holds a process that
+# allocates past it (#3569).
+#
 # Needs root (tap device, NAT, DHCP, port 443, the stand-in files, a network namespace),
 # qemu-system-<arch>, socat, dnsmasq, iptables, ifconfig, openssl, python3, curl, the incus
 # client, java 25, /dev/kvm and /dev/vhost-vsock usable by RUN_AS, and internet access. It refuses to run where /usr/bin/security
@@ -560,5 +563,25 @@ if isx branch mr-po --from tpl-macos-role --proxy-only > "$WORK/branch-po.log" 2
 else
     fail "branched mr-po with --proxy-only (see branch-po.log)"
 fi
+
+echo
+echo "-- A container's memory ceiling is a share of the VM's RAM, and it holds (#3569) --"
+cgroup() { incus_ exec mr-tpl -- cat "/sys/fs/cgroup/$1"; }
+limit=$(incus_ config get mr-tpl limits.memory)
+check '[ "$limit" = 80% ]' "a branch gets the default ceiling as a percentage" "'$limit'"
+# The VM's MemTotal, from the kernel's zones: lxcfs shows a container its ceiling in /proc/meminfo.
+vm_bytes=$(incus_ exec mr-tpl -- cat /proc/zoneinfo | awk '/managed/ {pages += $2} END {printf "%.0f", pages * 4096}')
+ceiling=$(cgroup memory.max)
+# Incus counts a KiB of MemTotal as 1000 bytes, so 80% comes out as 78% (design/instances.md)
+check '[ "$ceiling" -ge $((vm_bytes * 77 / 100)) ] && [ "$ceiling" -le $((vm_bytes * 80 / 100)) ]' \
+    "its memory.max is 80% of the VM's RAM, as Incus counts it" "memory.max '$ceiling', the VM has '$vm_bytes'"
+# More than the VM's RAM and swap together, which tail holds in memory until its input ends
+incus_ exec mr-tpl -- sh -c 'head -c 5368709120 /dev/zero | tail > /dev/null' > "$WORK/allocate.log" 2>&1
+events=$(cgroup memory.events)
+peak=$(cgroup memory.peak)
+# 1% over the ceiling is allowed: the kernel charges allocations that may not fail past memory.max
+check 'grep -q "^oom_kill [1-9]" <<< "$events" && grep -q "^max [1-9]" <<< "$events" && [ "$peak" -le $((ceiling * 101 / 100)) ]' \
+    "a process allocating past the ceiling is held to it and killed there" "$(tr '\n' ' ' <<< "$events")peak $peak, ceiling $ceiling"
+check 'incus_ exec mr-pin -- true' "another instance still answers"
 
 summary

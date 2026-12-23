@@ -169,6 +169,13 @@ class VmManagerTest {
     }
 
     @Test
+    void theRunningVmsMemoryIsReadFromItsLaunchersArguments() {
+        assertEquals(12288, VmManager.memoryArgument("--cpus", "4", "--memory", "12288", "--disk", "a"));
+        assertEquals(-1, VmManager.memoryArgument("-m", "4G"));
+        assertEquals(-1, VmManager.memoryArgument("--memory"));
+    }
+
+    @Test
     void diskSizeDefaultIs60G() {
         if (System.getenv("ISX_VM_DISK") == null) {
             assertEquals("60G", VmManager.diskSize());

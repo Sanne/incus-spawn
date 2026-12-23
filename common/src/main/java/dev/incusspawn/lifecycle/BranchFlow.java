@@ -35,10 +35,12 @@ import dev.incusspawn.tool.MemoryNeed;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.TerminalText;
 
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +92,12 @@ public final class BranchFlow {
 
     /** Whether isx runs on macOS; replaced by tests, so the macOS refusals are tested anywhere. */
     static java.util.function.BooleanSupplier macOS = dev.incusspawn.Platform::isMacOS;
+
+    /** The RAM in bytes of the VM that runs the instances on macOS; replaced by tests, which have no VM. */
+    static java.util.function.LongSupplier macVmMemory = dev.incusspawn.vm.VmManager::memoryBytes;
+
+    /** The Mac's own RAM in bytes, 0 or less when unknown; replaced by tests. */
+    static java.util.function.LongSupplier macMemory = ResourceLimits::totalMemoryBytes;
 
     /**
      * What to branch. A null {@code gui}, {@code kvm}, {@code cpu}, {@code memory}, {@code disk}
@@ -146,8 +154,8 @@ public final class BranchFlow {
     /**
      * What a branch of a source gets for each setting its {@link Request} leaves open. One rule
      * for {@code isx branch} and the TUI's branch dialog, which shows these as its initial values.
-     * The resource limits are worked out when asked for: on macOS each memory default forks
-     * {@code sysctl}, which a request that sets its own limits should not pay.
+     * The resource limits are worked out when asked for, since a request that sets its own limits
+     * should not pay for reading the host.
      *
      * @param guiNote why {@code gui} is off although the source asks for GUI, or null
      * @param kvmNote why {@code kvm} is off although the source asks for KVM, or null
@@ -180,7 +188,7 @@ public final class BranchFlow {
          * host allows, unless {@link #raisesVmMemory} is false (#2355).
          */
         public String memory() {
-            if (machineType != MachineType.VM) return ResourceLimits.adaptiveMemoryLimit();
+            if (machineType != MachineType.VM) return ResourceLimits.adaptiveMemoryLimit(macOS.getAsBoolean());
             return raisesVmMemory ? ResourceLimits.defaultVmMemoryLimit(memoryNeed.total())
                     : ResourceLimits.defaultVmMemoryLimit();
         }
@@ -308,8 +316,13 @@ public final class BranchFlow {
     static void warnIfMemoryShort(String source, String requested, String memory, Defaults defaults) {
         var need = defaults.memoryNeed();
         if (need == null) return;
-        var given = dev.incusspawn.util.MemorySize.ofLimit(memory, memory.strip().endsWith("%") ? ResourceLimits.totalMemoryBytes() : -1);
-        // Nothing more is read unless the warning is given: on macOS the host's memory forks sysctl
+        if (macOS.getAsBoolean()) {
+            warnIfMemoryShortInMacVm(source, requested, memory, need);
+            return;
+        }
+        var percentage = memory.strip().endsWith("%");
+        var given = MemorySize.ofLimit(memory, percentage ? ResourceLimits.totalMemoryBytes() : -1);
+        // Nothing more is read unless the warning is given
         if (given < 0 || given >= need.total()) return;
         String why = null;
         if (requested == null) {
@@ -324,7 +337,46 @@ public final class BranchFlow {
                 why = "By default isx gives " + what + " at most " + Math.round(share * 100) + "% of this host's memory.";
             }
         }
-        need.warnIfShort(BuildOutput.bound(), "This branch of '" + source + "'", given, memory, why);
+        need.warnIfShort(BuildOutput.bound(), "This branch of '" + source + "'", given,
+                percentage ? memory + " (" + MemorySize.shown(given) + ")" : memory, why);
+    }
+
+    /**
+     * The part of a Mac VM's RAM its kernel leaves to use: it kept 2.4% to 3.7% back in VMs of 2 to
+     * 4 GiB (#3569), rounded up so that a {@code --memory} isx suggests stays below what the VM has.
+     */
+    private static final double MAC_VM_USABLE_SHARE = 0.95;
+
+    /**
+     * {@link #warnIfMemoryShort} on macOS, where a container has at most the VM's RAM, and a
+     * {@code --memory} that reaches it is a ceiling that never binds (#3569): when the tools need
+     * that much, the warning asks for a larger VM. Containers only, since a VM source is refused there.
+     */
+    private static void warnIfMemoryShortInMacVm(String source, String requested, String memory, MemoryNeed need) {
+        var vm = macVmMemory.getAsLong();
+        var percentage = memory.strip().endsWith("%");
+        var limit = MemorySize.ofLimit(memory, vm);
+        // The appliance's Incus counts a KiB of the VM's RAM as 1000 bytes (design/instances.md)
+        if (percentage && limit > 0) limit = limit / 1024 * 1000;
+        var given = Math.min(limit, vm);
+        if (given < 0 || given >= need.total()) return;
+        var details = new ArrayList<String>();
+        if (requested == null) {
+            details.add("By default isx gives a container at most " + memory + " of the memory of the VM that runs the instances.");
+        }
+        var vmTooSmall = MemorySize.parse(MemorySize.wholeGib(need.total())) >= vm * MAC_VM_USABLE_SHARE;
+        if (vmTooSmall) {
+            var mac = macMemory.getAsLong();
+            details.add("The VM that runs the instances has " + MemorySize.shown(vm) + ", too little to give one container that much.");
+            details.add(mac > 0 && need.total() >= mac * MAC_VM_USABLE_SHARE
+                    ? "This Mac has " + MemorySize.shown(mac) + ", so a larger VM would be too small as well."
+                    : "To give the VM more, run 'ISX_VM_MEMORY=<size in MiB> isx vm restart', which stops every running instance."
+                            + " The VM keeps that size until it next starts without the variable, as after a login.");
+        }
+        var shown = percentage ? memory + " (" + MemorySize.shown(given) + ")"
+                : limit > vm ? "at most " + MemorySize.shown(vm) : memory;
+        need.warnIfShort(BuildOutput.bound(), "This branch of '" + source + "'", given, shown,
+                details.isEmpty() ? null : String.join("\n", details), !vmTooSmall);
     }
 
     /**

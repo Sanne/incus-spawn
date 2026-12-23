@@ -44,6 +44,38 @@ incus exec <name> -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.ma
 
 The first line is the ceiling in bytes and the second the swap in bytes; a second line of `0` means the container still cannot swap.
 
+## Containers on a Mac made before the ceiling followed the VM
+
+A container branched on a Mac by an isx before issue 3569 has a memory ceiling worked out from the Mac's RAM.
+That is more than the VM has, so it does not stop a runaway from taking the whole VM.
+isx does not change an existing instance's limits, so a person moves one by hand (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap").
+On a Mac, `incus` reaches the VM's Incus with `INCUS_SOCKET=~/.local/state/incus-spawn/vm.incus.sock` set.
+
+### How to tell
+
+```shell
+incus config get <name> limits.memory   # a size, such as 26214MiB or 9GB, is an old default; 80% is the new one
+```
+
+A ceiling given with `isx branch --memory` shows as typed, so keep it if it is yours.
+
+### What to change
+
+```shell
+incus config set <name> limits.memory=80%
+```
+
+It applies at once to a running container, with no restart.
+The appliance's Incus refuses `limits.memory.swap` beside it, and the container can swap without that key.
+
+### How to verify
+
+```shell
+incus exec <name> -- cat /sys/fs/cgroup/memory.max
+```
+
+The value is about 78% of the VM's RAM in bytes, since Incus counts the VM's memory slightly low.
+
 ## Codex coordinators built without the MCP bridge
 
 Codex coordinator registration requires `/usr/local/lib/isx/mcp-bridge.cjs` in the instance.

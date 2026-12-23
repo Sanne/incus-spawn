@@ -78,8 +78,9 @@ public final class ResourceLimits {
     }
 
     /**
-     * The share of the host's RAM a container may use by default (#3372, decided by Sanne). A
-     * ceiling, not a reservation: it stops one runaway from taking the host down.
+     * The share a container may use by default of the RAM of the machine it runs on (#3372,
+     * decided by Sanne): the host, or on macOS the VM (#3569). A ceiling, not a reservation: it
+     * stops one runaway from taking that machine down.
      */
     public static final double CONTAINER_MEMORY_SHARE = 0.8;
 
@@ -97,10 +98,11 @@ public final class ResourceLimits {
 
     /**
      * Default {@code limits.memory} for a container: {@value #CONTAINER_MEMORY_SHARE} of the host's
-     * RAM, to the MiB.
+     * RAM, to the MiB. On macOS it is that share as a percentage, which Incus reads against the RAM
+     * of the VM it runs in (#3569), so isx needs neither the VM's size nor the Mac's.
      */
-    public static String adaptiveMemoryLimit() {
-        return containerMemoryLimitFor(totalMemoryBytes());
+    public static String adaptiveMemoryLimit(boolean macOS) {
+        return macOS ? Math.round(CONTAINER_MEMORY_SHARE * 100) + "%" : containerMemoryLimitFor(totalMemoryBytes());
     }
 
     static String containerMemoryLimitFor(long totalBytes) {
@@ -119,11 +121,16 @@ public final class ResourceLimits {
      * every branch, and leaves a container without the key free to swap.
      */
     public static String containerSwapLimit() {
-        return containerSwapLimitFor(dev.incusspawn.Platform.isMacOS(), totalMemoryBytes());
+        return containerSwapLimit(dev.incusspawn.Platform.isMacOS());
     }
 
-    static String containerSwapLimitFor(boolean macOS, long totalBytes) {
-        return macOS || totalBytes <= 0 ? null : mibLimit(totalBytes);
+    static String containerSwapLimit(boolean macOS) {
+        // The platform first: reading a Mac's RAM forks sysctl, for a value that would not be used
+        return macOS ? null : containerSwapLimitFor(totalMemoryBytes());
+    }
+
+    static String containerSwapLimitFor(long totalBytes) {
+        return totalBytes <= 0 ? null : mibLimit(totalBytes);
     }
 
     private static final long GIB = MemorySize.GIB;
@@ -143,7 +150,7 @@ public final class ResourceLimits {
      *
      * <p>Unlike a container's {@code limits.memory}, which is a cgroup ceiling, a VM's is its RAM
      * size: the guest fills it with page cache, and QEMU keeps whatever the guest touched. The
-     * container default ({@link #adaptiveMemoryLimit()}) given to every VM overcommits the host
+     * container default ({@link #adaptiveMemoryLimit}) given to every VM overcommits the host
      * as soon as two of them run.
      */
     public static String defaultVmMemoryLimit() {

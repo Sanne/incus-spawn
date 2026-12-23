@@ -649,7 +649,7 @@ Why: the figure is a property of the build, so it is worked out once where the d
 It gives up the case where two tools burst at once, which is why the warning says it is an estimate.
 
 A project-local definition, a source built with one, or an untrusted lineage gets the warning but never the raise: a cloned repository's template must not claim most of the host's RAM by itself.
-Not covered: the memory free on the host while several instances run, which the container's real shortage is, and which costs a round trip on macOS; and on macOS the container limit is computed from the Mac's RAM, not the appliance VM's.
+Not covered: the memory free on the host while several instances run, which the container's real shortage is, and which costs a round trip on macOS.
 
 ## A directory is pushed as one tar stream
 

@@ -123,7 +123,7 @@ class BranchDefaultsTest {
 
         var container = BranchFlow.defaultsFor("ct", incus.instanceMetadata("ct"), Map.of());
         assertNull(container.cpu(), "a container gets no CPU limit");
-        assertEquals(ResourceLimits.adaptiveMemoryLimit(), container.memory());
+        assertEquals(ResourceLimits.adaptiveMemoryLimit(BranchFlow.macOS.getAsBoolean()), container.memory());
 
         var vm = BranchFlow.defaultsFor("vm", incus.instanceMetadata("vm"), Map.of());
         assertEquals(ResourceLimits.defaultVmCpus(), vm.cpu());
@@ -267,7 +267,7 @@ class BranchDefaultsTest {
         var daemon = new FakeIncusDaemon().container("tpl-dev", Map.of(Metadata.MEMORY_NEED, needOf(40 * GIB)));
         var defaults = BranchFlow.defaultsFor("tpl-dev", daemon.client().instanceMetadata("tpl-dev"),
                 template("container", false));
-        assertEquals(ResourceLimits.adaptiveMemoryLimit(), defaults.memory());
+        assertEquals(ResourceLimits.adaptiveMemoryLimit(BranchFlow.macOS.getAsBoolean()), defaults.memory());
     }
 
     @Test
@@ -299,5 +299,78 @@ class BranchDefaultsTest {
                 BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, defs)));
         assertTrue(out.events().stream().noneMatch(e -> e.msg() != null && e.msg().contains("of memory")),
                 out.events().toString());
+    }
+
+    /** The memory warning of a branch on a 32 GiB Mac whose VM has 10 GiB, for tools that need {@code need}, or null. */
+    private static dev.incusspawn.util.RecordingOutput.Event memoryWarningOnAMac(String requested, long need) {
+        var vmMemory = BranchFlow.macVmMemory;
+        var macMemory = BranchFlow.macMemory;
+        BranchFlow.macVmMemory = () -> 10 * GIB;
+        BranchFlow.macMemory = () -> 32 * GIB;
+        try {
+            var daemon = new FakeIncusDaemon().container("tpl-dev", Map.of(Metadata.MEMORY_NEED, needOf(need)));
+            var request = new BranchFlow.Request("tpl-dev", "dev-1", false, null, NetworkMode.AIRGAP,
+                    null, null, requested, null, List.of(), false, Map.of());
+            var out = dev.incusspawn.util.RecordingOutput.during(() -> BranchFlow.create(daemon.client(),
+                    BranchFlow.preflight(daemon.client(), request, template("container", false))));
+            assertEquals(requested == null ? "80%" : requested,
+                    daemon.instance("dev-1").path("config").path("limits.memory").asText());
+            return out.events().stream().filter(e -> e.msg() != null && e.msg().contains("of memory")).findFirst().orElse(null);
+        } finally {
+            BranchFlow.macVmMemory = vmMemory;
+            BranchFlow.macMemory = macMemory;
+        }
+    }
+
+    private static String details(dev.incusspawn.util.RecordingOutput.Event warning) {
+        return String.join("\n", warning.details());
+    }
+
+    @Test
+    @ExtendWith(MacOsBranching.class)
+    void onAMacTheDefaultCeilingIsReadAgainstTheVm() {
+        // Incus makes 7.8 GiB of 80% of 10 GiB: it counts a KiB as 1000 bytes
+        assertNull(memoryWarningOnAMac(null, 7 * GIB));
+        var warning = memoryWarningOnAMac(null, 8 * GIB);
+        assertTrue(warning.msg().startsWith("This branch of 'tpl-dev' gets 80% (7.8 GiB) of memory"), warning.msg());
+        assertTrue(details(warning).contains("at most 80% of the memory of the VM that runs the instances"), details(warning));
+    }
+
+    @Test
+    @ExtendWith(MacOsBranching.class)
+    void onAMacAPercentageAPersonGivesIsReadAgainstTheVm() {
+        assertNull(memoryWarningOnAMac("50%", 4 * GIB));
+        var warning = memoryWarningOnAMac("50%", 5 * GIB);
+        assertTrue(warning.msg().startsWith("This branch of 'tpl-dev' gets 50% (4.9 GiB) of memory"), warning.msg());
+    }
+
+    @Test
+    @ExtendWith(MacOsBranching.class)
+    void onAMacWhoseVmIsTooSmallTheWarningAsksForALargerVmNotALargerLimit() {
+        // 9.5 GiB would be --memory 10GiB, all of the VM's RAM: a ceiling that never binds
+        for (var need : new long[] {12 * GIB, 9 * GIB + GIB / 2}) {
+            for (var requested : new String[] {null, "50%", "4GiB"}) {
+                var details = details(memoryWarningOnAMac(requested, need));
+                assertTrue(details.contains("has 10 GiB") && details.contains("ISX_VM_MEMORY"), details);
+                assertFalse(details.contains("--memory"), details);
+            }
+        }
+        var fits = details(memoryWarningOnAMac(null, 9 * GIB));
+        assertTrue(fits.contains("--memory 9GiB") && !fits.contains("ISX_VM_MEMORY"), fits);
+    }
+
+    @Test
+    @ExtendWith(MacOsBranching.class)
+    void onAMacALimitAboveTheVmIsWarnedAboutAsWhatTheVmHas() {
+        var warning = memoryWarningOnAMac("16GiB", 12 * GIB);
+        assertTrue(warning.msg().startsWith("This branch of 'tpl-dev' gets at most 10 GiB of memory"), warning.msg());
+    }
+
+    @Test
+    @ExtendWith(MacOsBranching.class)
+    void aMacTooSmallForTheToolsIsNotToldToEnlargeItsVm() {
+        var details = details(memoryWarningOnAMac(null, 40 * GIB));
+        assertTrue(details.contains("This Mac has 32 GiB"), details);
+        assertFalse(details.contains("ISX_VM_MEMORY") || details.contains("--memory"), details);
     }
 }
