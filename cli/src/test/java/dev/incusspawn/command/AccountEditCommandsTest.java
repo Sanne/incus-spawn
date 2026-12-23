@@ -185,6 +185,24 @@ class AccountEditCommandsTest {
         assertUnchanged(TWO_ACCOUNTS);
     }
 
+    /** Only a hand-edited config.yaml holds such a key, and no tool reads it: an error, never a crash. */
+    @Test
+    void anAccountUnderANameNoNamespaceCanHaveIsAnError() throws Exception {
+        var config = seed("""
+                "my ns":
+                  accounts:
+                    acme:
+                      token: ghp_acme
+                """);
+        var init = new AccountMenuTest.StubbedInit();
+        for (var out : List.of(
+                said(() -> assertEquals(1, AccountCommand.remove(init, config, "my ns=acme", true, null))),
+                said(() -> assertEquals(1, AccountCommand.makeDefault(init, config, "my ns=acme", null))),
+                said(() -> assertEquals(1, AccountCommand.rename(init, config, "my ns=acme", "x"))))) {
+            assertTrue(out.contains("there is no my ns account named 'acme'"), out);
+        }
+    }
+
     @Test
     void defaultMovesTheDefault() throws Exception {
         var config = seed(TWO_ACCOUNTS);
@@ -241,6 +259,29 @@ class AccountEditCommandsTest {
         assertEquals(0, AccountCommand.makeDefault(init, config, "github=acme", ScriptedPrompts.lines("k")));
         assertEquals("acme", saved("github.default"));
         assertEquals(List.of("box:github=personal"), init.pinned, "k keeps it on the old default");
+    }
+
+    /** A follower built for another auth mode is named before the default moves, since its requests would be refused. */
+    @Test
+    void defaultNamesTheFollowersTheNewAccountCannotServe() throws Exception {
+        var config = seed("""
+                claude:
+                  accounts:
+                    work:
+                      type: api-key
+                      apiKey: "sk-ant-api03-work"
+                    cloud:
+                      type: vertex
+                      cloudMlRegion: "us-east5"
+                      vertexProjectId: "acme-ai"
+                  default: work
+                """);
+        var init = new AccountMenuTest.StubbedInit().following("box", false);
+        init.baked.put("box", java.util.Map.of("claude", "api-key"));
+        var out = said(() -> assertEquals(0,
+                AccountCommand.makeDefault(init, config, "claude=cloud", ScriptedPrompts.lines("k"))));
+        assertTrue(out.contains("box was built for another auth mode than 'cloud'"), out);
+        assertEquals("cloud", saved("claude.default"));
     }
 
     /**

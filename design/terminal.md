@@ -665,6 +665,7 @@ Nothing stops a caller from handing a guest's output to `line` or `lines`, which
 A name still held as a `String` keeps its `line`, checked or not, since `format` takes no `String`.
 Code that works on an instance takes an `InstanceName`; a name a person or an agent typed stays a `String` until it is checked or Incus has an instance of that name.
 A name that fails the check is answered as a missing instance (`InstancePrep.named`) or refused with the rule before anything is created (`BranchFlow.preflight`, `isx project create`), and before `isx branch` offers to build a template that is not built.
+`NamespaceName` is the same type for a credential namespace, which the loader already holds to an identifier: `isx account` and the credential menus take it, while a namespace a person typed, or one an instance is pinned to, stays a `String` with its `line`.
 **Alternative:** leave names as `String` and wrap each use in `line`.
 **Why not:** the wraps hid which calls protected anything.
 **What it gives up:** `InstanceName.of` throws on a name nobody checked, so a missed check ends a command with an error of isx's own, and requests to Incus, which take a `String`, ask for `value()`.

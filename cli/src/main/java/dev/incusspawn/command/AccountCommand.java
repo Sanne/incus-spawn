@@ -7,6 +7,7 @@ import dev.incusspawn.config.AccountUsage;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
@@ -14,7 +15,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.proxy.InstanceRegistry;
 import dev.incusspawn.tool.ToolDefLoader;
-import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
@@ -390,7 +390,7 @@ public class AccountCommand extends BaseCommand {
      * repository's tool named {@code $(...)} would run if a shell expanded the list on TAB.
      */
     static List<String> addCompletionLines(Map<String, ToolSetup> tools) {
-        return CredentialCheck.acceptedNames(tools).stream().filter(ToolDefValidator::isNamespace).toList();
+        return CredentialCheck.acceptedNames(tools).stream().filter(NamespaceName::isValid).toList();
     }
 
     // ── remove, default, rename ─────────────────────────────────────────────────
@@ -452,7 +452,7 @@ public class AccountCommand extends BaseCommand {
     }
 
     /** A configured account a command names, as {@code <namespace>=<account>}. */
-    record Named(String namespace, String account) {}
+    record Named(NamespaceName namespace, String account) {}
 
     /** The account {@code spec} names, or null once the reason it names none is reported. */
     static Named named(SpawnConfig config, String spec) {
@@ -469,12 +469,13 @@ public class AccountCommand extends BaseCommand {
         var entry = parsed.entrySet().iterator().next();
         var namespace = entry.getKey();
         var account = entry.getValue();
-        if (!dev.incusspawn.config.NamespaceAccounts.names(config, namespace).contains(account)) {
+        if (!NamespaceName.isValid(namespace)
+                || !dev.incusspawn.config.NamespaceAccounts.names(config, namespace).contains(account)) {
             BuildOutput.error(format("there is no %s account named '%s'.", line(namespace), line(account)),
                     "Run 'isx account list' to see the accounts.");
             return null;
         }
-        return new Named(namespace, account);
+        return new Named(NamespaceName.of(namespace), account);
     }
 
     /**
@@ -499,20 +500,20 @@ public class AccountCommand extends BaseCommand {
         // One listing of the instances, for what is named here and what the removal moves
         var states = setup.listedAccountStates();
         if (states == null) {
-            BuildOutput.step(account.equals(CredentialSetup.currentDefault(config, namespace))
+            BuildOutput.step(account.equals(CredentialSetup.currentDefault(config, namespace.value()))
                     ? format("isx cannot list the instances, so it cannot name the ones that use '%s'."
-                            + " Any that follow the %s default would switch to the new default.", line(account), line(namespace))
+                            + " Any that follow the %s default would switch to the new default.", line(account), namespace)
                     : format("isx cannot list the instances, so it cannot name the ones that use '%s'.", line(account)));
             states = Map.of();
         }
         setup.nameWhatUses(config, namespace, List.of(account), item -> BuildOutput.step(line(item)), states);
-        var usable = AccountResolver.usableAccountNames(config, namespace);
+        var usable = AccountResolver.usableAccountNames(config, namespace.value());
         if (usable.equals(List.of(account))) {
             BuildOutput.step(format("This is the last %s account that works. Once it is removed, instances"
                     + " do not get a %s credential until you add one with 'isx account add %s'.",
-                    line(namespace), line(namespace), line(namespace)));
+                    namespace, namespace, namespace));
         }
-        if (!yes && !askYesNo(prompts, "Remove the " + OutputFormat.oneLine(namespace)
+        if (!yes && !askYesNo(prompts, "Remove the " + namespace
                 + " account '" + OutputFormat.oneLine(account) + "'?", false)) {
             BuildOutput.step("Aborted.");
             return 0;
@@ -548,18 +549,18 @@ public class AccountCommand extends BaseCommand {
         if (named == null || named == REFUSED) return 1;
         var namespace = named.namespace();
         var account = named.account();
-        if (!AccountResolver.INHERIT.equals(account) && !AccountResolver.usableAccountNames(config, namespace).contains(account)) {
+        if (!AccountResolver.INHERIT.equals(account) && !AccountResolver.usableAccountNames(config, namespace.value()).contains(account)) {
             BuildOutput.error(format("'%s' is incomplete, so it cannot be the default.", line(account)),
-                    format("Complete it with 'isx account add %s'.", line(namespace)));
+                    format("Complete it with 'isx account add %s'.", namespace));
             return 1;
         }
         // The account that serves now, which with no default: line is the first usable one
-        if (account.equals(CredentialSetup.currentDefault(config, namespace))) {
+        if (account.equals(CredentialSetup.currentDefault(config, namespace.value()))) {
             // It may serve only because the default: line names a missing or incomplete account,
             // which would serve again once completed: write the line, which moves no instance.
-            var line = dev.incusspawn.config.AccountResolver.defaultName(config.tree(), namespace);
+            var line = dev.incusspawn.config.AccountResolver.defaultName(config.tree(), namespace.value());
             if (!line.isBlank() && !line.equals(account)) {
-                dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace, account);
+                dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace.value(), account);
                 config.save();
                 BuildOutput.step(format("Default account is now '%s'.", line(account)));
                 return 0;
@@ -571,35 +572,35 @@ public class AccountCommand extends BaseCommand {
         if (prompts == null && states == null) {
             // Not knowing who follows the default is not knowing that nobody does
             BuildOutput.error(format("isx cannot list the instances to tell whether any follow the %s"
-                    + " default, and cannot ask without a terminal.", line(namespace)), "Run it in a terminal, or when Incus is reachable.");
+                    + " default, and cannot ask without a terminal.", namespace), "Run it in a terminal, or when Incus is reachable.");
             return 1;
         }
         if (states == null) {
             // A follower would switch unnamed, so say so and let the person decide
             BuildOutput.step(format("isx cannot list the instances, so it cannot tell which follow the %s"
-                    + " default. Any that do would switch to '%s'.", line(namespace), line(account)));
+                    + " default. Any that do would switch to '%s'.", namespace, line(account)));
             if (!askYesNo(prompts, "Change the default anyway?", false)) {
                 BuildOutput.step("Default left as it was.");
                 return 0;
             }
             states = Map.of();
         }
-        if (prompts == null && states.values().stream().anyMatch(s -> s.followsDefault(namespace))) {
+        if (prompts == null && states.values().stream().anyMatch(s -> s.followsDefault(namespace.value()))) {
             BuildOutput.error(format("instances follow the %s default, and isx cannot ask without a terminal whether they switch to '%s'.",
-                            line(namespace), line(account)),
+                            namespace, line(account)),
                     "Run it in a terminal, or pin them first with 'isx account set'.");
             return 1;
         }
         setup.changeDefaultAccount(config, namespace, account, () -> {
             // A flat credential stays an account of its own beside the default: line
-            dev.incusspawn.config.NamespaceAccounts.materialize(config, namespace);
-            dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace, account);
+            dev.incusspawn.config.NamespaceAccounts.materialize(config, namespace.value());
+            dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace.value(), account);
         }, prompts, states);
         return 0;
     }
 
     /** What {@link #inheriting} gives once it reported why {@code inherit} cannot be set. */
-    private static final Named REFUSED = new Named("", AccountResolver.INHERIT);
+    private static final Named REFUSED = new Named(null, AccountResolver.INHERIT);
 
     /**
      * The reserved account {@code inherit} {@code spec} names as a default, as {@code default:
@@ -627,7 +628,7 @@ public class AccountCommand extends BaseCommand {
             BuildOutput.error(format("'inherit' cannot be the %s default here.", line(namespace)), TerminalText.lines(e.getMessage()));
             return REFUSED;
         }
-        return new Named(namespace, AccountResolver.INHERIT);
+        return new Named(NamespaceName.of(namespace), AccountResolver.INHERIT);
     }
 
     /** {@code isx account rename}: the menu's 'n' with both names given, so it asks nothing. */
@@ -635,7 +636,7 @@ public class AccountCommand extends BaseCommand {
         var named = named(config, spec);
         if (named == null) return 1;
         var problem = CredentialSetup.accountNameProblem(to,
-                new LinkedHashSet<>(dev.incusspawn.config.NamespaceAccounts.names(config, named.namespace())),
+                new LinkedHashSet<>(dev.incusspawn.config.NamespaceAccounts.names(config, named.namespace().value())),
                 named.account());
         if (!problem.isEmpty()) {
             BuildOutput.error(format("cannot rename '%s' to '%s'.", line(named.account()), line(to)), TerminalText.lines(problem));

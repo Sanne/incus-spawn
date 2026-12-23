@@ -2,9 +2,9 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
+import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
-import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.util.TerminalText;
 
 import java.util.ArrayList;
@@ -114,7 +114,7 @@ final class WorkshopNested {
     static List<String> inheritedNamespaces(SpawnConfig config) {
         var namespaces = new ArrayList<String>();
         for (var ns : AccountSelection.namespaceSetups(config).keySet()) {
-            if (!ToolDefValidator.isNamespace(ns)) continue;
+            if (!NamespaceName.isValid(ns)) continue;
             if (AccountResolver.effectiveAccountOrNone(config, ns, null).isEmpty()) continue;
             namespaces.add(ns);
         }
@@ -154,7 +154,7 @@ final class WorkshopNested {
                 if (stripped.equals(READY)) ready = true;
                 else if (stripped.startsWith(NOT_INHERITED)) {
                     var ns = stripped.substring(NOT_INHERITED.length());
-                    if (ToolDefValidator.isNamespace(ns)) failed.add(ns);
+                    if (NamespaceName.isValid(ns)) failed.add(ns);
                 }
             }
             return new Outcome(ready, List.copyOf(failed));

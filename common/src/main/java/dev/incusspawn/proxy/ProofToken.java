@@ -5,10 +5,10 @@ import static dev.incusspawn.util.TerminalText.format;
 
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.EnvEntry;
+import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.tool.ToolDefLoader;
-import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.tool.ToolSetup;
 
 import javax.crypto.Mac;
@@ -115,7 +115,7 @@ public final class ProofToken {
             if (prefix == null || !PREFIX.matcher(prefix).matches()) {
                 return "the prefix of " + env + " may only hold letters, digits, '.', '_' and '-'";
             }
-            if (!ToolDefValidator.isNamespace(namespace)) {
+            if (!NamespaceName.isValid(namespace)) {
                 return env + " belongs to no single credential namespace";
             }
             return "";
@@ -131,7 +131,7 @@ public final class ProofToken {
      */
     public static String derive(String secret, String namespace) {
         InstanceSecret.requireHex(secret);
-        if (!ToolDefValidator.isNamespace(namespace)) {
+        if (!NamespaceName.isValid(namespace)) {
             throw new IllegalArgumentException("Not a credential namespace: " + namespace);
         }
         return hmacSha256Hex(HexFormat.of().parseHex(secret), CONTEXT + namespace).substring(0, DIGEST_HEX_CHARS);
