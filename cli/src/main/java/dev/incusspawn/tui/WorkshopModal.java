@@ -435,7 +435,7 @@ final class WorkshopModal {
                     || enter && endDrawn && recordedName != null) {
                 confirmingEnd = false;
                 said.clear();
-                said.addAll(kept(session));
+                sayKept();
             } else if (enter || key.isChar('y') || key.isChar('Y')) {
                 if (endDrawn) end();
             } else {
@@ -563,7 +563,7 @@ final class WorkshopModal {
                                 + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
                         // The end is not asked about then, so what still runs is said here
                         var now = host.instanceNow(shown.instance(), shown.id(), shown.instanceId());
-                        if (now != null) out.addAll(kept(shown.onInstance(now)));
+                        if (now != null) out.addAll(kept(shown.onInstance(now), desk.isOpen(shown.id())));
                     }
                     host.onUi(() -> {
                         host.definitionsChanged();
@@ -605,7 +605,7 @@ final class WorkshopModal {
                 say(Kind.ERROR, instance + " was not destroyed: " + end.failure());
                 // The commands name the instance as it is now
                 if (end.renamedTo() != null) session = session.onInstance(end.renamedTo());
-                said.addAll(kept(session));
+                sayKept();
                 return;
             }
             ended = true;
@@ -622,13 +622,39 @@ final class WorkshopModal {
         });
     }
 
-    /** That the instance is kept, and the commands that return to it and end it. */
-    private static List<Said> kept(Session session) {
+    /**
+     * Says {@link #kept} of the session shown. Whether a terminal has it is asked now, off the UI
+     * thread: the question to end it may have waited while that terminal closed, or another opened.
+     */
+    private void sayKept() {
+        var kept = session;
+        // Going back to the list, closing or opening the dialog again moves this on
+        long shown = reading;
+        busy = "Checking whether a terminal has the workshop open";
+        host.work(() -> {
+            boolean open = desk.isOpen(kept.id());
+            host.onUi(() -> {
+                if (shown != reading) return;
+                busy = null;
+                said.addAll(kept(kept, open));
+            });
+        });
+    }
+
+    /**
+     * That the instance is kept, and how to return to it and end it. While it is {@code open} in a
+     * terminal, {@code --resume} is refused, so that terminal comes first.
+     */
+    private static List<Said> kept(Session session, boolean open) {
         // Without a recorded name, the session's short id, which both commands take too
         var name = OutputFormat.oneLine(WorkshopDesk.label(session.instance(), session.id()));
-        return List.of(new Said(Kind.PLAIN, name + " is kept, with its agent and your conversation."),
-                new Said(Kind.PLAIN, "Return to it: isx workshop --resume " + name),
-                new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + StagingStore.shortId(session.id())));
+        var said = new ArrayList<Said>();
+        said.add(new Said(Kind.PLAIN, name + " is kept, with its agent and your conversation."));
+        if (open) said.add(new Said(Kind.PLAIN, "Its agent is open in another terminal: go on there."));
+        said.add(new Said(Kind.PLAIN, (open ? "Once you closed that terminal, return to it: " : "Return to it: ")
+                + "isx workshop --resume " + name));
+        said.add(new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + StagingStore.shortId(session.id())));
+        return said;
     }
 
     private void discard() {
@@ -775,7 +801,7 @@ final class WorkshopModal {
         }
         var listed = summary.find(session.id());
         if (!ended && listed != null && listed.kept()) {
-            for (var kept : kept(session)) wrapped(lines, kept.text(), dim(), "");
+            for (var kept : kept(session, false)) wrapped(lines, kept.text(), dim(), "");
             lines.add(Line.styled("", text()));
         }
         var request = currentRead();

@@ -223,10 +223,15 @@ public final class StagingStore {
      * says that it degraded only once per file and process, and then takes the file for free.
      */
     public boolean isOpen(String sessionId) {
+        return isOpen(sessionId, Duration.ZERO);
+    }
+
+    /** {@link #isOpen(String)}, waiting up to {@code wait} for a holder that only asks, as another call of this does. */
+    public boolean isOpen(String sessionId, Duration wait) {
         var file = openLockFile(sessionId);
         if (!Files.exists(file)) return false;
         // Never the degrading form, which takes a file that cannot be locked for a free one
-        try (var free = HostLock.acquire(file, "asking after workshop session " + sessionId, waiting -> {}, Duration.ZERO)) {
+        try (var free = HostLock.acquire(file, "asking after workshop session " + sessionId, waiting -> {}, wait)) {
             return false;
         } catch (HostLock.HostLockException | IllegalStateException held) {
             return true;
