@@ -699,12 +699,19 @@ public final class ProxyService {
      * {@code /health} reports, as {@link #sendAccountRefreshSignal()} finds it: {@code fuser}
      * alone finds nothing on macOS, whose {@code fuser} has no {@code port/tcp} form, nor where
      * psmisc is not installed, and the proxy was then left running behind "Proxy is not running."
+     * A process that is not recognised as the proxy is left alone, and the stop fails (#3400).
      */
     static boolean stopManualProxy(LongSupplier reportedPid, LongSupplier pidOnPort) {
         var pid = reportedPid.getAsLong();
         if (pid <= 0) pid = pidOnPort.getAsLong();
         // The PID came over HTTP: 0 or a negative one would make `kill` signal a process group.
         if (pid > 0) {
+            if (!ProxyProcess.is(pid)) {
+                BuildOutput.error(format("Did not stop process %s: isx does not recognize it as its proxy.", number(pid)),
+                        literal("It answers on the proxy's port, or was named by what does. It may belong to another user."),
+                        format("See what it is with: ps -o user,pid,args -p %s", number(pid)));
+                return false;
+            }
             BuildOutput.stepStart(format("Stopping proxy (PID %s)", number(pid)));
             if (runQuiet("kill", String.valueOf(pid))) {
                 BuildOutput.stepDone();
@@ -985,18 +992,19 @@ public final class ProxyService {
 
     private static void sendAccountRefreshSignal() {
         // Asked at signalling time rather than remembered from an earlier health check, so a
-        // proxy restarted in between is never signalled by a stale PID. fuser is the fallback
-        // for proxies that predate reporting it: 45-90 ms scanning every process on a desktop.
-        var pid = ProxyHealthCheck.reportedProxyPid();
-        if (pid <= 0) pid = findProxyPid();
-        // The PID came over HTTP: 0 or a negative one would make `kill` signal a process group.
-        if (pid > 0) runQuiet("kill", "-USR1", String.valueOf(pid));
+        // proxy restarted in between is never signalled by a stale PID.
+        sendAccountRefreshSignal(ProxyHealthCheck.reportedProxyPid());
     }
 
-    /** Signal {@code pid}, or the proxy found by its port when it is not positive. */
-    private static void sendAccountRefreshSignal(long pid) {
+    /**
+     * Signal {@code pid}, or the proxy found by its port when it is not positive: {@code fuser} is
+     * the fallback for proxies that predate reporting it, 45-90 ms scanning every process on a
+     * desktop. Only a process recognised as the proxy is signalled, since SIGUSR1 ends one that
+     * does not handle it (#3400); without the signal the proxy still refreshes on its timer.
+     */
+    static void sendAccountRefreshSignal(long pid) {
         var target = pid > 0 ? pid : findProxyPid();
-        if (target > 0) runQuiet("kill", "-USR1", String.valueOf(target));
+        if (ProxyProcess.is(target)) runQuiet("kill", "-USR1", String.valueOf(target));
     }
 
     private static long findProxyPid() {

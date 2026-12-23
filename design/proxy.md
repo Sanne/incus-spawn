@@ -423,6 +423,15 @@ Finding its PID by the listening port meant `fuser`, which scans the open files 
 The proxy now reports `pid` in `/health`, and `ProxyService.signalAccountRefresh()` asks for it at signalling time (never a remembered value, so a restarted proxy cannot be signalled by a stale PID), falling back to `fuser` for proxies that predate it.
 A branch signals the PID its own health check was just told instead (`ProxyHealthCheck.Reached`, #3373), since asking again cost it a new Incus connection, a bridge read and a second `/health`.
 It keeps the reported process's start time from that check and signals the PID only while the process holding it has that start time, so a PID taken since by another process is never signalled; otherwise it asks `/health` at the address the check reached.
+The answer alone does not say that the PID is the proxy's: any local server on the health port can name any process, and SIGUSR1 ends one that does not handle it (#3400).
+So before the refresh signal and before the stop of a proxy started by hand, `ProxyProcess` reads the program the PID runs, about 30 microseconds, and accepts only the ways an install channel runs the proxy.
+Those are a binary named `isx-proxy` or as the build names it, and a `java` whose own `-jar` or classpath is the proxy's jar; for a `quarkus-run.jar`, which every Quarkus application has, the application jar beside it decides.
+Linux lets only a process of the same user and group read which program another runs, and the service can start the proxy through `sg incus-admin`, which changes its group.
+For an `isx` in a plain shell, the first word of the proxy's command line, which any process may read, names the program instead.
+A PID found by the port is checked the same way, and none is looked for by port when `/health` named another process, since that scan would cost the branch far more and could only find the server that gave the wrong answer.
+What this gives up: a proxy run under another name, or from a `quarkus-run.jar` named by a relative path, is no longer signalled.
+Its account changes then wait for the proxy's own refresh, `isx account reset-proofs` can report that revocation is not confirmed, and `isx proxy stop` fails and names the PID.
+It guards against a mistake, not an attacker: a process of the same user can take the proxy's name, and could signal those processes itself.
 The branch still waits for that `kill`, about a millisecond, since `isx branch --no-start` exits right after it and a signal sent from another thread would be lost with the process.
 `isx proxy stop` finds a proxy started by hand the same way (`ProxyService.stopManualProxy`, #155).
 `fuser` alone has no `port/tcp` form on macOS and is missing where psmisc is not installed, so it left that proxy running and said "Proxy is not running."

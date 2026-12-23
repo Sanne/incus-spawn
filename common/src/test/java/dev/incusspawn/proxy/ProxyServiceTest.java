@@ -325,12 +325,48 @@ class ProxyServiceTest {
     @Test
     @DisabledOnOs(OS.WINDOWS)
     void stopManualProxyStopsTheProxyHealthReports() throws Exception {
-        var proxy = new ProcessBuilder("sleep", "600").start();
+        var proxy = StandInProxy.start(tempDir);
         try {
             assertTrue(ProxyService.stopManualProxy(proxy::pid, () -> -1));
             assertTrue(proxy.waitFor(10, TimeUnit.SECONDS),
                     "the proxy /health reported is still running");
         } finally {
+            proxy.destroyForcibly();
+        }
+    }
+
+    /** #3400: whatever answers /health can name any process; one that is not the proxy is left alone. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void aProcessThatIsNotTheProxyIsNeverSignalled() throws Exception {
+        var signals = new java.util.ArrayList<List<String>>();
+        var other = new ProcessBuilder("sleep", "600").start();
+        var saved = ProxyService.replaceCommandRunner(command -> signals.add(List.of(command)));
+        try {
+            var recorded = RecordingOutput.during(() -> {
+                assertFalse(ProxyService.stopManualProxy(other::pid, () -> -1));
+                assertFalse(ProxyService.stopManualProxy(() -> -1, other::pid), "nor one found by the port");
+                ProxyService.sendAccountRefreshSignal(other.pid());
+            });
+            assertEquals(List.of(), signals);
+            assertEquals(2, recorded.events(RecordingOutput.Kind.ERROR).size(), "a proxy not stopped is an error");
+        } finally {
+            ProxyService.replaceCommandRunner(saved);
+            other.destroyForcibly();
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void theProxyIsSentTheAccountRefresh() throws Exception {
+        var signals = new java.util.ArrayList<List<String>>();
+        var proxy = StandInProxy.start(tempDir);
+        var saved = ProxyService.replaceCommandRunner(command -> signals.add(List.of(command)));
+        try {
+            ProxyService.sendAccountRefreshSignal(proxy.pid());
+            assertEquals(List.of(List.of("kill", "-USR1", String.valueOf(proxy.pid()))), signals);
+        } finally {
+            ProxyService.replaceCommandRunner(saved);
             proxy.destroyForcibly();
         }
     }
@@ -449,15 +485,18 @@ class ProxyServiceTest {
 
     /** A proxy left running is a failed `isx proxy stop`: an error, and false for its exit code. */
     @Test
-    void stopManualProxyFailsWhenTheKillIsRefused() {
+    @DisabledOnOs(OS.WINDOWS)
+    void stopManualProxyFailsWhenTheKillIsRefused() throws Exception {
+        var proxy = StandInProxy.start(tempDir);
         var saved = ProxyService.replaceCommandRunner(command -> false);
         try {
-            var recorded = RecordingOutput.during(() -> assertFalse(ProxyService.stopManualProxy(() -> 4242, () -> -1)));
+            var recorded = RecordingOutput.during(() -> assertFalse(ProxyService.stopManualProxy(proxy::pid, () -> -1)));
             assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
-                    "Could not stop the proxy (PID 4242).", "It may belong to another user.")),
+                    "Could not stop the proxy (PID " + proxy.pid() + ").", "It may belong to another user.")),
                     recorded.events(RecordingOutput.Kind.ERROR));
         } finally {
             ProxyService.replaceCommandRunner(saved);
+            proxy.destroyForcibly();
         }
     }
 
