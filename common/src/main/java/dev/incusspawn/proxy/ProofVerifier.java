@@ -1,7 +1,7 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.tool.ToolDef;
-import dev.incusspawn.tool.ToolDefValidator;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,7 +32,7 @@ public final class ProofVerifier {
         var hashes = new LinkedHashMap<String, String>();
         for (var line : stamp.split("\n")) {
             var parts = line.split(":", -1);
-            if (parts.length != 2 || !ToolDefValidator.isNamespace(parts[0])
+            if (parts.length != 2 || !NamespaceName.isValid(parts[0])
                     || !HEX_64.matcher(parts[1]).matches() || hashes.putIfAbsent(parts[0], parts[1]) != null) {
                 return Map.of();
             }

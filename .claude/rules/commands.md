@@ -32,7 +32,7 @@ A completer offers names only, never starts a VM, costs at most one Incus reques
 
 Account values: `Completers.Account` and `InstanceThenAccounts` offer `AccountCommand.completionNames`: every namespace for `account unset`, and for `--account` and `account set` `ns=` / `ns=account` for the usable accounts, the bare `ns=` dropped once a namespace is typed.
 `account add`'s positional completes from `AccountCommand.addCompletionLines` instead (`CredentialCheck.acceptedNames`): each credential step's namespace and its tool's name, as `credentialTool` resolves them for `addCredential`, so `gh` is offered beside `github`.
-It offers only names `ToolDefValidator.isNamespace` accepts, though the loader already refuses a tool whose name is not one (#1778).
+It offers only names `NamespaceName.isValid` accepts, though the loader already refuses a tool whose name is not one (#1778).
 `isx account list --completion` and `isx account add --completion` print the same names for scripts saved by releases before #1842; no script isx prints calls them (docs/dev/MIGRATIONS.md).
 
 Never hand what isx prints to anything that expands it: bash's `compgen -W` expanded its word list, so a cloned repository's tool named `$(...)` ran on TAB after `isx tools show`, and aesh's generated bash script still does that.

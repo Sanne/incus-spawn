@@ -11,6 +11,7 @@ import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NamespaceAccounts;
+import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.tool.GhSetup;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
@@ -71,6 +72,10 @@ import static dev.incusspawn.command.InitCommand.runHostCapturingExit;
  * variables, Incus lookups) are package-private methods, overridden by the flow tests.
  */
 class CredentialSetup {
+
+    private static final NamespaceName CLAUDE = NamespaceName.of(SpawnConfig.ClaudeConfig.NAMESPACE);
+    private static final NamespaceName GITHUB = NamespaceName.of(GhSetup.NAMESPACE);
+    private static final NamespaceName OPENAI = NamespaceName.of(dev.incusspawn.proxy.ChatGptAccounts.NAMESPACE);
     // No '.': config paths are dotted, so a name holding one would be written and read as
     // nested keys, listed as configured yet given no credential (#2608). A letter or digit
     // first and at most 128 characters, as a host sign-in session's directory needs (SessionNames).
@@ -303,13 +308,13 @@ class CredentialSetup {
      * only placeholders. An API key stays the platform credential it always was.
      */
     void setupCodexAuth(SpawnConfig config, Prompts prompts) {
-        var namespace = "openai";
+        var namespace = OPENAI.value();
         warnUnreadKeys(config, namespace);
         AccountTarget target;
         if (!hasAccountsToPreserve(config, namespace)) {
             target = AccountTarget.FRESH;
         } else {
-            var chosen = chooseAccountTarget(config, namespace, "OpenAI", prompts);
+            var chosen = chooseAccountTarget(config, OPENAI, "OpenAI", prompts);
             if (chosen.isEmpty()) return;
             target = chosen.get();
         }
@@ -1191,11 +1196,11 @@ class CredentialSetup {
                 case "r" -> {
                     var going = new java.util.ArrayList<>(accounts.keySet());
                     going.remove(AccountTarget.FRESH.name());
-                    if (!confirmLosingAccounts(config, SpawnConfig.ClaudeConfig.NAMESPACE, going, prompts)) continue;
+                    if (!confirmLosingAccounts(config, CLAUDE, going, prompts)) continue;
                     return Optional.of(AccountTarget.FRESH);
                 }
                 case "n" -> {
-                    renameAccount(config, SpawnConfig.ClaudeConfig.NAMESPACE, accounts.keySet(), prompts);
+                    renameAccount(config, CLAUDE, accounts.keySet(), prompts);
                     continue;
                 }
                 // 'd' and 'x' save immediately rather than on the way out of the menu: each
@@ -1209,7 +1214,7 @@ class CredentialSetup {
                             if (!account.isComplete()) {
                                 BuildOutput.step(format("Did not make '%s' the default: it is incomplete.", line(name)));
                             } else {
-                                changeDefaultAccount(config, SpawnConfig.ClaudeConfig.NAMESPACE, name,
+                                changeDefaultAccount(config, CLAUDE, name,
                                         () -> config.getClaude().setDefaultAccount(name), prompts);
                             }
                         } else if (!name.isEmpty()) {
@@ -1225,9 +1230,9 @@ class CredentialSetup {
                             var account = accounts.get(name);
                             if (account.isComplete() && claude.effectiveAccounts().size() <= 1) {
                                 BuildOutput.step(format("Did not remove '%s': it is the only account that works.", line(name)));
-                            } else if (confirmLosingAccounts(config, SpawnConfig.ClaudeConfig.NAMESPACE,
+                            } else if (confirmLosingAccounts(config, CLAUDE,
                                     List.of(name), prompts)) {
-                                removeAccount(config, SpawnConfig.ClaudeConfig.NAMESPACE, name);
+                                removeAccount(config, CLAUDE, name);
                             }
                         } else if (!name.isEmpty()) {
                             prompts.say("No account named '" + name + "'.");
@@ -2089,11 +2094,11 @@ class CredentialSetup {
      *
      * @return the account to write credentials into, or empty to leave everything as it is
      */
-    Optional<AccountTarget> chooseAccountTarget(SpawnConfig config, String namespace, String label,
+    Optional<AccountTarget> chooseAccountTarget(SpawnConfig config, NamespaceName namespace, String label,
                                                 Prompts prompts) {
         while (true) {
-            var accounts = NamespaceAccounts.names(config, namespace);
-            var defaultName = NamespaceAccounts.defaultName(config, namespace);
+            var accounts = NamespaceAccounts.names(config, namespace.value());
+            var defaultName = NamespaceAccounts.defaultName(config, namespace.value());
             if (accounts.isEmpty()) return Optional.of(AccountTarget.FRESH);
 
             // One credential is the common case and should not have to learn about accounts to
@@ -2153,7 +2158,7 @@ class CredentialSetup {
                     var name = readInput(prompts.ask("Name of the account to make default: "));
                     if (accounts.contains(name)) {
                         changeDefaultAccount(config, namespace, name,
-                                () -> NamespaceAccounts.setDefault(config, namespace, name), prompts);
+                                () -> NamespaceAccounts.setDefault(config, namespace.value(), name), prompts);
                     } else if (!name.isEmpty()) {
                         prompts.say("No account named '" + name + "'.");
                     }
@@ -2180,7 +2185,7 @@ class CredentialSetup {
      *
      * @return true to go ahead
      */
-    boolean confirmLosingAccounts(SpawnConfig config, String namespace, java.util.Collection<String> going,
+    boolean confirmLosingAccounts(SpawnConfig config, NamespaceName namespace, java.util.Collection<String> going,
                                   Prompts prompts) {
         return !nameWhatUses(config, namespace, going, prompts::say) || askYesNo(prompts, "Remove anyway?", false);
     }
@@ -2192,32 +2197,32 @@ class CredentialSetup {
      *
      * @return whether anything uses them
      */
-    boolean nameWhatUses(SpawnConfig config, String namespace, java.util.Collection<String> going,
+    boolean nameWhatUses(SpawnConfig config, NamespaceName namespace, java.util.Collection<String> going,
                          java.util.function.Consumer<String> item) {
         return !going.isEmpty() && nameWhatUses(config, namespace, going, item, instanceAccountStates());
     }
 
     /** As above, with the instances' account states the caller already listed. */
-    boolean nameWhatUses(SpawnConfig config, String namespace, java.util.Collection<String> going,
+    boolean nameWhatUses(SpawnConfig config, NamespaceName namespace, java.util.Collection<String> going,
                          java.util.function.Consumer<String> item, Map<String, InstanceRegistry.AccountState> states) {
         if (going.isEmpty()) return false;
         var pins = pinsOf(states);
         var instances = new java.util.ArrayList<String>();
         var templates = new java.util.ArrayList<String>();
         for (var account : going) {
-            AccountUsage.pinnedTo(pins, namespace, account)
+            AccountUsage.pinnedTo(pins, namespace.value(), account)
                     .forEach(i -> instances.add(i + " (" + namespace + "=" + account + ")"));
-            templatesNaming(namespace, account)
+            templatesNaming(namespace.value(), account)
                     .forEach(t -> templates.add(t + " (" + namespace + ": " + account + ")"));
         }
         // Removing the default moves everything that follows it, which is every unpinned
         // instance -- not an error for them, but a change of principal worth saying out loud.
-        var followers = going.contains(currentDefault(config, namespace))
-                ? followersOf(states, namespace) : List.<String>of();
+        var followers = going.contains(currentDefault(config, namespace.value()))
+                ? followersOf(states, namespace.value()) : List.<String>of();
         if (instances.isEmpty() && templates.isEmpty() && followers.isEmpty()) return false;
         if (!followers.isEmpty()) {
             BuildOutput.step(format("These instances follow the %s default, which is going,"
-                    + " and would switch to the new default:", line(namespace)));
+                    + " and would switch to the new default:", namespace));
             followers.forEach(name -> item.accept("- " + name));
         }
         if (!instances.isEmpty()) {
@@ -2239,7 +2244,7 @@ class CredentialSetup {
      * Rename an account and follow it everywhere isx can: the default, and every instance
      * pinned to it. Template YAML is the user's file and is only reported, never rewritten.
      */
-    void renameAccount(SpawnConfig config, String namespace, java.util.Set<String> accounts, Prompts prompts) {
+    void renameAccount(SpawnConfig config, NamespaceName namespace, java.util.Set<String> accounts, Prompts prompts) {
         var from = readInput(prompts.ask("Name of the account to rename: "));
         if (from.isEmpty()) return;
         if (!accounts.contains(from)) {
@@ -2287,18 +2292,18 @@ class CredentialSetup {
      * and {@code isx account remove} end here. Running instances that followed it as the default
      * get the new default's git identity straight away.
      */
-    void removeAccount(SpawnConfig config, String namespace, String name) {
+    void removeAccount(SpawnConfig config, NamespaceName namespace, String name) {
         removeAccount(config, namespace, name, null);
     }
 
     /** As above, with the account states the caller already listed, or null to list them. */
-    void removeAccount(SpawnConfig config, String namespace, String name,
+    void removeAccount(SpawnConfig config, NamespaceName namespace, String name,
                        Map<String, InstanceRegistry.AccountState> states) {
-        var moving = runningFollowersIfDefault(config, namespace, name, states);
-        NamespaceAccounts.remove(config, namespace, name);
+        var moving = runningFollowersIfDefault(config, namespace.value(), name, states);
+        NamespaceAccounts.remove(config, namespace.value(), name);
         config.save();
         BuildOutput.step(format("Removed account '%s'.", line(name)));
-        endSessions(namespace, name);
+        endSessions(namespace.value(), name);
         if (!moving.isEmpty()) refreshIdentities(moving);
     }
 
@@ -2306,22 +2311,22 @@ class CredentialSetup {
      * Rename an account, re-point the instances pinned to it and name the templates that still
      * use the old name: both menus' 'n' and {@code isx account rename} end here.
      */
-    void renameAccount(SpawnConfig config, String namespace, String from, String to) {
-        NamespaceAccounts.rename(config, namespace, from, to);
+    void renameAccount(SpawnConfig config, NamespaceName namespace, String from, String to) {
+        NamespaceAccounts.rename(config, namespace.value(), from, to);
         config.save();
         BuildOutput.step(format("Renamed '%s' to '%s'.", line(from), line(to)));
         moveSessions(namespace, from, to);
         try {
-            var repointed = renameInInstances(config, namespace, from, to);
+            var repointed = renameInInstances(config, namespace.value(), from, to);
             if (!repointed.isEmpty()) {
                 BuildOutput.step(format("Re-pointed %s to '%s'.", line(String.join(", ", repointed)), line(to)));
             }
         } catch (Exception e) {
             BuildOutput.warn(format("Could not update the instances pinned to '%s' (%s)."
                     + " Re-point them with 'isx account set <instance> %s=%s'.",
-                    line(from), lines(e.getMessage()), line(namespace), line(to)));
+                    line(from), lines(e.getMessage()), namespace, line(to)));
         }
-        var templates = templatesNaming(namespace, from);
+        var templates = templatesNaming(namespace.value(), from);
         if (!templates.isEmpty()) {
             BuildOutput.step(format(templates.size() == 1
                     ? "Template %s still names '%s' under accounts: -- change it to '%s' in the YAML, or branching from it fails."
@@ -2361,9 +2366,9 @@ class CredentialSetup {
     }
 
     /** Moves a renamed account's host session to its new name, so it stays signed in. */
-    private static void moveSessions(String namespace, String from, String to) {
+    private static void moveSessions(NamespaceName namespace, String from, String to) {
         if (!dev.incusspawn.proxy.SessionNames.isValid(from) || !dev.incusspawn.proxy.SessionNames.isValid(to)) return;
-        for (var store : sessionStores(namespace)) {
+        for (var store : sessionStores(namespace.value())) {
             try {
                 store.move(from, to);
             } catch (RuntimeException e) {
@@ -2371,7 +2376,7 @@ class CredentialSetup {
                                 line(from), line(to), lines(BaseCommand.failure(e))),
                         format("Sign '%s' in again with 'isx account add %s', and delete %s by hand,"
                                 + " or a later account named '%s' is served its sign-in.",
-                                line(to), line(namespace), line(sessionFile(namespace, from)), line(from)));
+                                line(to), namespace, line(sessionFile(namespace.value(), from)), line(from)));
             }
         }
     }
@@ -2456,22 +2461,22 @@ class CredentialSetup {
      *
      * @return whether the default changed
      */
-    boolean changeDefaultAccount(SpawnConfig config, String namespace, String to, Runnable apply,
+    boolean changeDefaultAccount(SpawnConfig config, NamespaceName namespace, String to, Runnable apply,
                                  Prompts prompts) {
         return changeDefaultAccount(config, namespace, to, apply, prompts, null);
     }
 
     /** As above, with the instances' account states the caller already listed, or null to list them. */
-    boolean changeDefaultAccount(SpawnConfig config, String namespace, String to, Runnable apply,
+    boolean changeDefaultAccount(SpawnConfig config, NamespaceName namespace, String to, Runnable apply,
                                  Prompts prompts, Map<String, InstanceRegistry.AccountState> states) {
-        var from = currentDefault(config, namespace);
+        var from = currentDefault(config, namespace.value());
         if (to.equals(from)) {
             BuildOutput.step(format("'%s' is already the default.", line(to)));
             return false;
         }
         if (states == null) states = instanceAccountStates();
         var followers = new LinkedHashMap<String, InstanceRegistry.AccountState>();
-        states.forEach((name, state) -> { if (state.followsDefault(namespace)) followers.put(name, state); });
+        states.forEach((name, state) -> { if (state.followsDefault(namespace.value())) followers.put(name, state); });
 
         var decision = followers.isEmpty() ? DefaultChange.SWITCH
                 : askDefaultChange(config, namespace, from, to, followers, prompts);
@@ -2481,7 +2486,7 @@ class CredentialSetup {
         }
         if (decision == DefaultChange.KEEP) {
             // Pinned before the default moves, so none of them is ever served the new one.
-            for (var failure : pinInstances(config, List.copyOf(followers.keySet()), namespace, from)) {
+            for (var failure : pinInstances(config, List.copyOf(followers.keySet()), namespace.value(), from)) {
                 BuildOutput.warn(lines(failure));
             }
         }
@@ -2499,21 +2504,21 @@ class CredentialSetup {
         return true;
     }
 
-    private DefaultChange askDefaultChange(SpawnConfig config, String namespace, String from, String to,
+    private DefaultChange askDefaultChange(SpawnConfig config, NamespaceName namespace, String from, String to,
                                            Map<String, InstanceRegistry.AccountState> followers, Prompts prompts) {
         if (prompts == null) return DefaultChange.CANCEL;   // no terminal: never change principals unasked
         // With no account serving them now (only 'inherit' can be the default then, #3146) there is none to keep them on
         var canKeep = !from.isEmpty();
         BuildOutput.step(canKeep
                 ? format("These instances follow the %s default and would switch from '%s' to '%s':",
-                        line(namespace), line(from), line(to))
+                        namespace, line(from), line(to))
                 : format("These instances follow the %s default and would switch from no account to '%s':",
-                        line(namespace), line(to)));
-        var setup = dev.incusspawn.config.AccountSelection.namespaceSetups(config).get(namespace);
+                        namespace, line(to)));
+        var setup = dev.incusspawn.config.AccountSelection.namespaceSetups(config).get(namespace.value());
         var refused = new java.util.ArrayList<String>();
         followers.forEach((name, state) -> {
             prompts.say("- " + name + (state.running() ? " (running)" : ""));
-            if (!dev.incusspawn.config.AccountSelection.requiredRebuild(config, setup, namespace, to,
+            if (!dev.incusspawn.config.AccountSelection.requiredRebuild(config, setup, namespace.value(), to,
                     state.bakedIdentities()).isEmpty()) {
                 refused.add(name);
             }
@@ -2524,7 +2529,7 @@ class CredentialSetup {
                             + " until pinned to an account it can use."
                     : "%s were built for another auth mode than '%s': their %s requests would be refused"
                             + " until pinned to an account they can use.",
-                    line(String.join(", ", refused)), line(to), line(namespace));
+                    line(String.join(", ", refused)), line(to), namespace);
             BuildOutput.step(canKeep
                     ? TerminalText.concat(refusal, format(followers.size() == 1 ? " Keeping it on '%s' avoids that."
                             : " Keeping them on '%s' avoids that.", line(from)))
@@ -2668,9 +2673,9 @@ class CredentialSetup {
         // and comes back after each saved token so another identity fits in the same run;
         // Enter (or EOF) moves on.
         warnUnreadKeys(config, GhSetup.NAMESPACE);
-        var account = chooseAccountTarget(config, GhSetup.NAMESPACE, "GitHub", prompts);
+        var account = chooseAccountTarget(config, GITHUB, "GitHub", prompts);
         while (account.isPresent() && collectGitHubToken(config, prompts, account.get(), false, this::ghCliLogin) == GitHubOutcome.SAVED) {
-            account = chooseAccountTarget(config, GhSetup.NAMESPACE, "GitHub", prompts);
+            account = chooseAccountTarget(config, GITHUB, "GitHub", prompts);
         }
     }
 
@@ -3165,7 +3170,7 @@ class CredentialSetup {
             if (!hasAccountsToPreserve(config, namespace)) {
                 target = AccountTarget.FRESH;
             } else {
-                var chosen = chooseAccountTarget(config, namespace, accountName(namespace), prompts);
+                var chosen = chooseAccountTarget(config, NamespaceName.of(namespace), accountName(namespace), prompts);
                 if (chosen.isEmpty()) return;
                 target = chosen.get();
             }

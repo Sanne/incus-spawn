@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.config.NamespaceName;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -116,7 +117,7 @@ class AccountMenuTest {
     }
 
     private static CredentialSetup.AccountTarget choose(CredentialSetup init, SpawnConfig config, String... input) {
-        return init.chooseAccountTarget(config, "github", "GitHub",
+        return init.chooseAccountTarget(config, NamespaceName.of("github"), "GitHub",
                 ScriptedPrompts.lines(input)).orElse(null);
     }
 
