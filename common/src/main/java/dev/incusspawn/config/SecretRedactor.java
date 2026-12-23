@@ -412,6 +412,17 @@ public final class SecretRedactor {
         }
     }
 
+    /** A quote that closes a string in JSON or in a list as Python prints it, or one a password holds that reads like it. */
+    private static final String STRING_END = "[\"'][,:}\\]]";
+
+    /**
+     * A {@link #STRING_END} that what follows confirms: another value, another end or the end of the
+     * text. For a user, or a port a password may look like, where taking a quote the credential holds
+     * for the end of the string would leave the password shown.
+     */
+    private static final String CONFIRMED_STRING_END = "[\"'](?:[,:](?=\\\\*[\"'\\[{0-9-]|(?:true|false|null)\\b|\\s|\\z)"
+            + "|[}\\]](?=\\\\*[\"',}\\]]|\\s|\\z))";
+
     private static final String KEY_HEADER = "-----BEGIN [A-Z ]*PRIVATE KEY-----";
 
     /** ASCII-only case-insensitive substring check matching Java regex {@code (?i)} without {@code (?u)}. */
@@ -462,8 +473,19 @@ public final class SecretRedactor {
                     s -> containsAsciiIgnoreCase(s, "authorization")),
             // The value scrub runs first, so skip anything it already marked: re-matching a
             // marker would relabel it and lose the name of the key it came from.
+            // The password ends at the last @ before the host: one it holds unescaped is part of it.
+            // The user before it may hold one too, as an email address does, or be empty. A quote that
+            // closes a string ends both, so in compact JSON the fields after the URL stay. With no @
+            // before that quote it may be the password's own: all up to the next @ is redacted then,
+            // unless what the quote ends is a port. A quote ends the user or a port only where the text
+            // after it confirms it, since either may hold one too. The user's group is possessive and
+            // the password's lazy, its end found by looking ahead for a later @: a greedy group recurses
+            // each time a character's width changes, and a long line of letters and emoji overflows the
+            // stack.
             ScrubPattern.keeping("url-credentials",
-                    "(?i)(https?://[^/\\s:@]+:)(?!" + Pattern.quote(MARKER_PREFIX) + ")[^/\\s@]+(@)",
+                    "(?i)(https?://(?:(?!" + CONFIRMED_STRING_END + ")[^/\\s:])*+:)(?!" + Pattern.quote(MARKER_PREFIX) + ")"
+                            + "(?:(?:(?!" + STRING_END + ")[^/\\s])+?(?=@(?!(?:(?!" + STRING_END + ")[^/\\s@])*+@))"
+                            + "|(?!\\d{1,5}\\\\*" + CONFIRMED_STRING_END + ")[^/\\s@]+)(@)",
                     s -> s.indexOf("://") >= 0 && s.indexOf('@') >= 0)
     );
 
@@ -473,7 +495,7 @@ public final class SecretRedactor {
      * {@code task-fix-the-login-flow} and {@code task-ant-build-cache} hold one too, and only with
      * 16 letters or digits in a row, since {@code sk-learn-pipeline-debugging} starts with it. A
      * colour code may come before it, whose last letter is no part of a word, and so may a
-     * character quoted JSON or a URL escapes: {@code &#92;n}, {@code &#92;u003d}, {@code %3D}.
+     * character that JSON or a URL escapes: a backslash and a letter, a Unicode escape, {@code %3D}.
      */
     private static final List<ScrubPattern> OWN_TEXT_PATTERNS = PATTERNS.stream()
             .map(p -> switch (p.label()) {
