@@ -674,6 +674,21 @@ What a host command printed (`sudo`, a package manager, the proxy's journal) goe
 **What it gives up:** a password a tool prints on purpose is redacted on the screen as well, and a person who needs it runs the command in the instance.
 Nothing stops a caller from handing a guest's output to `line` or `lines`, which take any `String`; that stays a rule.
 
+**isx scrubs what it writes once more, as a net** (#3163).
+An exception's message can quote what a program printed, and the code that shows it cannot know.
+So `line`, `lines` and `plain` redact credential shapes too (`SecretRedactor.scrubOwnText`), as do `ClientLog`, `ProxyLog`, the proxy's auth error on `/health`, the shell's status bar, and the TUI's status line, warnings, error dialog, workshop messages and failed AI Help answers, which are strings.
+It is a net and not the scrub: a key's last lines, cut from their header, pass through it, so a program's output is still scrubbed whole before a part is taken.
+The `sk-` of an OpenAI or Anthropic key counts there only where a word starts, or after an escaped character such as `\n` or `%3D`, since instances named `task-fix-the-login-flow` and `task-ant-build-cache` hold one too, and only with a run of letters and digits as long as a key has, since one named `sk-learn-pipeline-debugging` starts with it.
+A key run on to a letter is left to the scrub of what programs print.
+**Alternative:** the net alone, at the few places that draw.
+**Why not:** it sees one line at a time, after the cut.
+**What it gives up:** a URL with a password in it is shown redacted even where isx quotes it on purpose.
+What a person approves in `isx workshop review` is not redacted (`TerminalText.exact`), since a marker could hide what they say yes to: the files, their names and paths, what the check found in them, the host reach, and the domains, accounts and tools of the proxy question.
+Its helpers that wrap a text rebuild the pieces with `exact`, so what was redacted before stays so and the rest stays whole.
+The text of a `copy-to-clipboard` action, shown where isx reaches no clipboard, is not redacted either (`TerminalText.toCopy`), since a person copies it from there.
+A link (`TerminalText.link`) and a query's answer on `BuildOutput.results()` are not scrubbed, since both must hold exactly what they name.
+The proxy's `--debug` traffic files and `isx proxy dump` stay raw, since a person asked for the traffic.
+
 **A checked instance name is a type `format` accepts** (#3163).
 `InstanceName` (`common`) is the name of an instance or a template, and it cannot be made from a name Incus would refuse, so it holds nothing a terminal acts on.
 `format` and `concat` take it as it is (`ShowsAsText`), so such a name needs no `line`.

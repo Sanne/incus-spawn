@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,7 +68,7 @@ public final class WarningLog {
 
     private Slot append(String message) {
         if (message == null || message.isBlank()) return null;
-        var text = WARNING_PREFIX.matcher(dedent(message).strip()).replaceFirst("");
+        var text = WARNING_PREFIX.matcher(dedent(SecretRedactor.scrubOwnText(message)).strip()).replaceFirst("");
         if (text.isEmpty()) return null;
         slots.removeIf(s -> s.entry.message().equals(text));
         var slot = new Slot(new Entry(text, clock.get()));

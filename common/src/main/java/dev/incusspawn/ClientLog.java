@@ -1,5 +1,6 @@
 package dev.incusspawn;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.RollingLog;
 
 import java.io.IOException;
@@ -14,6 +15,8 @@ import java.time.format.DateTimeFormatter;
  * which owns the terminal. Best-effort: a failed write is swallowed. One exception reaches the
  * person: a rollover that fails, or whose lock cannot be used, is reported by
  * {@link RollingLog} through {@code Warnings}, so the bound output shows it.
+ *
+ * <p>A credential shape in a line is redacted before it is written (#3163).
  *
  * Use it for expected-but-noisy events that should stay diagnoseable without surfacing to
  * the user — e.g. recycling a stale pooled connection. Genuine, actionable errors should
@@ -41,7 +44,7 @@ public final class ClientLog {
     public static void warn(String message)  { log("WARN", message); }
 
     private static void log(String level, String message) {
-        var line = LocalDateTime.now().format(FMT) + " [" + level + "] " + message;
+        var line = LocalDateTime.now().format(FMT) + " [" + level + "] " + SecretRedactor.scrubOwnText(message);
         try {
             RollingLog.append(Environment.clientLogFile(), line, MAX_FILE_BYTES, KEPT);
         } catch (IOException | RuntimeException ignored) {

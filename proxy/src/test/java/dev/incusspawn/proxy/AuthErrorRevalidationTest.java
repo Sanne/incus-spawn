@@ -185,4 +185,22 @@ class AuthErrorRevalidationTest {
                 "An exception with no message must not read as healthy");
         assertFalse(proxy.authError.isBlank());
     }
+
+    /** {@code /health}, {@code isx proxy status} and {@code isx doctor} show it, and it may quote gcloud. */
+    @Test
+    void theAuthErrorHoldsNoCredentialItQuotes() {
+        proxy.setAuthError("gcloud failed: https://bob:hunter2secret@proxy.example/", MitmProxy.VERTEX_AUTH_HINT);
+        assertFalse(proxy.authError.contains("hunter2secret"), proxy.authError);
+    }
+
+    /** An account named like a key is redacted in the stored error, which its own success still clears. */
+    @Test
+    void anErrorOfAnAccountNamedLikeAKeyIsCleared() {
+        var prefix = "The session of account 'sk-" + "a1".repeat(12) + "' ";
+        proxy.setAuthError(prefix + "can no longer be refreshed", "isx init");
+        proxy.clearAuthErrorStartingWith("The session of account 'other' ");
+        assertNotNull(proxy.authError, "another account's success says nothing about this one");
+        proxy.clearAuthErrorStartingWith(prefix);
+        assertNull(proxy.authError);
+    }
 }

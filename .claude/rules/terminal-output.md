@@ -62,7 +62,9 @@ In cli and common, held by `TerminalTextGateTest`, a `String` handed to the seam
 Only `Output.java` and `BuildOutput.java` (`SEAM`) are exempt, whose `String` overloads take that constant wording.
 An output implements the `TerminalText` methods alone and never overrides a `String` overload, which hands its text on as given (`TerminalText.given`, the seam's alone); `OutputBindingTest` holds every output in common and the recorder to it.
 What a guest, or a host command isx ran, printed goes through `SecretRedactor.scrubGuest` whole, whose `ScrubbedText` is all `guest` and `guestLines` take; take its last lines or one line from that (`lastLines`, `filledLines`), never from the raw output before it.
-Never hand such output to `line` or `lines` instead: they take any `String`, so nothing says it was not scrubbed.
+Never hand such output to `line` or `lines` instead: they redact a credential they see whole (`SecretRedactor.scrubOwnText`), but not a key's last lines cut from their header.
+`exact` and `toCopy` redact nothing: use them only for text a person approves by reading it, or copies whole, never for a message.
+Text drawn or logged without `TerminalText`, as the TUI's messages are, goes through `scrubOwnText` where it is drawn or written.
 `Output.stepProgress` takes a `Supplier<TerminalText>`, since a `Supplier<String>` twin would erase to the same method; `BuildOutput` adapts the `String` forms.
 A helper's lines a warning shows as its details become `TerminalText.each(...)`; a lock's `Consumer<String>` warning becomes `degraded -> Warnings.warn(lines(degraded))`.
 `literal`, `format`'s template, `styled`'s style and `join`'s separator must be constants, and a constant template's `%s` count must match its arguments.

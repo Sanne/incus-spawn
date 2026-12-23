@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
@@ -1331,7 +1332,8 @@ final class MainScreen {
 
         if (hasStatus) {
             var rows = splitVertical(area, 1, 1, 1);
-            var singleLine = LINE_BREAKS.matcher(tui.statusMessage).replaceAll(" ").strip();
+            var status = tui.statusMessage.equals(tui.statusToCopy) ? tui.statusMessage : SecretRedactor.scrubOwnText(tui.statusMessage);
+            var singleLine = LINE_BREAKS.matcher(status).replaceAll(" ").strip();
             var isError = singleLine.startsWith("Failed") || singleLine.startsWith("Invalid")
                     || singleLine.startsWith("Template");
             var isWarning = singleLine.startsWith("⚠") || singleLine.startsWith("Warning");

@@ -81,11 +81,13 @@ public final class VmAgentFailure {
     /**
      * Save VM {@code name}'s console log {@code log} on the host ({@link Environment#consoleLogFile})
      * for a message to point at, and return where; null when there is nothing to save or it cannot
-     * be written. The log comes over the API, so this works on macOS, whose host has no
+     * be written. Scrubbed, as every saved copy of what a guest printed is. The log comes over the
+     * API, so this works on macOS, whose host has no
      * {@code incus console} (#1139).
      */
     public static Path save(String name, String log) {
         if (log.isEmpty()) return null;
+        var printed = SecretRedactor.scrubGuest(log).text();
         try {
             var file = Environment.consoleLogFile(name);
             // What the guest printed is the user's alone, as it is through the Incus API: the
@@ -104,7 +106,7 @@ public final class VmAgentFailure {
             } else {
                 Files.createDirectories(file.getParent());
             }
-            Files.writeString(file, log);
+            Files.writeString(file, printed);
             return file;
         } catch (IOException | IllegalArgumentException e) {
             return null;

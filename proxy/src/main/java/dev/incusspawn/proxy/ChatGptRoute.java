@@ -675,7 +675,7 @@ final class ChatGptRoute {
         // Only here: an answer taken from another write's tokens refreshed nothing
         refused.remove(sessionKey(session));
         // Only an error this account raised: a working ChatGPT session says nothing about Claude's
-        proxy.clearAuthErrorIf(standing -> standing.startsWith(authErrorPrefix(session.account())));
+        proxy.clearAuthErrorStartingWith(authErrorPrefix(session.account()));
         return new Refreshed(refreshed, session.sessionId(), 200, null, null, List.of());
     }
 

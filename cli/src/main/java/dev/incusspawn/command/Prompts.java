@@ -101,6 +101,11 @@ public interface Prompts {
      * @return the answer as typed, {@code null} at EOF
      */
     default String choose(String question, java.util.List<String> options, String note, String enterDoes) {
+        return chooseShown(question, safe(options), note, enterDoes);
+    }
+
+    /** {@link #choose} of options shown as they are given, so one can name what a person approves whole ({@link TerminalText#exact}). */
+    default String chooseShown(String question, java.util.List<TerminalText> options, String note, String enterDoes) {
         sayOptions(question, options, note);
         return ask(choiceEnterDoes(enterDoes));
     }
@@ -113,7 +118,7 @@ public interface Prompts {
      * @return the answer as typed, {@code null} at EOF
      */
     default String chooseDefault(String question, java.util.List<String> options, String note, int defaultOption) {
-        sayOptions(question, options, note);
+        sayOptions(question, safe(options), note);
         return ask(choiceEnterTakes(String.valueOf(defaultOption)));
     }
 
@@ -156,21 +161,30 @@ public interface Prompts {
      * @return the answer as typed, {@code null} at EOF
      */
     default String chooseSeveral(String question, java.util.List<String> options, String enterDoes) {
+        return chooseSeveralShown(question, safe(options), enterDoes);
+    }
+
+    /** {@link #chooseSeveral} of options shown as they are given, as {@link #chooseShown} shows them. */
+    default String chooseSeveralShown(String question, java.util.List<TerminalText> options, String enterDoes) {
         sayOptions(question + " Choose one or more:", options, null);
         return ask("Numbers (1,3) or 'all', or Enter to " + enterDoes + ": ");
     }
 
+    private static java.util.List<TerminalText> safe(java.util.List<String> options) {
+        return options.stream().map(TerminalText::lines).toList();
+    }
+
     /** The lead-in, the numbered options and the note of {@link #choose} and {@link #chooseSeveral}. */
-    private void sayOptions(String leadIn, java.util.List<String> options, String note) {
+    private void sayOptions(String leadIn, java.util.List<TerminalText> options, String note) {
         BuildOutput.gap();
         say(leadIn);
         say("");
         var width = String.valueOf(options.size()).length() + 2;
         for (int i = 0; i < options.size(); i++) {
-            var lines = options.get(i).split("\n");
+            var lines = options.get(i).text().split("\n");
             var number = (i + 1) + ".";
-            say("  " + number + " " + lines[0]);
-            for (int l = 1; l < lines.length; l++) say("  " + " ".repeat(width) + lines[l]);
+            say(TerminalText.exact("  " + number + " " + lines[0]));
+            for (int l = 1; l < lines.length; l++) say(TerminalText.exact("  " + " ".repeat(width) + lines[l]));
         }
         if (note != null) {
             say("");

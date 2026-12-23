@@ -886,6 +886,18 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void anErrorsFlashHoldsNoCredentialItQuotes() throws Exception {
+        var error = ActionResult.error("Could not open https://bob:hunter2secret@git.example/x");
+        bar.setMenuActions(List.of(urlAction("o", error, new AtomicInteger())), context());
+        bar.setup(80, 24, true);
+        drained();
+        bar.runAction(bar.menuActions().get(0)).join(5000);
+        var out = drained();
+        assertTrue(out.contains("✗ Could not open https://bob:"), out);
+        assertFalse(out.contains("hunter2secret"), out);
+    }
+
+    @Test
     void theBarIsCutByColumnsAndShowsNoControlCharacters() {
         // 19 columns of text, then a two-column emoji (a surrogate pair) that would need 20-21.
         var bar = new ShellStatusBar("abcdefghijklmn\uD83D\uDE00xyz", terminal);

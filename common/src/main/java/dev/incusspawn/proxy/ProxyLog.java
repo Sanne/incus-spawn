@@ -1,11 +1,14 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.SecretRedactor;
 
 import java.io.IOException;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -19,6 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/** The proxy's log lines. A credential shape in one is redacted before it is written (#3163). */
 public final class ProxyLog {
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT);
@@ -91,7 +95,7 @@ public final class ProxyLog {
     public static void trace(String message) {
         if (stderrSuppressed) return;
         // No level of its own: such a line names its kind, as "[debug] ..." does
-        System.err.println(now() + " " + message);
+        System.err.println(now() + " " + SecretRedactor.scrubOwnText(message));
     }
 
     /**
@@ -101,7 +105,7 @@ public final class ProxyLog {
     public static void trace(String message, Throwable failure) {
         if (stderrSuppressed) return;
         trace(message);
-        failure.printStackTrace(System.err);
+        printStackTrace(failure);
     }
 
     /**
@@ -204,11 +208,18 @@ public final class ProxyLog {
     /** {@link #error}, then {@code failure}'s stack trace on stderr, which the lifecycle log does not keep. */
     public static void error(String message, Throwable failure) {
         error(message);
-        if (!stderrSuppressed) failure.printStackTrace(System.err);
+        if (!stderrSuppressed) printStackTrace(failure);
+    }
+
+    /** The trace quotes the failure's message, and each cause's. */
+    private static void printStackTrace(Throwable failure) {
+        var trace = new StringWriter();
+        failure.printStackTrace(new PrintWriter(trace, true));
+        System.err.print(SecretRedactor.scrubOwnText(trace.toString()));
     }
 
     private static void log(String level, String message) {
-        var line = now() + " [" + level + "] " + message;
+        var line = now() + " [" + level + "] " + SecretRedactor.scrubOwnText(message);
         if (!stderrSuppressed) System.err.println(line);
         writeToFile(line);
     }
@@ -220,7 +231,7 @@ public final class ProxyLog {
     }
 
     private static void logToFile(String level, String message) {
-        writeToFile(now() + " [" + level + "] " + message);
+        writeToFile(now() + " [" + level + "] " + SecretRedactor.scrubOwnText(message));
     }
 
     private static String now() {

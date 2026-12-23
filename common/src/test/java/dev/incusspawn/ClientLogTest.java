@@ -48,4 +48,12 @@ class ClientLogTest {
         assertTrue(lines.get(1).endsWith("[DEBUG] second"));
         assertFalse(Files.exists(RollingLog.older(Environment.clientLogFile(), 1)));
     }
+
+    @Test
+    void aCredentialInALineIsNotWritten() throws Exception {
+        ClientLog.warn("cannot fetch https://bob:hunter2secret@git.example/x");
+        var written = Files.readString(Environment.clientLogFile());
+        assertFalse(written.contains("hunter2secret"), written);
+        assertTrue(written.contains("https://bob:<isx:redacted:url-credentials>@git.example/x"), written);
+    }
 }

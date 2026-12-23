@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
@@ -3268,10 +3269,10 @@ public class MitmProxy {
     /**
      * An auth failure with no usable message must never be stored as null or blank:
      * {@code /health} omits the field entirely in that case, so a real failure would
-     * render as a healthy proxy.
+     * render as a healthy proxy. It may quote gcloud, so it is scrubbed: {@code /health} shows it.
      */
     private static String authDetail(String msg, String fallback) {
-        return (msg == null || msg.isBlank()) ? fallback : msg;
+        return (msg == null || msg.isBlank()) ? fallback : SecretRedactor.scrubOwnText(msg);
     }
 
     void setAuthError(String msg, String hint) {
@@ -3309,11 +3310,15 @@ public class MitmProxy {
         }
     }
 
-    /** Clears the standing error only if {@code ours} says it is the caller's, deciding under the lock. */
-    void clearAuthErrorIf(java.util.function.Predicate<String> ours) {
+    /**
+     * Clears the standing error only if it is the caller's: it begins with {@code prefix}, compared
+     * redacted as the error was stored, since an account's name may look like a key.
+     */
+    void clearAuthErrorStartingWith(String prefix) {
         if (authError == null) return;
+        var shown = SecretRedactor.scrubOwnText(prefix);
         synchronized (authLock) {
-            if (authError != null && ours.test(authError)) {
+            if (authError != null && authError.startsWith(shown)) {
                 authError = null;
                 authErrorHint = null;
                 authNotificationSentMs = 0;

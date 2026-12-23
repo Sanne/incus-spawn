@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.command.CleanCommand;
 import java.util.ArrayList;
 import java.util.List;
@@ -277,7 +278,7 @@ final class HelpChatModal {
                 response = asker.ask(target, question, attach);
             } catch (Exception e) {
                 // Whatever wrote the message (a provider, gcloud), it must not drive the terminal.
-                failure = e.getMessage() != null ? OutputFormat.oneLine(e.getMessage()) : e.getClass().getSimpleName();
+                failure = e.getMessage() != null ? OutputFormat.oneLine(SecretRedactor.scrubOwnText(e.getMessage())) : e.getClass().getSimpleName();
                 // The account failed, not the question: named, so the person knows which to replace
                 accountFailed = e instanceof AiHelpClient.ApiError api && api.accountFailed();
                 if (accountFailed) failure = "The" + target.named().substring("the".length()) + " did not answer: " + failure;

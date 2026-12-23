@@ -467,6 +467,52 @@ public final class SecretRedactor {
                     s -> s.indexOf("://") >= 0 && s.indexOf('@') >= 0)
     );
 
+    /**
+     * {@link #PATTERNS} for text isx words itself, where any name may stand: the {@code sk-} of an
+     * OpenAI or an Anthropic key counts only where a word starts, since instances named
+     * {@code task-fix-the-login-flow} and {@code task-ant-build-cache} hold one too, and only with
+     * 16 letters or digits in a row, since {@code sk-learn-pipeline-debugging} starts with it. A
+     * colour code may come before it, whose last letter is no part of a word, and so may a
+     * character quoted JSON or a URL escapes: {@code &#92;n}, {@code &#92;u003d}, {@code %3D}.
+     */
+    private static final List<ScrubPattern> OWN_TEXT_PATTERNS = PATTERNS.stream()
+            .map(p -> switch (p.label()) {
+                case "openai-key" -> ownTextKey(p, "sk-(?!ant-)");
+                case "anthropic-key" -> ownTextKey(p, "sk-ant-");
+                default -> p;
+            })
+            .toList();
+
+    private static ScrubPattern ownTextKey(ScrubPattern pattern, String prefix) {
+        return ScrubPattern.whole(pattern.label(), "(?:(?<![A-Za-z0-9])|(?<=\\x1B\\[[0-9;:]{0,40}m)"
+                + "|(?<=\\\\[bfnrt]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}))" + prefix
+                + "(?=[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{16})[A-Za-z0-9_-]{20,}", pattern.precheck());
+    }
+
+    /**
+     * {@code text}, which isx is about to show or log, with every credential shape in it redacted:
+     * the net under the scrub of what programs print ({@link #scrubGuest}), for text nobody knew to
+     * hold such output, as an exception's message may (#3163). {@code text} itself when it holds none.
+     */
+    public static String scrubOwnText(String text) {
+        if (text == null || text.isEmpty()) return text;
+        var scrubbed = text;
+        for (var pattern : OWN_TEXT_PATTERNS) {
+            if (!pattern.mayMatch(scrubbed)) continue;
+            var matcher = pattern.pattern().matcher(scrubbed);
+            StringBuilder out = null;
+            int kept = 0;
+            while (matcher.find()) {
+                if (out == null) out = new StringBuilder(scrubbed.length());
+                var secret = ScrubPattern.secret(matcher);
+                out.append(scrubbed, kept, secret[0]).append(marker(pattern.label()));
+                kept = secret[1];
+            }
+            if (out != null) scrubbed = out.append(scrubbed, kept, scrubbed.length()).toString();
+        }
+        return scrubbed;
+    }
+
     /** Whether the text contains anything shaped like a credential (the patterns {@link #scrubText} removes). */
     public static boolean hasSecretShape(String text) {
         if (text == null || text.isEmpty()) return false;

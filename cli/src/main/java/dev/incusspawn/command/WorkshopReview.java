@@ -41,7 +41,9 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static dev.incusspawn.util.TerminalText.concat;
+import static dev.incusspawn.util.TerminalText.exact;
 import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.join;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.util.TerminalText.number;
@@ -287,8 +289,8 @@ class WorkshopReview {
         var absolute = path.toAbsolutePath().normalize();
         var home = dev.incusspawn.Environment.home().toAbsolutePath().normalize();
         return absolute.startsWith(home) && !absolute.equals(home)
-                ? line("~/" + home.relativize(absolute))
-                : line(absolute);
+                ? exact("~/" + home.relativize(absolute))
+                : exact(absolute);
     }
 
     /**
@@ -317,13 +319,17 @@ class WorkshopReview {
         try {
             return shown(Path.of(path));
         } catch (java.nio.file.InvalidPathException notAPath) {
-            return line(path);
+            return exact(path);
         }
     }
 
-    /** {@code text} under an entry's heading, broken at spaces to the frame. */
+    /**
+     * {@code text} under an entry's heading, broken at spaces to the frame. Its pieces, as those of
+     * {@link #wrapped} and {@link #findingLines}, are {@code exact}: {@code text} was redacted when
+     * it was made, or holds what the person approves, which must reach them whole (#3163).
+     */
     private static void stepWrapped(TerminalText text) {
-        for (var piece : Lines.wrap(text.text(), ENTRY_WIDTH)) BuildOutput.step(line(piece));
+        for (var piece : Lines.wrap(text.text(), ENTRY_WIDTH)) BuildOutput.step(exact(piece));
     }
 
     /** A warning whose message and details are broken at spaces to the frame. */
@@ -338,7 +344,7 @@ class WorkshopReview {
     /** {@code text} as a warning's or an error's details, broken at spaces to the frame. */
     private static TerminalText[] wrapped(List<TerminalText> texts) {
         var out = new ArrayList<TerminalText>();
-        for (var text : texts) for (var piece : Lines.wrap(text.text(), DETAIL_WIDTH)) out.add(line(piece));
+        for (var text : texts) for (var piece : Lines.wrap(text.text(), DETAIL_WIDTH)) out.add(exact(piece));
         return out.toArray(TerminalText[]::new);
     }
 
@@ -466,9 +472,9 @@ class WorkshopReview {
         var tier = manifest.readTier();
         var granted = false;
         for (var request : open) {
-            try (var group = BuildOutput.group(literal("Read request"), line(request.name()))) {
+            try (var group = BuildOutput.group(literal("Read request"), exact(request.name()))) {
                 stepWrapped(format("The agent asked to read the %s definition of %s, which this session may not read yet.",
-                        line(request.layer()), line(request.name())));
+                        line(request.layer()), exact(request.name())));
                 if (request.path() != null && !request.path().isBlank()) {
                     stepWrapped(format("File: %s", shownRequested(request.path())));
                 }
@@ -480,7 +486,7 @@ class WorkshopReview {
             var offersFull = tier != ReadTier.FULL;
             if (offersFull) options.add("Allow every template and tool file for this session");
             options.add("Deny it");
-            var answer = askNumber("May the agent read it?", options, "decide later");
+            var answer = askNumber("May the agent read it?", options.stream().map(TerminalText::lines).toList(), "decide later");
             if (answer <= 0) {
                 deferredReads.add(readKey(request));
                 continue;
@@ -556,10 +562,10 @@ class WorkshopReview {
             var destination = round.destinations().get(entry.id());
             var outside = round.outside().get(entry.id());
             var checked = validation.forEntry(entry.id()).orElse(null);
-            try (var group = BuildOutput.group(concat(operationLabel(entry.operation()), literal(" "), line(entry.name())),
-                    line(place(entry, destination)))) {
+            try (var group = BuildOutput.group(concat(operationLabel(entry.operation()), literal(" "), exact(entry.name())),
+                    exact(place(entry, destination)))) {
                 stepWrapped(format("File: %s", shown(entry.targetPath())));
-                if (outside != null) findingLines(format("Applying it is refused: %s", line(outside)));
+                if (outside != null) findingLines(format("Applying it is refused: %s", exact(outside)));
                 if (!entry.summary().isBlank()) stepWrapped(format("The agent says: %s", line(entry.summary())));
                 showContent(entry, validation, room);
                 if (checked != null) {
@@ -571,7 +577,7 @@ class WorkshopReview {
         }
         var global = validation.globalFindings();
         for (var finding : global) {
-            var said = wrapped(List.of(TerminalText.lines(finding.message())));
+            var said = wrapped(List.of(exact(finding.message())));
             var rest = java.util.Arrays.copyOfRange(said, 1, said.length);
             if (finding.isError()) BuildOutput.error(said[0], rest);
             else BuildOutput.warn(said[0], rest);
@@ -579,7 +585,7 @@ class WorkshopReview {
         if (!widening.isEmpty()) {
             warnWrapped(format("%s more of the host than before: %s",
                             literal(widening.size() == 1 ? "One proposal reaches" : "These proposals reach"),
-                            line(String.join(", ", widening))),
+                            exact(String.join(", ", widening))),
                     literal("Read each 'Host reach' above before you apply them."));
         }
         if (validation.hasErrors()) {
@@ -660,7 +666,7 @@ class WorkshopReview {
         var content = content(entry, validation);
         if (content.leadIsFinding()) findingLines(line(content.lead()));
         else BuildOutput.step(line(content.lead()));
-        if (content.note() != null) stepWrapped(line(content.note()));
+        if (content.note() != null) stepWrapped(exact(content.note()));
         int cut = 0;
         boolean removedCut = false;
         // A built-in is no file on the host, so a line removed from one could be read nowhere once cut
@@ -716,12 +722,13 @@ class WorkshopReview {
      * checksum broken in two can be neither read nor copied (#3483): one wider than {@code room} is
      * cut at an ellipsis. Where the part that is left would read the same as a line of {@code
      * against}, the other side of the diff, the start they share is cut as well, so the part
-     * that differs is shown. Whether it was cut, which the caller must say.
+     * that differs is shown. Whether it was cut, which the caller must say. Nothing in it is
+     * redacted ({@link TerminalText#exact}): a person approves what they read here.
      */
     private static boolean showContentLine(char mark, String text, int room, TreeSet<String> against) {
-        var safe = line(text).text();
+        var safe = exact(text).text();
         if (mark == '@') {
-            BuildOutput.step(styled(BuildOutput.CYAN, format("@@ %s @@", line(safe))));
+            BuildOutput.step(styled(BuildOutput.CYAN, format("@@ %s @@", exact(safe))));
             return false;
         }
         var gutter = switch (mark) {
@@ -730,14 +737,14 @@ class WorkshopReview {
             default -> literal("│ ");
         };
         if (fitting(safe, 0, room) == safe.length()) {
-            BuildOutput.step(concat(gutter, line(safe)));
+            BuildOutput.step(concat(gutter, exact(safe)));
             return false;
         }
         var cutMark = styled(BuildOutput.YELLOW, literal("…"));
         int to = fitting(safe, 0, room - 1);
         int shared = sharedStart(safe, against);
         if (shared < to) {
-            BuildOutput.step(concat(gutter, line(safe.substring(0, to)), cutMark));
+            BuildOutput.step(concat(gutter, exact(safe.substring(0, to)), cutMark));
             return true;
         }
         // Half the room for what comes before the difference, so both lines of a pair start at the same place
@@ -750,7 +757,7 @@ class WorkshopReview {
         }
         to = fitting(safe, from, room - 1);
         if (to < safe.length()) to = fitting(safe, from, room - 2);
-        BuildOutput.step(concat(gutter, cutMark, line(safe.substring(from, to)),
+        BuildOutput.step(concat(gutter, cutMark, exact(safe.substring(from, to)),
                 to < safe.length() ? cutMark : literal("")));
         return true;
     }
@@ -758,7 +765,7 @@ class WorkshopReview {
     /** The lines of a diff that carry {@code mark}, as they are shown. */
     private static TreeSet<String> marked(List<LineDiff.Line> lines, char mark) {
         var marked = new TreeSet<String>();
-        for (var change : lines) if (change.mark() == mark) marked.add(line(change.text()).text());
+        for (var change : lines) if (change.mark() == mark) marked.add(exact(change.text()).text());
         return marked;
     }
 
@@ -822,19 +829,19 @@ class WorkshopReview {
         var continued = mark.text().startsWith("│") ? mark : literal("  ");
         var first = true;
         for (var piece : Lines.wrap(text.text(), CONTENT_WIDTH)) {
-            var shownPiece = concat(first ? mark : continued, line(piece));
+            var shownPiece = concat(first ? mark : continued, exact(piece));
             first = false;
             BuildOutput.step(isNew ? styled(BuildOutput.YELLOW, shownPiece) : shownPiece);
         }
     }
 
     private static TerminalText describe(TemplateReach reach) {
-        return format("%s: %s", line(reach.field()), line(reach.detail()));
+        return format("%s: %s", exact(reach.field()), exact(reach.detail()));
     }
 
     private static void showFindings(EntryValidation checked) {
-        for (var finding : checked.errors()) findingLines(format("Error: %s", line(finding.message())));
-        for (var finding : checked.warnings()) findingLines(line(finding.message()));
+        for (var finding : checked.errors()) findingLines(format("Error: %s", exact(finding.message())));
+        for (var finding : checked.warnings()) findingLines(exact(finding.message()));
         for (var missing : checked.missingCredentials()) {
             findingLines(format("It needs the %s account, which is not set up: '%s' sets it up.",
                     line(missing.credential()), line(missing.command())));
@@ -844,7 +851,7 @@ class WorkshopReview {
     /** A finding under its entry, broken at spaces to the frame: its first piece marked, the rest beneath it. */
     private static void findingLines(TerminalText text) {
         // One warning: its lines after the first sit under its text, past the mark
-        BuildOutput.stepWarn(TerminalText.lines(String.join("\n", Lines.wrap(text.text(), DETAIL_WIDTH))));
+        BuildOutput.stepWarn(join("\n", Lines.wrap(text.text(), DETAIL_WIDTH).stream().map(TerminalText::exact).toList()));
     }
 
     // ── what to do with them ─────────────────────────────────────────────────
@@ -916,7 +923,7 @@ class WorkshopReview {
         switch (result) {
             case ApplyResult.ValidationFailed failed -> {
                 var details = new ArrayList<TerminalText>();
-                failed.validation().allErrors().forEach(f -> details.add(line(f.message())));
+                failed.validation().allErrors().forEach(f -> details.add(exact(f.message())));
                 details.add(literal("Every file is as it was. The session is shown again as it is now."));
                 BuildOutput.error(literal("the proposals did not pass the check:"), wrapped(details));
                 return null;
@@ -988,8 +995,8 @@ class WorkshopReview {
         for (var change : changes) {
             showProxyChange(change);
             var tools = String.join(", ", change.tools());
-            if (!BaseCommand.askYesNo(prompts, "Let the host's proxy add these credentials for " + tools + "?", false)) {
-                warnWrapped(format("Nothing was written: the proxy rules of %s were not confirmed.", line(tools)),
+            if (!BaseCommand.askYesNo(prompts, format("Let the host's proxy add these credentials for %s?", exact(tools)), false)) {
+                warnWrapped(format("Nothing was written: the proxy rules of %s were not confirmed.", exact(tools)),
                         change.after().isEmpty() ? literal("Pick the other files with p.")
                                 : literal("Pick the other files with p, or ask the agent to leave out its 'proxy:' section."));
                 return null;
@@ -1005,23 +1012,23 @@ class WorkshopReview {
      */
     private static void showProxyChange(OverlayValidator.ProxyChange change) {
         var after = change.after();
-        try (var group = BuildOutput.group(styled(BuildOutput.YELLOW, literal("Proxy credentials")), line(change.entry().name()))) {
+        try (var group = BuildOutput.group(styled(BuildOutput.YELLOW, literal("Proxy credentials")), exact(change.entry().name()))) {
             if (!after.isEmpty()) {
-                stepWrapped(format("The host's proxy will add credentials to requests for: %s", line(listed(after.shownDomains(), "no domain"))));
-                stepWrapped(format("They come from your accounts of: %s", line(listed(after.namespaces(), "no account"))));
+                stepWrapped(format("The host's proxy will add credentials to requests for: %s", exact(listed(after.shownDomains(), "no domain"))));
+                stepWrapped(format("They come from your accounts of: %s", exact(listed(after.namespaces(), "no account"))));
                 if (!after.borrowed().isEmpty()) {
-                    findingLines(format("It reads credentials another tool owns: %s", line(String.join(", ", after.borrowed()))));
+                    findingLines(format("It reads credentials another tool owns: %s", exact(String.join(", ", after.borrowed()))));
                 }
             }
             if (!change.before().isEmpty()) {
                 stepWrapped(format(after.isEmpty() ? "This change removes its rules, which covered requests for %s."
-                        : "Before this change, requests for %s got them.", line(listed(change.before().shownDomains(), "no domain"))));
+                        : "Before this change, requests for %s got them.", exact(listed(change.before().shownDomains(), "no domain"))));
             }
             change.broughtForward().forEach((tool, proxy) -> {
                 stepWrapped(format("The rules of the tool %s may then take effect: requests for %s get credentials from your accounts of %s.",
-                        line(tool), line(listed(proxy.shownDomains(), "no domain")), line(listed(proxy.namespaces(), "no account"))));
+                        exact(tool), exact(listed(proxy.shownDomains(), "no domain")), exact(listed(proxy.namespaces(), "no account"))));
                 if (!proxy.borrowed().isEmpty()) {
-                    findingLines(format("%s reads credentials another tool owns: %s", line(tool), line(String.join(", ", proxy.borrowed()))));
+                    findingLines(format("%s reads credentials another tool owns: %s", exact(tool), exact(String.join(", ", proxy.borrowed()))));
                 }
             });
         }
@@ -1178,15 +1185,15 @@ class WorkshopReview {
     /** Applies the files a person picks, checked as a set of their own first. */
     private Outcome pick(String id, Round round) throws IOException {
         var options = round.ordered().stream().map(e -> concat(operationLabel(e.operation()), literal(" "),
-                line(e.name()), literal("\n"), shown(e.targetPath())).text()).toList();
-        var answer = prompts.chooseSeveral("Which files should be applied?", options, "go back");
+                exact(e.name()), literal("\n"), shown(e.targetPath()))).toList();
+        var answer = prompts.chooseSeveralShown("Which files should be applied?", options, "go back");
         var picked = several(answer, options.size());
         if (picked.isEmpty()) return null;
         var subset = picked.stream().map(i -> round.ordered().get(i)).toList();
         // Said back, since a number past the list or a word is not taken
-        for (var piece : Lines.wrap(format("Picked: %s", line(String.join(", ",
+        for (var piece : Lines.wrap(format("Picked: %s", exact(String.join(", ",
                 subset.stream().map(StagedEntry::name).toList()))).text())) {
-            BuildOutput.step(line(piece));
+            BuildOutput.step(exact(piece));
         }
         var config = config();
         var live = liveDefs(config);
@@ -1195,12 +1202,12 @@ class WorkshopReview {
         var check = OverlayValidator.validate(subset, live, config, tools(config), cdiTools());
         if (check.hasErrors()) {
             BuildOutput.error(literal("these files cannot be applied without the others:"),
-                    wrapped(check.allErrors().stream().map(f -> line(f.message())).toList()));
+                    wrapped(check.allErrors().stream().map(f -> exact(f.message())).toList()));
             return null;
         }
         for (var entry : check.entries()) {
             for (var reach : entry.reachDelta().added()) {
-                warnWrapped(format("%s reaches more of the host: %s", line(entry.entry().name()), describe(reach)));
+                warnWrapped(format("%s reaches more of the host: %s", exact(entry.entry().name()), describe(reach)));
             }
         }
         var subsetCheck = check;
@@ -1231,14 +1238,14 @@ class WorkshopReview {
             var needed = StagingApplier.leftOut(session, chosen, live, config(), tools, cdiTools());
             if (needed.isEmpty()) break;
             var first = needed.getFirst();
-            stepWrapped(line(first.message() + "."));
-            if (!BaseCommand.askYesNo(prompts, "Pick " + first.needed().name() + " too?", true)) {
-                warnWrapped(format("Nothing was written: %s needs %s.", line(first.picked().name()), line(first.needed().name())),
+            stepWrapped(exact(first.message() + "."));
+            if (!BaseCommand.askYesNo(prompts, format("Pick %s too?", exact(first.needed().name())), true)) {
+                warnWrapped(format("Nothing was written: %s needs %s.", exact(first.picked().name()), exact(first.needed().name())),
                         literal("Pick both, or ask the agent to change the file."));
                 return null;
             }
             chosen.add(first.needed());
-            stepWrapped(format("Picked %s too", line(first.needed().name())));
+            stepWrapped(format("Picked %s too", exact(first.needed().name())));
         }
         return session.stream().filter(chosen::contains).toList();
     }
@@ -1257,7 +1264,7 @@ class WorkshopReview {
         if (editable.size() == 1) {
             entry = editable.getFirst();
         } else {
-            var options = editable.stream().map(e -> concat(operationLabel(e.operation()), literal(" "), line(e.name())).text()).toList();
+            var options = editable.stream().map(e -> concat(operationLabel(e.operation()), literal(" "), exact(e.name()))).toList();
             var answer = askNumber("Which file should open in your editor?", options, "go back");
             if (answer <= 0) return true;
             entry = editable.get(answer - 1);
@@ -1341,10 +1348,10 @@ class WorkshopReview {
 
     // ── answers ──────────────────────────────────────────────────────────────
 
-    /** {@link Prompts#choose}, asked again until a number in range: 0 for Enter or end of input. */
-    private int askNumber(String question, List<String> options, String enterDoes) {
+    /** {@link Prompts#chooseShown}, asked again until a number in range: 0 for Enter or end of input. */
+    private int askNumber(String question, List<TerminalText> options, String enterDoes) {
         while (true) {
-            var answer = prompts.choose(question, options, null, enterDoes);
+            var answer = prompts.chooseShown(question, options, null, enterDoes);
             if (answer == null || answer.isBlank()) return 0;
             var picked = parseNumber(answer, options.size());
             if (picked > 0) return picked;

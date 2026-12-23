@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.command.BaseCommand;
 import dev.incusspawn.command.WorkshopDesk;
 import dev.incusspawn.command.WorkshopDesk.Session;
@@ -105,7 +106,12 @@ final class WorkshopModal {
 
     private enum Kind { OK, WARN, ERROR, PLAIN }
 
-    private record Said(Kind kind, String text) {}
+    private record Said(Kind kind, String text) {
+        Said {
+            // It may quote what a program printed, as an exception's message does
+            text = SecretRedactor.scrubOwnText(text);
+        }
+    }
 
     private final ModalRenderer modal;
     private final TuiTheme theme;
