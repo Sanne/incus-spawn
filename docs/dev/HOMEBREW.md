@@ -16,15 +16,10 @@ This follows Homebrew's naming convention for taps:
 Users install via:
 
 ```bash
-brew tap Sanne/tap
-brew install incus-spawn
-```
-
-Or in one command:
-
-```bash
 brew install Sanne/tap/incus-spawn
 ```
+
+Use the full name: since Homebrew 6, `brew install incus-spawn` is refused until you trust the formula, and installing it by its full name does that.
 
 ## Release Process
 
@@ -53,16 +48,14 @@ If the automated step fails, update the formula manually.
 It is `continue-on-error`, so a failed tap update leaves the release green with only an `::error::` annotation: check for one after every release.
 Its guard refuses a formula that still names an Intel asset or lacks `depends_on arch: :arm64` (design/native-image.md "Intel Macs are not shipped"); after fixing the formula, bump it as below, since nothing re-runs the step.
 
-```bash
-VERSION=X.Y.Z
-curl -sL https://github.com/Sanne/incus-spawn/releases/download/v${VERSION}/incus-spawn-macos-aarch64 | shasum -a 256
-curl -sL https://github.com/Sanne/incus-spawn/releases/download/v${VERSION}/isx-proxy-macos-aarch64 | shasum -a 256
-curl -sL https://github.com/Sanne/incus-spawn/releases/download/v${VERSION}/isx-vm-macos-aarch64 | shasum -a 256
-curl -sL https://github.com/Sanne/incus-spawn/releases/download/v${VERSION}/git-remote-isx | shasum -a 256
-```
-
-Update `version` and all `sha256` values in `Sanne/homebrew-tap/Formula/incus-spawn.rb`,
-then commit and push.
+1. Update the version in `Formula/incus-spawn.rb` in `Sanne/homebrew-tap` (`incus-spawn-dev.rb` for a `-dev` tag): the `version` line, and the `v<version>` in each resource's `url`.
+2. Look up the SHA256 hashes of the files the formula downloads, in the release's own sums:
+   ```bash
+   VERSION=X.Y.Z
+   curl -fsSL https://github.com/Sanne/incus-spawn/releases/download/v${VERSION}/SHA256SUMS |
+     grep -E ' (incus-spawn-macos-aarch64|isx-proxy-macos-aarch64|isx-vm-macos-aarch64|git-remote-isx|completions\.tar\.gz)$'
+   ```
+3. Update every `sha256` value in the formula, then commit and push.
 
 ## Dev Channel
 
