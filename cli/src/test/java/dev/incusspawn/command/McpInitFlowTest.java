@@ -34,6 +34,7 @@ class McpInitFlowTest {
         String isx = "/home/u/.local/bin/isx";
         Set<String> built = Set.of();
         final List<String> registrations = new ArrayList<>();
+        final List<String> registeredAgain = new ArrayList<>();
 
         @Override
         boolean hostHasCommand(String command) {
@@ -57,6 +58,11 @@ class McpInitFlowTest {
                 }
             }
             return registrationWorks;
+        }
+
+        @Override
+        void registerClaudeMcpAgain(String isxPath) {
+            registeredAgain.add(isxPath);
         }
 
         // Every command but the registration above: 'claude mcp get' would start isx mcp and its sweep
@@ -263,6 +269,31 @@ class McpInitFlowTest {
         var out = reported(() -> run(host, prompts));
         assertTrue(out.contains("isx mcp is registered with Claude Code."), out);
         assertEquals(List.of(), host.registrations, "already registered: not again");
+    }
+
+    /** #3563: an entry whose isx is gone is said, in both forms, and replaced only on a yes, never at end of input. */
+    @Test
+    void anEntryWhoseIsxIsGoneIsOfferedToBeRegisteredAgain() throws Exception {
+        seedMcp("templates: [tpl-agent]\n");
+        for (var form : McpLaunch.Form.values()) {
+            Files.writeString(Path.of(System.getProperty("user.home")).resolve(".claude.json"),
+                    McpEntryProbeTest.claudeEntry(McpLaunch.command("/nowhere/bin/isx", form)));
+            var host = new Host();
+            var prompts = ScriptedPrompts.lines("", "");
+            var out = reported(() -> run(host, prompts));
+            assertTrue(out.contains("its entry runs /nowhere/bin/isx, which is not there"), out);
+            assertFalse(out.contains("isx mcp is registered with Claude Code."), out);
+            assertEquals("Register isx mcp with Claude Code again? (Y/n): ",
+                    BuildOutput.stripAnsi(prompts.questions().getFirst()));
+            assertEquals(List.of("/home/u/.local/bin/isx"), host.registeredAgain);
+
+            var declining = new Host();
+            var declined = reported(() -> run(declining, ScriptedPrompts.lines("n", "")));
+            assertTrue(declined.contains("isx mcp register claude"), declined);
+            declining.setupMcp(ScriptedPrompts.lines(), templates());
+            assertEquals(List.of(), declining.registeredAgain);
+            assertEquals(List.of(), declining.registrations, "Claude Code refuses a second entry of that name");
+        }
     }
 
     /** A {@code ~/.claude.json} that is not JSON leaves the step alone, as an unreadable mcp.yaml does, rather than guessing. */

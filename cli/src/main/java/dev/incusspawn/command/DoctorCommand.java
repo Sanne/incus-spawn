@@ -559,6 +559,7 @@ public class DoctorCommand extends BaseCommand {
             // An unreadable config.yaml reads as empty: checkConfigFile already says it is invalid
         }
         findings.addAll(hostAgentFindings(HostAgentProbe.probe()));
+        findings.addAll(mcpEntryFindings(McpEntryProbe.gone()));
         // Needs neither Incus nor the proxy, so a broken mirror shows while they are down too
         findings.addAll(checkMavenMirrors());
         return findings;
@@ -2641,6 +2642,20 @@ public class DoctorCommand extends BaseCommand {
                         + (missing.size() == 1 ? "its entry runs" : "their entries run")
                         + " an isx that is not there: " + paths + ")",
                 new Remediation(advice, false, null));
+    }
+
+    /**
+     * A warning for each MCP client whose {@code isx} entry runs a program that is not there, as
+     * after isx moved from one install channel to another (#3563). Reported only: the entry is in
+     * the client's settings, which a person has it change with {@code isx mcp register}.
+     */
+    static List<Finding> mcpEntryFindings(List<McpEntryProbe.Gone> gone) {
+        return gone.stream().map(entry -> Finding.warn("isx mcp in " + entry.client().label,
+                "(" + entry.client().label + " cannot start it: its entry in " + entry.file() + " runs "
+                        + entry.missing() + ", which is not there)",
+                new Remediation((entry.outranks() ? "Remove the 'isx' entry from " + entry.file() + ", then run '" : "Run '")
+                        + entry.client().registerCommand() + "', then start a new "
+                        + entry.client().label + " session", false, null))).toList();
     }
 
     /**
