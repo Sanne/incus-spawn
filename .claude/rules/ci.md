@@ -89,12 +89,12 @@ Key jobs:
 - **`integration-tests (x86_64)`, `integration-tests (aarch64)`**: a matrix.
   Each boots its arch's appliance VM image under QEMU with a `vhost-vsock-pci` device, checks it reaches `ISX READY` and passes the in-guest Incus smoke test, then bridges the guest's vsock ports to Unix sockets with the launcher's relay (`isx-vsock-bridge` from `launcher-linux`, standing in for the macOS launcher) and runs `appliance/test-tunnel.sh` and the real native `isx` through them -- see below.
   A second boot runs `appliance/test-proxy-remote.sh`: the macOS proxy data path (#1585)
-- **`launcher-linux (x86_64)`, `launcher-linux (aarch64)`**: a matrix on `ubuntu-24.04` and `ubuntu-24.04-arm`, in the `swift:6.1-noble` container (#2031).
+- **`launcher-linux (x86_64)`, `launcher-linux (aarch64)`**: a matrix on `ubuntu-24.04` and `ubuntu-24.04-arm`, with the Swift that `.github/scripts/install-swift.sh` downloads from swift.org (#2031, #3543).
   Each runs `swift test` on the launcher's package (`launcher/`), whose tests drive the relay over socket pairs, then builds `isx-vsock-bridge` with the Swift runtime linked in and uploads it for its arch's `integration-tests` leg and, on x86_64, the `macos-role` job.
   The bridge is the relay in front of `AF_VSOCK`: it needs only the C and C++ runtime libraries a runner already has.
-  The container is pinned by the digest of its multi-arch index, and the upstream watch does not track it, so a newer Swift is a bump by hand.
-  It is pulled from Amazon ECR Public's copy of Docker's official images (`public.ecr.aws/docker/library/`), never Docker Hub, which refuses a GitHub runner's shared address for hours once that address is limited (#3297).
-  A bump takes the index digest that copy serves, which is Docker Hub's own.
+  The script pins the version and each arch's SHA-256, checked on every run before anything is unpacked, and the upstream watch does not track them, so a newer Swift is a bump by hand.
+  A bump takes both sums from archives whose signature it checked, with the commands in the script's header.
+  Never use the runner's own Swift, which changes with the runner image, nor a container from a public registry (design/testing.md "Swift comes from its publisher, not from a registry").
 - **`launcher-macos`** (the Mac Mini or `macos-15`, as `mac-route` picks): the same package's tests with the runner's Xcode toolchain, so the relay's Darwin half (its `kqueue` event loop and `EVFILT_USER` wakeup, `SO_NOSIGPIPE`, how a closed listener ends `accept`) is compiled and tested on every PR.
   It then builds `isx-vm`, the launcher, with `launcher/build-isx-vm.sh`, which signs it ad hoc and fails unless the signature carries `com.apple.security.virtualization` and nothing else, and checks that the binary starts and refuses an option it does not know.
   It also runs `appliance/test-agent-call.sh`, as each `integration-tests` leg does before its tunnel checks: the agent client of `test-tunnel.sh` and `measure-tunnel.sh` (`appliance/agent-call.pl`) must not shut its write side down before the agent answered, which the relay would not carry.

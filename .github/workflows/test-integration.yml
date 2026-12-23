@@ -675,12 +675,10 @@ jobs:
 
   # The launcher's Swift package (#2031): its tests, and the bridge that integration-tests puts
   # between the host and the appliance's vsock ports, so the relay isx is to ship is the one the
-  # tunnel checks run through. Built in the Swift image, since no runner label says which Swift
-  # an image carries: 6.1 is what macos-15's Xcode compiles the launcher with. The image is
-  # pinned by the digest of its multi-arch index, so it changes when someone changes it.
-  # It is pulled from Amazon ECR Public's copy of Docker's official images, which serves the
-  # same digest: Docker Hub refuses a runner's shared address for hours once it is limited
-  # (#3297), and the digest still decides what runs.
+  # tunnel checks run through. Built with the Swift that install-swift.sh pins, never the runner's
+  # own, which changes with the runner image: 6.1 is what macos-15's Xcode compiles the launcher
+  # with. It comes from swift.org and not in a container, since the public registries refuse a
+  # runner's shared address once it is limited (#3297, #3543).
   launcher-linux:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
@@ -694,7 +692,6 @@ jobs:
             runner: ubuntu-24.04-arm
     name: launcher-linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    container: public.ecr.aws/docker/library/swift:6.1-noble@sha256:42b58c8cff07f45e6f083ade65743b5b147d0c01d4370d602fcf3c7b37dc1cac
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -709,6 +706,12 @@ jobs:
       - name: Checkout (retry)
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Swift
+        timeout-minutes: 15
+        run: |
+          .github/scripts/install-swift.sh "$RUNNER_TEMP/swift"
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
 
       - name: Test the relay
         run: swift test --package-path launcher

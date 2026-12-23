@@ -85,6 +85,16 @@ A release passes `cache: 'false'` and builds with a GraalVM it downloaded and ch
 The Mac Mini keeps its tool cache between jobs and skips the cache steps, and the jobs the Linux runner takes skip the setup, since its template bakes GraalVM in.
 `WorkflowGraalVmSetupRetryTest` checks the action, its cache key, that a release does not use the cache, and that no workflow calls `setup-graalvm` directly.
 
+**Swift comes from its publisher, not from a registry.**
+`launcher-linux` ran in Docker's official Swift image, and the pull failed the job before its first step whenever a registry limited the runner's address, which other projects' jobs share.
+Docker Hub did so first (#3297), then Amazon ECR Public (#3543), so another public registry would only have been the next one.
+The job now runs on the runner itself, and `.github/scripts/install-swift.sh` downloads the archive that image is built from, from swift.org.
+The SHA-256 the script pins is checked on every run before the archive is unpacked, as the image's digest was.
+What this gives up is the image's fixed set of system packages: the C library, linker and C++ headers are now the runner image's, which GitHub updates.
+The archive is not kept in `actions/cache`: the two archives are about 1.7 GB, which would push the Maven and kernel caches out of the repository's quota.
+So a run still needs swift.org to answer, and the download is retried when it does not.
+A copy in GitHub's own registry would need a package that someone sets up and refills at each bump.
+
 **A runner installs packages within a time bound.**
 A hosted Ubuntu runner reads its archive from a mirror list, Azure's mirror first.
 One afternoon that mirror crawled at about 90 kB/s, and every apt step took 4 to 19 minutes with no output; `macos-role` ran into its 20-minute timeout with no test run (#1993).
