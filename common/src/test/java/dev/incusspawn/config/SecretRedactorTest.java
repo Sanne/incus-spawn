@@ -1162,4 +1162,100 @@ class SecretRedactorTest {
         assertEquals("from https://bob:<isx:redacted:url-credentials>@git.example/x", once);
         assertSame(once, SecretRedactor.scrubOwnText(once), "a second scrub leaves the marker as it is");
     }
+
+    @Test
+    void aUrlPasswordThatHoldsAnAtSignIsRedactedWhole() {
+        var redacted = "https://bob:<isx:redacted:url-credentials>@git.example/x";
+        assertEquals(redacted, scrubGuest("https://bob:p@ssw0rd@git.example/x"));
+        assertEquals(redacted, SecretRedactor.scrubOwnText("https://bob:p@ssw0rd@git.example/x"));
+        for (var user : List.of("bob@example.com", "")) {
+            var url = "https://" + user + ":hunter2secret@git.example/x";
+            var hidden = "https://" + user + ":<isx:redacted:url-credentials>@git.example/x";
+            assertEquals(hidden, scrubGuest(url));
+            assertEquals(hidden, SecretRedactor.scrubOwnText(url));
+            assertEquals(hidden, SecretRedactor.scrubOwnText(hidden), "a second scrub leaves the marker as it is");
+        }
+        var port = "https://git.example:8443/x by me@example.com";
+        assertEquals(port, scrubGuest(port));
+        assertEquals(redacted + " by me@example.com", scrubGuest("https://bob:p@ss@git.example/x by me@example.com"));
+        assertEquals(redacted + "," + redacted,
+                scrubGuest("https://bob:one@git.example/x,https://bob:two@git.example/x"));
+    }
+
+    /** What a log or a support bundle was kept for stays, in JSON with no space or slash to end the password (#3560 review). */
+    @Test
+    void aUrlInCompactJsonKeepsTheFieldsAfterIt() {
+        for (var user : List.of("bob", "bob@corp.example", "")) {
+            var json = "{\"HTTPS_PROXY\":\"http://" + user + ":%s@proxy.example:3128\",\"error\":\"denied\",\"author\":\"me@x.com\"}";
+            for (var password : List.of("pw", "p@ss", "p\"w", "p\\\"w@x")) {
+                for (var text : List.of(json, json.replace("\"", "\\\""))) {
+                    var hidden = text.replace("%s", "<isx:redacted:url-credentials>");
+                    assertEquals(hidden, scrubGuest(text.replace("%s", password)));
+                    assertEquals(hidden, SecretRedactor.scrubOwnText(text.replace("%s", password)));
+                }
+            }
+        }
+        for (var none : List.of("{\"u\":\"http://localhost:3128\",\"author\":\"me@x.com\"}",
+                "{\"u\":[\"http://bob@git.example\"],\"k\":\"v\",\"author\":\"me@x.com\"}")) {
+            assertEquals(none, scrubGuest(none));
+        }
+    }
+
+    /** A password may hold what ends a JSON string: with no @ before it, it is no end of the URL. */
+    @Test
+    void aUrlPasswordThatHoldsAJsonStringEndIsRedactedWhole() {
+        for (var password : List.of("p\",x", "p\":x", "p\"}x", "p\"]x", "p\\\",x", "123456\",x")) {
+            var url = "https://bob:" + password + "@git.example/x";
+            assertEquals("https://bob:<isx:redacted:url-credentials>@git.example/x", scrubGuest(url));
+            assertEquals("https://bob:<isx:redacted:url-credentials>@git.example/x", SecretRedactor.scrubOwnText(url));
+        }
+    }
+
+    /** A quote in the user, or after a password's leading digits, is no end of the string when no JSON follows it. */
+    @Test
+    void aQuoteThatNoJsonFollowsDoesNotKeepThePasswordShown() {
+        for (var user : List.of("bob\",x", "bob',x", "bob\"}x", "bob\"]x")) {
+            var hidden = "https://" + user + ":<isx:redacted:url-credentials>@git.example/x";
+            assertEquals(hidden, scrubGuest("https://" + user + ":hunter2secret@git.example/x"));
+            assertEquals(hidden, SecretRedactor.scrubOwnText("https://" + user + ":hunter2secret@git.example/x"));
+        }
+        for (var password : List.of("1234\",x", "1234\"}x", "1234',x")) {
+            assertEquals("https://bob:<isx:redacted:url-credentials>@git.example/x",
+                    scrubGuest("https://bob:" + password + "@git.example/x"));
+        }
+        for (var none : List.of("{\"u\":\"http://h:3128\",\"n\":1,\"author\":\"me@x.com\"}",
+                "[{\"u\":\"http://h:3128\"},{\"author\":\"me@x.com\"}]",
+                "{\"http://h\":true,\"author\":\"me@x.com\"}", "{\"http://h:3128\":null,\"author\":\"me@x.com\"}")) {
+            assertEquals(none, scrubGuest(none));
+            assertEquals(none.replace("\"", "\\\""), scrubGuest(none.replace("\"", "\\\"")));
+        }
+    }
+
+    /** A list as Python prints it holds its strings in single quotes. */
+    @Test
+    void aUrlInSingleQuotesKeepsWhatFollowsIt() {
+        assertEquals("['http://bob:<isx:redacted:url-credentials>@h:1','me@x.com']", scrubGuest("['http://bob:pw@h:1','me@x.com']"));
+        // Joined, since the secret scanner reads the port and the next string as a URL's password
+        var noPassword = "['http://h:3128','me" + "@x.com']";
+        assertEquals(noPassword, scrubGuest(noPassword));
+        assertEquals("https://bob:<isx:redacted:url-credentials>@h", scrubGuest("https://bob:p',x@h"));
+    }
+
+    /** Text with no slash or space, however long, is searched without running out of stack. */
+    @Test
+    void aLongUrlPasswordIsRedacted() {
+        var tail = "a".repeat(500_000);
+        assertEquals("https://b:<isx:redacted:url-credentials>@h", SecretRedactor.scrubOwnText("https://b:" + tail + "@h"));
+        var none = "https://" + tail + ":" + tail;
+        assertSame(none, SecretRedactor.scrubOwnText(none));
+        assertEquals("https://b:<isx:redacted:url-credentials>@h", SecretRedactor.scrubOwnText("https://b:p\"," + tail + "@h"));
+        // An emoji is two chars where a letter is one: a group that recurses when the width changes overflows here
+        var mixed = "b\uD83D\uDE00".repeat(200_000);
+        for (var line : List.of("http://a:" + mixed + " @", "http://" + mixed + ":pw @", "http://" + mixed + " @", "http://a:p\"," + mixed + " @")) {
+            assertSame(line, SecretRedactor.scrubOwnText(line));
+        }
+        assertEquals("http://a:<isx:redacted:url-credentials>@h", SecretRedactor.scrubOwnText("http://a:" + mixed + "@h"));
+        assertEquals("http://" + mixed + ":<isx:redacted:url-credentials>@h", SecretRedactor.scrubOwnText("http://" + mixed + ":pw@h"));
+        assertEquals("http://a:<isx:redacted:url-credentials>@h", scrubGuest("http://a:" + mixed + "@h"));
+    }
 }
