@@ -4819,7 +4819,7 @@ public class Tui {
      * session, as F8 destroys one, then removes the session. {@code done} runs on the UI thread
      * with how it went.
      */
-    private void endWorkshop(String instance, String id, java.util.function.Consumer<WorkshopModal.End> done) {
+    private void endWorkshop(String instance, String id, String recordedId, java.util.function.Consumer<WorkshopModal.End> done) {
         var store = workshopStore;
         var sessionKept = new AtomicBoolean();
         var destroyed = new AtomicBoolean();
@@ -4860,7 +4860,7 @@ public class Tui {
             }
             boolean held;
             try {
-                held = WorkshopDesk.holdsSessionOrThrow(incus, instance, id);
+                held = WorkshopDesk.holdsSessionOrThrow(incus, instance, id, recordedId);
             } catch (RuntimeException e) {
                 ended.accept("Incus could not say whether it still runs this workshop: " + BaseCommand.failure(e));
                 return;
@@ -4873,7 +4873,7 @@ public class Tui {
             // Checked again under the instance's lock: another process may have given the name away meanwhile
             Runnable stillThisWorkshop = () -> {
                 refuseWhileWaiting.run();
-                if (!WorkshopDesk.holdsSessionOrThrow(incus, instance, id)) {
+                if (!WorkshopDesk.holdsSessionOrThrow(incus, instance, id, recordedId)) {
                     throw new IllegalStateException("it no longer runs this workshop.");
                 }
                 deleting.set(true);
@@ -4885,7 +4885,7 @@ public class Tui {
                 }
                 // Gone all the same, such as ended in another terminal meanwhile: the workshop is over
                 workshopWorker.execute(UiThread.leaving(() -> {
-                    if (WorkshopDesk.holdsSession(incus, instance, id)) {
+                    if (WorkshopDesk.holdsSession(incus, instance, id, recordedId)) {
                         ended.accept(why);
                     } else {
                         // A step after the delete, such as the SSH config's, may be what failed
@@ -4923,11 +4923,11 @@ public class Tui {
                             refreshDataAfterChange(instanceTableState);
                             workshopPolledAt = Long.MIN_VALUE / 2;
                         }
-                        @Override public boolean holdsSession(String instance, String id) {
-                            return WorkshopDesk.holdsSession(incus, instance, id);
+                        @Override public boolean holdsSession(String instance, String id, String recordedId) {
+                            return WorkshopDesk.holdsSession(incus, instance, id, recordedId);
                         }
-                        @Override public void endWorkshop(String instance, String id, java.util.function.Consumer<WorkshopModal.End> done) {
-                            Tui.this.endWorkshop(instance, id, done);
+                        @Override public void endWorkshop(String instance, String id, String recordedId, java.util.function.Consumer<WorkshopModal.End> done) {
+                            Tui.this.endWorkshop(instance, id, recordedId, done);
                         }
                         @Override public void endFailed(String instance, String why) {
                             setStatusMessage(instance + " was not destroyed: " + why);

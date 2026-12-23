@@ -92,10 +92,10 @@ class WorkshopModalTest {
                 builds.add(List.copyOf(templates));
                 afterBuild = after;
             }
-            @Override public boolean holdsSession(String instance, String id) {
+            @Override public boolean holdsSession(String instance, String id, String recordedId) {
                 return held(instance);
             }
-            @Override public void endWorkshop(String instance, String id, java.util.function.Consumer<WorkshopModal.End> done) {
+            @Override public void endWorkshop(String instance, String id, String recordedId, java.util.function.Consumer<WorkshopModal.End> done) {
                 endings.add(instance + " " + id);
                 Runnable ends = () -> done.accept(new WorkshopModal.End(endFails, endFails == null, sessionKept));
                 if (holdWork) held.add(ends);

@@ -6,6 +6,7 @@ import dev.incusspawn.command.WorkshopDesk;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.workshop.DestinationPolicy;
@@ -183,6 +184,45 @@ class TuiWorkshopTest {
 
         assertFalse(screen.contains("End the workshop"), screen);
         assertTrue(daemon.client().exists("workshop-0123abcd"));
+    }
+
+    /** #3545: a raw copy of the workshop's instance carries its stamp too, and only the recorded id tells them apart. */
+    @Test
+    void aCopyThatTookTheInstancesNameIsNotDestroyed() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("uuid-own"));
+        var asked = saveTheOnlyProposal(tui);
+        assertTrue(asked.contains("End the workshop and destroy workshop-0123abcd? (Y/n)"), asked);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("uuid-copy"));
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+        assertTrue(screen(tui).contains("isx did not destroy workshop-0123abcd"), screen(tui));
+    }
+
+    /** With a copy in the instance's place from the start, the end is not even asked about. */
+    @Test
+    void aCopyInTheInstancesPlaceIsNotOfferedForDestruction() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("uuid-copy"));
+
+        var screen = saveTheOnlyProposal(tui);
+
+        assertFalse(screen.contains("End the workshop"), screen);
+        assertTrue(daemon.client().exists("workshop-0123abcd"));
+    }
+
+    private static Map<String, String> workshopWithId(String id) {
+        return Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION,
+                IncusClient.ShellPrep.INSTANCE_ID, id);
     }
 
     /** Nothing is destroyed on a guess: with its stamp unread, the instance may be another workshop's. */
