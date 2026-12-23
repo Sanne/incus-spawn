@@ -38,6 +38,7 @@ import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.HostPath;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -5160,9 +5161,9 @@ public class InitCommand extends BaseCommand {
             var output = ran.output();
             var exit = ran.exit();
             ClientLog.debug("$ " + dev.incusspawn.util.RootFile.shown(command) + " (exit " + exit + ")");
-            var lines = output.lines().map(String::strip).filter(l -> !l.isEmpty()).toList();
-            lines.forEach(ClientLog::debug);
+            output.lines().map(String::strip).filter(l -> !l.isEmpty()).forEach(ClientLog::debug);
             if (exit != 0) {
+                var lines = SecretRedactor.scrubGuest(output).filledLines();
                 for (var line : lines.subList(Math.max(0, lines.size() - FAILED_OUTPUT_LINES), lines.size())) {
                     BuildOutput.stepNote(TerminalText.guest(line));
                 }
@@ -5211,7 +5212,7 @@ public class InitCommand extends BaseCommand {
             var exitCode = ran.exit();
             if (exitCode != 0) {
                 // The host's own text, shown as text: notes, which the caller's report of the failure follows
-                output.lines().map(String::strip).filter(line -> !line.isEmpty())
+                SecretRedactor.scrubGuest(output).filledLines()
                         .forEach(line -> BuildOutput.note(TerminalText.guest(line)));
             }
             return exitCode;

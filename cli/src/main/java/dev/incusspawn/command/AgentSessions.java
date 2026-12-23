@@ -131,7 +131,7 @@ public record AgentSessions(State state, int total, List<Session> sessions, List
      */
     static String text(String raw, int max) {
         if (raw == null) return null;
-        var scrubbed = SecretRedactor.scrubGuest(raw).strip();
+        var scrubbed = SecretRedactor.scrubGuest(raw).text().strip();
         if (scrubbed.isEmpty()) return null;
         return cut(scrubbed, max);
     }

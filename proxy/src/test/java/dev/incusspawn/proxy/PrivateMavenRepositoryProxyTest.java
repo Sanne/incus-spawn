@@ -202,9 +202,9 @@ class PrivateMavenRepositoryProxyTest {
                 .setPort(443)
                 .setURI(path);
         return client.request(options)
-                .compose(req -> req.putHeader("Authorization", proof()).send())
-                .compose(resp -> resp.body().map(b -> new Response(resp.statusCode(), b.toString(StandardCharsets.UTF_8),
-                        resp.getHeader("X-Checksum-SHA1"), resp.getHeader("ETag"))))
+                .compose(req -> req.putHeader("Authorization", proof()).send()
+                        .compose(resp -> resp.body().map(b -> new Response(resp.statusCode(), b.toString(StandardCharsets.UTF_8),
+                                resp.getHeader("X-Checksum-SHA1"), resp.getHeader("ETag")))))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
@@ -220,8 +220,8 @@ class PrivateMavenRepositoryProxyTest {
                 .setPort(443)
                 .setURI(path);
         return client.request(options)
-                .compose(req -> req.putHeader("Authorization", authorization).send())
-                .compose(resp -> resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8))))
+                .compose(req -> req.putHeader("Authorization", authorization).send()
+                        .compose(resp -> resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8)))))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
@@ -243,8 +243,8 @@ class PrivateMavenRepositoryProxyTest {
                 .setPort(443)
                 .setURI(PROXIED);
         return client.request(options)
-                .compose(req -> req.send())
-                .compose(resp -> resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8))))
+                .compose(req -> req.send()
+                        .compose(resp -> resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8)))))
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 

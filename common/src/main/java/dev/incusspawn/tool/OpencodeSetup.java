@@ -4,6 +4,7 @@ import static dev.incusspawn.util.TerminalText.literal;
 
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.EnvEntry;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
@@ -375,7 +376,7 @@ public class OpencodeSetup implements ToolSetup {
         if (!result.success()) {
             var details = new java.util.ArrayList<TerminalText>();
             details.add(literal("The first run of opencode may not find a model newer than its release. Run it again."));
-            details.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(result.stderr()))));
+            details.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(SecretRedactor.scrubGuest(result.stderr())))));
             c.out().warn(literal("isx could not fetch opencode's model list."), details.toArray(TerminalText[]::new));
         }
     }

@@ -342,7 +342,7 @@ public class UpdateAllCommand extends BaseCommand {
                     failed = true;
                 }
             } else {
-                BuildOutput.note(format("Skipping prime for %s: %s", line(repo.getPath()), lines(repo.primeText())));
+                BuildOutput.note(format("Skipping prime for %s: %s", line(repo.getPath()), guest(RepoCloner.commandText(repo.primeText()))));
                 skipped = true;
             }
         }

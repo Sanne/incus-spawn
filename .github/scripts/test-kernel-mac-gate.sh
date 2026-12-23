@@ -101,6 +101,11 @@ UNCLASSIFIED=$(branch "$BASE" appliance/kernel/README "# docs")
 REBASED=$(branch "$BUMP" elsewhere "# unrelated")
 MOVED=$(branch "$BASE" appliance/kernel/isx.config CONFIG_Y=y)
 OTHER=$(branch "$BASE" elsewhere "# not the kernel")
+# build.sh first of nearly as many files as the API lists, far more than a pipe holds (#3532)
+G checkout -q "$BASE"
+mkdir "$SRC/many"
+(cd "$SRC/many" && touch $(seq -f 'a-file-name-of-the-length-paths-usually-have-%04g' 2900))
+LARGE=$(branch "$BASE" appliance/build.sh "# another compiler, in a large PR")
 fp() { (cd "$SRC" && appliance/kernel/kernel-fingerprint.sh "$1"); }
 M_BUMP=$(merge "$BASE" "$BUMP")
 FP=$(fp "$M_BUMP")
@@ -155,6 +160,9 @@ expect vm-only "$(gate vm-only "$VM_ONLY" "$(merge "$BASE" "$VM_ONLY")")" PASS
 expect no-boot "$(gate no-boot "$BUMP" "$M_BUMP")" FAIL
 grep -q "fingerprint $FP" "$WORK/gate-no-boot/out" || fail "no-boot: the failure does not name the fingerprint"
 expect build-sh "$(gate build-sh "$BUILD_SH" "$(merge "$BASE" "$BUILD_SH")")" FAIL
+# A long file list after the match does not hide it.
+expect large-pr "$(gate large-pr "$LARGE" "$(merge "$BASE" "$LARGE")")" FAIL
+grep -q "no Mac boot of them is recorded" "$WORK/gate-large-pr/out" || fail "large-pr: it failed for another reason"
 expect booted "$(gate booted "$BUMP" "$M_BUMP" '[]' "$(booted)")" PASS
 expect stranger "$(gate stranger "$BUMP" "$M_BUMP" '[]' "$(booted someone)")" FAIL
 expect other-kernel "$(gate other-kernel "$BUMP" "$M_BUMP" '[]' "$BUMP=[$(status success "$(fp "$BASE")" Sanne x)]")" FAIL

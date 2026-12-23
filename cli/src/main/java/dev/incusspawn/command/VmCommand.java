@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
@@ -179,7 +180,7 @@ public class VmCommand extends BaseCommand {
             var pool = incus.findCowPool();
             out.println();
             // The kernel log and uptime are what a running instance's root printed (#3159)
-            out.println(BuildOutput.guestText(new IncusDiagnostics(incus).getSystemDiagnostics(pool)));
+            out.println(SecretRedactor.scrubGuest(new IncusDiagnostics(incus).getSystemDiagnostics(pool)).text());
             out.println("(full VM log at " + Environment.vmLogFile() + ")");
             return exitCode(connError);
         }

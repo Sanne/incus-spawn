@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.TerminalText;
+import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -44,25 +45,13 @@ final class BuildProgress {
      *  ({@link SecretRedactor#scrubGuest}, #1878): only the raw text still shows some secrets.
      *  The command is the template's, and saved beside them, so it is scrubbed the same way
      *  ({@link RepoCloner#commandText}, #1886). */
-    record StepProgress(StepState state, String activity, String note, boolean noteHighlight, String detail, String log,
-                        String step, String command) {
+    record StepProgress(StepState state, String activity, String note, boolean noteHighlight, String detail,
+                        ScrubbedText log, String step, ScrubbedText command) {
         StepProgress {
             activity = activity == null ? null : OutputFormat.oneLine(activity);
             note = note == null ? null : OutputFormat.oneLine(note);
-            var scrubbedLog = log == null ? null : SecretRedactor.scrubGuest(log);
-            // A detail that ends in the log's last line, alone or after a prefix such as a prime's
-            // "prime `cmd` failed: ", takes that line from the scrubbed log: alone, a key's last
-            // line has no BEGIN header to be known by (#1882 review)
-            if (detail != null && scrubbedLog != null) {
-                var rawLast = lastShownLine(log);
-                if (!rawLast.isEmpty() && detail.endsWith(rawLast)) {
-                    detail = detail.substring(0, detail.length() - rawLast.length()) + lastShownLine(scrubbedLog);
-                }
-            }
-            detail = detail == null ? null : OutputFormat.oneLine(SecretRedactor.scrubGuest(detail));
-            log = scrubbedLog;
+            detail = detail == null ? null : OutputFormat.oneLine(SecretRedactor.scrubGuest(detail).text());
             step = step == null ? null : OutputFormat.oneLine(step);
-            command = command == null ? null : RepoCloner.commandText(command);
         }
 
         static StepProgress running(String activity) { return new StepProgress(StepState.RUNNING, activity, null, false, null, null, null, null); }
@@ -71,7 +60,18 @@ final class BuildProgress {
         static StepProgress doneHighlight(String note) { return new StepProgress(StepState.DONE, null, note, true, null, null, null, null); }
         static StepProgress failed(String detail, String log) { return failed(null, null, detail, log); }
         static StepProgress failed(String step, String command, String detail, String log) {
-            return new StepProgress(StepState.FAILED, null, null, false, detail, log, step, command);
+            var scrubbedLog = log == null ? null : SecretRedactor.scrubGuest(log);
+            // A detail that ends in the log's last line, alone or after a prefix such as a prime's
+            // "prime `cmd` failed: ", takes that line from the scrubbed log: alone, a key's last
+            // line has no BEGIN header to be known by (#1882 review)
+            if (detail != null && scrubbedLog != null) {
+                var rawLast = lastShownLine(log);
+                if (!rawLast.isEmpty() && detail.endsWith(rawLast)) {
+                    detail = detail.substring(0, detail.length() - rawLast.length()) + scrubbedLog.lastFilledLine().text();
+                }
+            }
+            return new StepProgress(StepState.FAILED, null, null, false, detail, scrubbedLog, step,
+                    command == null ? null : RepoCloner.commandText(command));
         }
     }
 
@@ -134,7 +134,7 @@ final class BuildProgress {
         var last = tail[tail.length - 1].text().strip();
         BuildOutput.warn(stepDetail == null || stepDetail.equals(last) ? TerminalText.format("%s failed", label)
                 : TerminalText.format("%s failed: %s", label, TerminalText.line(stepDetail)), tail);
-        throw failure.withStepOutput(label.text() + " failed:\n" + progress.log().strip() + "\n\n");
+        throw failure.withStepOutput(label.text() + " failed:\n" + progress.log().text().strip() + "\n\n");
     }
 
     private static String blankToNull(String text) {
@@ -356,7 +356,7 @@ final class BuildProgress {
      */
     static String dnfFailureLine(String out) {
         var advice = out.indexOf(DNF_ADVICE);
-        return lastNonEmptyLine(advice < 0 ? out : out.substring(0, advice));
+        return lastNonEmptyLine(advice < 0 ? out : out.substring(0, advice)).text();
     }
 
     /** Accumulate a streamed dnf line into {@code log} and, if it's a progress line,
@@ -402,7 +402,7 @@ final class BuildProgress {
     static StepProgress stepFrom(IncusClient.ExecResult result) {
         if (result.success()) return StepProgress.done(null);
         var combined = combinedOutput(result);
-        return StepProgress.failed(lastNonEmptyLine(combined), combined);
+        return StepProgress.failed(lastNonEmptyLine(combined).text(), combined);
     }
 
     /** Render one animated progress line, aligned across running/done/failed states.
@@ -462,9 +462,8 @@ final class BuildProgress {
      * where no {@link StepProgress} scrubs it, and alone a key's last line has no BEGIN header to
      * be known by ({@link SecretRedactor#scrubGuest}, #1890).
      */
-    static String lastNonEmptyLine(String text) {
-        if (text == null || text.isEmpty()) return "";
-        return lastShownLine(SecretRedactor.scrubGuest(text));
+    static ScrubbedText lastNonEmptyLine(String text) {
+        return SecretRedactor.scrubGuest(text).lastFilledLine();
     }
 
     /** Last non-empty line of some text as a terminal shows it, or "" if none. */

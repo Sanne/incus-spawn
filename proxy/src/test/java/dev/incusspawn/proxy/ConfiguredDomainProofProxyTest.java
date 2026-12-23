@@ -144,8 +144,8 @@ class ConfiguredDomainProofProxyTest {
                 .setPort(443)
                 .setURI(path);
         int status = client.request(options)
-                .compose(req -> req.putHeader("Authorization", authorization).send())
-                .compose(resp -> resp.body().map(b -> resp.statusCode()))
+                .compose(req -> req.putHeader("Authorization", authorization).send()
+                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         assertEquals(200, status);
         return received.get(domain + path);

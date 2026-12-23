@@ -12,6 +12,7 @@ import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.CredentialCheck;
+import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.CommandLog;
@@ -374,7 +375,7 @@ public class BuildCommand extends BaseCommand {
         var empty = TerminalText.literal("");
         shownLines.addAll(List.of(empty, saved == null ? TerminalText.literal("Commands the definitions ran:")
                 : format("Commands the definitions ran, also kept in %s:", line(saved)), empty));
-        for (var logged : lines) shownLines.add(TerminalText.guest(logged));
+        shownLines.addAll(lines);
         BuildOutput.frame(shownLines.toArray(TerminalText[]::new));
     }
 
@@ -1565,15 +1566,16 @@ public class BuildCommand extends BaseCommand {
                 var log = vm ? incus.qmpLogOrNull(buildName) : incus.getLog(buildName);
                 if (vm) diagnosedVmLog = log == null ? "" : log;
                 if (log != null && !log.isBlank()) {
-                    var lines = log.lines()
+                    // Scrubbed before the cut: the end of a key has no BEGIN header to be known by
+                    var lines = SecretRedactor.scrubGuest(log.lines()
                             .filter(l -> !l.contains("No security context received"))
-                            .toList();
+                            .collect(java.util.stream.Collectors.joining("\n"))).lines();
                     if (lines.isEmpty()) {
                         appendDiag(diag, "  " + logName + ": (no actionable entries)");
                     } else {
                         var tail = lines.subList(Math.max(0, lines.size() - 20), lines.size());
                         appendDiag(diag, "  " + logName + " (last " + tail.size() + " lines):");
-                        tail.forEach(l -> appendDiag(diag, "    " + l));
+                        appendDiagLines(diag, tail);
                     }
                 }
                 if (vm) {
@@ -1635,7 +1637,7 @@ public class BuildCommand extends BaseCommand {
                             appendDiag(diag, "  Cause: " + dmesgCause);
                         }
                         appendDiag(diag, "  Kernel log (dmesg):");
-                        dmesg.lines().forEach(l -> appendDiag(diag, "    " + l));
+                        appendDiagLines(diag, SecretRedactor.scrubGuest(dmesg).lines());
                     }
                 }
             }
@@ -1650,9 +1652,21 @@ public class BuildCommand extends BaseCommand {
      * kept, and in the report.
      */
     private static void appendDiag(StringBuilder diag, String line) {
-        BuildOutput.failureDetail(TerminalText.guest(line.stripTrailing()));
+        BuildOutput.failureDetail(TerminalText.guest(SecretRedactor.scrubGuest(line.stripTrailing())));
         // Raw: the report's scrub sees what showing it would hide (#1878), and makes it safe
         diag.append(line).append('\n');
+    }
+
+    /**
+     * Lines a log holds, indented under what {@link #appendDiag} named it, on the screen and in the
+     * report. They come from the whole log scrubbed, since a key's body alone has no BEGIN header
+     * to be known by.
+     */
+    private static void appendDiagLines(StringBuilder diag, List<ScrubbedText> logged) {
+        for (var line : logged) {
+            BuildOutput.failureDetail(format("    %s", TerminalText.guest(line)));
+            diag.append("    ").append(line.text()).append('\n');
+        }
     }
 
     /** How Incus says a VM's disk needs virtiofsd, which the host lacks (#3480): it then tries 9p, which cannot be hot-plugged. */
@@ -1890,12 +1904,12 @@ public class BuildCommand extends BaseCommand {
      * {@code text} for the saved failure report, made safe to show and scrubbed of what a scrub
      * of it raw or as shown finds (#1864, #1878): colour codes can split a proof that only matches
      * once they are gone, and a control byte turned into a space or a carriage return dropping a
-     * line can hide a secret's shape. The error line quotes a failed command's stderr raw, the
-     * diagnostics ({@link #appendDiag}) quote the LXC log and dmesg raw, and step output arrives
-     * scrubbed so already ({@code Container.failed}, {@code StepProgress}).
+     * line can hide a secret's shape. The error line quotes a failed command's stderr raw; the
+     * logs the diagnostics quote ({@link #appendDiagLines}) and step output arrive scrubbed so
+     * already ({@code Container.failed}, {@code StepProgress}).
      */
     private static String scrubbed(String text) {
-        return SecretRedactor.scrubGuest(text);
+        return SecretRedactor.scrubGuest(text).text();
     }
 
     /** Whether the build's container exists: only then is there one to report on and to promote. */
@@ -1906,6 +1920,10 @@ public class BuildCommand extends BaseCommand {
     boolean reportBuildFailure(String buildName, String canonicalName, String errorLine, Exception cause) {
         // The message can quote what a template chose, and only isx's own line breaks are kept:
         // each line is made safe as it is reported (#1228). Why the build failed is an error.
+        // It can quote a failed command's stderr too, so it is scrubbed before it is shown. A carriage
+        // return there becomes a line of its own first: the scrub keeps a line's last frame alone,
+        // which would drop isx's words before it
+        errorLine = errorLine == null ? null : scrubbed(errorLine.replace("\r\n", "\n").replace('\r', '\n'));
         // A missing virtiofsd is said with its fix, and the VM's state would only bury it (#3480)
         boolean virtiofsdRefused = errorLine != null && NO_VIRTIOFSD_REFUSAL.matcher(errorLine).find() && Platform.isLinux();
         boolean noVirtiofsd = virtiofsdRefused && hostLacksVirtiofsd();
@@ -1917,7 +1935,7 @@ public class BuildCommand extends BaseCommand {
         // output can hold the build's own proofs, which a login shell exports
         var stepOutput = cause instanceof IncusException ie && ie.stepOutput() != null
                 ? scrubbed(ie.stepOutput()) : "";
-        errorLine = scrubbed(errorLine);
+        errorLine = errorLine == null ? "" : errorLine;
 
         // Resolve the host log path first; the path-traversal guard in buildFailureLogFile can
         // throw for a malformed template name, and that must not abort failure handling.

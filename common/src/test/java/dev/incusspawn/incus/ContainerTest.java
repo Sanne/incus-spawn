@@ -146,6 +146,24 @@ class ContainerTest {
         assertEquals(java.util.List.of(once, once), recorded.events());
     }
 
+    /**
+     * A warning shows the end of the output, which can start inside a key: the scrub sees the whole
+     * output first, since a key's body alone has no BEGIN header to be known by (#3163).
+     */
+    @Test
+    void aFailedCommandsWarningShowsNoSecretEvenWhenItsStartIsCut() {
+        // The armour is put together at run time, so a secret scanner does not take this for a key
+        var armour = "-----";
+        var printed = armour + "BEGIN PRIVATE KEY" + armour + "\nfake-key-body\n" + armour + "END PRIVATE KEY" + armour + "\n"
+                + "line\n".repeat(dev.incusspawn.util.BuildOutput.FAILED_OUTPUT_LINES - 2) + "https://u:hunter2@host/repo\n";
+        var recorded = new dev.incusspawn.util.RecordingOutput();
+        Container.failed(recorded, dev.incusspawn.util.TerminalText.literal("The failed command printed:"), "failed",
+                new IncusClient.ExecResult(1, printed, ""));
+        var details = String.join("\n", recorded.events().getFirst().details());
+        org.junit.jupiter.api.Assertions.assertFalse(details.contains("fake-key-body") || details.contains("hunter2"), details);
+        assertTrue(details.endsWith("https://u:<isx:redacted:url-credentials>@host/repo"), details);
+    }
+
     /** A verbose failure shows its end, where it says why, not thousands of lines in one warning. */
     @Test
     void aLongFailedOutputShowsItsLastLines() {

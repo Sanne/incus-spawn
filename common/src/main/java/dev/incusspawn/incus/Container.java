@@ -85,22 +85,21 @@ public class Container {
 
     /**
      * The failure of a command that printed {@code result}: a warning to {@code out} with the end
-     * of what it printed, shown as text, since a tool's run step or an install script decides that
+     * of what it printed, scrubbed and shown as text, since a tool's run step or an install script decides that
      * (#1588), and the exception to throw, carrying all of it for the build's failure report, which
      * keeps what the warning's {@link BuildOutput#FAILED_OUTPUT_LINES} leave out, scrubbed as the
      * output was printed and as it is shown ({@link SecretRedactor#scrubGuest}, #1878).
      */
     public static IncusException failed(Output out, TerminalText title, String message, IncusClient.ExecResult result) {
-        var lines = TerminalText.guestLines(result.stdout(), result.stderr());
-        var failure = new IncusException(message);
-        if (lines.length == 0) return failure;
-        out.warn(title, TerminalText.lastOf(lines));
-        // Under its title, and set apart from the diagnostics the failure report adds after it
         var streams = BuildOutput.guestStreams(result.stdout(), result.stderr());
+        var failure = new IncusException(message);
+        if (streams.length == 0) return failure;
+        out.warn(title, TerminalText.lastOf(TerminalText.guestLines(SecretRedactor.scrubGuest(streams))));
+        // Under its title, and set apart from the diagnostics the failure report adds after it
         var printed = new String[streams.length + 1];
         printed[0] = title.text() + "\n";
         System.arraycopy(streams, 0, printed, 1, streams.length);
-        return failure.withStepOutput(SecretRedactor.scrubGuest(printed) + "\n");
+        return failure.withStepOutput(SecretRedactor.scrubGuest(printed).text() + "\n");
     }
 
     public String name() {

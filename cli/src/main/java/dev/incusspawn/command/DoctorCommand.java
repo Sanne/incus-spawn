@@ -53,6 +53,7 @@ import dev.incusspawn.vm.VmAgentClient;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.vm.VmException;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.SecretRedactor;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -1118,12 +1119,12 @@ public class DoctorCommand extends BaseCommand {
                                 CowPoolBacking::runCapturingStderr, DoctorCommand::makeDisksDir,
                                 // The explanation can quote what the command printed: shown as text
                                 (msg, details) -> BuildOutput.warn(lines(msg),
-                                        details.stream().map(TerminalText::guest).toArray(TerminalText[]::new)));
+                                        TerminalText.guestLines(SecretRedactor.scrubGuest(String.join("\n", details)))));
                         if (created.result().exitCode() != 0) {
                             var why = CowPoolBacking.failureExplanation(created.result().stderr());
                             throw new RuntimeException("Failed to create pool: " + (why.isEmpty()
                                     ? "Incus did not say why; check that the 'loop' kernel module is loaded (sudo modprobe loop)"
-                                    : String.join(" ", why)));
+                                    : SecretRedactor.scrubGuest(String.join(" ", why)).text()));
                         }
                     });
         }
@@ -1136,7 +1137,8 @@ public class DoctorCommand extends BaseCommand {
     private static void makeDisksDir() {
         var mkdir = CowPoolBacking.runCapturingStderr("sudo", "mkdir", "-p", CowPoolBacking.DISKS_DIR);
         if (mkdir.exitCode() != 0) {
-            throw new RuntimeException("Failed to create " + CowPoolBacking.DISKS_DIR + ": " + mkdir.stderr().strip());
+            throw new RuntimeException("Failed to create " + CowPoolBacking.DISKS_DIR + ": "
+                    + SecretRedactor.scrubGuest(mkdir.stderr()).strip());
         }
     }
 

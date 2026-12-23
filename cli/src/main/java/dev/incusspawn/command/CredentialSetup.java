@@ -12,6 +12,7 @@ import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NamespaceAccounts;
 import dev.incusspawn.tool.GhSetup;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
@@ -1745,7 +1746,7 @@ class CredentialSetup {
                 if (exited.code() != 0 || stdout.isBlank()) {
                     var detail = !stderr.isBlank() ? stderr : stdout;
                     return AuthResult.unchecked(
-                            "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(detail) + ")")
+                            "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(SecretRedactor.scrubGuest(detail).text()) + ")")
                             + ". Run 'gcloud auth login'.");
                 }
                 accessToken = stdout;

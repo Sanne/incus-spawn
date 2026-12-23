@@ -5,11 +5,11 @@ import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.util.TerminalText.number;
 
+import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
-import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
@@ -279,33 +279,22 @@ public final class NpmGlobalInstall {
     private static IncusException withSkipReasons(Container c, IncusException skipped, IncusClient.ExecResult npm) {
         var reasons = skipReasons(npm);
         if (reasons.isEmpty()) return skipped;
-        c.out().warn(literal("npm's log says why:"), TerminalText.lastOf(TerminalText.guestLines(reasons.toArray(String[]::new))));
-        return skipped.withStepOutput("npm's log says why:\n" + String.join("\n", reasons) + "\n\n");
+        c.out().warn(literal("npm's log says why:"), TerminalText.lastOf(TerminalText.guestLines(reasons.toArray(ScrubbedText[]::new))));
+        return skipped.withStepOutput("npm's log says why:\n" + String.join("\n", reasons.stream().map(ScrubbedText::text).toList()) + "\n\n");
     }
 
     /**
      * The lines of npm's verbose log that say why it dropped something, as text: an install
-     * script decides what they hold (#1588). Each is scrubbed as npm printed it and as it is shown
-     * ({@link SecretRedactor#scrubGuest}, #1878), since the failure report keeps them.
+     * script decides what they hold (#1588). They are taken from the whole log scrubbed
+     * ({@link SecretRedactor#scrubGuest}, #1878), since the failure report keeps them and a line
+     * of a key's body alone has no BEGIN header to be known by.
      */
-    static List<String> skipReasons(IncusClient.ExecResult npm) {
-        var raw = npm.stdout() + "\n" + npm.stderr();
-        // A control string can run across raw lines (#1920), so a shown line is the raw text
-        // between the line breaks it shows, found through where each shown character came from
-        var shown = BuildOutput.shownGuestText(raw);
-        var text = shown.text();
-        var reasons = new ArrayList<String>();
-        for (int line = 0, rawLine = 0; line <= text.length(); ) {
-            int end = text.indexOf('\n', line);
-            if (end < 0) end = text.length();
-            int rawEnd = end < text.length() ? shown.source()[end] : raw.length();
-            var lower = text.substring(line, end).toLowerCase();
-            if (lower.contains("fail") || lower.contains("error")) {
-                reasons.add(SecretRedactor.scrubGuest(raw.substring(rawLine, rawEnd)));
-            }
-            line = end + 1;
-            rawLine = rawEnd + 1;
-        }
-        return List.copyOf(reasons);
+    static List<ScrubbedText> skipReasons(IncusClient.ExecResult npm) {
+        return SecretRedactor.scrubGuest(npm.stdout() + "\n" + npm.stderr()).lines().stream()
+                .filter(l -> {
+                    var lower = l.text().toLowerCase();
+                    return lower.contains("fail") || lower.contains("error");
+                })
+                .toList();
     }
 }

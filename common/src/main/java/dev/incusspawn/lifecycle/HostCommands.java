@@ -1,5 +1,7 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.config.SecretRedactor;
+import dev.incusspawn.util.TerminalText;
 import java.time.Duration;
 import java.util.List;
 
@@ -13,6 +15,15 @@ public interface HostCommands {
     record Result(int exit, String output) {
         public boolean ok() {
             return exit == 0;
+        }
+
+        /**
+         * The last line it printed that says something, for a message about its failure, from the
+         * whole output scrubbed: the program can quote a credential.
+         */
+        public TerminalText lastLine() {
+            var last = SecretRedactor.scrubGuest(output).lastFilledLine();
+            return last.isBlank() ? TerminalText.literal("(no output)") : TerminalText.guest(last);
         }
     }
 

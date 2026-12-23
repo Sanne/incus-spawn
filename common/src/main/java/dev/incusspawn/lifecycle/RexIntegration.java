@@ -8,7 +8,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tailscale.RexBridgeState;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -284,11 +283,11 @@ public final class RexIntegration implements HostIntegration {
                     return;
                 }
                 if (!retrying) {
-                    out.step(format("Could not add %s to Rex yet (%s); isx tries again on its next start.", shown, line(lastLine(added.output()))));
+                    out.step(format("Could not add %s to Rex yet (%s); isx tries again on its next start.", shown, added.lastLine()));
                     record(name, RETRY);
                     return;
                 }
-                out.warn(format("Could not add %s to Rex: %s", shown, line(lastLine(added.output()))),
+                out.warn(format("Could not add %s to Rex: %s", shown, added.lastLine()),
                         format("Add it yourself: rex hosts add -- %s %s", shown, line(String.join(" ", wanted))));
                 record(name, NOT_ADDED);
                 return;
@@ -424,7 +423,7 @@ public final class RexIntegration implements HostIntegration {
             edit.add(label);
             var edited = rex(edit.toArray(String[]::new));
             if (!edited.ok()) {
-                out.warn(format("Could not update %s in Rex: %s", shown, line(lastLine(edited.output()))),
+                out.warn(format("Could not update %s in Rex: %s", shown, edited.lastLine()),
                         format("isx tries again on its next start, or update it yourself: rex hosts edit %s -- %s",
                                 line(String.join(" ", wanted.stream().map(e -> "--endpoint " + e).toList())), line(label)));
                 return;
@@ -483,7 +482,7 @@ public final class RexIntegration implements HostIntegration {
                 if (label != null) {
                     var removed = rex("hosts", "remove", "--", label);
                     if (!removed.ok()) {
-                        out.warn(format("Could not remove %s from Rex: %s", shown, line(lastLine(removed.output()))),
+                        out.warn(format("Could not remove %s from Rex: %s", shown, removed.lastLine()),
                                 format("Remove it yourself: rex hosts remove %s", line(label)));
                         return false;
                     }
@@ -570,7 +569,7 @@ public final class RexIntegration implements HostIntegration {
     /** The hosts {@code rex hosts list --json} lists, each a {@code {host, from, held}} object. */
     private List<JqValue> listed() {
         var listed = rex("hosts", "list", "--json");
-        if (!listed.ok()) throw new IllegalStateException("rex hosts list: " + lastLine(listed.output()));
+        if (!listed.ok()) throw new IllegalStateException("rex hosts list: " + listed.lastLine());
         return Jjq.parseForeign(listed.output(), "rex hosts list --json").path("hosts").asList().stream()
                 .map(entry -> entry.path("host")).toList();
     }
@@ -669,10 +668,5 @@ public final class RexIntegration implements HostIntegration {
     /** Record the id Rex gave isx's host and the endpoints it was given. */
     private void record(String name, String id, List<String> endpoints) throws IOException {
         IntegrationRecord.write(record(name), id + "\n" + String.join(" ", endpoints) + "\n");
-    }
-
-    private static String lastLine(String output) {
-        var lines = output.strip().lines().toList();
-        return lines.isEmpty() ? "(no output)" : OutputFormat.oneLine(lines.getLast());
     }
 }

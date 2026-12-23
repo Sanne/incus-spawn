@@ -296,9 +296,9 @@ class CredentialProofProxyTest {
             // As every SDK sends a JSON body; a test's own extraHeaders replace it
             if (body != null && !noContentType) req.putHeader("Content-Type", "application/json");
             extraHeaders.forEach(req::putHeader);
-            return body == null ? req.send() : req.send(body);
-        }).compose(resp -> resp.body().map(b -> resp.statusCode()))
-                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            return (body == null ? req.send() : req.send(body))
+                    .compose(resp -> resp.body().map(b -> resp.statusCode()));
+        }).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
     Received request(boolean websocket, String host, String header, String value) throws Exception {
@@ -392,8 +392,8 @@ class CredentialProofProxyTest {
                 .setServer(SocketAddress.inetSocketAddress(proxy.mitmPort(), "127.0.0.1"))
                 .setHost(GEMINI).setPort(443).setURI("/v1beta/models/m:generateContent");
         var answer = client.request(options).compose(req -> req.putHeader("x-goog-api-key", proof)
-                        .putHeader("Content-Type", "application/json").send(GEMINI_BODY))
-                .compose(resp -> resp.body().map(b -> resp.statusCode() + " " + b))
+                        .putHeader("Content-Type", "application/json").send(GEMINI_BODY)
+                        .compose(resp -> resp.body().map(b -> resp.statusCode() + " " + b)))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         assertTrue(answer.startsWith("403 "), answer);
         var error = JqValues.parseStrict(answer.substring(4)).path("error");
@@ -431,8 +431,8 @@ class CredentialProofProxyTest {
                 .setServer(SocketAddress.inetSocketAddress(proxy.mitmPort(), "127.0.0.1"))
                 .setHost(OPENAI).setPort(443).setURI("/v1/responses");
         var answer = client.request(options).compose(req -> req.putHeader("Authorization", "Bearer " + proof)
-                        .putHeader("Content-Type", "application/json").send("{\"model\":\"gpt-5\"}"))
-                .compose(resp -> resp.body().map(b -> resp.statusCode() + " " + b))
+                        .putHeader("Content-Type", "application/json").send("{\"model\":\"gpt-5\"}")
+                        .compose(resp -> resp.body().map(b -> resp.statusCode() + " " + b)))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         assertTrue(answer.startsWith("403 "), answer);
         var error = JqValues.parseStrict(answer.substring(4)).path("error");

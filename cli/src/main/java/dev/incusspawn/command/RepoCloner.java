@@ -22,6 +22,7 @@ import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalProgress;
 import dev.incusspawn.command.BuildProgress.StepProgress;
 import dev.incusspawn.command.BuildProgress.StepState;
+import dev.incusspawn.config.ScrubbedText;
 
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -253,7 +254,7 @@ class RepoCloner {
             try {
                 var result = container.sh(COVER_STAGING_DIRECTORY);
                 if (result.success()) return;
-                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + result.stderr().strip());
+                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + SecretRedactor.scrubGuest(result.stderr()).strip());
             } catch (Exception e) {
                 why = e.getMessage();
             }
@@ -1054,7 +1055,7 @@ class RepoCloner {
         // concise inline label; the full log is preserved and printed on failure.
         var first = combinedOutput(result);
         if (!GuestProvisioning.untrustedCertificate(first)) {
-            return PrimeRun.failed(command, first, lastNonEmptyLine(first), false);
+            return PrimeRun.failed(command, first, lastNonEmptyLine(first).text(), false);
         }
         onRetry.run();
         // A runtime the helper left unbound may not be the prime's: run it again all the same, and
@@ -1088,7 +1089,7 @@ class RepoCloner {
         return GuestProvisioning.untrustedCertificate(second)
                 ? new PrimeRun(false, command, both.strip() + "\n--- isx ---\n" + UNTRUSTED_AFTER_BIND, STILL_UNTRUSTED, true, true)
                 // The label is the second run's last line, from the log it ends, scrubbed whole (#1893 review)
-                : PrimeRun.failed(command, both, second.isBlank() ? "" : lastNonEmptyLine(both), true);
+                : PrimeRun.failed(command, both, second.isBlank() ? "" : lastNonEmptyLine(both).text(), true);
     }
 
     /** Run a repo's prime commands in turn, stopping at the first that fails. Returns true on
@@ -1103,7 +1104,7 @@ class RepoCloner {
             // a repo's prime is the one step whose command the template, not isx, wrote.
             // The failure line shows a long or multi-line command shortened, so the reason
             // after it survives the terminal's width; the output shows it whole.
-            var command = commandText(run.command());
+            var command = commandText(run.command()).text();
             var failed = "prime `" + shortCommand(command) + "` failed";
             // StepProgress scrubs the command itself, from the text the template wrote
             states.set(idx, StepProgress.failed("prime", run.command(),
@@ -1134,7 +1135,7 @@ class RepoCloner {
      * they do from a guest's output. It is scrubbed before and after it is shown, as what it
      * printed is: a control byte shown as a space can end a credential's shape early (#1886).
      */
-    static String commandText(String command) {
+    static ScrubbedText commandText(String command) {
         return SecretRedactor.scrubGuest(commandSource(command));
     }
 
@@ -1189,8 +1190,8 @@ class RepoCloner {
                 var header = "─── " + step + " output: " + name + " ───";
                 var footer = "─── end " + step + " output: " + name + " ───";
                 // The command leads the output, and the report keeps it however long that is.
-                var command = progress.command() == null ? "" : prompted(progress.command()) + "\n";
-                var log = progress.log() == null ? "" : progress.log();
+                var command = progress.command() == null ? "" : prompted(progress.command().text()) + "\n";
+                var log = progress.log();
                 // The command's start, then the end of its log as a guest's lines, under one warning;
                 // the report keeps more.
                 var shownLines = new ArrayList<TerminalText>();
@@ -1198,7 +1199,7 @@ class RepoCloner {
                 shownLines.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(log))));
                 BuildOutput.warn(format("%s output: %s", line(step), line(name)), shownLines.toArray(TerminalText[]::new));
                 output.append(header).append('\n');
-                output.append((command + BuildOutput.lastLines(log, 100)).strip()).append('\n');
+                output.append((command + log.lastLines(100).text()).strip()).append('\n');
                 output.append(footer).append("\n\n");
             }
         }
@@ -1259,7 +1260,7 @@ class RepoCloner {
     static String firstGitError(String text) {
         if (text == null || text.isEmpty()) return "";
         String lastNonEmpty = "";
-        for (var line : SecretRedactor.scrubGuest(text).split("\n")) {
+        for (var line : SecretRedactor.scrubGuest(text).text().split("\n")) {
             var trimmed = line.strip();
             if (trimmed.isEmpty()) continue;
             if (trimmed.startsWith("fatal:") || trimmed.startsWith("error:")) return trimmed;

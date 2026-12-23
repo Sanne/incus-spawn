@@ -30,8 +30,10 @@ trap 'rm -f "$ERR"' EXIT
 # A PR touching none of the inputs leaves its merge's inputs as its base's, whatever the base did
 # meanwhile; most PRs end here, without waiting for GitHub's merge.
 # The API lists at most 3000 files, so a longer list proves nothing.
+# Matched in bash, not by a grep -q: in a pipe under pipefail its writer's SIGPIPE makes a match a
+# miss, and any grep that could not run would read as one too, which here passes the PR (#3532).
 files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-if [ "$(printf '%s\n' "$files" | grep -c .)" -lt 3000 ] && ! printf '%s\n' "$files" | grep -qE '^appliance/(build\.sh|kernel/)'; then
+if [ "$(printf '%s\n' "$files" | grep -c .)" -lt 3000 ] && ! [[ $files =~ (^|$'\n')appliance/(build\.sh|kernel/) ]]; then
     echo "The PR changes neither appliance/build.sh nor appliance/kernel/: no Mac boot needed."
     exit 0
 fi
