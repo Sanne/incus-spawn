@@ -644,6 +644,8 @@ Key design:
 - `/health` includes the proxy's `pid` only for host callers (`MitmProxy.isHostCaller`); keep any other host-only detail behind the same check, since containers reach this endpoint.
   `ProxyService.signalAccountRefresh()` reads it at signalling time and falls back to `fuser` for older proxies, as `isx proxy stop` does for a proxy started by hand (`stopManualProxy`, #155: `fuser` finds nothing on macOS or without psmisc).
   A branch passes its health check's `ProxyHealthCheck.Reached` instead, whose PID is signalled only while the process holding it has the start time read with that answer; never signal a remembered PID without that check (#3373).
+  Never signal a PID, reported or found by the port, that `ProxyProcess.is` does not recognise as the proxy (#3400).
+  A new way to install or launch `isx-proxy` must be one it recognises, with a case in `ProxyProcessTest`, or its proxy gets no refresh and `isx proxy stop` refuses it.
   Tests must never send it: `TempHome` (common, `lifecycle`) and `IsolatedHome` (cli, `command`) swap the signaller for a counter (`ProxyService.replaceAccountRefreshSignal`, `proxySignals()`) for the test classes that `@ExtendWith` them.
   Protection is opt-in, so a test reaching any caller -- branch, destroy, clean, an account change -- must run under one of them, never add a seam of its own (#871).
 - ChatGPT sessions for Codex (#1332, experimental) go through `ChatGptRoute`, ahead of every domain check but host routes', for `chatgpt.com` and `auth.openai.com` while some `openai` account has `type: chatgpt`.
