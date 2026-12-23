@@ -129,6 +129,23 @@ class BranchUnbuiltTemplateTest {
         assertEquals("an instance named 'q1' already exists.", errors.getFirst().msg());
     }
 
+    /** A name Incus refuses costs a person no template build before they hear of it (#3163). */
+    @Test
+    void aTargetNameIncusRefusesFailsBeforePromptingToBuild() {
+        var daemon = new FakeIncusDaemon();
+        var cmd = command(daemon, "my_box", "tpl-quarkus");
+        var prompts = ScriptedPrompts.lines("y");
+        cmd.testPrompts = prompts;
+
+        var recorded = RecordingOutput.during(() -> assertNull(cmd.create("tpl-quarkus")));
+
+        assertTrue(cmd.built.isEmpty(), cmd.built.toString());
+        assertTrue(prompts.conversation().isEmpty());
+        var errors = recorded.events(RecordingOutput.Kind.ERROR);
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().msg().startsWith("'my_box' is not an instance name ("), errors.toString());
+    }
+
     @Test
     void withoutTerminalRefusesUnbuiltTemplateWithBuildHint() {
         var daemon = new FakeIncusDaemon();

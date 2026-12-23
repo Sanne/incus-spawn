@@ -565,7 +565,12 @@ public class BranchCommand extends BaseCommand {
             reportNotBuilt(shown);
             return false;
         }
-        // Fail before building if the target instance name is already taken.
+        // Fail before building if the target instance name is one Incus refuses, or already taken.
+        var nameProblem = InstanceName.problem(name);
+        if (nameProblem != null) {
+            BuildOutput.error(lines(nameProblem));
+            return false;
+        }
         if (incus.exists(name)) {
             BuildOutput.error(format("an instance named '%s' already exists.", line(name)));
             return false;
