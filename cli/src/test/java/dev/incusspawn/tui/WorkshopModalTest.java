@@ -136,7 +136,7 @@ class WorkshopModalTest {
     }
 
     private void open() {
-        modal.open(WorkshopDesk.waiting(store));
+        modal.open(WorkshopDesk.waiting(store, List.of()));
     }
 
     private void press(KeyEvent... keys) {
@@ -201,7 +201,7 @@ class WorkshopModalTest {
         assertFalse(screen(80, 24).contains("Read request"));
 
         request("tpl-one", "I need it now");
-        modal.update(WorkshopDesk.waiting(store));
+        modal.update(WorkshopDesk.waiting(store, List.of()));
 
         var screen = screen(80, 24);
         assertTrue(screen.contains("Read request") && screen.contains("I need it now"), screen);
@@ -380,7 +380,7 @@ class WorkshopModalTest {
         assertTrue(screen(80, 24).contains("End the workshop"));
 
         stageCreate("s1", "tpl-two", "name: tpl-two\nparent: tpl-minimal\n", "");
-        modal.update(WorkshopDesk.waiting(store));
+        modal.update(WorkshopDesk.waiting(store, List.of()));
 
         var screen = screen(80, 24);
         assertTrue(screen.contains("NEW tpl-two") && !screen.contains("End the workshop"), screen);
@@ -425,7 +425,7 @@ class WorkshopModalTest {
         press(KeyEvent.ofChar('b'));
         assertEquals(List.of(List.of("tpl-web")), builds);
 
-        modal.openAfterBuild(WorkshopDesk.waiting(store), afterBuild);
+        modal.openAfterBuild(WorkshopDesk.waiting(store, List.of()), afterBuild);
 
         var screen = screen(80, 24);
         assertTrue(screen.contains("Built tpl-web") && screen.contains("End the workshop and destroy workshop-s1? (Y/n)")
@@ -440,7 +440,7 @@ class WorkshopModalTest {
         press(KeyEvent.ofChar('b'));
         store.discardSession("s1");
 
-        modal.openAfterBuild(WorkshopDesk.waiting(store), afterBuild);
+        modal.openAfterBuild(WorkshopDesk.waiting(store, List.of()), afterBuild);
 
         var screen = screen(80, 24);
         assertTrue(screen.contains("already ended") && screen.contains("isx branch web-1 --from tpl-web")
@@ -740,6 +740,34 @@ class WorkshopModalTest {
 
         var screen = screen(80, 24);
         assertTrue(screen.contains(Glyphs.CURSOR + " "), screen);
+    }
+
+    private WorkshopDesk.Waiting listed(String id, int proposals, boolean kept) throws IOException {
+        var meta = store.loadRequired(id).metadata();
+        return new WorkshopDesk.Waiting(id, meta.instanceName(), meta.updatedAt(), proposals, 0, kept);
+    }
+
+    /** A kept session has an entry with nothing in it, which is no reason to take the question back. */
+    @Test
+    void theQuestionToEndStaysWhenAKeptSessionChangedAndNothingWaits() throws Exception {
+        saveTheOnlyProposal();
+        stageCreate("s1", "tpl-two", "name: tpl-two\nparent: tpl-minimal\n", "");
+        store.unstageAll("s1", store.loadRequired("s1").stagedEntries());
+
+        modal.update(new WorkshopDesk.Summary(List.of(listed("s1", 0, true)), List.of()));
+
+        assertTrue(screen(80, 24).contains("End the workshop"), screen(80, 24));
+    }
+
+    @Test
+    void theListCursorStaysOnItsSessionWhenTheOrderChanges() throws Exception {
+        store.createSession("s2", ReadTier.BUILTIN, "workshop-s2", "tpl-agent", null);
+        modal.open(new WorkshopDesk.Summary(List.of(listed("s1", 0, true), listed("s2", 0, true)), List.of()));
+
+        modal.update(new WorkshopDesk.Summary(List.of(listed("s2", 1, true), listed("s1", 0, true)), List.of()));
+        press(KeyEvent.ofKey(KeyCode.ENTER));
+
+        assertEquals("s1", modal.session().id());
     }
 
     @Test
