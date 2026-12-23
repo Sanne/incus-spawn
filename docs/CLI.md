@@ -1001,7 +1001,10 @@ In the TUI, `W` on a template starts a workshop that improves it, as `isx worksh
 `N` starts one for a new template, as `isx workshop` does.
 
 While a workshop runs in another terminal, the header counts its proposals and read requests.
-Press `v` to review them: allow or deny each read request, then save the files, save and build them, or discard them.
+It also counts the workshops you kept, or whose terminal closed.
+
+Press `v` to open the review: allow or deny each read request, then save the files, save and build them, or discard them.
+For a kept workshop, it also shows the commands that return to its agent and end it.
 
 Once you have saved everything and nothing else waits, isx asks whether to end the workshop.
 After "Save and build" it asks when the build has succeeded.

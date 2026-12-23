@@ -174,8 +174,11 @@ final class MainScreen {
         // A warning above takes the running badge's place; the workshop badge below does not
         boolean warned = centreW > 0;
         // What the workshop sessions have waiting (#3340): after the warnings, where it fits
-        var workshop = workshopBadge(tui.workshopSummary);
-        if (workshop != null && area.width() - leftW - gaugeW - centreW - workshop.length() >= 1) {
+        int workshopRoom = area.width() - leftW - gaugeW - centreW - 1;
+        var workshop = workshopBadge(tui.workshopSummary, true);
+        // The kept ones give way first: they never hide that an agent waits
+        if (workshop != null && workshop.length() > workshopRoom) workshop = workshopBadge(tui.workshopSummary, false);
+        if (workshop != null && workshop.length() <= workshopRoom) {
             boolean asks = tui.workshopSummary.readRequests() > 0;
             centre.add(Span.styled(workshop, asks ? Style.EMPTY.bold().fg(tui.theme.statusWarning()).bg(bg)
                     : Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
@@ -203,16 +206,20 @@ final class MainScreen {
     }
 
     /**
-     * The header's workshop badge, null when nothing waits: the read requests first, since an agent
-     * waits on them, led by the warning glyph, then the proposals, then the key that reviews them.
+     * The header's workshop badge, null when nothing waits and none is kept: the read requests first, since an agent
+     * waits on them, led by the warning glyph, then the proposals, then the workshops no terminal has
+     * open, which run on until a person resumes or ends them (#3478), then the key that shows them.
+     * Without {@code withKept}, the form for a narrow header, the kept ones are left out.
      */
-    static String workshopBadge(dev.incusspawn.command.WorkshopDesk.Summary summary) {
+    static String workshopBadge(dev.incusspawn.command.WorkshopDesk.Summary summary, boolean withKept) {
         if (summary == null || summary.isEmpty()) return null;
         var parts = new ArrayList<String>();
         int reads = summary.readRequests();
         int proposals = summary.proposals();
         if (reads > 0) parts.add(reads + (reads == 1 ? " read request" : " read requests"));
         if (proposals > 0) parts.add(proposals + (proposals == 1 ? " proposal" : " proposals"));
+        if (withKept && summary.kept() > 0) parts.add(summary.kept() + " kept");
+        if (parts.isEmpty()) return null;
         return "  " + (reads > 0 ? Glyphs.WARNING + " " : "") + "Workshop: " + String.join(", ", parts)
                 + " (" + WorkshopModal.KEY + ")";
     }

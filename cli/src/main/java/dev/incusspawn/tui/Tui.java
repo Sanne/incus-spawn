@@ -4790,9 +4790,12 @@ public class Tui {
         if (now - workshopPolledAt < WORKSHOP_POLL_MS || !workshopPolling.compareAndSet(false, true)) return;
         workshopPolledAt = now;
         var store = workshopStore;
+        // From the last listing, so the poll asks Incus nothing
+        var instances = (allEntries != null ? allEntries : entries).stream()
+                .filter(e -> e.workshopSession() != null).map(InstanceInfo::metadata).toList();
         workshopWorker.execute(UiThread.leaving(() -> {
             try {
-                var summary = WorkshopDesk.waiting(store);
+                var summary = WorkshopDesk.waiting(store, instances);
                 onUiThread.add(() -> {
                     summary.unreadable().forEach(why -> Warnings.warn(drawing, lines(why)));
                     if (!summary.equals(workshopSummary)) {

@@ -34,7 +34,8 @@ import java.util.function.Consumer;
 
 /**
  * The {@code v} dialog: what the workshop sessions proposed and asked to read, reviewed while their
- * agents work in another terminal (#3340). Its list names each session with something waiting, and
+ * agents work in another terminal (#3340). Its list names each session with something waiting and
+ * each kept workshop, whose view starts with how to return to it and end it (#3478), and
  * a session shows its read requests first, one at a time, then its files with their diffs, what they
  * reach on the host and what the check found, as {@code isx workshop review} shows them.
  *
@@ -172,10 +173,17 @@ final class WorkshopModal {
 
     // ── state ────────────────────────────────────────────────────────────────
 
-    /** Called when the dialog opens: the only session waiting at once, else the list. */
+    /**
+     * Called when the dialog opens: the only session with work at once, whatever else is kept, or
+     * the only one there is; else the list. Esc goes back to the list when it holds others.
+     */
     void open(Summary waiting) {
         reset(waiting);
-        if (waiting.sessions().size() == 1) show(waiting.sessions().getFirst().sessionId(), false);
+        var sessions = waiting.sessions();
+        if (sessions.size() == 1 || sessions.stream().filter(WorkshopDesk.Waiting::hasWork).count() == 1) {
+            // Those with work come first
+            show(sessions.getFirst().sessionId(), sessions.size() > 1);
+        }
     }
 
     /** Called when the build a save asked for succeeded: the save's session, to ask about its end. */
@@ -218,13 +226,18 @@ final class WorkshopModal {
 
     /** The sessions as the TUI's poll found them; the open session is read again when it changed. */
     void update(Summary waiting) {
+        var pointed = listCursor < summary.sessions().size() ? summary.sessions().get(listCursor).sessionId() : null;
         summary = waiting;
-        listCursor = Math.min(listCursor, Math.max(0, waiting.sessions().size() - 1));
+        // The order changes when a kept session gets work: the cursor stays on its session
+        var there = pointed == null ? null : waiting.find(pointed);
+        listCursor = there != null ? waiting.sessions().indexOf(there)
+                : Math.min(listCursor, Math.max(0, waiting.sessions().size() - 1));
         if (session == null || busy != null || confirmingDiscard || confirmingProxy != null || ended) return;
         var now = waiting.find(session.id());
         if (confirmingEnd) {
-            // The agent asked for more: the workshop is not over. A poll from before the save is older.
-            if (now == null || !now.updatedAt().isAfter(session.updatedAt())) return;
+            // The agent asked for more: the workshop is not over. A poll from before the save is older,
+            // and a kept session has an entry with nothing waiting.
+            if (now == null || !now.hasWork() || !now.updatedAt().isAfter(session.updatedAt())) return;
             confirmingEnd = false;
         }
         // A session that could not be read is read again only once the poll sees it change
@@ -300,7 +313,8 @@ final class WorkshopModal {
                 if (mine != reading) return;
                 busy = null;
                 if (shown != null) {
-                    session = shown;
+                    var listed = summary.find(id);
+                    session = listed == null ? shown : shown.onInstance(listed.instance());
                     if (!nothingWaits(shown)) saved = null;
                     confirmingEnd = asks;
                     endDrawn = false;
@@ -592,8 +606,10 @@ final class WorkshopModal {
 
     /** That the instance is kept, and the commands that return to it and end it. */
     private static List<Said> kept(Session session) {
-        return List.of(new Said(Kind.PLAIN, session.instance() + " is kept, with its agent and your conversation."),
-                new Said(Kind.PLAIN, "Return to it: isx workshop --resume " + session.instance()),
+        // Without a recorded name, the session's short id, which both commands take too
+        var name = OutputFormat.oneLine(WorkshopDesk.label(session.instance(), session.id()));
+        return List.of(new Said(Kind.PLAIN, name + " is kept, with its agent and your conversation."),
+                new Said(Kind.PLAIN, "Return to it: isx workshop --resume " + name),
                 new Said(Kind.PLAIN, "End it later: isx workshop review --discard " + StagingStore.shortId(session.id())));
     }
 
@@ -701,6 +717,7 @@ final class WorkshopModal {
             if (waiting.readRequests() > 0) {
                 parts.add(waiting.readRequests() + (waiting.readRequests() == 1 ? " read request" : " read requests"));
             }
+            if (waiting.kept()) parts.add("kept");
             var row = OutputFormat.oneLine(WorkshopDesk.label(waiting.instance(), waiting.sessionId())) + ": " + String.join(", ", parts);
             boolean current = i == listCursor;
             var wrapped = ModalRenderer.wrapText(row, width - 2);
@@ -737,6 +754,11 @@ final class WorkshopModal {
         if (saved != null) {
             savedLines(lines);
             return lines;
+        }
+        var listed = summary.find(session.id());
+        if (!ended && listed != null && listed.kept()) {
+            for (var kept : kept(session)) wrapped(lines, kept.text(), dim(), "");
+            lines.add(Line.styled("", text()));
         }
         var request = currentRead();
         if (request != null) {

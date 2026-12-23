@@ -15,11 +15,13 @@ import dev.incusspawn.workshop.WorkshopManifest.Operation;
 import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -37,10 +39,19 @@ import java.util.stream.Collectors;
  */
 public final class WorkshopDesk {
 
-    /** One session with something waiting, as the TUI's indicator counts it. */
-    public record Waiting(String sessionId, String instance, Instant updatedAt, int proposals, int readRequests) {}
+    /**
+     * One session with something waiting, as the TUI's indicator counts it. {@code kept} says that no
+     * terminal has its agent though its instance is there: such a session is listed with nothing waiting too.
+     */
+    public record Waiting(String sessionId, String instance, Instant updatedAt, int proposals, int readRequests,
+                          boolean kept) {
+        /** Whether the agent proposed or asked for something: false for a session listed only because it is kept. */
+        public boolean hasWork() {
+            return proposals > 0 || readRequests > 0;
+        }
+    }
 
-    /** Every session with something waiting; the sessions that could not be read are named with why. */
+    /** Every session with something waiting or kept; the sessions that could not be read are named with why. */
     public record Summary(List<Waiting> sessions, List<String> unreadable) {
         public static final Summary EMPTY = new Summary(List.of(), List.of());
 
@@ -52,11 +63,16 @@ public final class WorkshopDesk {
             return sessions.stream().mapToInt(Waiting::readRequests).sum();
         }
 
+        /** How many workshops are kept: their instances stay until a person resumes or ends them. */
+        public int kept() {
+            return (int) sessions.stream().filter(Waiting::kept).count();
+        }
+
         public boolean isEmpty() {
             return sessions.isEmpty();
         }
 
-        /** The session named {@code id}, or null when it has nothing waiting. */
+        /** The session named {@code id}, or null when it has nothing waiting and is not kept. */
         public Waiting find(String id) {
             return sessions.stream().filter(w -> w.sessionId().equals(id)).findFirst().orElse(null);
         }
@@ -104,6 +120,11 @@ public final class WorkshopDesk {
             return proposals.stream().map(Proposal::proxy).filter(Objects::nonNull).toList();
         }
 
+        /** This session, with {@code name} for its instance: the manifest keeps the old one after a rename. */
+        public Session onInstance(String name) {
+            return new Session(id, name, instanceId, tier, updatedAt, reads, proposals, errors, warnings, widening, hasErrors, round);
+        }
+
         /** What the save writes: exactly what was shown. */
         List<StagedEntry> shown() {
             return round == null ? List.of() : round.ordered();
@@ -139,8 +160,14 @@ public final class WorkshopDesk {
         this.review = review;
     }
 
-    /** Every session holding proposals or read requests; never throws, naming what it could not read. */
-    public static Summary waiting(StagingStore store) {
+    /**
+     * Every session holding proposals or read requests, and every kept one; never throws, naming what
+     * it could not read. {@code instances} are the instances stamped with a session, as Incus lists
+     * them: only a session whose own instance is among them, never a copy of it alone, can be kept,
+     * so only its lock is asked about. Those with work come first, since an agent may wait on it, and
+     * each has its instance's name as it is now.
+     */
+    public static Summary waiting(StagingStore store, List<JqValue> instances) {
         List<String> ids;
         try {
             ids = store.listSessions();
@@ -152,13 +179,17 @@ public final class WorkshopDesk {
         for (var id : ids) {
             try {
                 var manifest = store.load(id).orElse(null);
-                if (manifest == null || !manifest.hasPendingWork()) continue;
-                waiting.add(new Waiting(id, manifest.metadata().instanceName(), manifest.metadata().updatedAt(),
-                        manifest.stagedEntries().size(), manifest.pendingReadRequests().size()));
+                if (manifest == null) continue;
+                var name = WorkshopSessions.match(instances, manifest.metadata()).name();
+                boolean kept = name != null && !store.isOpen(id);
+                if (!kept && !manifest.hasPendingWork()) continue;
+                waiting.add(new Waiting(id, name != null ? name : manifest.metadata().instanceName(), manifest.metadata().updatedAt(),
+                        manifest.stagedEntries().size(), manifest.pendingReadRequests().size(), kept));
             } catch (IOException | RuntimeException e) {
                 unreadable.add("workshop session " + StagingStore.shortId(id) + " could not be read: " + WorkshopReview.messageOf(e));
             }
         }
+        waiting.sort(Comparator.comparing(Waiting::hasWork).reversed());
         return new Summary(List.copyOf(waiting), List.copyOf(unreadable));
     }
 

@@ -363,6 +363,94 @@ class TuiWorkshopTest {
         assertTrue(header.contains("Workshop: 1 proposal (v)") && header.contains("1 container running"), header);
     }
 
+    /** #3478: a workshop whose terminal closed runs on, so the header says so and the dialog says how to go back. */
+    @Test
+    void aWorkshopNoTerminalHasOpenIsCountedAsKeptAndTheDialogSaysHowToReturn() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        tui.allEntries = InstanceListing.collectEntries(daemon.client().listJson());
+
+        try (var open = store.open(SESSION)) {
+            assertEquals("", workshopHeader(tui, 1), "its agent is open in a terminal");
+        }
+        // s1 has no instance and nothing waiting, so it is not counted
+        assertTrue(workshopHeader(tui, 3).contains("Workshop: 1 kept (v)"), screen(tui));
+
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(5), runner);
+        var dialog = screen(tui);
+        assertTrue(dialog.contains("isx workshop --resume workshop-0123abcd")
+                && dialog.contains("isx workshop review --discard 0123abcd"), dialog);
+    }
+
+    /** A raw copy carries the session's stamp, but 'isx workshop --resume' never goes back to one. */
+    @Test
+    void aCopyLeftWithoutItsWorkshopIsNotCountedAsKept() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "id-own");
+        var tui = tui(false);
+        daemon.instance("backup", "container", "Stopped",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION, "volatile.uuid", "id-copy"));
+        tui.allEntries = InstanceListing.collectEntries(daemon.client().listJson());
+        assertEquals("", workshopHeader(tui, 1));
+
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION, "volatile.uuid", "id-own"));
+        tui.allEntries = InstanceListing.collectEntries(daemon.client().listJson());
+        assertTrue(workshopHeader(tui, 3).contains("Workshop: 1 kept (v)"), screen(tui));
+    }
+
+    /** An agent waiting on an answer never sits behind an idle workshop, which Esc still leads to. */
+    @Test
+    void theOnlySessionWithWorkOpensAtOnceWhateverElseIsKept() throws Exception {
+        // Its id sorts before s1
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordPendingRead("s1", new PendingReadRequest(DefinitionKind.TEMPLATE, "tpl-one", "user",
+                null, "", Instant.now()));
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("id-own"));
+        tui.allEntries = InstanceListing.collectEntries(daemon.client().listJson());
+        assertTrue(workshopHeader(tui, 1).contains("1 read request, 1 kept"), screen(tui));
+
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(3), runner);
+        var opened = screen(tui);
+        assertTrue(opened.contains("Workshop workshop-s1") && opened.contains("Read request"), opened);
+
+        press(tui, KeyEvent.ofKey(KeyCode.ESCAPE));
+        var list = screen(tui);
+        assertTrue(list.indexOf("workshop-s1: 1 read request") < list.indexOf("workshop-0123abcd: kept")
+                && list.contains("workshop-s1: 1 read request"), list);
+    }
+
+    /** The instances table and isx workshop list show the new name, so the dialog does too. */
+    @Test
+    void aRenamedKeptWorkshopIsShownUnderItsNewName() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "id-own");
+        var tui = tui(false);
+        daemon.instance("myshop", "container", "Running", workshopWithId("id-own"));
+        tui.allEntries = InstanceListing.collectEntries(daemon.client().listJson());
+        workshopHeader(tui, 1);
+
+        press(tui, KeyEvent.ofChar('v'));
+        tui.handleEvent(TickEvent.of(3), runner);
+
+        var dialog = screen(tui);
+        assertTrue(dialog.contains("myshop is kept") && dialog.contains("isx workshop --resume myshop"), dialog);
+    }
+
+    /** The header line once a new poll has landed, or "" when it says nothing of a workshop. */
+    private String workshopHeader(Tui tui, int tick) throws Exception {
+        tui.workshopPolledAt = Long.MIN_VALUE / 2;
+        tui.handleEvent(TickEvent.of(tick), runner);
+        tui.handleEvent(TickEvent.of(tick + 1), runner);
+        var header = screen(tui).lines().findFirst().orElse("");
+        return header.contains("Workshop:") ? header : "";
+    }
+
     @Test
     void aNewPollStartsOnlyAfterTheLastOneEnded() throws Exception {
         var tui = tui(true);
@@ -374,9 +462,13 @@ class TuiWorkshopTest {
 
     @Test
     void theBadgeSaysOnlyWhatWaits() {
-        assertNull(MainScreen.workshopBadge(WorkshopDesk.Summary.EMPTY));
-        var proposals = new WorkshopDesk.Summary(List.of(new WorkshopDesk.Waiting("s1", "w", Instant.EPOCH, 2, 0)), List.of());
-        assertEquals("  Workshop: 2 proposals (v)", MainScreen.workshopBadge(proposals));
+        assertNull(MainScreen.workshopBadge(WorkshopDesk.Summary.EMPTY, true));
+        var proposals = new WorkshopDesk.Summary(List.of(new WorkshopDesk.Waiting("s1", "w", Instant.EPOCH, 2, 0, false)), List.of());
+        assertEquals("  Workshop: 2 proposals (v)", MainScreen.workshopBadge(proposals, true));
+        var kept = new WorkshopDesk.Summary(List.of(new WorkshopDesk.Waiting("s1", "w", Instant.EPOCH, 1, 0, true)), List.of());
+        assertEquals("  Workshop: 1 proposal, 1 kept (v)", MainScreen.workshopBadge(kept, true));
+        // A header too narrow for both still says what waits
+        assertEquals("  Workshop: 1 proposal (v)", MainScreen.workshopBadge(kept, false));
     }
 
     @Test

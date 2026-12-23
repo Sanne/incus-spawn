@@ -1484,6 +1484,10 @@ The TUI starts a workshop and reviews one without a second command (#3340).
 `W` on the templates table lends the terminal to `isx workshop <template>`, as a build or a shell borrows it, and the TUI reads the templates again on return.
 `N` does the same for `isx workshop` without a template, so it needs no selected row.
 A poll reads the staging store every `Tui.WORKSHOP_POLL_MS` off the UI thread (`Tui.pollWorkshop`, `WorkshopDesk.waiting`), and the header's badge counts the proposals and read requests waiting, led by the warning glyph while an agent waits on a read.
+It also counts the kept workshops, as `isx workshop list` calls a session whose instance is there and which no terminal has open, since such an instance runs on with nothing else pointing at it.
+`v` opens the only session with proposals or read requests at once, whatever else is kept, and the list puts such sessions first, so an agent that waits never sits behind an idle workshop.
+The poll asks Incus nothing: it finds each session's own instance in the TUI's last listing, by the recorded id as `isx workshop list` does (`WorkshopSessions.match`), and asks only for those sessions' locks (`StagingStore.isOpen`).
+What this gives up: a kept workshop's instance destroyed elsewhere is counted until the listing is read again, and another process that asks for the same lock at the same moment sees the workshop as open until it asks again.
 `v` opens `WorkshopModal`, the review without a terminal: `WorkshopDesk` gives it the same round, diffs, reach and findings as `isx workshop review`, through `WorkshopReview`'s own methods, so the two cannot show different things.
 Read requests come first, one at a time, and the files can be saved only once none is waiting, which `l` defers for the dialog's life.
 A save writes exactly what was shown (`StagingApplier.applyReviewed`), and a save and build then lends the terminal to `isx build` for the templates it wrote, unless the directory the TUI started in has a project that would replace one of them.

@@ -127,18 +127,21 @@ final class WorkshopSessions {
      * An export imported beside the original keeps its id: of several with it, the recorded name decides.
      */
     static Match match(JqValue listing, WorkshopManifest.SessionMetadata recorded) {
+        return match(listing != null && listing.isArray() ? listing.asList() : List.<JqValue>of(), recorded);
+    }
+
+    /** {@link #match(JqValue, WorkshopManifest.SessionMetadata)} in {@code instances}, as Incus lists each. */
+    static Match match(List<JqValue> instances, WorkshopManifest.SessionMetadata recorded) {
         var name = recorded.instanceName() == null || recorded.instanceName().isBlank()
                 ? StagingStore.INSTANCE_PREFIX + StagingStore.shortId(recorded.sessionId()) : recorded.instanceName();
         var candidates = new ArrayList<JqValue>();
         var others = new ArrayList<String>();
-        if (listing != null && listing.isArray()) {
-            for (var node : listing.asList()) {
-                if (!recorded.sessionId().equals(WorkshopLaunch.sessionOf(node))) continue;
-                if (recorded.instanceId() != null ? recorded.instanceId().equals(idOf(node)) : name.equals(node.pathText("name", null))) {
-                    candidates.add(node);
-                } else {
-                    others.add(node.pathText("name", ""));
-                }
+        for (var node : instances) {
+            if (!recorded.sessionId().equals(WorkshopLaunch.sessionOf(node))) continue;
+            if (recorded.instanceId() != null ? recorded.instanceId().equals(idOf(node)) : name.equals(node.pathText("name", null))) {
+                candidates.add(node);
+            } else {
+                others.add(node.pathText("name", ""));
             }
         }
         var own = candidates.size() == 1 ? candidates.getFirst()
