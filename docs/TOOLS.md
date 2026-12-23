@@ -1110,6 +1110,9 @@ When a branch gets less memory than that, isx warns, names the tools that ask fo
 A VM gets at least the total by default, up to 60% of the host's memory.
 A template from a cloned project gets the warning, but never more memory than the usual default.
 
+On macOS, a container cannot get more memory than the VM that runs the instances has.
+When that VM is too small for the tools, the warning says so, and how to give the VM more if the Mac has enough.
+
 ### MCP Servers
 
 A tool declares each MCP server it provides once, under `mcp:`.

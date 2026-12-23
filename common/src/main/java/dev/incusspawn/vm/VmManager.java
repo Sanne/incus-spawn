@@ -11,6 +11,7 @@ import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
+import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.OwnSession;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.Platform;
@@ -211,6 +212,28 @@ public final class VmManager {
         int pct = Platform.isMacOS() ? 40 : 60;
         long limitMiB = totalBytes * pct / 100 / (1024 * 1024);
         return (int) Math.max(MIN_MEMORY_MIB, limitMiB);
+    }
+
+    /**
+     * The RAM of the VM that runs the instances, in bytes: what its launcher was started with, or
+     * what a start would give it when that cannot be read.
+     */
+    public static long memoryBytes() {
+        long pid = readPid();
+        int running = pid <= 0 ? -1
+                : memoryArgument(ProcessHandle.of(pid).flatMap(h -> h.info().arguments()).orElse(new String[0]));
+        return (running > 0 ? running : detectMemoryMiB()) * MemorySize.MIB;
+    }
+
+    /** The value of {@code --memory} in a launcher's arguments ({@link #launcherCommand}), or -1. */
+    static int memoryArgument(String... args) {
+        int option = List.of(args).indexOf("--memory");
+        if (option < 0 || option + 1 >= args.length) return -1;
+        try {
+            return Integer.parseInt(args[option + 1]);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     public static String diskSize() {
