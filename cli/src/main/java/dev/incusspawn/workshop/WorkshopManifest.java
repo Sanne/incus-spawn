@@ -159,11 +159,21 @@ public record WorkshopManifest(
         }
     }
 
-    /** One explicitly approved definition on the session's per-file read allowlist. */
-    public record AllowedRead(DefinitionKind kind, String name, String path) {
+    /**
+     * One explicitly approved definition on the session's per-file read allowlist: its whole file,
+     * or with {@link ReadTier#METADATA} only what that tier shows of a definition.
+     */
+    public record AllowedRead(DefinitionKind kind, String name, String path, ReadTier tier) {
         public AllowedRead {
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(name, "name");
+            if (tier != ReadTier.FULL && tier != ReadTier.METADATA) {
+                throw new IllegalArgumentException("An allowed read is full or metadata, not " + tier);
+            }
+        }
+
+        public AllowedRead(DefinitionKind kind, String name, String path) {
+            this(kind, name, path, ReadTier.FULL);
         }
     }
 
@@ -343,12 +353,14 @@ public record WorkshopManifest(
         if (metadata.instanceId() != null) meta.put("instanceId", metadata.instanceId());
 
         var allowlist = JqArray.arrayBuilder();
+        var metadataAllowlist = JqArray.arrayBuilder();
         for (var allowed : readAllowlist) {
             var item = JqObject.builder(3)
                     .put("kind", allowed.kind().wireName())
                     .put("name", allowed.name());
             if (allowed.path() != null) item.put("path", allowed.path());
-            allowlist.add(item.build());
+            // Under a key of their own: an older isx takes every readAllowlist entry for a whole file
+            (allowed.tier() == ReadTier.FULL ? allowlist : metadataAllowlist).add(item.build());
         }
 
         var pending = JqArray.arrayBuilder();
@@ -379,11 +391,12 @@ public record WorkshopManifest(
             entries.add(item.build());
         }
 
-        return JqObject.builder(6)
+        return JqObject.builder(7)
                 .put("version", version)
                 .put("metadata", meta.build())
                 .put("readTier", readTier.wireName())
                 .put("readAllowlist", allowlist.build())
+                .put("metadataAllowlist", metadataAllowlist.build())
                 .put("pendingReadRequests", pending.build())
                 .put("stagedEntries", entries.build())
                 .build()
@@ -420,13 +433,10 @@ public record WorkshopManifest(
             var readTier = ReadTier.fromWire(requireString(obj, "readTier"));
 
             var allowlist = new ArrayList<AllowedRead>();
-            for (var item : requireArray(obj, "readAllowlist")) {
-                var a = asObject(item, "readAllowlist[]");
-                allowlist.add(new AllowedRead(
-                        DefinitionKind.fromWire(requireString(a, "kind")),
-                        requireString(a, "name"),
-                        optionalString(a, "path")
-                ));
+            for (var item : requireArray(obj, "readAllowlist")) allowlist.add(allowedRead(item, ReadTier.FULL));
+            // Absent from a manifest an older isx wrote
+            if (obj.getField("metadataAllowlist") instanceof JqArray listed) {
+                for (var item : listed.asList()) allowlist.add(allowedRead(item, ReadTier.METADATA));
             }
 
             var pending = new ArrayList<PendingReadRequest>();
@@ -474,6 +484,12 @@ public record WorkshopManifest(
     private static JqObject asObject(JqValue value, String context) {
         if (value instanceof JqObject obj) return obj;
         throw new IllegalArgumentException("Expected object for " + context);
+    }
+
+    private static AllowedRead allowedRead(JqValue item, ReadTier tier) {
+        var a = asObject(item, "readAllowlist[]");
+        return new AllowedRead(DefinitionKind.fromWire(requireString(a, "kind")), requireString(a, "name"),
+                optionalString(a, "path"), tier);
     }
 
     private static List<JqValue> requireArray(JqObject parent, String key) {

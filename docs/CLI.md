@@ -899,6 +899,9 @@ Write or improve a template with your coding agent, which runs in an instance of
 The agent reads isx's documentation and definitions, tries packages and commands in the instance, and proposes template files.
 Nothing it proposes changes your templates until you review it on the host.
 
+Name a template to improve it, or a new one to create it.
+If the name is close to one you have, isx asks which you mean.
+
 [Let your agent write an isx template](guides/workshop.md) goes through a workshop step by step.
 
 ```shell
@@ -914,9 +917,13 @@ isx workshop [<template>] [options]
 | `--resume=<instance>` | Go back to the agent of a workshop you kept, or whose terminal closed, instead of starting a new one |
 
 Without `--read`, isx asks, when you have templates or tools of your own.
+When you name a template of yours to improve, the agent may read its file, and isx says so without asking.
+The agent also sees the names, parents, descriptions and tools of the templates it builds on.
+
+`--read` decides for all of them, the template you name included.
 `builtin` keeps them from the agent, `metadata` shows their names, parents, descriptions and tools, and `full` shows the files.
 
-With `full`, isx names each file that holds text that looks like a credential, and the agent reads a marker in its place.
+isx names each file it shows whole that holds text that looks like a credential, and the agent reads a marker in its place.
 The agent can ask to read more as it works, and you answer in the review.
 From another terminal, `isx workshop review` answers while the agent stays open, and an agent waiting for the answer goes on by itself.
 

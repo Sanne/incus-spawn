@@ -1415,6 +1415,14 @@ What this gives up: a proposal the agent changes during a review costs the perso
 `isx workshop` is the one command that makes a session (`WorkshopLaunch`, #3339).
 It asks everything before the agent takes the terminal: what the agent may read, then which repository it works on.
 The read question counts exactly the files the read gate guards, `tpl-agent` included, and is skipped only when there are none (#3474).
+Naming a template of the person's lets the agent read its file: isx says so and does not ask, since the person has just asked for that file to be improved (#3475).
+It records the file in the session's allowlist, and each of the person's templates it builds on at the `metadata` level, which shows what that tier shows and never the file.
+What this gives up: the file reaches the agent without a yes of its own, and only `--read`, which then decides for the named template too, keeps it back.
+A name that no template has but one is close to is asked about first, since a typo would otherwise start a new template.
+The names are compared without `tpl-`, which would make any two short names close.
+A name is refused when the file in effect for it is not one the workshop can improve: the project defines it, or a file that would define or override it does not load.
+Such a file is found by the `name:` line it holds, else by its file name.
+One that a parent of the template needs is only warned of, since the workshop can still improve the template.
 A full read first names each file in which `SecretRedactor` finds a credential, so the person knows a marker replaces it.
 
 The session's manifest is written before the branch, since the workshop server refuses an instance whose session it cannot find.
@@ -1433,7 +1441,7 @@ A shallow clone is not offered as a copy, since its bundle names parents it does
 Git runs on the host with `core.fsmonitor` off, so the checkout's configuration starts no program.
 What this gives up: an agent sees neither the person's uncommitted work nor their unpushed commits on a remote clone, and the option says so.
 
-The brief holds the goal, where the repository is, what it may read, and the `craft-template` playbook, which the server also serves as a prompt.
+The brief holds the goal, which says whether the template is new and whether the agent can read it first, where the repository is, what it may read, and the `craft-template` playbook, which the server also serves as a prompt.
 It is written to `~/WORKSHOP.md` in the instance, and the agent's first message is one line pointing at it (`WorkshopLaunch.KICKOFF`, #3486).
 The person's first screen is that line, not forty lines of instructions shown as their own words.
 An agent that takes no first message on its command line (Antigravity CLI) gets the line from the person, and the whole brief is the message only when writing the file failed.

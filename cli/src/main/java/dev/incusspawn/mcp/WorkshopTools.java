@@ -1576,7 +1576,9 @@ final class WorkshopTools {
 
     /**
      * The tier first: {@code full} reads every definition. Else the allowlist, only for the very
-     * file the person approved: a name another file now defines is another request.
+     * file the person approved: a name another file now defines is another request. An entry can
+     * also show no more than the {@code metadata} tier does, as for the parents of the template
+     * the workshop improves (#3475).
      */
     static Grant grant(WorkshopManifest manifest, DefinitionKind kind, String name, Path source) {
         if (manifest.readTier() == ReadTier.FULL) return Grant.FULL;
@@ -1584,7 +1586,9 @@ final class WorkshopTools {
         for (var allowed : manifest.readAllowlist()) {
             if (allowed.kind() != kind || !allowed.name().equals(name) || allowed.path() == null) continue;
             try {
-                if (Path.of(allowed.path()).toAbsolutePath().normalize().equals(here)) return Grant.FULL;
+                if (Path.of(allowed.path()).toAbsolutePath().normalize().equals(here)) {
+                    return allowed.tier() == ReadTier.FULL ? Grant.FULL : Grant.METADATA;
+                }
             } catch (InvalidPathException e) {
                 // Not a path, so not this file
             }

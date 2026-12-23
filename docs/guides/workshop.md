@@ -38,7 +38,7 @@ To start from a repository you have not cloned, pass its URL with `--repo`, and 
 
 ## Tell the agent what you need
 
-The agent opens in a new instance, and asks what the template is for.
+The agent opens in a new instance, reads its instructions and asks what the template is for.
 Antigravity CLI starts without a first message, so isx prints the line to give it.
 
 Say what you want to do in the instances you will branch, and what to call the template:
@@ -113,7 +113,7 @@ It should pass without installing anything first.
 If the template does not clone your project, put your code in that machine first.
 
 If something is missing, `isx workshop tpl-my-app` starts a workshop that improves the template.
-Expect a read request for your current file, unless you let the agent read your files whole.
+The agent may read your current file, since you named it.
 
 ## Keep the workshop for later
 
