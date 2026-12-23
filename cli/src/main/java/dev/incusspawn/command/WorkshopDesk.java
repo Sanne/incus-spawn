@@ -348,14 +348,32 @@ public final class WorkshopDesk {
     }
 
     /**
-     * {@link #holdsSessionOrThrow}, where a read that fails counts as held, as in the launcher: a
-     * passing fault never ends the workshop. Not for deciding to destroy the instance.
+     * The name that the instance of session {@code id} has now: {@code instance}, or its new name after
+     * a rename, which only the id recorded for it shows. Null when it is gone. An export imported beside
+     * the original keeps its id, so with several of them, none of that name, this throws: either may be a backup.
+     * A single one may be a backup too, once the original is gone: a caller that destroys it under another name says so.
      */
-    public static boolean holdsSession(IncusClient incus, String instance, String id, String recordedId) {
+    public static String instanceNowOrThrow(IncusClient incus, String instance, String id, String recordedId) {
+        if (holdsSessionOrThrow(incus, instance, id, recordedId)) return instance;
+        if (recordedId == null) return null;
+        var found = incus.listJsonConfig().asList().stream()
+                .filter(node -> WorkshopDiscard.isSessions(node, id, recordedId))
+                .map(node -> node.pathText("name", null)).toList();
+        if (found.size() > 1) {
+            throw new IllegalStateException("several instances may be this workshop's: " + String.join(", ", found));
+        }
+        return found.isEmpty() ? null : found.getFirst();
+    }
+
+    /**
+     * {@link #instanceNowOrThrow}, where a read that fails counts as {@code instance} still there, as in
+     * the launcher: a session is never ended on a guess.
+     */
+    public static String instanceNow(IncusClient incus, String instance, String id, String recordedId) {
         try {
-            return holdsSessionOrThrow(incus, instance, id, recordedId);
+            return instanceNowOrThrow(incus, instance, id, recordedId);
         } catch (RuntimeException e) {
-            return true;
+            return instance;
         }
     }
 

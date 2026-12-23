@@ -1011,6 +1011,9 @@ After "Save and build" it asks when the build has succeeded.
 Enter ends it, which destroys the instance, the agent's conversation and every file that is only in the instance.
 What you saved stays on the host.
 
+If the workshop's instance now has another name, isx names both, and Enter keeps it.
+It may be a backup that you imported, so type `y` to destroy it.
+
 Press `n` to keep the instance, and isx shows the commands that return to it and end it later.
 Either way, isx shows how to build the saved templates and branch from them.
 

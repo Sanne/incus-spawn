@@ -220,6 +220,131 @@ class TuiWorkshopTest {
         assertTrue(daemon.client().exists("workshop-0123abcd"));
     }
 
+    /**
+     * A rename keeps the instance's id, so the session is not ended as if the instance were gone. An
+     * imported backup keeps it too and may be the only copy left, so Enter keeps it.
+     */
+    @Test
+    void aRenamedInstanceIsOfferedForDestructionUnderItsNewName() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("myshop", "container", "Running", workshopWithId("uuid-own"));
+
+        var asked = saveTheOnlyProposal(tui);
+        assertTrue(asked.contains("End the workshop workshop-0123abcd and destroy myshop? (y/N)")
+                && asked.contains("backup of it that you imported") && asked.contains("N/Enter Keep it"), asked);
+
+        press(tui, KeyEvent.ofChar('y'));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+        assertFalse(daemon.client().exists("myshop"));
+        assertFalse(store.listSessions().contains(SESSION));
+    }
+
+    @Test
+    void enterKeepsAnImportedBackupWhoseWorkshopIsGone() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("backup", "container", "Stopped", workshopWithId("uuid-own"));
+        saveTheOnlyProposal(tui);
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(daemon.client().exists("backup"));
+        assertTrue(store.listSessions().contains(SESSION));
+        assertTrue(screen(tui).contains("backup is kept"), screen(tui));
+    }
+
+    /** A backup has the same id, but the delete was reached: only the name destroyed says how it went. */
+    @Test
+    void aStepThatFailsAfterTheDeleteIsNotTakenForAKeptBackup() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("uuid-own"));
+        daemon.instance("backup", "container", "Stopped", workshopWithId("uuid-own"));
+        saveTheOnlyProposal(tui);
+        // IsolatedHome puts the signal back
+        dev.incusspawn.proxy.ProxyService.replaceAccountRefreshSignal(() -> {
+            throw new IllegalStateException("no signal");
+        });
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 12; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertFalse(daemon.client().exists("workshop-0123abcd"));
+        assertTrue(daemon.client().exists("backup"));
+        assertFalse(store.listSessions().contains(SESSION));
+        assertTrue(screen(tui).contains("workshop-0123abcd is destroyed"), screen(tui));
+    }
+
+    /** Renamed while the question waited: the yes named the old name, so nothing goes, the session included. */
+    @Test
+    void anInstanceRenamedAfterTheQuestionIsKeptWithItsSession() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running", workshopWithId("uuid-own"));
+        saveTheOnlyProposal(tui);
+        daemon.client().rename("workshop-0123abcd", "myshop");
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(screen(tui).contains("it is now named myshop"), screen(tui));
+        assertTrue(screen(tui).contains("isx workshop --resume myshop"), screen(tui));
+        assertTrue(daemon.client().exists("myshop"));
+        assertTrue(store.listSessions().contains(SESSION));
+    }
+
+    /** Renamed between the last check and the delete, which then finds nothing: the workshop runs on, so its session stays. */
+    @Test
+    void anInstanceRenamedJustBeforeTheDeleteIsKeptWithItsSession() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Stopped", workshopWithId("uuid-own"));
+        saveTheOnlyProposal(tui);
+        // Once marked as being deleted, the check reads it, then the delete does
+        daemon.onWriteContaining(Metadata.OP_DELETING, () -> daemon.writeAfterRead("workshop-0123abcd",
+                () -> { }, () -> daemon.client().rename("workshop-0123abcd", "myshop")));
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 12; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(daemon.requests().contains("DELETE /1.0/instances/workshop-0123abcd"), daemon.requests().toString());
+        assertTrue(daemon.client().exists("myshop"));
+        assertTrue(store.listSessions().contains(SESSION));
+        assertTrue(screen(tui).contains("isx workshop --resume myshop"), screen(tui));
+    }
+
+    /** An imported export keeps the original's id: with neither under the recorded name, isx never picks one to destroy. */
+    @Test
+    void aRenamedInstanceWithAnImportedBackupIsNeverGuessedAt() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        store.recordInstance(SESSION, "workshop-0123abcd", "uuid-own");
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("backup", "container", "Stopped", workshopWithId("uuid-own"));
+        daemon.instance("myshop", "container", "Running", workshopWithId("uuid-own"));
+
+        var asked = saveTheOnlyProposal(tui);
+        assertFalse(asked.contains("destroy backup") || asked.contains("destroy myshop"), asked);
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        for (int i = 6; i < 10; i++) tui.handleEvent(TickEvent.of(i), runner);
+
+        assertTrue(screen(tui).contains("several instances may be this workshop's"), screen(tui));
+        assertTrue(daemon.client().exists("backup") && daemon.client().exists("myshop"));
+        assertTrue(store.listSessions().contains(SESSION));
+    }
+
     private static Map<String, String> workshopWithId(String id) {
         return Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION,
                 IncusClient.ShellPrep.INSTANCE_ID, id);

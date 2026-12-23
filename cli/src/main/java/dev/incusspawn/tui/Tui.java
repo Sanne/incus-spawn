@@ -2524,7 +2524,7 @@ public class Tui {
             } else if ("--all-instances".equals(target)) {
                 destroyBatch(entries.stream().map(InstanceInfo::name).toList(), DeleteConfirm.Kind.INSTANCE);
             } else {
-                whenPresentConfirmed(target, () -> destroyInBackground(target, () -> { }, () -> { }, why -> { }));
+                whenPresentConfirmed(target, () -> destroyInBackground(target, () -> { }, () -> { }, () -> { }, why -> { }));
             }
         }
         mode = Mode.BROWSE;
@@ -2533,15 +2533,17 @@ public class Tui {
 
     /**
      * Destroys {@code target} in a background task. {@code before} runs in it just before the
-     * delete, which it stops by throwing, and {@code after} once it is done. {@code ended} gets
-     * null, or why the instance was not destroyed, on whichever thread found out.
+     * delete, which it stops by throwing, {@code deleted} right after it, and {@code after} once
+     * everything is done. {@code ended} gets null, or why the instance was not destroyed, on whichever thread found out.
      */
-    private void destroyInBackground(String target, Runnable before, Runnable after, java.util.function.Consumer<String> ended) {
+    private void destroyInBackground(String target, Runnable before, Runnable deleted, Runnable after,
+                                     java.util.function.Consumer<String> ended) {
         execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
                 Metadata.OP_DELETING,
                 () -> {
                     before.run();
                     incus.delete(target, true);
+                    deleted.run();
                     InstanceLifecycle.removeHostIntegration(InstanceName.of(target), drawing);
                     InstanceDestroyer.refreshProxy();
                     after.run();
@@ -4826,12 +4828,14 @@ public class Tui {
     private void endWorkshop(String instance, String id, String recordedId, java.util.function.Consumer<WorkshopModal.End> done) {
         var store = workshopStore;
         var sessionKept = new AtomicBoolean();
+        var renamedTo = new AtomicReference<String>();
         var destroyed = new AtomicBoolean();
         var deleting = new AtomicBoolean();
+        var deleted = new AtomicBoolean();
         java.util.function.Consumer<String> ended = why -> {
             onUiThread.add(() -> {
                 destroysChecking.remove(instance);
-                done.accept(new WorkshopModal.End(why, destroyed.get(), sessionKept.get()));
+                done.accept(new WorkshopModal.End(why, renamedTo.get(), destroyed.get(), sessionKept.get()));
                 workshopPolledAt = Long.MIN_VALUE / 2;
             });
             needsRepaint.set(true);
@@ -4863,16 +4867,22 @@ public class Tui {
                 ended.accept(refused.getMessage());
                 return;
             }
-            boolean held;
+            String now;
             try {
-                held = WorkshopDesk.holdsSessionOrThrow(incus, instance, id, recordedId);
+                now = WorkshopDesk.instanceNowOrThrow(incus, instance, id, recordedId);
             } catch (RuntimeException e) {
                 ended.accept("Incus could not say whether it still runs this workshop: " + BaseCommand.failure(e));
                 return;
             }
-            if (!held) {
+            if (now == null) {
                 removeSession.run();
                 ended.accept(null);
+                return;
+            }
+            if (!now.equals(instance)) {
+                // The yes was to the old name, and the session is what still leads to the instance
+                renamedTo.set(now);
+                ended.accept("it is now named " + now + ".");
                 return;
             }
             // Checked again under the instance's lock: another process may have given the name away meanwhile
@@ -4890,7 +4900,11 @@ public class Tui {
                 }
                 // Gone all the same, such as ended in another terminal meanwhile: the workshop is over
                 workshopWorker.execute(UiThread.leaving(() -> {
-                    if (WorkshopDesk.holdsSession(incus, instance, id, recordedId)) {
+                    // Once the delete succeeded, another instance with the id is a backup. After one that
+                    // failed it may be this one, renamed just before
+                    var still = deleted.get() ? null : WorkshopDesk.instanceNow(incus, instance, id, recordedId);
+                    if (still != null) {
+                        renamedTo.set(still);
                         ended.accept(why);
                     } else {
                         // A step after the delete, such as the SSH config's, may be what failed
@@ -4903,7 +4917,7 @@ public class Tui {
             onUiThread.add(() -> {
                 // The background task claims the instance itself from here
                 destroysChecking.remove(instance);
-                destroyInBackground(instance, stillThisWorkshop, () -> {
+                destroyInBackground(instance, stillThisWorkshop, () -> deleted.set(true), () -> {
                     destroyed.set(true);
                     removeSession.run();
                 }, afterDestroy);
@@ -4928,8 +4942,8 @@ public class Tui {
                             refreshDataAfterChange(instanceTableState);
                             workshopPolledAt = Long.MIN_VALUE / 2;
                         }
-                        @Override public boolean holdsSession(String instance, String id, String recordedId) {
-                            return WorkshopDesk.holdsSession(incus, instance, id, recordedId);
+                        @Override public String instanceNow(String instance, String id, String recordedId) {
+                            return WorkshopDesk.instanceNow(incus, instance, id, recordedId);
                         }
                         @Override public void endWorkshop(String instance, String id, String recordedId, java.util.function.Consumer<WorkshopModal.End> done) {
                             Tui.this.endWorkshop(instance, id, recordedId, done);
