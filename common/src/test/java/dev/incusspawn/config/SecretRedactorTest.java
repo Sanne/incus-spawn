@@ -1,5 +1,6 @@
 package dev.incusspawn.config;
 
+import static org.junit.jupiter.api.Assertions.assertSame;
 import dev.incusspawn.tool.BobSetup;
 import dev.incusspawn.tool.ClaudeSetup;
 import dev.incusspawn.tool.CodexSetup;
@@ -1136,5 +1137,29 @@ class SecretRedactorTest {
 
     private static String scrubGuest(String... raw) {
         return SecretRedactor.scrubGuest(raw).text();
+    }
+
+    /** Every name isx shows passes this scrub, and {@code task-} ends in an OpenAI key's {@code sk-}. */
+    @Test
+    void isxsOwnTextKeepsANameThatOnlyLooksLikeAKey() {
+        var named = "Started task-fix-the-login-flow-for-good, from disk-images-of-the-last-release";
+        assertSame(named, SecretRedactor.scrubOwnText(named));
+        assertEquals("key=<isx:redacted:openai-key>, done",
+                SecretRedactor.scrubOwnText("key=sk-" + "a1".repeat(12) + ", done"));
+        var ant = "Started task-ant-build-cache, from sk-ant-farm-simulation-branch";
+        assertSame(ant, SecretRedactor.scrubOwnText(ant));
+        assertEquals("key=<isx:redacted:anthropic-key>, done",
+                SecretRedactor.scrubOwnText("key=sk-ant-api03-" + "a1".repeat(12) + "-_x, done"));
+        var startsWithIt = "Created branch sk-learn-pipeline-debugging";
+        assertSame(startsWithIt, SecretRedactor.scrubOwnText(startsWithIt));
+        assertEquals("\033[32m<isx:redacted:openai-key>\033[0m",
+                SecretRedactor.scrubOwnText("\033[32msk-" + "a1".repeat(12) + "\033[0m"), "a colour code is no word");
+        for (var escaped : List.of("x\\n", "x\\r\\t", "key\\u003d", "key%3D", "key%3d")) {
+            assertEquals(escaped + "<isx:redacted:openai-key>", SecretRedactor.scrubOwnText(escaped + "sk-" + "a1".repeat(12)));
+            assertEquals(escaped + "<isx:redacted:anthropic-key>", SecretRedactor.scrubOwnText(escaped + "sk-ant-api03-" + "a1".repeat(12)));
+        }
+        var once = SecretRedactor.scrubOwnText("from https://bob:hunter2secret@git.example/x");
+        assertEquals("from https://bob:<isx:redacted:url-credentials>@git.example/x", once);
+        assertSame(once, SecretRedactor.scrubOwnText(once), "a second scrub leaves the marker as it is");
     }
 }

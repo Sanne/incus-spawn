@@ -134,4 +134,10 @@ class VmAgentFailureTest {
                 "a failure after a start is current again");
         assertEquals(List.of(), VmAgentFailure.unrecoveredLines(null));
     }
+
+    @Test
+    void aSavedConsoleLogHoldsNoCredential() throws Exception {
+        var saved = VmAgentFailure.save("vm3", "cloning https://bob:hunter2secret@git.example/x\n");
+        assertEquals("cloning https://bob:<isx:redacted:url-credentials>@git.example/x\n", Files.readString(saved));
+    }
 }

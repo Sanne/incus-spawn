@@ -152,12 +152,13 @@ public class RunCommand extends BaseCommand {
      * What an action that ran directly did: a step, or why it failed as an error. Returns whether it
      * succeeded. A success may quote the action's own text (a copy-to-clipboard action without a
      * clipboard shows it), which a tool's YAML chooses, so nothing in it may drive the terminal
-     * ({@link TerminalText#plain}); its tabs and line breaks stay, since it is there to be copied.
+     * ({@link TerminalText#plain}); its tabs and line breaks stay, since it is there to be copied,
+     * and nothing in such a text is redacted ({@link TerminalText#toCopy}).
      */
     public static boolean report(ActionResult result) {
         var message = result.message();
         if (result.success()) {
-            if (message != null && !message.isBlank()) BuildOutput.step(TerminalText.plain(message));
+            if (message != null && !message.isBlank()) BuildOutput.step(result.toCopy() ? TerminalText.toCopy(message) : TerminalText.plain(message));
         }
         else if (message == null || message.isBlank()) BuildOutput.error("the action failed.");
         else BuildOutput.error(TerminalText.lines(message));

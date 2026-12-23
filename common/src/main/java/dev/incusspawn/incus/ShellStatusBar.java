@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolAction;
@@ -823,7 +824,7 @@ public class ShellStatusBar {
         synchronized (lock) {
             if (!open) return;
             // One row: an action's error can span several lines, and the first says what failed.
-            flashMessage = message.lines().findFirst().orElse("");
+            flashMessage = SecretRedactor.scrubOwnText(message).lines().findFirst().orElse("");
             cachedRepaint = null;
             requestPaintUnsync();
             if (isError) {

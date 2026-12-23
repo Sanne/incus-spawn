@@ -34,6 +34,14 @@ class RunCommandReportTest {
                 recorded.events());
     }
 
+    /** Text to copy by hand is no use with a marker in it (#3163). */
+    @Test
+    void aTextToCopyIsShownWhole() {
+        var text = "Copy this text: psql https://bob:hunter2secret@db.example/x";
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.STEP, text)),
+                RecordingOutput.during(() -> RunCommand.report(ActionResult.copyByHand(text))).events());
+    }
+
     /** A success with nothing to say prints nothing, not "null". */
     @Test
     void aSucceededActionWithoutAMessageSaysNothing() {

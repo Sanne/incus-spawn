@@ -264,7 +264,7 @@ public class YamlToolAction implements ToolAction {
         if (Clipboard.copy(text)) {
             return ActionResult.ok("Copied to clipboard");
         } else {
-            return ActionResult.ok("Copy this text: " + text);
+            return ActionResult.copyByHand("Copy this text: " + text);
         }
     }
 

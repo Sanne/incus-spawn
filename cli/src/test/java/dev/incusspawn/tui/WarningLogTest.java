@@ -117,4 +117,11 @@ class WarningLogTest {
         assertEquals(List.of("could not set up git remote"), messages(log.takeUnannounced()));
         assertEquals(2, log.unread(), "both are still unread in the dialog");
     }
+
+    @Test
+    void aCredentialInAWarningIsNotKept() {
+        log.add("could not fetch https://bob:hunter2secret@git.example/x");
+        assertEquals("could not fetch https://bob:<isx:redacted:url-credentials>@git.example/x",
+                log.entries().getFirst().message());
+    }
 }

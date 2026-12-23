@@ -1,5 +1,7 @@
 package dev.incusspawn.util;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -85,5 +87,19 @@ class TerminalTextTest {
                 "a step, which the terminal prints as given, receives the text already safe");
         assertEquals(List.of("first\nsecond"), out.events(RecordingOutput.Kind.WARN).getFirst().details(),
                 "a detail keeps the line feeds lines() kept");
+    }
+
+    /**
+     * The net under the scrub of what programs print (#3163): a message may quote one, and no call
+     * site knows, so isx's own factories redact what looks like a credential. A plain string, since
+     * a command's result redacts its own output before a factory sees it.
+     */
+    @Test
+    void aMessageThatQuotesACredentialIsShownWithoutIt() {
+        var message = "Failed to clone: fatal: could not read from https://bob:hunter2secret@git.example/x";
+        for (var shown : List.of(lines(message), line(message), TerminalText.plain(message))) {
+            assertFalse(shown.text().contains("hunter2secret"), shown.text());
+            assertTrue(shown.text().contains("https://bob:<isx:redacted:url-credentials>@git.example/x"), shown.text());
+        }
     }
 }

@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -364,7 +365,7 @@ final class ModalRenderer {
     void renderErrorModal(Frame frame, Rect screen, String message) {
         // Wrapped to the widest the dialog gets, never cut at its frame: two cells of frame and
         // two of padding inside a dialog two cells from each edge of the screen
-        var lines = wrapText(message, Math.max(20, screen.width() - 8));
+        var lines = wrapText(SecretRedactor.scrubOwnText(message), Math.max(20, screen.width() - 8));
         int height = lines.size() + 4;
         int width = Math.min(lines.stream().mapToInt(CharWidth::of).max().orElse(30) + 6, screen.width() - 4);
         var modalArea = centerRect(screen, Math.max(width, 40), height);

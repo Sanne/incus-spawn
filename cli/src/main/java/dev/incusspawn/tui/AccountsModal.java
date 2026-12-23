@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.config.SecretRedactor;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -120,7 +121,7 @@ final class AccountsModal {
 
     /** Shown in the dialog -- a refusal is best read while the choice is still on screen. */
     void setError(String message) {
-        error = message == null ? "" : message;
+        error = message == null ? "" : SecretRedactor.scrubOwnText(message);
         checking = false;
     }
 

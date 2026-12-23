@@ -582,7 +582,7 @@ final class GoogleAuthRoute {
             if (previous != null) forgetSession(previous);
             ProxyLog.info("Kept a Google sign-in" + (issued.email().isEmpty() ? "" : " as " + issued.email())
                     + " as gemini account '" + account + "'" + (previous == null ? "" : ", replacing its earlier session"));
-            proxy.clearAuthErrorIf(standing -> standing.startsWith(authErrorPrefix(account)));
+            proxy.clearAuthErrorStartingWith(authErrorPrefix(account));
             signingIn.remove(instance);
             var digest = mint(account, instance, address, incarnation);
             return new Answer(200, Buffer.buffer(GooglePlaceholders.tokenResponse(issued, digest,
@@ -804,7 +804,7 @@ final class GoogleAuthRoute {
             return current(session);
         }
         refused.remove(key(session));
-        proxy.clearAuthErrorIf(standing -> standing.startsWith(authErrorPrefix(session.account())));
+        proxy.clearAuthErrorStartingWith(authErrorPrefix(session.account()));
         return new Refreshed(refreshed, 200, null, null, List.of());
     }
 

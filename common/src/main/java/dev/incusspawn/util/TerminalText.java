@@ -6,6 +6,7 @@ import dev.incusspawn.config.SecretRedactor;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 /**
  * Text that is safe to draw on a terminal: it holds no control a terminal acts on but a line feed,
@@ -19,6 +20,7 @@ import java.util.Objects;
  *   <li>{@link #literal} is isx's own wording, a constant: {@code TerminalTextGateTest} refuses
  *       any other argument;</li>
  *   <li>{@link #line} is one line, every control a space ({@link OutputFormat#oneLine});</li>
+ *   <li>{@link #exact} is {@link #line} without the redaction, for text a person approves by reading it;</li>
  *   <li>{@link #lines} keeps its line feeds and makes each line safe as {@link #line} does: a
  *       message that wraps another, such as an exception's;</li>
  *   <li>{@link #plain} keeps its line feeds and tabs and makes every other control a space
@@ -27,6 +29,8 @@ import java.util.Objects;
  *       carriage-return frame kept ({@link BuildOutput#guestText}), after the credential shapes in
  *       it were scrubbed: it takes a {@link ScrubbedText}.</li>
  * </ul>
+ * {@link #line}, {@link #lines} and {@link #plain} also redact the credential shapes in their text
+ * ({@link SecretRedactor#scrubOwnText}): the net under the scrub {@link #guest} requires.
  * {@link #concat}, {@link #join} and {@link #format} join only {@code TerminalText} and what
  * {@link ShowsAsText}, such as a validated instance name, so
  * {@code "x" + text} is a plain {@code String} again, which a call site cannot hand the seam: a
@@ -47,6 +51,14 @@ public final class TerminalText implements ShowsAsText {
 
     /** {@code value} as one line that cannot drive a terminal ({@link OutputFormat#oneLine}); {@code "null"} for null. */
     public static TerminalText line(Object value) {
+        return new TerminalText(scrubbed(value, OutputFormat::oneLine));
+    }
+
+    /**
+     * {@code value} as {@link #line} makes it, but with nothing redacted: text a person approves by
+     * reading it, such as a proposed file's lines, where a marker would hide what it replaced.
+     */
+    public static TerminalText exact(Object value) {
         return new TerminalText(OutputFormat.oneLine(String.valueOf(value)));
     }
 
@@ -55,7 +67,7 @@ public final class TerminalText implements ShowsAsText {
      * a message that quotes other text, such as an exception's, whose lines a warning keeps.
      */
     public static TerminalText lines(Object value) {
-        return new TerminalText(BuildOutput.safeLines(String.valueOf(value)));
+        return new TerminalText(scrubbed(value, BuildOutput::safeLines));
     }
 
     /**
@@ -72,7 +84,23 @@ public final class TerminalText implements ShowsAsText {
      * an action's message, whose layout must survive.
      */
     public static TerminalText plain(String text) {
+        return new TerminalText(scrubbed(text, TerminalLink::plainText));
+    }
+
+    /** {@code text} as {@link #plain} makes it, but with nothing redacted: text shown for the person to copy whole. */
+    public static TerminalText toCopy(String text) {
         return new TerminalText(TerminalLink.plainText(text));
+    }
+
+    /**
+     * {@code value} as {@code safe} makes it, with the credential shapes in it redacted
+     * ({@link SecretRedactor#scrubOwnText}): before, while a key still has its lines, and again
+     * when {@code safe} changed something, which may leave a shape the raw text hid.
+     */
+    private static String scrubbed(Object value, UnaryOperator<String> safe) {
+        var raw = SecretRedactor.scrubOwnText(String.valueOf(value));
+        var shown = safe.apply(raw);
+        return shown.equals(raw) ? raw : SecretRedactor.scrubOwnText(shown);
     }
 
     /**

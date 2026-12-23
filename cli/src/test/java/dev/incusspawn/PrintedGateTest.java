@@ -22,7 +22,7 @@ class PrintedGateTest {
             + "|\\b(?:ClientLog|ProxyLog|Warnings)\\s*\\.\\s*\\w+\\s*\\("
             + "|\\bBuildOutput\\s*\\.\\s*(?!guestStreams\\b)\\w+\\s*\\("
             + "|\\bTerminalText\\s*\\.\\s*\\w+\\s*\\("
-            + "|(?<![.\\w])(?:line|lines|plain|format)\\s*\\(";
+            + "|(?<![.\\w])(?:line|lines|plain|exact|toCopy|format)\\s*\\(";
     static final Pattern SHOWN_RAW = Pattern.compile(
             "(?:" + SHOWS + ")[^;{}]*\\.\\s*forParsing\\s*\\(\\s*\\)|::\\s*forParsing\\b");
 
@@ -39,7 +39,7 @@ class PrintedGateTest {
 
     @Test
     void theGateSeesRawOutputInAMessage() {
-        assertEquals(List.of(1, 2, 3, 4, 5, 7), found("""
+        assertEquals(List.of(1, 2, 3, 4, 5, 7, 11, 12), found("""
                 throw new IncusException("no: " + r.stderr().forParsing());
                 return new IOException(r.stderr().forParsing().strip());
                 BuildOutput.warn(line(r.stdout().forParsing()));
@@ -50,6 +50,8 @@ class PrintedGateTest {
                 var p = r.stdout().forParsing().lines().toList();
                 BuildOutput.guestStreams(r.stdout().forParsing(), r.stderr().forParsing());
                 throw new IncusException("no: " + r.stderr());
+                var e = exact(r.stderr().forParsing());
+                var c = toCopy(r.stdout().forParsing());
                 """));
     }
 

@@ -358,6 +358,8 @@ public class Tui {
     /** The new-template dialog; set when it opens, and read once more to create the template after it closes. */
     private NewTemplateModal newTemplate;
     String statusMessage;
+    /** The {@link #statusMessage} that holds text to copy by hand, so the line shows it with nothing redacted. */
+    String statusToCopy;
     private String progressMessage;
     // Search/filter state
     boolean searchActive = false;
@@ -3825,6 +3827,7 @@ public class Tui {
         // The TUI still owns the terminal: an action that would ask on stdin says what to do instead.
         var execResult = action.executeWithoutPrompting(context);
         statusMessage = execResult.message();
+        statusToCopy = execResult.toCopy() ? statusMessage : null;
         return false;
     }
 

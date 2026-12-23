@@ -136,4 +136,12 @@ class ProxyLogTest {
         assertTrue(out.get(6).endsWith("[WARN] Dropped 2 writes of console output while the log writer's queue was full"),
                 out.get(6));
     }
+
+    @Test
+    void aCredentialInALineIsNotWritten() throws Exception {
+        ProxyLog.warn("cannot fetch https://bob:hunter2secret@git.example/x", "from https://bob:hunter2secret@git.example/y");
+        var written = Files.readString(Environment.proxyLifecycleLogFile());
+        assertTrue(written.contains("https://bob:<isx:redacted:url-credentials>@git.example/x"), written);
+        assertTrue(!written.contains("hunter2secret"), written);
+    }
 }

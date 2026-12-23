@@ -61,4 +61,12 @@ class ModalRendererTest {
         var text = TuiSnapshot.toText(buffer);
         assertTrue(text.replace(" ", "").contains(WIDE), text);
     }
+
+    @Test
+    void anErrorShowsNoCredentialItQuotes() {
+        var modal = new ModalRenderer(THEME);
+        var drawn = TuiSnapshot.toText(TuiSnapshot.render(100, 24,
+                f -> modal.renderErrorModal(f, f.area(), "cannot fetch https://bob:hunter2secret@git.example/x")));
+        assertTrue(drawn.contains("<isx:redacted:url-credentials>@git.example"), drawn);
+    }
 }
