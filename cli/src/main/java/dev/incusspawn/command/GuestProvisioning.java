@@ -391,9 +391,11 @@ public class GuestProvisioning {
      * Claude Code's managed policy {@code /etc/claude-code/CLAUDE.md} and Pi's {@code /AGENTS.md}
      * as hardlinks, Gemini CLI's isx extension {@code ~/.gemini/extensions/isx/GEMINI.md} as
      * agentuser's copy, and Codex's {@code /etc/codex/requirements.toml} rendered as TOML.
+     *
+     * @param mcpServers what {@link McpServerRegistration#register} returned
      */
     static void writeAgentContext(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
-                           List<ResolvedTool> allTools, String canonicalName) {
+                           List<ResolvedTool> allTools, List<String> mcpServers, String canonicalName) {
         var chain = ImageDef.chain(imageDef, defs);
 
         // generate() drops blanks and repeats, so collect freely here.
@@ -413,11 +415,11 @@ public class GuestProvisioning {
 
         var toolNames = new ArrayList<String>(allTools.size());
         for (var resolved : allTools) {
-            toolNames.add(resolved.name());
+            if (!resolved.setup().onlyMcpServers()) toolNames.add(resolved.name());
             notes.add(resolved.setup().agentNote());
         }
 
-        var content = AgentContextGenerator.generate(canonicalName, toolNames, repos, notes);
+        var content = AgentContextGenerator.generate(canonicalName, toolNames, mcpServers, repos, notes);
         AgentInstructions.install(container, content, AgentInstructions.locations(allTools, content));
     }
 

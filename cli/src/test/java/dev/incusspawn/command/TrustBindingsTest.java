@@ -312,7 +312,7 @@ class TrustBindingsTest {
     void aPrimeIsRetriedOnTheSymptomsTheAgentContextNames() {
         // #1746: the build's retry and the agent's advice recognise the same failures.
         var context = dev.incusspawn.config.AgentContextGenerator
-                .generate("tpl-x", List.of(), List.of(), List.of()).replaceAll("\\s+", " ");
+                .generate("tpl-x", List.of(), List.of(), List.of(), List.of()).replaceAll("\\s+", " ");
         for (var symptom : GuestProvisioning.UNTRUSTED_CERTIFICATE) {
             assertTrue(context.contains("`" + symptom + "`"), symptom + "\n" + context);
         }

@@ -114,18 +114,25 @@ public final class AgentContextGenerator {
      * Render the file.
      *
      * @param templateName canonical template name, e.g. {@code tpl-openjdk}
-     * @param toolNames    names of every tool present in the final image, in install order
+     * @param toolNames    names of the tools present in the final image, in install order, without
+     *                     those that only give MCP servers
+     * @param mcpServers   names of the MCP servers the build registered with every agent
      * @param repos        repositories cloned by any layer of the chain, root-first
      * @param notes        {@code agent_note} blocks, root-first (ancestors, image, then tools)
      */
     public static String generate(String templateName, List<String> toolNames,
-                                  List<Repo> repos, List<String> notes) {
+                                  List<String> mcpServers, List<Repo> repos, List<String> notes) {
         var sb = new StringBuilder(PREAMBLE.formatted(templateName));
 
         var tools = distinct(toolNames);
         if (tools.contains(AGENT_CLI_TOOLS)) sb.append(CLI_TOOLS_HINT);
         if (!tools.isEmpty()) {
             sb.append("\nAlready installed, don't reinstall: ").append(String.join(", ", tools)).append('\n');
+        }
+
+        if (!mcpServers.isEmpty()) {
+            sb.append("\nMCP servers registered with you, whose tools you call directly (not commands on the PATH): ")
+                    .append(String.join(", ", mcpServers)).append('\n');
         }
 
         if (!repos.isEmpty()) {

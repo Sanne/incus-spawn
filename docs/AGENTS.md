@@ -705,7 +705,7 @@ To find available skills, browse [skills.sh](https://skills.sh).
 Every build writes a short primer for the agents the template installs, so each starts its sessions knowing where it is.
 The primer says that the instance is disposable, `sudo` needs no password, the proxy handles credentials, `isx-trust` fixes a runtime's own CA bundle, and outward-facing actions such as opening a PR wait until asked.
 
-It also lists the tools and repositories the template provides.
+It also lists the tools, MCP servers and repositories the template provides.
 
 The build stores it once, in `/etc/isx/agent-instructions.md`.
 With Claude Code it appears at `/etc/claude-code/CLAUDE.md`, and with Pi or opencode at `/AGENTS.md`, both links to that one file.

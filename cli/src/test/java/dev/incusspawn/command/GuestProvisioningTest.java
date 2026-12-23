@@ -504,7 +504,7 @@ class GuestProvisioningTest {
         imageDef.setName("tpl-pi");
         var pi = new BuildTools.ResolvedTool("pi", new dev.incusspawn.tool.PiSetup(), Map.of());
 
-        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), List.of(pi), "tpl-pi");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), List.of(pi), List.of(), "tpl-pi");
 
         assertTrue(shellCalls(incus).stream().noneMatch(call -> call.contains("cat > '/etc/claude-code/CLAUDE.md'")
                         || call.contains("isx_link '/etc/claude-code/CLAUDE.md'")),
@@ -515,9 +515,31 @@ class GuestProvisioningTest {
         when(withClaude.shellExec(eq("test"), any(String[].class))).thenReturn(OK);
         var claude = new BuildTools.ResolvedTool("claude", new dev.incusspawn.tool.ClaudeSetup(), Map.of());
         GuestProvisioning.writeAgentContext(Container.forBuildSteps(withClaude, "test"), imageDef, Map.of(),
-                List.of(claude, pi), "tpl-pi");
+                List.of(claude, pi), List.of(), "tpl-pi");
         assertTrue(shellCalls(withClaude).stream().anyMatch(call -> call.contains("isx_link '/etc/claude-code/CLAUDE.md'")
                 && call.contains("isx_link '/AGENTS.md'")), "both are links to the one stored copy");
+    }
+
+    /** #2373: jasolo is an MCP server and no command, so an agent must not look for it on the PATH. */
+    @Test
+    void aToolThatOnlyGivesMcpServersIsNamedAsAServer() throws Exception {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(eq("test"), any(String[].class))).thenReturn(OK);
+        var imageDef = new ImageDef();
+        imageDef.setName("tpl-x");
+        dev.incusspawn.tool.ToolDef jasolo;
+        try (var is = getClass().getClassLoader().getResourceAsStream("tools/jasolo.yaml")) {
+            jasolo = dev.incusspawn.tool.ToolDef.loadFromStream(is);
+        }
+        var tools = List.of(new BuildTools.ResolvedTool("pi", new dev.incusspawn.tool.PiSetup(), Map.of()),
+                new BuildTools.ResolvedTool("jasolo", new dev.incusspawn.tool.YamlToolSetup(jasolo), Map.of()));
+
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools,
+                List.of("jasolo"), "tpl-x");
+
+        var written = capturedWrite(incus, AgentInstructions.STORE);
+        assertTrue(written.contains("Already installed, don't reinstall: pi\n"), written);
+        assertTrue(written.contains("(not commands on the PATH): jasolo\n"), written);
     }
 
     /** With no agent installed the instructions are still stored once, and placed nowhere. */
@@ -530,7 +552,7 @@ class GuestProvisioningTest {
         var imageDef = new ImageDef();
         imageDef.setName("tpl-solo");
 
-        GuestProvisioning.writeAgentContext(container, imageDef, Map.of(), List.of(), "tpl-solo");
+        GuestProvisioning.writeAgentContext(container, imageDef, Map.of(), List.of(), List.of(), "tpl-solo");
 
         var written = capturedWrite(incus, AgentInstructions.STORE);
         assertNotNull(written, "should store the instructions");
@@ -557,7 +579,7 @@ class GuestProvisioningTest {
                 new dev.incusspawn.tool.GeminiSetup(), Map.of()));
 
         GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), child,
-                Map.of("tpl-parent", parent), tools, "tpl-child");
+                Map.of("tpl-parent", parent), tools, List.of(), "tpl-child");
 
         var path = dev.incusspawn.tool.GeminiSetup.CONTEXT_PATH;
         var gemini = capturedWrite(incus, AgentInstructions.STORE);
@@ -579,7 +601,7 @@ class GuestProvisioningTest {
         imageDef.setAgentNote("pi environment instructions");
         var tools = List.of(new BuildTools.ResolvedTool("pi", new dev.incusspawn.tool.PiSetup(), Map.of()));
 
-        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, "tpl-pi");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, List.of(), "tpl-pi");
 
         // The root's AGENTS.md, which Pi loads from every working directory, owned by root:
         // the user's own ~/.pi/agent/AGENTS.md is left to them.
@@ -606,7 +628,7 @@ class GuestProvisioningTest {
         imageDef.setAgentNote("codex environment instructions");
         var tools = List.of(new BuildTools.ResolvedTool("codex", new dev.incusspawn.tool.CodexSetup(), Map.of()));
 
-        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, "tpl-codex");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, List.of(), "tpl-codex");
 
         var script = shellCalls(incus).getLast();
         var opener = "isx_render '/etc/codex/requirements.toml' << '";
@@ -640,7 +662,7 @@ class GuestProvisioningTest {
                 new BuildTools.ResolvedTool("jtreg", SkillInstallerTest.namedTool("jtreg", "tool-level note"), Map.of()));
 
         GuestProvisioning.writeAgentContext(container, child,
-                Map.of("tpl-parent", parent, "tpl-child", child), tools, "tpl-child");
+                Map.of("tpl-parent", parent, "tpl-child", child), tools, List.of(), "tpl-child");
 
         var written = capturedWrite(incus, AgentInstructions.STORE);
         assertNotNull(written);
@@ -671,7 +693,7 @@ class GuestProvisioningTest {
         child.setParent("tpl-parent");
 
         GuestProvisioning.writeAgentContext(container, child,
-                Map.of("tpl-parent", parent, "tpl-child", child), List.of(), "tpl-child");
+                Map.of("tpl-parent", parent, "tpl-child", child), List.of(), List.of(), "tpl-child");
 
         var written = capturedWrite(incus, AgentInstructions.STORE);
         assertNotNull(written);
@@ -700,7 +722,7 @@ class GuestProvisioningTest {
         imageDef.setName("tpl-x");
         imageDef.setRepos(List.of(derived, broken, blank, sameClone));
 
-        GuestProvisioning.writeAgentContext(container, imageDef, Map.of(), List.of(), "tpl-x");
+        GuestProvisioning.writeAgentContext(container, imageDef, Map.of(), List.of(), List.of(), "tpl-x");
 
         var written = capturedWrite(incus, AgentInstructions.STORE);
         assertNotNull(written);

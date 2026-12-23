@@ -82,7 +82,8 @@ class McpServerRegistrationTest {
                 new BuildTools.ResolvedTool("codex", new CodexSetup(), Map.of()),
                 new BuildTools.ResolvedTool("pi", new PiSetup(), Map.of()));
 
-        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), template(), Map.of(), tools);
+        assertEquals(List.of("srv"),
+                McpServerRegistration.register(Container.forBuildSteps(incus, "test"), template(), Map.of(), tools));
 
         var scripts = asAgent(incus);
         assertEquals(3, scripts.size(), scripts.toString());
@@ -135,9 +136,11 @@ class McpServerRegistrationTest {
         var tools = List.of(server(), new BuildTools.ResolvedTool("picky", agent, Map.of()),
                 new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of()));
 
-        var output = dev.incusspawn.util.RecordingOutput.during(() ->
-                McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), tools));
+        var named = new java.util.ArrayList<String>();
+        var output = dev.incusspawn.util.RecordingOutput.during(() -> named.addAll(
+                McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), tools)));
 
+        assertEquals(List.of(), named, "the instructions are shared, so they name only what every agent got");
         assertEquals(List.of("[] stale [srv, gone]"), applied, "what isx recorded for it goes, nothing else");
         assertTrue(output.events().stream().anyMatch(e -> e.kind() == dev.incusspawn.util.RecordingOutput.Kind.WARN
                 && e.msg().equals("picky does not get the MCP server srv")), output.events().toString());

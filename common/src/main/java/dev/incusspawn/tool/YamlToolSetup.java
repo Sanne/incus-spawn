@@ -81,6 +81,25 @@ public class YamlToolSetup implements ToolSetup {
         return def.getMcp().stream().filter(e -> e.getForEach() != null).toList();
     }
 
+    /**
+     * Derived: it declares servers, and nothing that usually puts a command on the PATH (a
+     * package, a root {@code run} step, a file, a download linked or placed outside {@code /opt},
+     * a {@code PATH} entry in {@code env}).
+     * {@code run_as_user} does not count, since a server's own preparation runs there.
+     */
+    @Override
+    public boolean onlyMcpServers() {
+        return !def.getMcp().isEmpty() && def.getPackages().isEmpty() && def.getRun().isEmpty()
+                && def.getFiles().isEmpty()
+                && def.getEnv().stream().noneMatch(e -> "PATH".equals(e.getName()))
+                && def.getDownloads().stream().allMatch(d -> d.getLinks().isEmpty()
+                        && underOpt(d.getExtract()) && underOpt(d.getDestinationFile()));
+    }
+
+    private static boolean underOpt(String path) {
+        return path == null || path.startsWith("/opt/");
+    }
+
     @Override
     public ToolDef.ProxyDef proxy() {
         return def.getProxy();

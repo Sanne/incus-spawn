@@ -88,6 +88,13 @@ public interface ToolSetup {
     }
 
     /**
+     * Whether this tool gives an agent MCP servers and no command to run, so the agent
+     * instructions name its servers and leave it off the installed tools, where an agent would
+     * look for a program on the PATH (#2373).
+     */
+    default boolean onlyMcpServers() { return false; }
+
+    /**
      * How this agent takes the MCP servers the image's tools declare ({@link #mcpServers}), or
      * null for a tool that is not an MCP client. An agent added here gets every tool's servers
      * with no change to those tools.
