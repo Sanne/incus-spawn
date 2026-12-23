@@ -232,7 +232,7 @@ diff <(git -C "$REPO" show "$BASE:sub/pom.xml" | sed 's|<version>1.0.0</version>
     || fail "the bump changed more of sub/pom.xml than the plugin's version"
 diff <(git -C "$REPO" show "$BASE:pom.xml" | sed 's|<twin.version>3.0.0<|<twin.version>3.0.1<|') <(git -C "$REPO" show "$pc:pom.xml") > /dev/null \
     || fail "the bump changed more of pom.xml than the twin property"
-jq -r .body "$P/plugins.json" | grep -qF '| `org.example:twin-b` | 3.0.1 |' || fail "the PR body does not list twin-b: $(jq -r .body "$P/plugins.json")"
+grep -qF '| `org.example:twin-b` | 3.0.1 |' <<<"$(jq -r .body "$P/plugins.json")" || fail "the PR body does not list twin-b: $(jq -r .body "$P/plugins.json")"
 echo "plan: ok"
 
 # ---- apply -------------------------------------------------------------------------------------------

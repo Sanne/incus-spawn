@@ -87,7 +87,7 @@ socat_count() { agent socat-count | tr -d '\n'; }
 wait_for_api() {
     local deadline=$(( $(date +%s) + $1 ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
-        [ -S "$INCUS_SOCK" ] && api /1.0 | grep -q '"metadata"' && return 0
+        [ -S "$INCUS_SOCK" ] && grep -q '"metadata"' <<<"$(api /1.0)" && return 0
         sleep 1
     done
     return 1
@@ -120,8 +120,8 @@ if ! wait_for_api 30; then
     exit 1
 fi
 pass "Incus API reachable over forwarded host socket"
-expect 'api /1.0/storage-pools | grep -q "storage-pools/cow"' "cow storage pool visible via API"
-expect 'api /1.0/networks | grep -q "incusbr0"'                 "incusbr0 bridge visible via API"
+expect 'grep -q "storage-pools/cow" <<<"$(api /1.0/storage-pools)"' "cow storage pool visible via API"
+expect 'grep -q "incusbr0" <<<"$(api /1.0/networks)"' "incusbr0 bridge visible via API"
 
 echo
 echo "-- Control agent --"
@@ -145,18 +145,18 @@ expect '[ "$s" = running ] || [ "$s" = stopped ]' "sshd-status answered ('$s')"
 
 # Free, total and reserve bytes of the data disk, which the host asks for when Incus does not answer (#2555)
 d=$(agent disk-free)
-expect 'echo "$d" | grep -Eq "^[0-9]+ [1-9][0-9]* [0-9]+$"' "disk-free answered ('$d')"
+expect 'grep -Eq "^[0-9]+ [1-9][0-9]* [0-9]+$" <<<"$d"' "disk-free answered ('$d')"
 
 # The pool's qgroup lookup must resolve and answer key=value lines. A fresh pool has quotas
 # off (Incus enables them lazily), so "available=0" is a valid answer: what is tested is the
 # lookup and the reply shape, not the flag.
 st=$(agent "btrfs-status cow")
-expect 'echo "$st" | grep -Eq "^(enabled|available)=[01]$"' \
+expect 'grep -Eq "^(enabled|available)=[01]$" <<<"$st"' \
     "btrfs-status resolved the cow pool ($(echo "$st" | tr '\n' ' '))"
 u=$(agent "btrfs-usage cow")
-expect 'echo "$u" | grep -q "^---ISX-SUBVOL---$"' "btrfs-usage answered in sections"
+expect 'grep -q "^---ISX-SUBVOL---$" <<<"$u"' "btrfs-usage answered in sections"
 u=$(agent "btrfs-usage cow sync")
-expect 'echo "$u" | grep -q "^---ISX-SUBVOL---$"' "btrfs-usage accepted the sync option"
+expect 'grep -q "^---ISX-SUBVOL---$" <<<"$u"' "btrfs-usage accepted the sync option"
 # With quotas off, btrfs-progs refuses a rescan; the agent must still answer in its protocol.
 r=$(agent "btrfs-rescan cow")
 expect '[ "$r" = started ] || [ "$r" = running ] || [[ "$r" == error:* ]]' \
@@ -308,7 +308,7 @@ if [ "${TUNNEL_BACKSTOP:-0}" = "1" ]; then
         idle_pid=$HELD
         sleep 1
         expect 'kill -0 "$idle_pid" 2>/dev/null' "silent endpoint holds the connection open"
-        expect 'api /1.0 | grep -q "\"metadata\""' "Incus API answers while the silent connection is held"
+        expect 'grep -q "\"metadata\"" <<<"$(api /1.0)"' "Incus API answers while the silent connection is held"
 
         # The wait is silent by nature and lasts the whole backstop. Say so, and report progress, so a
         # run cut short here is not mistaken for a hang: #1093 was two CI cancellations two minutes into
@@ -336,7 +336,7 @@ if [ "${TUNNEL_BACKSTOP:-0}" = "1" ]; then
         else
             pass "silent connection reaped by the backstop after ~$((reaped_ms / 1000))s"
         fi
-        expect 'api /1.0 | grep -q "\"metadata\""' "Incus API still answers after the reap"
+        expect 'grep -q "\"metadata\"" <<<"$(api /1.0)"' "Incus API still answers after the reap"
     fi
 fi
 

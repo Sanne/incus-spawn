@@ -86,7 +86,7 @@ read -r type status <<<"$(incus list "^${BASE}\$" -c ts -f csv | tr ',' ' ')"
 [ "${status:-}" = STOPPED ] || die "$BASE must be stopped: a branch copies a stopped template"
 # A plain copy keeps what isx's own copy clears, a branch's static address among it, and two
 # instances on one address do not both start
-[ -n "$ISX" ] || ! incus query "/1.0/instances/$BASE" | grep -q '"ipv4.address"' \
+[ -n "$ISX" ] || ! grep -q '"ipv4.address"' <<<"$(incus query "/1.0/instances/$BASE")" \
     || die "$BASE has a static address, as an isx branch does: copy its template instead"
 
 LOG="$(mktemp)"

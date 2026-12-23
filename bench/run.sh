@@ -251,7 +251,7 @@ if [ -n "$BUILDER_IMAGE" ]; then
 elif command -v native-image &>/dev/null; then
     GRAALVM_VERSION="$(native-image --version 2>&1 | head -1)"
     GRAALVM_FULL="$(native-image --version 2>&1)"
-    if ! echo "$GRAALVM_FULL" | grep -qi "oracle"; then
+    if ! grep -qi "oracle" <<<"$GRAALVM_FULL"; then
         echo "Warning: native-image does not appear to be Oracle GraalVM."
         echo "  Detected: $GRAALVM_VERSION"
         echo "  Release builds use Oracle GraalVM. Results may not be comparable."

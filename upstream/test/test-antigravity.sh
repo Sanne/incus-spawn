@@ -142,7 +142,7 @@ C="$(jq -r .commit "$P/antigravity.json")"
 git -C "$REPO" show "$C:$J" > "$WORK/new.java"
 grep -q 'VERSION = "1.5.13";' "$WORK/new.java" && grep -q 'BUILD = "1.5.13-333";' "$WORK/new.java" || fail "version or build not moved"
 grep -q "\"$(sum256 1.5.13 x86_64)\");" "$WORK/new.java" && grep -q "\"$(sum256 1.5.13 aarch64)\");" "$WORK/new.java" || fail "the sums are not the tarballs' sha256"
-jq -r .body "$P/antigravity.json" | grep -q 'the bot never approves or merges it' || fail "the review item's PR does not say the bot leaves it"
+grep -q 'the bot never approves or merges it' <<<"$(jq -r .body "$P/antigravity.json")" || fail "the review item's PR does not say the bot leaves it"
 echo "plan: ok"
 
 # ---- plan fails closed -------------------------------------------------------------------------------
@@ -172,7 +172,7 @@ UPSTREAM_REHASH=0 "$E" check antigravity > "$WORK/rb.log" 2>&1 && fail "check pa
 grep -q "rolled back" "$WORK/rb.log" || fail "the rollback was not what check reported: $(cat "$WORK/rb.log")"
 P="$(plan rollback)"
 [ "$(row "$P")" = "issue 1.5.12" ] || fail "a rollback below the pin did not become an issue: $(cat "$P/plan.tsv")"
-ls "$P/issues/" | grep -q '^antigravity-pin-mismatch.json$' || fail "no pin-mismatch issue for the rollback: $(ls "$P/issues")"
+[ -f "$P/issues/antigravity-pin-mismatch.json" ] || fail "no pin-mismatch issue for the rollback: $(ls "$P/issues")"
 # a rollback hidden by a split rollout is a rollback still
 serve "$UPD/manifests/linux_arm64.json" "$WORK/art/1.5.11-aarch64.json"; serve "$UPD/manifests/linux_amd64.json" "$WORK/art/1.5.10-x86_64.json"
 P="$(plan rollback-split)"

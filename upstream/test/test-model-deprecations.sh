@@ -266,7 +266,7 @@ echo '[]' > "$FIX/closed.json"
 
 # A current set opens nothing, and says so.
 printf 'a: claude-opus-5-5\nb: gemini-3.8-flash\n' > "$REPO/common/src/main/resources/models.yaml"
-rm -rf "$OUT"; "$ENGINE" plan "$OUT" | grep -q 'no finding' || fail "a current set did not report no finding"
+rm -rf "$OUT"; said="$("$ENGINE" plan "$OUT")" && grep -q 'no finding' <<<"$said" || fail "a current set did not report no finding"
 [[ -z "$(titles "$OUT")" ]] || fail "a current set opened an issue"
 cp "$WORK/models.keep" "$REPO/common/src/main/resources/models.yaml"
 

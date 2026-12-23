@@ -174,7 +174,7 @@ else
 fi
 # The only sudo the person may hold is the btrfs usage rule isx init installs (checked after
 # any group the person joins above, since a group can grant sudo too).
-if sudo -l -U "$PERSON" 2>/dev/null | sed -n '/may run/,$p' | tail -n +2 | grep -v '/usr/bin/btrfs ' | grep -q .; then
+if [ -n "$(sudo -l -U "$PERSON" 2>/dev/null | sed -n '/may run/,$p' | tail -n +2 | grep -v '/usr/bin/btrfs ')" ]; then
     die "$PERSON may run sudo beyond isx's btrfs usage rule; the agent must not"
 fi
 sudo loginctl enable-linger "$PERSON"
@@ -683,7 +683,8 @@ DOCS_LIST=$(if [ -n "$DOCS_FROM" ]; then cd "$DOCS_FROM" && find . -name '*.md' 
     | sed 's|^\./||; s|^docs/||' | sort -u || true)
 DOCS_READ=$(cut -f3 "$OUT/commands.tsv" | grep -oE 'llms(-full)?\.txt|README\.md|[A-Z][A-Z-]*\.md|isx\.run/docs/[a-z-]+' \
     | sed -E 's|isx\.run/docs/([a-z-]+)|\U\1.md|' | grep -vE '^(SKILL|AGENTS-NOTES)\.md$' | sort | uniq -c | sort -rn || true)
-DOCS_UNREAD=$(for d in $DOCS_LIST; do awk '{print $2}' <<<"$DOCS_READ" | grep -qxF -- "$d" || echo "$d"; done)
+DOCS_READ_NAMES=$(awk '{print $2}' <<<"$DOCS_READ")
+DOCS_UNREAD=$(for d in $DOCS_LIST; do grep -qxF -- "$d" <<<"$DOCS_READ_NAMES" || echo "$d"; done)
 
 {
     echo "# Agent install run"

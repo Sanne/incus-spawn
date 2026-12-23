@@ -164,13 +164,13 @@ git -C "$SIB" fetch -q "$P/isx-ref.bundle" "refs/upstream-prepared/isx-ref:refs/
 [ "$(git -C "$SIB" diff --name-only "$BASE" "$PREP")" = fedora/build-vm-kernel.sh ] || fail "the bump changes more than its file"
 [ "$(git -C "$SIB" diff "$BASE" "$PREP" | grep -c '^[-+]ISX_REF=')" = 2 ] || fail "the bump changes more than the pin's line"
 [ "$(git -C "$SIB" log -1 --format=%ae "$PREP")" = "$APP_EMAIL" ] || fail "the prepared commit is not the app's"
-jq -r .body "$P/isx-ref.json" | grep -qF '`Kernel 7.3.4, see #2045 and code`' || fail "the PR body does not list the commit in a code span: $(jq -r .body "$P/isx-ref.json")"
-jq -r .body "$P/isx-ref.json" | grep -q 'Docs, nothing' && fail "the PR body lists a commit that changed no watched path"
+grep -qF '`Kernel 7.3.4, see #2045 and code`' <<<"$(jq -r .body "$P/isx-ref.json")" || fail "the PR body does not list the commit in a code span: $(jq -r .body "$P/isx-ref.json")"
+grep -q 'Docs, nothing' <<<"$(jq -r .body "$P/isx-ref.json")" && fail "the PR body lists a commit that changed no watched path"
 [ "$(jq -r .title "$P/isx-ref.json")" = "Update isx-ref to ${C3:0:8}" ] || fail "the PR title does not name the commit short: $(jq -r .title "$P/isx-ref.json")"
-jq -r .body "$P/isx-ref.json" | grep -qF '(Sanne/incus-spawn#2036)' || fail "the sibling's PR body names the watch's issue as its own repository's"
-git -C "$SIB" log -1 --format=%b "$PREP" | grep -qF '(Sanne/incus-spawn#2036)' || fail "the sibling's commit names the watch's issue as its own repository's"
+grep -qF '(Sanne/incus-spawn#2036)' <<<"$(jq -r .body "$P/isx-ref.json")" || fail "the sibling's PR body names the watch's issue as its own repository's"
+grep -qF '(Sanne/incus-spawn#2036)' <<<"$(git -C "$SIB" log -1 --format=%b "$PREP")" || fail "the sibling's commit names the watch's issue as its own repository's"
 [ -z "$(ls "$P/issues")" ] || fail "a bump opened an issue: $(ls "$P/issues")"
-git -C "$SIB" worktree list | grep -q plan- && fail "plan left a worktree in the sibling"
+grep -q plan- <<<"$(git -C "$SIB" worktree list)" && fail "plan left a worktree in the sibling"
 # At the newest kernel commit, and at a later commit that changed no watched path: nothing moves.
 for at in "$C3" "$C4"; do
     git -C "$SIB" checkout -q "$(commit_from "$BASE" t@t set_ref "$at")"
@@ -184,7 +184,7 @@ grep -qP "^isx-ref\tissue\t$OFF\tpin mismatch$" "$P/plan.tsv" || fail "a pin off
 I="$(ls "$P"/issues/isx-ref-*.json)"
 [ "$(jq -r .title "$I")" = "[upstream] incus-spawn-images/isx-ref: pinned $OFF no longer matches its publisher" ] \
     || fail "the sibling's issue does not name it: $(jq -r .title "$I")"
-jq -r .body "$I" | grep -q '^In `Sanne/incus-spawn-images`: ' || fail "the sibling's issue body does not name it"
+grep -q '^In `Sanne/incus-spawn-images`: ' <<<"$(jq -r .body "$I")" || fail "the sibling's issue body does not name it"
 # A pin of a commit incus-spawn does not have at all: a mismatch too, never a failed read.
 NONE=0123456789abcdef0123456789abcdef01234567
 git -C "$SIB" checkout -q "$(commit_from "$BASE" t@t set_ref "$NONE")"

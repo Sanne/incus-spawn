@@ -93,7 +93,7 @@ MARK=0
 mark() { MARK=$(( $(wc -l < "$LOG") )); }
 call() { perl "$HERE/agent-call.pl" "$SOCK" "$@" 2>/dev/null; }
 last_call() { tail -n +$((MARK + 1)) "$LOG"; }
-logged() { last_call | grep -q "$1"; }
+logged() { grep -q "$1" <<<"$(last_call)"; }
 # Wait up to $2 seconds for the last call's log to hold $1.
 wait_logged() {
     local i

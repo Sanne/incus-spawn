@@ -66,7 +66,7 @@ control() { curl -sf -m 10 "$@"; }
 counter() { sudo nft -j list counter inet "$1" "$2" | python3 -c "import json,sys; print([o['counter']['packets'] for o in json.load(sys.stdin)['nftables'] if 'counter' in o][0])"; }
 stub_requests() { control "http://127.0.0.1:$CONTROL_PORT/log" | python3 -c "import json,sys; print(len(json.load(sys.stdin)))"; }
 # Whether a log has a line matching <pattern> from line <from> on: <from> <file> <pattern>
-logged_since() { tail -n "+$1" "$2" | grep -q "$3"; }
+logged_since() { grep -q "$3" <<<"$(tail -n "+$1" "$2")"; }
 # Whether the stub has seen a request: <method> <path>
 stub_saw() { control "http://127.0.0.1:$CONTROL_PORT/log" | python3 -c "import json,sys; sys.exit(0 if any(e['method'] == sys.argv[1] and e['path'] == sys.argv[2] for e in json.load(sys.stdin)) else 1)" "$1" "$2"; }
 # Waits up to 30 s for a proxy to answer on the bridge
