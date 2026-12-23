@@ -240,6 +240,19 @@
           "description": "The ports, first-last, that the Tailscale listeners may use, such as 41000-41999. Each port is from 1024 to 65535."
         }
       }
+    },
+    "vm": {
+      "type": ["object", "null"],
+      "description": "The VM that runs Incus on macOS. Linux has none, and ignores this section.",
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "type": ["string", "null"],
+          "pattern": "^\\s*[0-9]+\\s*(%|[bB]|[kKmMgGtT]([iI]?[bB])?)\\s*$",
+          "default": "60%",
+          "description": "The VM's memory, shared by all instances: a share of the Mac's RAM such as 50%, or a size such as 20GiB. At least 2GiB and at most the Mac's RAM. It applies when the VM starts, so run isx vm restart, which stops the running instances."
+        }
+      }
     }
   },
   "definitions": {

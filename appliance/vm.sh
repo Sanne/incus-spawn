@@ -45,7 +45,7 @@ detect_memory() {
 }
 
 CPUS="${ISX_VM_CPUS:-$(detect_cpus)}"
-MEMORY="${ISX_VM_MEMORY:-$(detect_memory)}"
+MEMORY="$(detect_memory)"
 
 mkdir -p "$STATE_DIR"
 

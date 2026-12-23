@@ -49,7 +49,7 @@ public class SpawnConfig extends UnreadableFile {
             "host-path", "host-paths", "repo-paths", "incus-bridge-gateway", "preferred-agent",
             "tui-live-refresh", "disk-hint", "artifact-cache", "git-cache", "git-transfer", "ready-timeouts",
             "host-routes", "exposed-host-ports", "maven-repositories", "confirmed-cache", "maven-mirrors",
-            "drivers", "git-identity", "host-ca", "workshop", "host-write-tuning", "rex");
+            "drivers", "git-identity", "host-ca", "workshop", "host-write-tuning", "rex", "vm");
 
     private ClaudeConfig claude = new ClaudeConfig();
     private GitHubConfig github = new GitHubConfig();
@@ -151,6 +151,11 @@ public class SpawnConfig extends UnreadableFile {
     @JqName("rex")
     @JqInclude(JqInclude.Include.NON_NULL)
     private Object rex;
+    // The size of the VM that runs Incus on macOS (VmConfig, #3568). Raw like workshop, so a
+    // mistyped section loads and is written back as it was.
+    @JqName("vm")
+    @JqInclude(JqInclude.Include.NON_NULL)
+    private Object vm;
 
     /**
      * How a Claude account authenticates. Named for what the credential is, not what isx uses it for.
@@ -792,6 +797,9 @@ public class SpawnConfig extends UnreadableFile {
     /** {@link #rex(java.util.function.Consumer)}, a wrong section said through {@code Warnings}. */
     public RexConfig rex() { return rex(w -> dev.incusspawn.Warnings.warn(lines(w))); }
 
+    /** The {@code vm:} section, or its default when absent or wrong (said through {@code warn}). */
+    public VmConfig vm(java.util.function.Consumer<String> warn) { return VmConfig.of(vm, warn); }
+
     /** The {@code host-write-tuning:} section, or its default (offer) when absent or wrong (said through {@code warn}). */
     public HostWriteTuning hostWriteTuning(java.util.function.Consumer<String> warn) { return HostWriteTuning.of(hostWriteTuning, warn); }
 
@@ -969,6 +977,7 @@ public class SpawnConfig extends UnreadableFile {
         this.workshop = other.workshop;
         this.hostWriteTuning = other.hostWriteTuning;
         this.rex = other.rex;
+        this.vm = other.vm;
         getExtras().clear();
         getExtras().putAll(other.getExtras());
     }

@@ -98,6 +98,14 @@ class ValidateCommandTest {
     }
 
     @Test
+    void aConfigYamlWithAVmMemoryWithoutItsUnitIsAWarning() throws Exception {
+        var run = run(file("config.yaml", "vm:\n  memory: 8192\n").toString(), null, null);
+        assertEquals(0, run.exit());
+        assertTrue(run.findings().getFirst().startsWith("warning"), run.findings().toString());
+        assertTrue(run.findings().getFirst().contains("vm.memory: 8192"), run.findings().toString());
+    }
+
+    @Test
     void aConfigYamlWithAMistypedWorkshopIsAWarning() throws Exception {
         var run = run(file("config.yaml", "workshop:\n  template-dir: x\n").toString(), null, null);
         assertEquals(0, run.exit());

@@ -174,6 +174,7 @@ public class ValidateCommand extends BaseCommand {
         config.hostWriteTuning(problems::add);
         config.workshop(problems::add);
         config.rex(problems::add);
+        config.vm(problems::add);
         var acrossAccounts = ToolProxyResolver.resolveAcrossAccounts(config, tools);
         ToolProxyResolver.hostRoutes(config, acrossAccounts, problems::add);
         config.exposedHostPorts().ports(problems::add);

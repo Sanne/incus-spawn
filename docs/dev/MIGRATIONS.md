@@ -4,6 +4,32 @@ Maintainer notes on changes an existing host needs by hand, because `isx init` o
 Each section says how to tell whether a host is affected, what to change, and how to verify it.
 This page is not published; once a migration is common enough for users, it moves to `docs/`.
 
+## The Mac's VM gets more memory by default
+
+An isx from before issue 3568 gave the VM on a Mac 40% of the Mac's RAM.
+The VM gets 60% at its first start by a newer isx, without asking.
+`ISX_VM_MEMORY` is no longer read, so a shell or script that exports it has no effect.
+
+### How to tell
+
+`isx vm status` names the configured size beside the running one while they differ.
+
+### What to change
+
+Nothing, to take the new default.
+To keep the old size, set it in `~/.config/incus-spawn/config.yaml`; a size `ISX_VM_MEMORY` gave in MiB goes there with its unit, such as `8192MiB`:
+
+```yaml
+vm:
+  memory: 40%
+```
+
+Then `isx vm restart`, which stops the running instances, applies it.
+
+### How to verify
+
+`isx vm status` shows one size, the one you set.
+
 ## Containers made before swap was allowed
 
 A container branched by an isx before issue 3372 keeps the memory ceiling it was given and cannot swap.

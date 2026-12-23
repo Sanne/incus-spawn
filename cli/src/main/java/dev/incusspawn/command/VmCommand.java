@@ -202,7 +202,9 @@ public class VmCommand extends BaseCommand {
          * running the VM ({@code isx-vm}) and
          * {@code control_socket} the launcher's control socket. {@code launcher_pending} is the
          * real path of the installed {@code isx-vm} a restart would start in place of the running
-         * one, {@code null} when it is the one running or that is not known.
+         * one, {@code null} when it is the one running or that is not known. {@code memory_mib}
+         * is the memory the running VM has, and {@code memory_configured_mib} what its next start
+         * gives it.
          */
         static Map<String, Object> record(VmManager.State state, String incusError) {
             var record = new LinkedHashMap<String, Object>();
@@ -220,6 +222,8 @@ public class VmCommand extends BaseCommand {
             record.put("launcher", state.launcher());
             record.put("control_socket", state.controlSocket());
             record.put("launcher_pending", state.launcherInstalled());
+            record.put("memory_mib", state.memoryMiB() < 0 ? null : state.memoryMiB());
+            record.put("memory_configured_mib", state.configuredMemoryMiB());
             return record;
         }
     }
