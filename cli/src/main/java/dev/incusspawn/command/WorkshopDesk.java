@@ -19,6 +19,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -380,6 +381,17 @@ public final class WorkshopDesk {
     /** Whether session {@code id} holds a proposal or a read request; false once it is gone. */
     public static boolean hasWaiting(StagingStore store, String id) throws IOException {
         return store.load(id).map(WorkshopManifest::hasPendingWork).orElse(false);
+    }
+
+    /** How long {@link #isOpen} waits, to outlast a poll of {@link #waiting} that asks at the same moment. */
+    private static final Duration ASKING_WAIT = Duration.ofMillis(200);
+
+    /**
+     * Whether a terminal has the agent of session {@code id}, so {@code isx workshop --resume} refuses
+     * it. Waits a moment when one has, so never on the UI thread.
+     */
+    public boolean isOpen(String id) {
+        return store.isOpen(id, ASKING_WAIT);
     }
 
     /** {@link #endSession(StagingStore, String)} on this desk's store. */

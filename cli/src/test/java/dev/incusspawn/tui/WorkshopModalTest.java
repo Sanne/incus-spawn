@@ -747,6 +747,34 @@ class WorkshopModalTest {
         return new WorkshopDesk.Waiting(id, meta.instanceName(), meta.updatedAt(), proposals, 0, kept);
     }
 
+    /** The usual case: the agent runs in one terminal, the person reviews here, and --resume is refused meanwhile. */
+    @Test
+    void aWorkshopKeptWhileATerminalHasItSaysToGoOnThere() throws Exception {
+        try (var terminal = store.open("s1")) {
+            saveTheOnlyProposal();
+            screen(100, 40);
+            press(KeyEvent.ofChar('n'));
+        }
+
+        var screen = screen(100, 40);
+        assertTrue(screen.contains("Its agent is open in another terminal: go on there.")
+                && screen.contains("Once you closed that terminal, return to it: isx workshop --resume workshop-s1"), screen);
+    }
+
+    /** The question may wait for long: what counts is the terminal as it is once it is answered. */
+    @Test
+    void aWorkshopWhoseTerminalClosedWhileTheEndWasAskedAboutIsReturnedToWithResume() throws Exception {
+        try (var terminal = store.open("s1")) {
+            saveTheOnlyProposal();
+            screen(100, 40);
+        }
+        press(KeyEvent.ofChar('n'));
+
+        var screen = screen(100, 40);
+        assertTrue(screen.contains("Return to it: isx workshop --resume workshop-s1"), screen);
+        assertFalse(screen.contains("open in another terminal"), screen);
+    }
+
     /** A kept session has an entry with nothing in it, which is no reason to take the question back. */
     @Test
     void theQuestionToEndStaysWhenAKeptSessionChangedAndNothingWaits() throws Exception {
