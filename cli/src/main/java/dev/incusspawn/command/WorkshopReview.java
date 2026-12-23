@@ -351,19 +351,25 @@ class WorkshopReview {
         } catch (IllegalArgumentException invalid) {
             // An ID that is not a session's is reported as an unknown session below
         } catch (IOException | RuntimeException unreadable) {
-            BuildOutput.error(format("workshop session %s could not be read: %s", line(session),
+            BuildOutput.error(format("workshop session %s could not be read: %s", line(StagingStore.shortId(session)),
                     TerminalText.lines(messageOf(unreadable))));
             return Outcome.FAILED;
         }
         if (found == null) {
-            BuildOutput.error(format("there is no workshop session named '%s'.", line(session)),
+            BuildOutput.error(format("there is no workshop session named '%s'.", line(StagingStore.shortId(session))),
                     literal("Run 'isx workshop review' to review the session waiting for review."));
             return Outcome.FAILED;
         }
         return reviewSession(session);
     }
 
-    /** {@code <id>: 2 proposals, 1 read request}, and the instance it came from when known. */
+    /** That the proposals of session {@code id} wait on, and the command that shows them. */
+    private static void sayLeft(String id) {
+        BuildOutput.step("The proposals stay staged. This shows them again:");
+        BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(id))));
+    }
+
+    /** {@code <short id>: 2 proposals, 1 read request}, and the instance it came from when known. */
     private static TerminalText describeSession(WorkshopManifest manifest) {
         var parts = new ArrayList<String>();
         var staged = manifest.stagedEntries().size();
@@ -371,10 +377,11 @@ class WorkshopReview {
         if (staged > 0) parts.add(staged + (staged == 1 ? " proposal" : " proposals"));
         if (reads > 0) parts.add(reads + (reads == 1 ? " read request" : " read requests"));
         var instance = manifest.metadata().instanceName();
+        var id = line(StagingStore.shortId(manifest.metadata().sessionId()));
         var counts = line(String.join(", ", parts));
         return instance == null || instance.isBlank()
-                ? format("%s: %s", line(manifest.metadata().sessionId()), counts)
-                : format("%s: %s, from %s", line(manifest.metadata().sessionId()), counts, line(instance));
+                ? format("%s: %s", id, counts)
+                : format("%s: %s, from %s", id, counts, line(instance));
     }
 
     // ── one session ──────────────────────────────────────────────────────────
@@ -425,7 +432,8 @@ class WorkshopReview {
             }
             var round = show(manifest);
             if (prompts == null) {
-                BuildOutput.note(format("Run 'isx workshop review %s' at a terminal to apply or discard them.", line(id)));
+                BuildOutput.note("To apply or discard them, run this at a terminal:");
+                BuildOutput.note(format("isx workshop review %s", line(StagingStore.shortId(id))));
                 return Outcome.LEFT;
             }
             var outcome = act(id, round);
@@ -842,7 +850,7 @@ class WorkshopReview {
         while (true) {
             var answer = prompts.ask(Prompts.choiceEnterDoes("leave them staged"));
             if (answer == null || answer.isBlank()) {
-                BuildOutput.step(format("The proposals stay staged. 'isx workshop review %s' shows them again.", line(id)));
+                sayLeft(id);
                 return Outcome.LEFT;
             }
             var key = answer.strip().toLowerCase(java.util.Locale.ROOT);
@@ -853,7 +861,7 @@ class WorkshopReview {
                 case "e" -> {
                     if (editOne(id, round)) return null;
                     // The editor was interrupted: the review ends rather than going on interrupted
-                    BuildOutput.step(format("The proposals stay staged. 'isx workshop review %s' shows them again.", line(id)));
+                    sayLeft(id);
                     return Outcome.LEFT;
                 }
                 case "d" -> { return discard(id, round); }
