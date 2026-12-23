@@ -44,8 +44,7 @@ to_mb() { echo $(( $1 / 1024 / 1024 )); }
 # Find which pool holds tpl-minimal.
 find_template_pool() {
     for pool in $(incus storage list -f csv | cut -d, -f1); do
-        if incus storage volume list "$pool" -f csv 2>/dev/null \
-                | grep -q "^container,tpl-minimal,"; then
+        if grep -q "^container,tpl-minimal," <<<"$(incus storage volume list "$pool" -f csv 2>/dev/null)"; then
             echo "$pool"
             return
         fi

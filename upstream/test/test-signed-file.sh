@@ -300,11 +300,11 @@ version() { awk -F'\t' -v i="$2" '$1 == i { print $3 }' "$1/plan.tsv"; }
 P="$(plan one)"
 # 1.0.3 is the newest of the 1.0 series and is cooling; 1.0.4-rc1 is no release and 1.1.0 is a new series
 [ "$(action "$P" pkg)" = wait ] && [ "$(version "$P" pkg)" = 1.0.3 ] || fail "pkg: expected to wait for 1.0.3: $(cat "$P/plan.tsv")"
-ls "$P/issues/" | grep -q '^pkg-1.1.json$' || fail "no issue for pkg's new series: $(ls "$P/issues")"
+[ -f "$P/issues/pkg-1.1.json" ] || fail "no issue for pkg's new series: $(ls "$P/issues")"
 [ "$(action "$P" img)" = pr ] && [ "$(version "$P" img)" = 20261101 ] || fail "img: expected a PR for 20261101: $(cat "$P/plan.tsv")"
 # ser's pinned series is read from its own page, which does not list 1.1.0
 [ "$(action "$P" ser)" = pr ] && [ "$(version "$P" ser)" = 1.0.1 ] || fail "ser: expected a PR for 1.0.1 from the v1.0 page: $(cat "$P/plan.tsv")"
-jq -r .body "$P/ser.json" | grep -qF "lists in $SER/v1.0/ within" || fail "ser's PR does not name the page it read"
+grep -qF "lists in $SER/v1.0/ within" <<<"$(jq -r .body "$P/ser.json")" || fail "ser's PR does not name the page it read"
 set_pkg_listing $((3 * D))
 P="$(plan cooled)"
 [ "$(action "$P" pkg)" = pr ] && [ "$(version "$P" pkg)" = 1.0.3 ] || fail "pkg: expected a PR for 1.0.3 once cooled: $(cat "$P/plan.tsv")"
@@ -323,8 +323,8 @@ grep -qx 'description: Pkg 1.0.3' "$WORK/p.yaml" || fail "the description kept t
 [ "$(grep -c '/opt/pkg-1.0.3' "$WORK/p.yaml")" = 2 ] || fail "both occurrences of a pin were not rewritten"
 git -C "$REPO" show "$ic:build.sh" > "$WORK/i.sh"
 grep -qx "IMG_URL=$IMG/v20261101/disk-20261101.img" "$WORK/i.sh" && grep -qx "IMG_SHA256=$(img_sum 20261101)" "$WORK/i.sh" || fail "img's pins were not rewritten from the signed sums"
-jq -r .body "$P/pkg.json" | grep -q 'the signature of the file itself' || fail "the PR does not say what proved the file"
-jq -r .body "$P/img.json" | grep -q 'the file itself is not downloaded' || fail "the PR does not say the image was not downloaded"
+grep -q 'the signature of the file itself' <<<"$(jq -r .body "$P/pkg.json")" || fail "the PR does not say what proved the file"
+grep -q 'the file itself is not downloaded' <<<"$(jq -r .body "$P/img.json")" || fail "the PR does not say the image was not downloaded"
 echo "plan: ok"
 
 # ---- plan fails closed -------------------------------------------------------------------------------

@@ -174,14 +174,14 @@ P="$(plan one)"
 grep -qP "^actions\tissue\tact.v2.0.0_other.v3.0.0\t" "$P/plan.tsv" || fail "plan did not open an issue for act 2.0.0: $(cat "$P/plan.tsv")"
 I="$(ls "$P"/issues/actions-*.json)"
 [ "$(jq -r .title "$I")" = "[upstream] actions: newer releases available" ] || fail "the issue is not under the family's title: $(jq -r .title "$I")"
-jq -r .body "$I" | grep -qF '| `example/act` | v1.0.0 | v2.0.0 (new major) |' || fail "the issue does not list act's new major: $(jq -r .body "$I")"
-jq -r .body "$I" | grep -qF "apply actions act.v1.1.0_other.v3.0.0" || fail "the issue does not give the in-major command: $(jq -r .body "$I")"
-jq -r .body "$I" | grep -q 'example/other' && fail "the issue lists a member with no newer release"
+grep -qF '| `example/act` | v1.0.0 | v2.0.0 (new major) |' <<<"$(jq -r .body "$I")" || fail "the issue does not list act's new major: $(jq -r .body "$I")"
+grep -qF "apply actions act.v1.1.0_other.v3.0.0" <<<"$(jq -r .body "$I")" || fail "the issue does not give the in-major command: $(jq -r .body "$I")"
+grep -q 'example/other' <<<"$(jq -r .body "$I")" && fail "the issue lists a member with no newer release"
 # Moved past cooling, 2.0.0 out: the newest in-major is the target, and the body says nothing of a major.
 releases example/act v1.0.0:$((90 * D)) v1.1.0:$((10 * D)) v1.2.0:3600
 P="$(plan inmajor)"
 grep -qP "^actions\tissue\tact.v1.1.0_other.v3.0.0\t" "$P/plan.tsv" || fail "plan did not propose act 1.1.0: $(cat "$P/plan.tsv")"
-jq -r .body "$P"/issues/actions-*.json | grep -q 'new major' && fail "an in-major move is called a new major"
+grep -q 'new major' <<<"$(jq -r .body "$P"/issues/actions-*.json)" && fail "an in-major move is called a new major"
 # A pin newer than every cooled release stays where it is: the target never goes back.
 releases example/act v1.0.0:$((90 * D))
 P="$(plan current)"

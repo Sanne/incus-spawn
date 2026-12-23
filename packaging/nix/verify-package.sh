@@ -170,7 +170,7 @@ check_meta "homepage" "https://isx.run" "homepage"
 
 # Check description doesn't start with article or package name
 DESC=$(cd "$NIXPKGS" && nix-instantiate --eval -A incus-spawn.meta.description 2>/dev/null | tr -d '"')
-if echo "$DESC" | grep -qiE "^(A |An |The |incus)"; then
+if grep -qiE "^(A |An |The |incus)" <<<"$DESC"; then
     fail "description starts with article or package name: '$DESC'"
 else
     pass "description doesn't start with article/package name"
@@ -178,7 +178,7 @@ fi
 
 # Platforms
 PLATFORMS=$(cd "$NIXPKGS" && nix-instantiate --eval -A incus-spawn.meta.platforms --json 2>/dev/null)
-if echo "$PLATFORMS" | grep -q "$PLATFORM"; then
+if grep -q "$PLATFORM" <<<"$PLATFORMS"; then
     pass "Current platform $PLATFORM is in meta.platforms"
 else
     fail "Current platform $PLATFORM not in meta.platforms: $PLATFORMS"
@@ -241,14 +241,14 @@ done
 info "Testing binary functionality..."
 
 # --version
-if VERSION_OUT=$("$PKG/bin/isx" --version 2>&1) && echo "$VERSION_OUT" | grep -qE '^(isx|incus-spawn) '; then
+if VERSION_OUT=$("$PKG/bin/isx" --version 2>&1) && grep -qE '^(isx|incus-spawn) ' <<<"$VERSION_OUT"; then
     pass "isx --version: $(echo "$VERSION_OUT" | head -1)"
 else
     fail "isx --version failed"
 fi
 
 # --help
-if HELP_OUT=$("$PKG/bin/isx" --help 2>&1) && echo "$HELP_OUT" | grep -q "build"; then
+if HELP_OUT=$("$PKG/bin/isx" --help 2>&1) && grep -q "build" <<<"$HELP_OUT"; then
     SUBCMDS=$(echo "$HELP_OUT" | grep -c "^    " || true)
     pass "isx --help lists $SUBCMDS subcommands"
 else
@@ -256,7 +256,7 @@ else
 fi
 
 # templates
-if TPL_OUT=$("$PKG/bin/isx" templates 2>&1) && echo "$TPL_OUT" | grep -q "tpl-"; then
+if TPL_OUT=$("$PKG/bin/isx" templates 2>&1) && grep -q "tpl-" <<<"$TPL_OUT"; then
     pass "isx templates: $(echo "$TPL_OUT" | tr '\n' ', ' | sed 's/,$//')"
 else
     fail "isx templates failed"
@@ -274,7 +274,7 @@ done
 
 # git-remote-isx (exits non-zero on bad URLs, which is correct behaviour)
 GR_OUT=$("$PKG/bin/git-remote-isx" test 2>&1 || true)
-if echo "$GR_OUT" | grep -q "not an isx://"; then
+if grep -q "not an isx://" <<<"$GR_OUT"; then
     pass "git-remote-isx rejects non-isx:// URLs"
 else
     fail "git-remote-isx unexpected output: $GR_OUT"
@@ -284,7 +284,7 @@ fi
 info "Running passthru.tests.version..."
 
 if TEST_OUT=$(cd "$NIXPKGS" && nix-build -A incus-spawn.passthru.tests.version --no-out-link 2>&1) && \
-   echo "$TEST_OUT" | grep -q "/nix/store/"; then
+   grep -q "/nix/store/" <<<"$TEST_OUT"; then
     STORE_PATH=$(echo "$TEST_OUT" | grep "/nix/store/" | tail -1)
     pass "passthru.tests.version → $STORE_PATH"
 else
@@ -329,7 +329,7 @@ info "Running nixpkgs-vet..."
 if [ -n "$SKIP_REVIEW" ]; then
     skip "nixpkgs-vet (--skip-review or SKIP_REVIEW=1)"
 else
-    if cd "$NIXPKGS" && git rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
+    if cd "$NIXPKGS" && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
         skip "nixpkgs-vet: shallow clone detected (needs full clone with base branch history)"
     elif [ -z "$(git -C "$NIXPKGS" log --oneline -1 -- pkgs/by-name/in/incus-spawn/ 2>/dev/null)" ]; then
         skip "nixpkgs-vet: package not committed to git (commit first, then re-run)"
@@ -356,7 +356,7 @@ if [ -n "$SKIP_REVIEW" ]; then
     skip "nixpkgs-review (--skip-review or SKIP_REVIEW=1)"
 else
     # Check if this is a shallow clone
-    if cd "$NIXPKGS" && git rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
+    if cd "$NIXPKGS" && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
         skip "nixpkgs-review: shallow clone detected (use a full clone or pass --skip-review)"
     else
         # Check there are commits with our package

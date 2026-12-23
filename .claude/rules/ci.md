@@ -202,6 +202,10 @@ A job that checks out gets a `timeout-minutes` both attempts fit in, which the t
 In `release.yml` it is given `cache: 'false'`, so a release never builds with a cached GraalVM.
 `WorkflowGraalVmSetupRetryTest` fails when a workflow bypasses the action, the action stops retrying or passing its inputs through unchanged, its cache key misses an input, a branch other than `main` saves, an earlier month's entry is saved as this month's, or a release uses the cache.
 
+**A script or step that runs with `pipefail` never pipes into `grep -q`** (#3536): grep exits at its match, SIGPIPE fails the writer still writing, and the match reads as a miss.
+Write `grep -q … <<<"$text"` or `<<<"$(command)"`, and assign a command's output to a variable first when its failure matters.
+`PipefailGrepGateTest` holds it for every shell script and workflow step of the repository, but not for what `sh -c` runs, which does not inherit the option.
+
 **A runner installs Ubuntu packages with `sudo .github/scripts/apt-install.sh <package>...`, never `apt-get` directly** (#1993, design/testing.md "Testing").
 It bounds the update and the download, moves past a stalled mirror, and runs dpkg only on what it downloaded, so a crawling Azure mirror fails or recovers in minutes instead of eating the job.
 Before the first attempt it lists a mirror outside `ubuntu.com` last and drops mirrors whose host does not resolve (#2146).

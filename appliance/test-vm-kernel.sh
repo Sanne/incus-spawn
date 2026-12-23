@@ -141,7 +141,7 @@ read -r ROOT_NUM ROOT_START _ < <(partition "8300 8304 8305") || true
 
 # Not -q: sgdisk 1.0.10 then reports success and leaves the name unset.
 sgdisk -c "$ROOT_NUM:isx-root" "$IMG" >/dev/null
-sgdisk -i "$ROOT_NUM" "$IMG" | grep -q "^Partition name: 'isx-root'" \
+grep -q "^Partition name: 'isx-root'" <<<"$(sgdisk -i "$ROOT_NUM" "$IMG")" \
     || { echo "ERROR: could not name partition $ROOT_NUM isx-root" >&2; exit 1; }
 
 # mtools address a filesystem inside an image with @@offset.

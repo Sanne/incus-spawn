@@ -251,8 +251,8 @@ P="$(plan one)"
 [ "$(action "$P" kernel)" = pr ] && [ "$(version "$P" kernel)" = 7.2.10 ] || fail "kernel: expected a PR for 7.2.10: $(cat "$P/plan.tsv")"
 [ "$(action "$P" base-image)" = pr ] && [ "$(version "$P" base-image)" = fedora-45-20261111 ] || fail "base-image: expected a PR for fedora-45-20261111: $(cat "$P/plan.tsv")"
 [ "$(action "$P" idea-backend)" = pr ] && [ "$(version "$P" idea-backend)" = 2026.3 ] || fail "idea-backend: expected a PR for 2026.3: $(cat "$P/plan.tsv")"
-ls "$P/issues/" | grep -q '^kernel-7.3.json$' || fail "no issue for the 7.3 series: $(ls "$P/issues")"
-ls "$P/issues/" | grep -q '^base-image-fedora-46.json$' || fail "no issue for the fedora-46 line: $(ls "$P/issues")"
+[ -f "$P/issues/kernel-7.3.json" ] || fail "no issue for the 7.3 series: $(ls "$P/issues")"
+[ -f "$P/issues/base-image-fedora-46.json" ] || fail "no issue for the fedora-46 line: $(ls "$P/issues")"
 [ "$(jq -r '.labels[0]' "$P/issues/kernel-7.3.json")" = go:design ] || fail "the kernel's series issue is not go:design"
 [ "$(jq -r '.labels[0]' "$P/issues/base-image-fedora-46.json")" = go:build ] || fail "the base image's line issue is not go:build"
 for i in kernel base-image idea-backend; do
@@ -293,7 +293,7 @@ echo "plan cooling: ok"
 # so a built-in on v1 never moved; a channel's release is not listed at all.
 [ "$("$E" releases base-image | tr '\n' ' ')" = "fedora-45-v1 fedora-45-20261111 fedora-46-20270101 " ] \
     || fail "release tags out of order: $("$E" releases base-image | tr '\n' ' ')"
-ls "$P/issues/" | grep -q 'next' && fail "a channel's release opened an issue: $(ls "$P/issues")"
+grep -q 'next' <<<"$(ls "$P/issues/")" && fail "a channel's release opened an issue: $(ls "$P/issues")"
 # A second release that day is newer than the first, by number.
 mk_release fedora-45-20261111-2; cp "$FIX/gh-releases.json" "$WORK/gh-releases.saved"
 jq --arg now "$(date -u -d "@$NOW" +%FT%TZ)" '[{tag_name: "fedora-45-20261111-2", draft: false, prerelease: false, published_at: $now}] + .' \
@@ -363,8 +363,8 @@ yq -i '.items.idea-backend.class = "review"' "$REPO/upstream/manifest.yaml"
 P="$(plan review)"
 [ "$(action "$P" idea-backend)" = pr ] && [ "$(version "$P" idea-backend)" = 2026.3 ] || fail "a review item did not become a PR: $(cat "$P/plan.tsv")"
 [ ! -f "$P/issues/idea-backend-2026.3.json" ] || fail "a review item got an issue"
-jq -r .body "$P/idea-backend.json" | grep -q 'the bot never approves or merges it' || fail "a review item's PR does not say the bot leaves it: $(jq -r .body "$P/idea-backend.json")"
-jq -r .body "$P/kernel.json" | grep -q 'only then may the bot approve and merge it' || fail "a mechanical item's PR lost its merge sentence"
+grep -q 'the bot never approves or merges it' <<<"$(jq -r .body "$P/idea-backend.json")" || fail "a review item's PR does not say the bot leaves it: $(jq -r .body "$P/idea-backend.json")"
+grep -q 'only then may the bot approve and merge it' <<<"$(jq -r .body "$P/kernel.json")" || fail "a mechanical item's PR lost its merge sentence"
 R3="$(jq -r .commit "$P/idea-backend.json")"
 "$E" verify-trees "$BASE" "$R3" "$APP_LOGIN" yes > "$WORK/verify.log" 2>&1 || { cat "$WORK/verify.log" >&2; fail "the engine's own bump of a review item failed verification"; }
 r3bad="$(commit_from "$R3" bad sed -i "s/^    sha256: $S3X\$/    sha256: $(sumof wrong)/" common/src/main/resources/tools/idea-backend.yaml)"

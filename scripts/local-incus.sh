@@ -80,7 +80,7 @@ if [ -n "$virtiofsd" ]; then
     sudo systemctl try-restart incus.service
 fi
 
-getent group incus-admin | grep -qw "$USER" || sudo usermod -aG incus-admin "$USER"
+grep -qw "$USER" <<<"$(getent group incus-admin)" || sudo usermod -aG incus-admin "$USER"
 sudo systemctl enable --now incus.socket >/dev/null
 
 # Nested, isx init's bridge cannot come up: Incus's own firewall rules for it use 'udp checksum

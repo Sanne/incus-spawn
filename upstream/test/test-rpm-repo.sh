@@ -215,7 +215,7 @@ for a in x86_64 aarch64; do
     grep -qx "    sha256: $(pkg_sum "$a" 0.1.0~preview.10 2)" "$WORK/t.yaml" || fail "the $a sum was not rewritten"
 done
 grep -qx '  - dnf install -y /tmp/tool.rpm' "$WORK/t.yaml" || fail "the bump changed a line it does not own"
-jq -r .body "$P/tool.json" | grep -q 'no rpm is downloaded' || fail "the PR does not say what proved the sums"
+grep -q 'no rpm is downloaded' <<<"$(jq -r .body "$P/tool.json")" || fail "the PR does not say what proved the sums"
 # the release of 0.1.0 is newer than every preview of it, and cools first
 PKGS_x86_64+=$'\n'"0.1.0 1 3600"; PKGS_aarch64+=$'\n'"0.1.0 1 7200"
 publish_all
@@ -251,7 +251,7 @@ PKGS_aarch64="${PKGS_aarch64%$'\n'*}"; publish_all
 saved="$PKGS_x86_64"; PKGS_x86_64="$(grep -v '^0.1.0~preview.8 ' <<<"$PKGS_x86_64")"; publish x86_64
 P="$(plan dropped)"
 [ "$(action "$P")" = issue ] || fail "a dropped pin is not an issue: $(cat "$P/plan.tsv")"
-ls "$P/issues/" | grep -q '^tool-pin-mismatch.json$' || fail "no pin-mismatch issue: $(ls "$P/issues")"
+[ -f "$P/issues/tool-pin-mismatch.json" ] || fail "no pin-mismatch issue: $(ls "$P/issues")"
 PKGS_x86_64="$saved"; publish_all
 "$E" plan "$WORK/plan-ok" > /dev/null 2>&1 || fail "the restored repository is not accepted again"
 # A repository that cannot be read while the pin is checked is a failed read (2), never a mismatch (#2261)

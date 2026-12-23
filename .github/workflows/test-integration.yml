@@ -528,7 +528,8 @@ jobs:
 
           java -jar "$CLI_JAR" --version
           java -jar "$CLI_JAR" --help > /dev/null
-          java -jar "$CLI_JAR" templates list | grep -q tpl-minimal
+          TEMPLATES=$(java -jar "$CLI_JAR" templates list)
+          grep -q tpl-minimal <<<"$TEMPLATES"
           java -jar "$PROXY_JAR" --help > /dev/null
 
           # A JBang install has no isx-proxy sibling until the second alias is installed; the CLI
@@ -542,7 +543,7 @@ jobs:
             echo "::error::expected exit 78 (EX_CONFIG) without isx-proxy, got $STATUS"
             exit 1
           fi
-          echo "$OUTPUT" | grep -q "jbang app install isx-proxy@Sanne/incus-spawn"
+          grep -q "jbang app install isx-proxy@Sanne/incus-spawn" <<<"$OUTPUT"
 
       # What release.yml checks before it uploads them: each uber-jar's Platform is the one this build
       # compiled, and -Dos.name cannot put it in macOS's role on Linux (#1800)

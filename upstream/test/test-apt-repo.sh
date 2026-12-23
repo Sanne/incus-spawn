@@ -196,7 +196,7 @@ c="$(jq -r .commit "$P/tool.json")"
 git -C "$REPO" show "$c:scripts/tool.env" > "$WORK/t.env"
 printf '# The tool CI installs.\nTOOL_VERSION=1:7.10-ubuntu24.04-%s\nOTHER=1\n' "$S10C" | diff - "$WORK/t.env" > /dev/null \
     || fail "the bump did not rewrite exactly the pin's line: $(cat "$WORK/t.env")"
-jq -r .body "$P/tool.json" | grep -q 'no package is downloaded' || fail "the PR does not say what proved the version"
+grep -q 'no package is downloaded' <<<"$(jq -r .body "$P/tool.json")" || fail "the PR does not say what proved the version"
 # a build an hour old cools first
 S11="$(stamp 3600)"; PKGS+=$'\n'"tool amd64 1:7.11-ubuntu24.04-$S11"$'\n'"tool-base amd64 1:7.11-ubuntu24.04-$S11"; publish
 P="$(plan cooling)"
@@ -233,8 +233,8 @@ grep -q 'downloaded again' "$WORK/republish.log" || fail "the second download is
 saved="$PKGS"; PKGS="$(grep -v -- "-$S_OLD\$" <<<"$PKGS")"; publish
 P="$(plan dropped)"
 [ "$(action "$P")" = issue ] || fail "a dropped pin is not an issue: $(cat "$P/plan.tsv")"
-ls "$P/issues/" | grep -q '^tool-pin-mismatch.json$' || fail "no pin-mismatch issue: $(ls "$P/issues")"
-jq -r .body "$P/issues/tool-pin-mismatch.json" | grep -q "its newest build is 7.10-ubuntu24.04-$S10C" || fail "the pin-mismatch issue does not name the newest build"
+[ -f "$P/issues/tool-pin-mismatch.json" ] || fail "no pin-mismatch issue: $(ls "$P/issues")"
+grep -q "its newest build is 7.10-ubuntu24.04-$S10C" <<<"$(jq -r .body "$P/issues/tool-pin-mismatch.json")" || fail "the pin-mismatch issue does not name the newest build"
 PKGS="$saved"; publish
 # The pinned build's tool-base dropped, tool still listed: the same issue
 PKGS="$(grep -v -- "^tool-base amd64 1:7.9-ubuntu24.04-$S_OLD\$" <<<"$PKGS")"; publish

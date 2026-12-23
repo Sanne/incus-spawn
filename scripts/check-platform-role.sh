@@ -28,7 +28,8 @@ for jar in "$@"; do
     if ! cmp -s "$COMPILED" "$shipped"; then
         fail "$jar: dev/incusspawn/Platform.class is not the one compiled from common's sources"
     fi
-    if grep -qaF "$MARK" "$shipped" || unzip -p "$jar" META-INF/MANIFEST.MF | grep -qiF "Isx-Test-Build"; then
+    manifest=$(unzip -p "$jar" META-INF/MANIFEST.MF) || fail "$jar: META-INF/MANIFEST.MF cannot be read"
+    if grep -qaF "$MARK" "$shipped" || grep -qiF "Isx-Test-Build" <<< "$manifest"; then
         fail "$jar is the macOS-role test build, which must never be released"
     fi
 done

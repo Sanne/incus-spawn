@@ -100,7 +100,7 @@ done
 [ ! -e "$SECURITY" ] || die "$SECURITY exists; this host is not one to stand in for macOS on"
 [ ! -e "$LEASES" ] || die "$LEASES exists; this host is not one to stand in for macOS on"
 ip link show "$TAP" >/dev/null 2>&1 && die "$TAP exists, from another run: ip link del $TAP"
-ip netns list | grep -qw "$PEER_NS" && die "network namespace $PEER_NS exists, from another run: ip netns del $PEER_NS"
+grep -qw "$PEER_NS" <<<"$(ip netns list)" && die "network namespace $PEER_NS exists, from another run: ip netns del $PEER_NS"
 # The proxy must reach the stand-in for GitHub's API, which /etc/hosts names for this run.
 grep -q '[[:space:]]api\.github\.com\([[:space:]]\|$\)' /etc/hosts \
     && die "/etc/hosts already names api.github.com; remove that line (a killed run leaves '# isx-test-macos-role')"
@@ -356,12 +356,12 @@ require 'api_up' "Incus API reachable over the vsock tunnel"
 # The guest agent (#2282): the host sets the clock through it after a wake. A guest-set-time to now
 # must answer {"return": {}}, so neither the agent's address nor hwclock's /dev/rtc0 can be missing.
 ga() { printf '%s\n' "$1" | as_user timeout 10 socat -t5 - VSOCK-CONNECT:"$CID":1024; }
-check 'ga "{\"execute\":\"guest-ping\"}" | grep -q "\"return\""' "the guest agent answers on vsock port 1024"
+check 'grep -q "\"return\"" <<<"$(ga "{\"execute\":\"guest-ping\"}")"' "the guest agent answers on vsock port 1024"
 check '[ "$(ga "{\"execute\":\"guest-set-time\",\"arguments\":{\"time\":$(date +%s)000000000}}" | tr -d " \n")" = "{\"return\":{}}" ]' "guest-set-time sets the clock and answers {\"return\": {}}"
 
 echo
 echo "-- isx and isx-proxy in their macOS roles --"
-require 'isx --help 2>&1 | sed "s/\x1b\[[0-9;]*m//g" | grep -qE "^ +vm +"' "isx takes macOS's role (it has the vm command)"
+require 'grep -qE "^ +vm +" <<<"$(isx --help 2>&1 | sed "s/\x1b\[[0-9;]*m//g")"' "isx takes macOS's role (it has the vm command)"
 isx init > "$WORK/init.log" 2>&1
 require '[ -f "$CONFIG/ca.crt" ] && grep -q "macOS" "$WORK/init.log"' "isx init ran its macOS setup"
 # The accounts: the default, the template's and a pin. The echo server answers /user as the

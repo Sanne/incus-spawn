@@ -102,7 +102,7 @@ init() {
     local rc=0
     isx init </dev/null || rc=$?
     [ "$rc" -eq 0 ] && return 0
-    if ! command -v sg >/dev/null && id -nG "$USER" | grep -qw incus-admin && ! id -nG | grep -qw incus-admin; then
+    if ! command -v sg >/dev/null && grep -qw incus-admin <<<"$(id -nG "$USER")" && ! grep -qw incus-admin <<<"$(id -nG)"; then
         echo "isx init needs a new login for the incus-admin group (no sg on this host)"
         return "$NEEDS_LOGIN"
     fi
@@ -118,7 +118,7 @@ ufw_loads() {
     echo "$out"
     ! grep -qi 'not enabled' <<<"$out"
 }
-ufw_stays_enabled() { sudo grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf && sudo ufw status | grep -q '^Status: active'; }
+ufw_stays_enabled() { sudo grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf && grep -q '^Status: active' <<<"$(sudo ufw status)"; }
 firewalld_running() { [ "$(sudo firewall-cmd --state 2>&1)" = running ]; }
 
 loopback_answers() {
@@ -141,7 +141,7 @@ https_reply_arrives() {
 
 # What isx init configures on the host: the firewall, the bridge and the default profile
 host_state() {
-    if command -v ufw >/dev/null && sudo ufw status | grep -q '^Status: active'; then
+    if command -v ufw >/dev/null && grep -q '^Status: active' <<<"$(sudo ufw status)"; then
         sudo cat /etc/ufw/before.rules /etc/ufw/user.rules
     fi
     if command -v firewall-cmd >/dev/null && firewalld_running; then

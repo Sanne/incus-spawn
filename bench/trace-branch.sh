@@ -90,7 +90,7 @@ CLIENT_CONF=""  # the throwaway incus client config, on macOS
 cleanup() {
     [ -z "$CLIENT_CONF" ] || rm -rf "$CLIENT_CONF"
     # shellcheck disable=SC2086  # $ISX is "java -jar <path>" for the JVM
-    if $ISX list -q 2>/dev/null | grep -qx "$INSTANCE"; then
+    if grep -qx "$INSTANCE" <<<"$($ISX list -q 2>/dev/null)"; then
         echo "Destroying $INSTANCE..."
         # shellcheck disable=SC2086
         $ISX destroy "$INSTANCE" --skip-confirmation >/dev/null 2>&1 || \
