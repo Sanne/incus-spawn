@@ -37,7 +37,7 @@ A start whose ACL cannot be installed fails.
 Those chains match in the bridge family, which on most hosts is before the host's PREROUTING redirect, so they see port 443 rather than the proxy's 18443.
 On a host with bridge netfilter on (`net.bridge.bridge-nf-call-iptables=1`, which Docker and Kubernetes set), iptables runs during the bridge's prerouting, so the redirect comes first and the chains see 18443 (#1503).
 The ACL allows both ports, which does not make anything new reachable, since every connection to 443 already lands on that socket; isx neither refuses such a host nor asks for the sysctl off, which Docker's own bridge filtering needs.
-The appliance still turns it off: its DNAT goes to the host's proxy, not the gateway's 18443 (`appliance/DESIGN.md`).
+The appliance's kernel leaves bridge netfilter out: its DNAT goes to the host's proxy, not the gateway's 18443 (`appliance/DESIGN.md`).
 A rule set there also stops traffic to other instances on the bridge, which a rule on the host's INPUT chain would not see.
 
 *Where it is set.*
