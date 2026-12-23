@@ -40,6 +40,12 @@ It replaces an existing `isx` entry.
 On Linux it runs the server through `sg incus-admin` when your host has `sg`, so an agent started before you joined that group still reaches Incus.
 Without `sg`, the agent reaches Incus once you start it again from a new login.
 
+The entry holds the full path of `isx`, so it stops working when you install isx another way and that path is gone.
+`isx doctor` warns about such an entry, and `isx init` and `isx mcp setup` offer to register Claude Code's again.
+Running `isx mcp register` again fixes it for any of the three agents.
+
+If opencode's entry is in `opencode.jsonc` and you also have an `opencode.json`, remove that entry first, since opencode writes the new one to `opencode.json`.
+
 For Codex it also sets `tool_timeout_sec` in that entry.
 Without it, Codex ends every call to isx at its own default time limit, even a wait or a command that is still running.
 If you write Codex's `isx` entry by hand, add the line `tool_timeout_sec = 86400` under `[mcp_servers.isx]` in its `config.toml`.

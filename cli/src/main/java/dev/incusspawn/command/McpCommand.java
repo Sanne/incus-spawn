@@ -126,6 +126,11 @@ public class McpCommand extends BaseCommand {
             return null;
         }
 
+        /** The isx command that registers {@code isx mcp} with this client, replacing an entry it has. */
+        String registerCommand() {
+            return "isx mcp register " + tool;
+        }
+
         /** The command that registers {@code launch} with this client. */
         List<String> addCommand(List<String> launch) {
             return McpLaunch.after(add, launch);

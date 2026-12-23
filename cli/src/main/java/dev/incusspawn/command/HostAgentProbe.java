@@ -473,8 +473,8 @@ public final class HostAgentProbe {
         }
     }
 
-    /** The home, environment and {@code PATH} the probe reads. */
-    private record Host(Path home, Map<String, String> environment, List<Path> path) {
+    /** The home, environment and {@code PATH} the probe reads, {@link McpEntryProbe}'s too. */
+    record Host(Path home, Map<String, String> environment, List<Path> path) {
 
         /** An environment variable, null when unset or blank. */
         String env(String name) {

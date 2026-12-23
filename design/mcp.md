@@ -442,6 +442,10 @@ Init's registration, its advice and `isx init --plan` give the same command (`In
 Any other client is set up from `isx mcp config`, which prints the same launch as the `mcpServers` JSON most clients take, with the resolved `isx` path.
 It prints rather than writes because another program's settings file is its own: isx does not know its format's other keys, and an entry it wrote would be one it must also find and undo.
 Claude Code, Codex and opencode are different because their CLIs own those files, so isx writes nothing of theirs itself.
+The entry holds isx's full path, so moving isx from one install channel to another leaves the client running a path that is gone (#3563).
+`isx init`, its plan and `isx mcp setup` check Claude Code's entry and offer to register it again; `isx doctor` checks Claude Code's, Codex's and opencode's and names `isx mcp register`.
+They read the clients' settings files and warn only when an absolute path the entry runs is certainly not there, so an entry a person wrote with another command that exists stays theirs.
+What this gives up: a local-scope Claude Code entry of a directory other than the current one, an entry in a project's own settings, and one of a client whose command is not on the `PATH` are not checked.
 What this gives up: a registration made on a host with `sg` names `sg`, and stops working if `sg` is later removed; `isx mcp register` run again then writes the plain form.
 `host-routes:` stays in `config.yaml`: it is proxy routing that a controller without MCP may use, and its template list answers who may reach a service, not which templates an agent may create instances from, so neither list is derived from the other.
 The split organizes the configuration; it is not a new security boundary, since both files belong to the same host user.

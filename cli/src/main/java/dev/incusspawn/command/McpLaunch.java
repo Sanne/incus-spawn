@@ -4,6 +4,8 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -36,6 +38,10 @@ class McpLaunch {
     /** An argument the shell reads as itself, so it is shown and written without quotes. */
     private static final Pattern SHELL_SAFE = Pattern.compile("[A-Za-z0-9_./:=+,@%-]+");
 
+    /** The {@code -c} argument of {@link Form#SG}, its isx bare or in {@link Container#shellQuote}'s quotes. */
+    private static final Pattern SG_COMMAND = Pattern.compile(
+            "(?:exec )?(?:'([^']*+(?:'\"'\"'[^']*+)*+)'|([A-Za-z0-9_./:=+,@%-]+)) mcp");
+
     enum Form {
         /** {@code <isx> mcp}: not Linux, or the user is not in {@code incus-admin}. */
         PLAIN,
@@ -60,6 +66,28 @@ class McpLaunch {
         if (form != Form.SG) return List.of(isxPath, "mcp");
         var isx = isxPath.equals(PLACEHOLDER) ? isxPath : quoted(isxPath);
         return List.of("sg", GROUP, "-c", "exec " + isx + " mcp");
+    }
+
+    /**
+     * The program an entry's {@code command} runs, by its full path: the isx of either form
+     * {@link #command(String, Form)} gives, or the program of an entry a person wrote.
+     * Null when it names none, such as a name the client looks up on its {@code PATH}, a variable
+     * the client fills in, or shell this class did not write.
+     */
+    static Path programOf(List<String> command) {
+        if (command.isEmpty()) return null;
+        var program = command.getFirst();
+        if (command.size() == 4 && (program.equals("sg") || program.endsWith("/sg"))) {
+            var inner = SG_COMMAND.matcher(command.get(3));
+            if (!command.get(1).equals(GROUP) || !command.get(2).equals("-c") || !inner.matches()) return null;
+            program = inner.group(1) != null ? inner.group(1).replace("'\"'\"'", "'") : inner.group(2);
+        }
+        if (!program.startsWith("/") || program.contains("{")) return null;
+        try {
+            return Path.of(program);
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     /** {@code command} as a person types it into a shell. */

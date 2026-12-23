@@ -4099,6 +4099,9 @@ public class InitCommand extends BaseCommand {
     /** The command that prints the client entry for {@code isx mcp}, for any MCP client (#2078). */
     static final String MCP_CONFIG_COMMAND = "isx mcp config";
 
+    /** The command that registers {@code isx mcp} with Claude Code, replacing an entry it has (#2189). */
+    static final String MCP_REGISTER_CLAUDE_COMMAND = "isx mcp register claude";
+
     /**
      * {@code isx mcp setup}: init's "Agent Access over MCP" step and nothing else. It asks which
      * templates agents may use, so it runs only when stdin and stdout are a terminal: an agent
@@ -4150,19 +4153,22 @@ public class InitCommand extends BaseCommand {
         var retired = mcp.retiredKeysNotice();
         if (retired != null) BuildOutput.warn(format("%s.", line(retired)), literal("Saving the approvals here removes them too."));
         // Never 'claude mcp get', which starts the server it names: isx mcp would then sweep orphans (#2099)
-        boolean registered;
+        List<List<String>> entries;
         try {
-            registered = claude && claudeMcpRegisteredInConfig();
+            entries = claude ? claudeMcpEntries() : List.of();
         } catch (IOException | IllegalArgumentException e) {
             BuildOutput.warn(format("Could not read Claude Code's configuration: %s", lines(failure(e))),
                     literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
             return;
         }
+        var registered = !entries.isEmpty();
+        var missing = McpEntryProbe.missing(entries);
         var approved = mcp.templates();
         var candidates = mcpCandidates(defs);
         var enabled = registered || !approved.isEmpty();
         if (enabled) {
-            if (claude) BuildOutput.step(registered ? "isx mcp is registered with Claude Code."
+            if (missing != null) offerToRegisterAgain(prompts, missing);
+            else if (claude) BuildOutput.step(registered ? "isx mcp is registered with Claude Code."
                     : "isx mcp is not registered with Claude Code.");
             if (approved.isEmpty()) BuildOutput.step("You have not approved a template.");
             else sayTemplates(literal("Approved templates:"), approved);
@@ -4266,6 +4272,26 @@ public class InitCommand extends BaseCommand {
                 Lines.WIDTH - 2).forEach(l -> BuildOutput.stepNote(line(l)));
     }
 
+    /**
+     * Claude Code's entry runs {@code missing}, which is not there, as after isx moved from one
+     * install channel to another (#3563): offer to replace it, as {@code isx mcp register} does.
+     */
+    private void offerToRegisterAgain(Prompts prompts, String missing) {
+        BuildOutput.warn(format("Claude Code cannot start isx mcp: its entry runs %s, which is not there.",
+                line(homeAbbreviated(missing))));
+        var isx = isxPath();
+        if (isx == null) {
+            Lines.step("isx did not find its installed binary. Once isx is on the PATH, run:");
+            BuildOutput.stepNote(MCP_REGISTER_CLAUDE_COMMAND);
+        } else if (askYesNo(prompts, "Register isx mcp with Claude Code again?", true, false)) {
+            // Says itself what it did, or why it could not
+            registerClaudeMcpAgain(isx);
+        } else {
+            BuildOutput.step("Left as it is. To register it again later, run:");
+            BuildOutput.stepNote(MCP_REGISTER_CLAUDE_COMMAND);
+        }
+    }
+
     /** Enter (or end of input) to keep the MCP setup, {@code t} to change templates, {@code n} for how to turn it off. */
     private static String mcpSetupChoice(Prompts prompts) {
         while (true) {
@@ -4282,7 +4308,8 @@ public class InitCommand extends BaseCommand {
     }
 
     /**
-     * Whether Claude Code's user configuration registers isx's MCP server, read from its file:
+     * The command of each entry that registers isx's MCP server in Claude Code's user configuration,
+     * empty when none does, read from its file:
      * {@code ~/.claude.json}, or {@code .claude.json} in {@code CLAUDE_CONFIG_DIR} when that is set,
      * whose top-level {@code mcpServers} holds the servers of the user scope, and
      * {@code projects.<directory>.mcpServers} those of the local scope. A project's {@code .mcp.json}
@@ -4291,21 +4318,12 @@ public class InitCommand extends BaseCommand {
      *
      * @throws IllegalArgumentException when the file is not JSON
      */
-    boolean claudeMcpRegisteredInConfig() throws IOException {
+    List<List<String>> claudeMcpEntries() throws IOException {
         var dir = claudeConfigDirEnv();
         var file = (dir == null || dir.isBlank() ? Environment.home() : Path.of(dir)).resolve(".claude.json");
-        if (!Files.exists(file)) return false;
-        var config = dev.incusspawn.config.Jjq.parseForeign(Files.readAllBytes(file), file.toString());
-        if (!config.isObject()) return false;
-        // The user scope, then the local one, which Claude Code keys by the directory it runs in
-        if (namesIsx(config.path("mcpServers"))) return true;
-        var projects = config.path("projects");
-        var cwd = workingDirectory().toString();
-        return projects.isObject() && projects.asMap().containsKey(cwd) && namesIsx(projects.path(cwd).path("mcpServers"));
-    }
-
-    private static boolean namesIsx(io.hyperfoil.tools.jjq.value.JqValue servers) {
-        return servers != null && servers.isObject() && servers.asMap().containsKey(McpClientRegistration.SERVER_NAME);
+        if (!Files.exists(file)) return List.of();
+        return McpEntryProbe.claude(dev.incusspawn.config.Jjq.parseForeign(Files.readAllBytes(file), file.toString()),
+                workingDirectory());
     }
 
     /** {@code CLAUDE_CONFIG_DIR}, where Claude Code keeps its configuration when set. */
@@ -4316,6 +4334,11 @@ public class InitCommand extends BaseCommand {
     /** Register {@code isx mcp} with Claude Code for every project; true on success. */
     boolean registerClaudeMcp(String isxPath) {
         return runSilently(claudeMcpAddCommand(mcpLaunch(isxPath)).toArray(String[]::new)) == 0;
+    }
+
+    /** Replace Claude Code's entry for {@code isx mcp}, reporting it, as {@code isx mcp register claude} does. */
+    void registerClaudeMcpAgain(String isxPath) {
+        new McpCommand.Registrar().register(McpCommand.Client.CLAUDE.tool, isxPath);
     }
 
     /** The command a client runs to start {@code isx mcp} on this host, {@code sg} included where it helps (#2189). */
@@ -5012,9 +5035,9 @@ public class InitCommand extends BaseCommand {
             return InitPlan.Assessment.unknown(e.getMessage() + ".");
         }
         // Never 'claude mcp get', which starts the server it names: isx mcp would then sweep orphans
-        boolean registered;
+        List<List<String>> entries;
         try {
-            registered = claude && claudeMcpRegisteredInConfig();
+            entries = claude ? claudeMcpEntries() : List.of();
         } catch (IOException | IllegalArgumentException e) {
             return InitPlan.Assessment.unknown("Could not read Claude Code's configuration: " + failure(e));
         }
@@ -5023,7 +5046,11 @@ public class InitCommand extends BaseCommand {
         // The run asks about every candidate, but one already approved keeps its answer: only the rest is a change (#2130)
         var toApprove = candidates.stream().filter(n -> !approved.contains(n)).toList();
         var offers = new ArrayList<InitPlan.Change>();
-        if (claude && !registered) {
+        var missing = McpEntryProbe.missing(entries);
+        if (missing != null) {
+            offers.add(InitPlan.Change.run("Register isx mcp with Claude Code again, since its entry runs " + homeAbbreviated(missing)
+                    + ", which is not there", InitPlan.Who.NONE, MCP_REGISTER_CLAUDE_COMMAND));
+        } else if (claude && entries.isEmpty()) {
             var isx = isxPath();
             offers.add(InitPlan.Change.run("Register isx mcp with Claude Code for every project", InitPlan.Who.NONE,
                     McpLaunch.display(claudeMcpAddCommand(mcpLaunch(isx == null ? McpLaunch.PLACEHOLDER : isx)))));

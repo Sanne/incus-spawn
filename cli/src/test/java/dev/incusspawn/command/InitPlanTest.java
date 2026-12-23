@@ -686,6 +686,9 @@ class InitPlanTest {
         assertEquals(InitPlan.State.OPTIONAL, init.planMcp().state(), "no ~/.claude.json: not registered");
         Files.writeString(home.resolve(".claude.json"), "{\"mcpServers\": {\"isx\": {\"command\": \"isx\", \"args\": [\"mcp\"]}}}");
         assertEquals(InitPlan.State.DONE, init.planMcp().state());
+        // Its isx is gone (#3563)
+        Files.writeString(home.resolve(".claude.json"), "{\"mcpServers\": {\"isx\": {\"command\": \"/nowhere/isx\", \"args\": [\"mcp\"]}}}");
+        assertEquals("isx mcp register claude", init.planMcp().changes().getFirst().command());
         Files.writeString(home.resolve(".claude.json"), "{\"mcpServers\": {\"other\": {}}}");
         var unregistered = init.planMcp();
         assertTrue(unregistered.changes().getFirst().command().startsWith("claude mcp add"), unregistered.toString());

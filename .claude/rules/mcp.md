@@ -277,7 +277,9 @@ It shows the header of the same `mcp` `InitStep` init runs (`InitCommand.mcpStep
 `isx mcp register claude|codex|opencode` (`McpCommand.Register`, `Registrar`) runs the client's `mcp remove isx` (Claude's user and local scopes: a local entry overrides the user one in its directory; opencode has no remove, and its add, run from the home directory since it rewrites the `opencode.json` where it runs, replaces the user-wide entry but not one in a project's `opencode.json`), then its `mcp add ... -- <launch>`, through `Privilege.check`; it warns to log in again only for the plain form while `IncusClient.socketDenied()`; `McpRegisterCommandTest` pins the commands.
 `isx mcp config` (`McpCommand.Config`) prints the stdio entry (`mcpServers.isx`: the launch's command and arguments) to `BuildOutput.results()` and writes nothing; `McpConfigCommandTest` pins its bytes.
 Bare `isx mcp` stays the server; the write stays in `InitCommand`, so `McpNoWritePathTest` holds.
-Whether isx is registered is read from Claude Code's `~/.claude.json` (`claudeMcpRegisteredInConfig`, the plan's check too), never with `claude mcp get`, which starts `isx mcp` and so its orphan sweep (#2099).
+Whether isx is registered is read from Claude Code's `~/.claude.json` (`claudeMcpEntries`, the plan's check too), never with `claude mcp get`, which starts `isx mcp` and so its orphan sweep (#2099).
+An entry whose program is gone is offered to be registered again there, and warned of by `isx doctor` for each client `isx mcp register` knows (`McpEntryProbe`, #3563).
+A change to what `McpLaunch.command` writes changes `McpLaunch.programOf`, which reads it back; it answers null for anything else, so an entry a person wrote is not warned of.
 A file it cannot read stops the step with a warning, as an unreadable `mcp.yaml` does.
 Host calls (`claudeConfigDirEnv`, `registerClaudeMcp`, `runSilently`, `isxPath`, `templateBuilt`) are overridable seams; `McpInitFlowTest` drives it, and its `runSilently` throws, as `InitPlanTest`'s does, so a test fails if the step or the plan starts `claude`.
 It needs no `INIT_VERSION` bump: nothing on the host changes unless the user opts in.
