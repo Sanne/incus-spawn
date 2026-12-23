@@ -207,6 +207,18 @@ class ApiActivityTest {
         assertEquals(5, stream.finish().output, "the cut event is skipped, the next one read");
     }
 
+    /** The held array keeps an earlier event's bytes, here the end of a number that was cut. */
+    @Test
+    void aCutEventIsNotCompletedByTheOneHeldBeforeIt() {
+        var tap = new ApiActivity.UsageTap(true);
+        for (var part : new String[] {"data: {\"other\":{", "\"output_tokens\":1999}}\n",
+                "data: {\"usage\":{", "\"output_tokens\":1", "\n",
+                "data: {\"usage\":{", "\"output_tokens\":5}}\n"}) {
+            tap.accept(bytes(part));
+        }
+        assertEquals(5, tap.finish().output);
+    }
+
     @Test
     void aResponseWithoutUsageReportsNone() {
         var tap = new ApiActivity.UsageTap(true);
@@ -220,8 +232,8 @@ class ApiActivityTest {
     }
 
     /**
-     * A body as large as the tap holds reads the same whether it fills the held array, which is
-     * parsed in place, or leaves part of it unused, which is copied out: usage at either end counts.
+     * A body as large as the tap holds reads the same whether it fills the held array or leaves part
+     * of it unused: usage at either end counts.
      */
     @Test
     void aJsonBodyUpToTheLimitYieldsItsUsage() {
