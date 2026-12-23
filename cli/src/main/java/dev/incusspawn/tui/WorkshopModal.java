@@ -69,14 +69,17 @@ final class WorkshopModal {
         /** A save asked to build {@code templates}, but the dialog it was asked in is no longer shown. */
         void buildNotStarted(List<String> templates);
 
-        /** Whether {@code instance} still runs session {@code id}: asks Incus, so only inside {@link #work}. */
-        boolean holdsSession(String instance, String id);
+        /**
+         * Whether {@code instance}, recorded with the id {@code recordedId} (null for none), still runs
+         * session {@code id}: asks Incus, so only inside {@link #work}.
+         */
+        boolean holdsSession(String instance, String id, String recordedId);
 
         /**
-         * Destroys {@code instance}, then removes session {@code id}, off the UI thread. {@code done}
-         * runs on the UI thread with how it went.
+         * Destroys {@code instance} if it still runs session {@code id}, as {@link #holdsSession} asks,
+         * then removes the session, off the UI thread. {@code done} runs on the UI thread with how it went.
          */
-        void endWorkshop(String instance, String id, Consumer<End> done);
+        void endWorkshop(String instance, String id, String recordedId, Consumer<End> done);
 
         /** The end a person agreed to failed with {@code why}, but its dialog is no longer shown. */
         void endFailed(String instance, String why);
@@ -277,7 +280,7 @@ final class WorkshopModal {
                     over = "The workshop has already ended.";
                 }
                 if (asksEnd && over == null && nothingWaits(read)) {
-                    held = host.holdsSession(read.instance(), id);
+                    held = host.holdsSession(read.instance(), id, read.instanceId());
                     // Its instance is gone and nothing is left to review: the session goes too, as in the launcher
                     if (!held) {
                         if (desk.end(id)) over = "The workshop's instance no longer exists, so the workshop has ended.";
@@ -529,7 +532,7 @@ final class WorkshopModal {
                                 + ", which a build there would use in place of what you approved. Run 'isx build "
                                 + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
                         // The end is not asked about then, so what still runs is said here
-                        if (host.holdsSession(shown.instance(), shown.id())) out.addAll(kept(shown));
+                        if (host.holdsSession(shown.instance(), shown.id(), shown.instanceId())) out.addAll(kept(shown));
                     }
                     host.onUi(() -> {
                         host.definitionsChanged();
@@ -561,7 +564,7 @@ final class WorkshopModal {
         said.clear();
         scrollOffset = 0;
         var id = session.id();
-        host.endWorkshop(instance, id, end -> {
+        host.endWorkshop(instance, id, session.instanceId(), end -> {
             if (shown != reading) {
                 if (end.failure() != null) host.endFailed(instance, end.failure());
                 return;

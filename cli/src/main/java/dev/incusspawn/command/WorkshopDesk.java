@@ -90,8 +90,11 @@ public final class WorkshopDesk {
         }
     }
 
-    /** A session as one read found it: its read requests, then its files in the order they are written. */
-    public record Session(String id, String instance, ReadTier tier, Instant updatedAt,
+    /**
+     * A session as one read found it: its read requests, then its files in the order they are
+     * written. {@code instanceId} is the id Incus gave the instance, null when none was recorded.
+     */
+    public record Session(String id, String instance, String instanceId, ReadTier tier, Instant updatedAt,
                           List<PendingReadRequest> reads, List<Proposal> proposals,
                           List<String> errors, List<String> warnings, List<String> widening, boolean hasErrors,
                           WorkshopReview.Round round) {
@@ -164,7 +167,7 @@ public final class WorkshopDesk {
         var manifest = store.loadRequired(id);
         var meta = manifest.metadata();
         if (manifest.stagedEntries().isEmpty()) {
-            return new Session(id, meta.instanceName(), manifest.readTier(), meta.updatedAt(),
+            return new Session(id, meta.instanceName(), meta.instanceId(), manifest.readTier(), meta.updatedAt(),
                     manifest.pendingReadRequests(), List.of(), List.of(), List.of(), List.of(), false, null);
         }
         var round = review.round(manifest);
@@ -198,14 +201,14 @@ public final class WorkshopDesk {
         var errors = new ArrayList<String>();
         var warnings = new ArrayList<String>();
         for (var finding : validation.globalFindings()) (finding.isError() ? errors : warnings).add(finding.message());
-        return new Session(id, meta.instanceName(), manifest.readTier(), meta.updatedAt(), manifest.pendingReadRequests(),
+        return new Session(id, meta.instanceName(), meta.instanceId(), manifest.readTier(), meta.updatedAt(), manifest.pendingReadRequests(),
                 List.copyOf(proposals), List.copyOf(errors), List.copyOf(warnings), List.copyOf(widening),
                 validation.hasErrors(), round);
     }
 
     /** Session {@code id} once it was removed: nothing waits in it. */
     public static Session removed(String id) {
-        return new Session(id, null, ReadTier.METADATA, Instant.EPOCH, List.of(), List.of(), List.of(), List.of(),
+        return new Session(id, null, null, ReadTier.METADATA, Instant.EPOCH, List.of(), List.of(), List.of(), List.of(),
                 List.of(), false, null);
     }
 
@@ -305,21 +308,21 @@ public final class WorkshopDesk {
     }
 
     /**
-     * Whether {@code instance} exists and still holds session {@code id}'s stamp, so ending the
-     * workshop destroys it and never an instance that took its name. Throws when Incus cannot say:
-     * nothing is destroyed on a guess.
+     * Whether {@code instance} exists, still holds session {@code id}'s stamp and has the id
+     * recorded for it, when one was, so ending the workshop destroys it and never an instance that
+     * took its name, a copy of it included. Throws when Incus cannot say: nothing is destroyed on a guess.
      */
-    public static boolean holdsSessionOrThrow(IncusClient incus, String instance, String id) {
-        return instance != null && !instance.isBlank() && WorkshopDiscard.holdsSession(incus, instance, id);
+    public static boolean holdsSessionOrThrow(IncusClient incus, String instance, String id, String recordedId) {
+        return instance != null && !instance.isBlank() && WorkshopDiscard.holdsSession(incus, instance, id, recordedId);
     }
 
     /**
      * {@link #holdsSessionOrThrow}, where a read that fails counts as held, as in the launcher: a
      * passing fault never ends the workshop. Not for deciding to destroy the instance.
      */
-    public static boolean holdsSession(IncusClient incus, String instance, String id) {
+    public static boolean holdsSession(IncusClient incus, String instance, String id, String recordedId) {
         try {
-            return holdsSessionOrThrow(incus, instance, id);
+            return holdsSessionOrThrow(incus, instance, id, recordedId);
         } catch (RuntimeException e) {
             return true;
         }
