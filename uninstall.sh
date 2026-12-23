@@ -76,6 +76,63 @@ vm_running() {
     return 1
 }
 
+# Whether a process is the isx proxy, by the program it runs, in each way an install
+# channel starts it: the native binary, install.sh's java -jar .../quarkus-run.jar, and
+# JBang's java -classpath .../isx-proxy-runner.jar.
+# -ww, since macOS's ps cuts a line at 79 columns when no terminal says otherwise.
+is_proxy() {
+    local program arguments
+    program="$(ps -ww -p "$1" -o comm= 2>/dev/null)" || return 1
+    case "${program##*/}" in
+        isx-proxy*|incus-spawn-proxy-*) return 0 ;;
+        java) ;;
+        *) return 1 ;;
+    esac
+    arguments="$(ps -ww -p "$1" -o args= 2>/dev/null)" || return 1
+    runs_proxy_jar "${arguments#*java }"
+}
+
+# Whether java, given these arguments, runs the proxy's jar. Only java's own options are
+# read, never those of the program it runs, which may only name the jar.
+runs_proxy_jar() {
+    local rest="$1 " option entries
+    while [ -n "$rest" ]; do
+        option="${rest%% *}"
+        rest="${rest#* }"
+        case "$option" in
+            # Up to .jar, not to the next space: ps does not quote a path that holds one
+            -jar) is_proxy_jar "${rest%%.jar *}.jar"; return ;;
+            -cp|-classpath|--class-path)
+                entries="${rest%% *}:"
+                while [ -n "$entries" ]; do
+                    if is_proxy_jar "${entries%%:*}"; then return 0; fi
+                    entries="${entries#*:}"
+                done
+                rest="${rest#* }" ;;
+            --*=*) ;;
+            # "--add-opens x" takes the next argument
+            --*) case "$rest" in -*) ;; *) rest="${rest#* }" ;; esac ;;
+            -*) ;;
+            *) return 1 ;; # the main class
+        esac
+    done
+    return 1
+}
+
+is_proxy_jar() {
+    local application
+    case "${1##*/}" in
+        isx-proxy*.jar|incus-spawn-proxy-*.jar) return 0 ;;
+        quarkus-run.jar) ;;
+        *) return 1 ;;
+    esac
+    # Every Quarkus application has a quarkus-run.jar: the application jar beside it says which
+    for application in "${1%/*}"/app/incus-spawn-proxy-*.jar; do
+        if [ -e "$application" ]; then return 0; fi
+    done
+    return 1
+}
+
 # The isx being uninstalled, else whichever is on PATH.
 find_isx() {
     if [ -x "$INSTALL_DIR/$BINARY_NAME" ]; then echo "$INSTALL_DIR/$BINARY_NAME"
@@ -287,8 +344,17 @@ if $IS_MACOS && ! $BINARIES_ONLY; then
         rm -f "$LAUNCHD_VM_PLIST"
     fi
 
-    # Stop any proxy process on the health port
-    lsof -t -i :18080 2>/dev/null | xargs kill 2>/dev/null || true
+    # Stop a proxy still listening on the health port. Listeners only: without
+    # -sTCP:LISTEN, lsof also names every client connected to port 18080 of any host.
+    for pid in $(lsof -nP -t -iTCP:18080 -sTCP:LISTEN 2>/dev/null || true); do
+        if is_proxy "$pid"; then
+            echo "Stopping proxy (pid=$pid)..."
+            kill "$pid" 2>/dev/null || true
+        elif kill -0 "$pid" 2>/dev/null; then
+            echo "Warning: did not stop process $pid, which listens on port 18080: it is not recognized as the isx proxy."
+            echo "  See what it is with: ps -o user,pid,args -p $pid"
+        fi
+    done
 
     # Remove VM client config (certs, remote config)
     VM_CONFIG="$CONFIG_DIR/vm"

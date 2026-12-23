@@ -13,9 +13,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -96,20 +101,25 @@ class UninstallScriptTest {
 
     /** A process whose name says qemu stands in for the running VM. */
     private Process startVm() throws IOException {
-        var qemu = stubs.resolve("qemu-system-aarch64");
+        var vm = waiting("qemu-system-aarch64");
+        Files.writeString(state.resolve("vm.pid"), Long.toString(vm.pid()));
+        return vm;
+    }
+
+    /** A process that only waits, under the program name {@code name}. */
+    private Process waiting(String name) throws IOException {
+        var program = stubs.resolve(name);
         var mac = System.getProperty("os.name").startsWith("Mac");
-        if (!Files.exists(qemu)) {
+        if (!Files.exists(program)) {
             // A link on macOS: newer releases kill a copy of a system binary on exec, and ps
             // names the process after the link all the same. A copy of the shell elsewhere:
             // sleep may be one multi-call binary (uutils on Ubuntu 26.04) that exits at once
             // when run under another name.
-            if (mac) Files.createSymbolicLink(qemu, Path.of("/bin/sleep"));
-            else Files.copy(Path.of("/bin/sh").toRealPath(), qemu);
+            if (mac) Files.createSymbolicLink(program, Path.of("/bin/sleep"));
+            else Files.copy(Path.of("/bin/sh").toRealPath(), program);
         }
-        var vm = (mac ? new ProcessBuilder(qemu.toString(), "60")
-                : new ProcessBuilder(qemu.toString(), "-c", "read x")).start();
-        Files.writeString(state.resolve("vm.pid"), Long.toString(vm.pid()));
-        return vm;
+        return (mac ? new ProcessBuilder(program.toString(), "60")
+                : new ProcessBuilder(program.toString(), "-c", "read x")).start();
     }
 
     @Test
@@ -568,6 +578,93 @@ class UninstallScriptTest {
 
         assertEquals(0, result.exit(), result.output());
         assertTrue(Files.exists(brewBin.resolve("isx")), result.output());
+    }
+
+    /**
+     * The macOS uninstall ended every process with a socket on port 18080, a browser connected to
+     * that port of another host included (#3555). Only {@code lsof} is a stub, which names the
+     * client unless it is asked for listeners; what each process runs is read with the real ps.
+     */
+    @Test
+    void stopsOnlyTheProxyOnTheHealthPort() throws Exception {
+        var app = Files.createDirectories(home.resolve("a checkout/quarkus-app/app"));
+        Files.createFile(app.resolve("incus-spawn-proxy-1.0.jar"));
+        var otherApp = Files.createDirectories(home.resolve("other/quarkus-app/app"));
+        var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var jbangJar = home.resolve("isx-proxy-runner.jar").toString();
+        var classes = Path.of("target", "test-classes").toAbsolutePath().toString();
+        var main = StandIn.class.getName();
+
+        var processes = new LinkedHashMap<String, Process>();
+        try {
+            processes.put("native proxy", waiting("isx-proxy"));
+            processes.put("install.sh's JVM proxy", standIn(java, "-XX:+UseSerialGC", "-jar",
+                    runnableJar(app.resolveSibling("quarkus-run.jar")), "--debug"));
+            processes.put("JBang's proxy", standIn(java, "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+                    "-classpath", jbangJar + ":" + classes, main));
+            var proxies = List.copyOf(processes.keySet());
+            processes.put("another program", waiting("python3"));
+            processes.put("another Quarkus application", standIn(java, "-jar",
+                    runnableJar(otherApp.resolveSibling("quarkus-run.jar"))));
+            processes.put("a program given the proxy's jar", standIn(java, "-classpath", classes, main,
+                    "-jar", jbangJar));
+            var listeners = pids(processes);
+            var client = waiting("browser");
+            processes.put("a client", client);
+            stub("lsof", """
+                    case " $* " in
+                      *" -sTCP:LISTEN "*) printf '%%s\\n' %s ;;
+                      *) printf '%%s\\n' %s ;;
+                    esac""".formatted(listeners, pids(processes)));
+
+            var result = run("--yes");
+
+            assertEquals(0, result.exit(), result.output());
+            for (var entry : processes.entrySet()) {
+                var process = entry.getValue();
+                if (proxies.contains(entry.getKey())) {
+                    assertTrue(process.waitFor(10, TimeUnit.SECONDS), entry.getKey() + " still runs:\n" + result.output());
+                } else {
+                    // Long enough for a SIGTERM sent before the script ended to have taken effect
+                    assertFalse(process.waitFor(300, TimeUnit.MILLISECONDS), entry.getKey() + " was ended:\n" + result.output());
+                    assertEquals(process != client,
+                            result.output().contains("did not stop process " + process.pid() + ","), result.output());
+                }
+            }
+        } finally {
+            processes.values().forEach(Process::destroyForcibly);
+        }
+    }
+
+    private static String pids(Map<String, Process> processes) {
+        return processes.values().stream().map(process -> Long.toString(process.pid())).collect(Collectors.joining(" "));
+    }
+
+    /** A jar that runs {@link StandIn} with {@code java -jar}. */
+    private static String runnableJar(Path jar) throws IOException {
+        var manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.MAIN_CLASS, StandIn.class.getName());
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH,
+                Path.of("target", "test-classes").toAbsolutePath().toUri().toString());
+        new JarOutputStream(Files.newOutputStream(jar), manifest).close();
+        return jar.toString();
+    }
+
+    private static Process standIn(String... command) throws IOException {
+        var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        // Its first byte: java has replaced the forked child, so its command line is its own
+        if (process.getInputStream().read() < 0) throw new IOException("did not start: " + List.of(command));
+        return process;
+    }
+
+    /** A Java program that only waits, and ends with the test's JVM, which holds its input. */
+    static final class StandIn {
+        public static void main(String[] args) throws IOException {
+            System.out.write('\n');
+            System.out.flush();
+            System.in.read();
+        }
     }
 
     /** An empty Homebrew prefix at {@code tmp/brew}, and a brew that only answers {@code --prefix}. */
