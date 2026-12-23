@@ -1497,6 +1497,10 @@ It also names the commands that build the saved templates and branch from them, 
 An Enter typed before the question and every line that says what goes were drawn, such as during a build, does not answer it; a short terminal scrolls to them.
 After a save and build the question waits for the build's success, since a failed one leaves the agent work to do; a build refused because of the project here shows the next steps without it.
 The end destroys the instance as F8 does, only while it holds the session's stamp and nothing new waits, and removes the session after it.
+A renamed instance is found by its recorded id and asked about under both names, and Enter then keeps it.
+The id cannot tell a rename from an imported backup, which may be the only copy left once the original is gone.
+What this gives up: a workshop that was really renamed takes a typed `y` to end.
+One renamed while the question waits is kept with its session, since the yes named another.
 A proposal that arrives while the question waits takes it back.
 When the poll sees the open session changed, the dialog reads it again, so a read request the agent makes meanwhile is answered without leaving the TUI.
 What this gives up: editing a file and applying only some files stay in `isx workshop review`, since both need the person's editor or a choice the dialog does not draw, and the dialog names that command when the proposals have errors.

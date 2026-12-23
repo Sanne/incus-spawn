@@ -72,13 +72,13 @@ final class WorkshopModal {
         void buildNotStarted(List<String> templates);
 
         /**
-         * Whether {@code instance}, recorded with the id {@code recordedId} (null for none), still runs
-         * session {@code id}: asks Incus, so only inside {@link #work}.
+         * The name that {@code instance}, recorded with the id {@code recordedId} (null for none), has now,
+         * or null when it no longer runs session {@code id}: asks Incus, so only inside {@link #work}.
          */
-        boolean holdsSession(String instance, String id, String recordedId);
+        String instanceNow(String instance, String id, String recordedId);
 
         /**
-         * Destroys {@code instance} if it still runs session {@code id}, as {@link #holdsSession} asks,
+         * Destroys {@code instance} if it still runs session {@code id}, as {@link #instanceNow} asks,
          * then removes the session, off the UI thread. {@code done} runs on the UI thread with how it went.
          */
         void endWorkshop(String instance, String id, String recordedId, Consumer<End> done);
@@ -89,10 +89,11 @@ final class WorkshopModal {
 
     /**
      * How the end of a workshop went: {@code failure} says why the instance was not destroyed, or is
-     * null; {@code destroyed} says isx destroyed it, false when it no longer ran this workshop, such
+     * null; {@code renamedTo} is the name it was found to have then, or null;
+     * {@code destroyed} says isx destroyed it, false when it no longer ran this workshop, such
      * as another instance that took the name; {@code sessionKept} says the agent staged or asked for something just before it went.
      */
-    record End(String failure, boolean destroyed, boolean sessionKept) {}
+    record End(String failure, String renamedTo, boolean destroyed, boolean sessionKept) {}
 
     /**
      * What a save of session {@code sessionId} left on the host, for the steps that use it:
@@ -142,8 +143,16 @@ final class WorkshopModal {
     private AfterSave saved;
     /** Set by a save until the session is read again: with nothing left waiting, the end is asked about. */
     private boolean endDue;
-    /** Whether the end of the workshop is waiting for its answer, which Enter takes as a yes (#3488). */
+    /**
+     * Whether the end of the workshop is waiting for its answer, which Enter takes as a yes (#3488),
+     * unless {@link #recordedName} is set.
+     */
     private boolean confirmingEnd;
+    /**
+     * The name the session recorded, when the end would destroy an instance with another one, else null.
+     * The id cannot tell the renamed workshop from an imported backup of it, so Enter then keeps it.
+     */
+    private String recordedName;
     /**
      * Whether that question was drawn with every line that says what the end destroys, scrolled to
      * where the terminal is short: an Enter typed before, such as during a build, does not answer it.
@@ -219,6 +228,7 @@ final class WorkshopModal {
         saved = null;
         endDue = false;
         confirmingEnd = false;
+        recordedName = null;
         endDrawn = false;
         endSeen = 0;
         ended = false;
@@ -282,7 +292,7 @@ final class WorkshopModal {
         host.work(() -> {
             Session read = null;
             String failed = null;
-            boolean held = false;
+            String now = null;
             String over = null;
             try {
                 try {
@@ -294,9 +304,9 @@ final class WorkshopModal {
                     over = "The workshop has already ended.";
                 }
                 if (asksEnd && over == null && nothingWaits(read)) {
-                    held = host.holdsSession(read.instance(), id, read.instanceId());
+                    now = host.instanceNow(read.instance(), id, read.instanceId());
                     // Its instance is gone and nothing is left to review: the session goes too, as in the launcher
-                    if (!held) {
+                    if (now == null) {
                         if (desk.end(id)) over = "The workshop's instance no longer exists, so the workshop has ended.";
                         // The agent staged or asked for something since the read above: shown, not passed over
                         else read = desk.read(id);
@@ -307,7 +317,7 @@ final class WorkshopModal {
             }
             var shown = read;
             var why = failed;
-            boolean asks = held;
+            var heldBy = now;
             var endedWhy = over;
             host.onUi(() -> {
                 if (mine != reading) return;
@@ -315,11 +325,14 @@ final class WorkshopModal {
                 if (shown != null) {
                     var listed = summary.find(id);
                     session = listed == null ? shown : shown.onInstance(listed.instance());
+                    // Asked of Incus just now, so newer than the listing
+                    if (heldBy != null) session = session.onInstance(heldBy);
                     if (!nothingWaits(shown)) saved = null;
-                    confirmingEnd = asks;
+                    confirmingEnd = heldBy != null;
+                    recordedName = heldBy == null || heldBy.equals(shown.instance()) ? null : shown.instance();
                     endDrawn = false;
                     endSeen = 0;
-                    if (asks) scrollOffset = 0;
+                    if (heldBy != null) scrollOffset = 0;
                     if (endedWhy != null) {
                         ended = true;
                         say(Kind.PLAIN, endedWhy);
@@ -417,11 +430,13 @@ final class WorkshopModal {
             return true;
         }
         if (confirmingEnd) {
-            if (key.isKey(KeyCode.ESCAPE) || key.isChar('n') || key.isChar('N')) {
+            boolean enter = key.isKey(KeyCode.ENTER);
+            if (key.isKey(KeyCode.ESCAPE) || key.isChar('n') || key.isChar('N')
+                    || enter && endDrawn && recordedName != null) {
                 confirmingEnd = false;
                 said.clear();
                 said.addAll(kept(session));
-            } else if (key.isKey(KeyCode.ENTER) || key.isChar('y') || key.isChar('Y')) {
+            } else if (enter || key.isChar('y') || key.isChar('Y')) {
                 if (endDrawn) end();
             } else {
                 scroll(key);
@@ -547,7 +562,8 @@ final class WorkshopModal {
                                 + ", which a build there would use in place of what you approved. Run 'isx build "
                                 + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
                         // The end is not asked about then, so what still runs is said here
-                        if (host.holdsSession(shown.instance(), shown.id(), shown.instanceId())) out.addAll(kept(shown));
+                        var now = host.instanceNow(shown.instance(), shown.id(), shown.instanceId());
+                        if (now != null) out.addAll(kept(shown.onInstance(now)));
                     }
                     host.onUi(() -> {
                         host.definitionsChanged();
@@ -587,6 +603,8 @@ final class WorkshopModal {
             busy = null;
             if (end.failure() != null) {
                 say(Kind.ERROR, instance + " was not destroyed: " + end.failure());
+                // The commands name the instance as it is now
+                if (end.renamedTo() != null) session = session.onInstance(end.renamedTo());
                 said.addAll(kept(session));
                 return;
             }
@@ -804,6 +822,11 @@ final class WorkshopModal {
             // The build or the save said what it did: it leads, since the question takes the foot
             for (var line : saidLines(lineWidth)) lines.add(line);
             lines.add(Line.styled("", text()));
+            if (recordedName != null) {
+                wrapped(lines, "This workshop was " + OutputFormat.oneLine(recordedName) + ". " + instance + " is either that instance"
+                        + " under a new name, or a backup of it that you imported. isx cannot tell which.", colour(modal.warn()), "");
+                lines.add(Line.styled("", text()));
+            }
             lines.add(Line.styled("Ending the workshop destroys:", colour(modal.warn())));
             wrapped(lines, instance + ", with its agent and your conversation with it. An agent still open in another terminal stops.", text(), "  ");
             wrapped(lines, "Every file that is only in " + instance + ", such as commits you did not push.", text(), "  ");
@@ -977,7 +1000,9 @@ final class WorkshopModal {
         }
         if (confirmingEnd) {
             foot(lines, width, "", colour(modal.warn()),
-                    "End the workshop and destroy " + OutputFormat.oneLine(session.instance()) + "? (Y/n)");
+                    recordedName == null ? "End the workshop and destroy " + OutputFormat.oneLine(session.instance()) + "? (Y/n)"
+                            : "End the workshop " + OutputFormat.oneLine(recordedName) + " and destroy "
+                                    + OutputFormat.oneLine(session.instance()) + "? (y/N)");
             return lines;
         }
         return saidLines(width);
@@ -1028,9 +1053,9 @@ final class WorkshopModal {
             return hints;
         }
         if (confirmingEnd) {
-            if (endDrawn) modal.addKey(hints, "Y/Enter", "End and destroy");
+            if (endDrawn) modal.addKey(hints, recordedName == null ? "Y/Enter" : "y", "End and destroy");
             else modal.addKey(hints, "↓", "Read what it destroys, to answer");
-            modal.addKey(hints, "n", "Keep it");
+            modal.addKey(hints, endDrawn && recordedName != null ? "N/Enter" : "n", "Keep it");
             return hints;
         }
         if (session == null) {
