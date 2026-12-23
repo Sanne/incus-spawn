@@ -1831,7 +1831,7 @@ public final class ProxyService {
         command.add("launchctl");
         command.addAll(List.of(args));
         return switch (Subprocess.command(command).timeout(LAUNCHCTL_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT).run()) {
-            case Subprocess.Outcome.Exited e -> new LaunchdJob.Result(e.code(), e.out().stdout().forParsing());
+            case Subprocess.Outcome.Exited e -> new LaunchdJob.Result(e.code(), e.out().stdout());
             case Subprocess.Outcome.TimedOut t -> new LaunchdJob.Result(-1, "timed out after " + t.after().toSeconds() + " seconds");
             case Subprocess.Outcome.Cancelled c -> new LaunchdJob.Result(-1, "cancelled");
             case Subprocess.Outcome.Interrupted i -> new LaunchdJob.Result(-1, "interrupted");

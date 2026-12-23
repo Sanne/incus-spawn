@@ -222,6 +222,19 @@ class LaunchdJobTest {
         assertEquals(List.of("launchctl kickstart failed (exit 1)."), out.warnings());
     }
 
+    /** launchctl's own words are shown scrubbed, as every command's are (#3163). */
+    @Test
+    void aRefusalIsReportedWithoutTheCredentialItQuotes() {
+        var refused = new LaunchdJob((String... args) -> new LaunchdJob.Result(5, "No: https://bob:hunter2secret@git.example/x\n"),
+                () -> {}, "gui/501", "dev.incusspawn.proxy", java.nio.file.Path.of("x.plist"));
+
+        refused.restart(false, out);
+
+        assertFalse(out.warnings().isEmpty());
+        assertFalse(out.warnings().toString().contains("hunter2secret"), out.warnings().toString());
+        assertTrue(out.warnings().toString().contains("No: https://bob:"), out.warnings().toString());
+    }
+
     /** #969: a timed-out wait for health says whether launchd is still retrying or the job exited. */
     @Test
     void lastRunReportsTheJobsStateRunsAndLastExitCode() {

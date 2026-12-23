@@ -31,8 +31,9 @@ class SystemHostCommands implements HostCommands {
             case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout().forParsing());
             // What it said before it hung says why, often: its last line, read before the stop began
             case Subprocess.Outcome.TimedOut t -> {
-                var lines = t.partial().stdout().forParsing().strip().lines().toList();
-                var said = lines.isEmpty() ? "" : lines.getLast() + "\n";
+                // Taken from the scrubbed whole: the last line of a key alone has no shape left to redact
+                var last = t.partial().stdout().scrubbed().lastFilledLine();
+                var said = last.isBlank() ? "" : last.text() + "\n";
                 yield new Result(-1, said + "timed out after " + (timeout.toSeconds() > 0
                         ? timeout.toSeconds() + " seconds" : timeout.toMillis() + " milliseconds"));
             }

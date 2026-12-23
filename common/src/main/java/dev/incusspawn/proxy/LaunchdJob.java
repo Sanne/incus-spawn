@@ -3,7 +3,9 @@ package dev.incusspawn.proxy;
 import static dev.incusspawn.util.TerminalText.number;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.guest;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.Output;
 
 import java.nio.file.Path;
@@ -29,7 +31,11 @@ final class LaunchdJob {
     }
 
     /** What {@code launchctl} exited with and everything it printed. */
-    record Result(int exitCode, String output) {
+    record Result(int exitCode, Printed output) {
+        Result(int exitCode, String output) {
+            this(exitCode, Printed.of(output));
+        }
+
         boolean ok() { return exitCode == 0; }
     }
 
@@ -213,7 +219,7 @@ final class LaunchdJob {
     /** What {@code launchctl print} says of the job, line by line and stripped, or null. */
     private java.util.List<String> printedLines() {
         var printed = launchctl.run("print", target);
-        return printed.ok() ? printed.output().lines().map(String::strip).toList() : null;
+        return printed.ok() ? printed.output().forParsing().lines().map(String::strip).toList() : null;
     }
 
     /** Runs one launchctl verb and, when it fails, says so with launchd's own message. */
@@ -224,8 +230,8 @@ final class LaunchdJob {
     }
 
     private static void report(Output out, String verb, Result result) {
-        var message = result.output().lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
-        out.warn(message.isEmpty() ? format("launchctl %s failed (exit %s).", line(verb), number(result.exitCode()))
-                : format("launchctl %s failed (exit %s): %s", line(verb), number(result.exitCode()), line(message)));
+        var said = result.output().scrubbed().filledLines();
+        out.warn(said.isEmpty() ? format("launchctl %s failed (exit %s).", line(verb), number(result.exitCode()))
+                : format("launchctl %s failed (exit %s): %s", line(verb), number(result.exitCode()), guest(said.getFirst())));
     }
 }

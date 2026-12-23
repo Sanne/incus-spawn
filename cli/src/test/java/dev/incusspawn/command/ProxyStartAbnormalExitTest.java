@@ -36,6 +36,19 @@ class ProxyStartAbnormalExitTest {
         assertTrue(lines.getLast().contains("isx proxy install"), lines::toString);
     }
 
+    /** A key's last line has no shape of its own, so the tail is scrubbed before it is cut into lines (#3163). */
+    @Test
+    void theLogsLinesHoldNoCredential() throws Exception {
+        var log = dir.resolve("proxy.log");
+        var body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";
+        Files.writeString(log, "GET https://bob:hunter2secret@git.example/x\n-----BEGIN PRIVATE KEY-----\n" + body + "\n" + body + "\n");
+
+        var shown = String.join("\n", TerminalText.texts(ProxyStartCommand.abnormalExitLines(137, log)));
+
+        assertTrue(shown.contains("GET https://bob:"), shown);
+        assertFalse(shown.contains("hunter2secret") || shown.contains(body), shown);
+    }
+
     /** The banner prints its lines as given, so a log line cannot drive the terminal. */
     @Test
     void aLogLineIsShownAsText() throws Exception {

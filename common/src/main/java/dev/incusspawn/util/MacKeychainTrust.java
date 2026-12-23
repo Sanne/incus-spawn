@@ -1,6 +1,7 @@
 package dev.incusspawn.util;
 
 import dev.incusspawn.ClientLog;
+import dev.incusspawn.config.Printed;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
@@ -195,7 +196,7 @@ public final class MacKeychainTrust {
         var exported = exporting.finish();
         if (exported.exit() == 0) return Files.readString(export);
         if (exported.output().contains("No Trust Settings")) return null;
-        throw new IOException("security trust-settings-export exited " + exported.exit() + ": " + exported.output().strip());
+        throw new IOException("security trust-settings-export exited " + exported.exit() + ": " + exported.output());
     }
 
     /**
@@ -252,8 +253,8 @@ public final class MacKeychainTrust {
     /** A run's output; throws when it exits with an error or times out. */
     private static String outputOf(Running running) throws IOException, InterruptedException {
         var run = running.finish();
-        if (run.exit() != 0) throw new IOException("exited " + run.exit() + ": " + run.output().strip());
-        return run.output();
+        if (run.exit() != 0) throw new IOException("exited " + run.exit() + ": " + run.output());
+        return run.output().forParsing();
     }
 
     /** What failed, with the interrupt kept. */
@@ -304,7 +305,7 @@ public final class MacKeychainTrust {
         }
     }
 
-    private record Run(int exit, String output) {}
+    private record Run(int exit, Printed output) {}
 
     /** A {@code security} run started by {@link Runs#start}, on a thread of its own. */
     private record Running(CompletableFuture<Subprocess.Outcome> outcome, Path out, String name) {
@@ -321,7 +322,7 @@ public final class MacKeychainTrust {
             }
             return switch (ended) {
                 case Subprocess.Outcome.Exited exited ->
-                        new Run(exited.code(), Files.readString(out, StandardCharsets.UTF_8) + exited.out().stderr().forParsing());
+                        new Run(exited.code(), Printed.of(Files.readString(out, StandardCharsets.UTF_8) + exited.out().stderr().forParsing()));
                 case Subprocess.Outcome.TimedOut t ->
                         throw new IOException("security " + name + " timed out after " + TIMEOUT.toSeconds() + "s");
                 case Subprocess.Outcome.Cancelled c -> throw new IOException("security " + name + " was stopped");

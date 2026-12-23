@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalText;
@@ -223,8 +224,7 @@ public class ProxyStartCommand extends BaseCommand {
         var shown = new ArrayList<TerminalText>();
         shown.add(literal(""));
         shown.add(format("Last lines of the proxy log (%s):", line(logFile)));
-        // A log line can quote what a request carried
-        logTail(logFile).forEach(logLine -> shown.add(format(LOG_INDENT + "%s", line(logLine))));
+        logTail(logFile).forEach(logLine -> shown.add(format(LOG_INDENT + "%s", logLine)));
         if (code != ProxyService.EXIT_CONFIG) {
             shown.add(literal(""));
             shown.add(literal("Foreground proxies don't auto-recover. To survive crashes, suspend/resume,"));
@@ -237,18 +237,21 @@ public class ProxyStartCommand extends BaseCommand {
     /** How far the log's lines, and the command to run, sit under what introduces them. */
     private static final String LOG_INDENT = "  ";
 
-    /** The last {@link #LOG_TAIL_LINES} lines of the log via {@code tail} (O(1) seek), or why there are none. */
-    private static List<String> logTail(Path logFile) {
-        if (!Files.exists(logFile)) return List.of("(no log file found)");
+    /**
+     * The last {@link #LOG_TAIL_LINES} lines of the log via {@code tail} (O(1) seek), scrubbed whole
+     * since a line can quote what a request carried, or why there are none.
+     */
+    private static List<TerminalText> logTail(Path logFile) {
+        if (!Files.exists(logFile)) return List.of(literal("(no log file found)"));
         var lines = runTail(logFile);
         return lines != null ? lines : readTailFallback(logFile);
     }
 
-    private static List<String> runTail(Path logFile) {
+    private static List<TerminalText> runTail(Path logFile) {
         var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), logFile.toString()))
                 .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
         if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 && !exited.out().stdout().isBlank()) {
-            var lines = exited.out().stdout().forParsing().lines().toList();
+            var lines = shown(exited.out().stdout());
             // Kept from its end: a cut first line is only part of one
             return exited.out().stdoutBytes() > LOG_TAIL_BYTES && lines.size() > 1 ? lines.subList(1, lines.size()) : lines;
         }
@@ -258,7 +261,12 @@ public class ProxyStartCommand extends BaseCommand {
     /** More than {@link #LOG_TAIL_LINES} lines of the log take, kept from their end. */
     private static final int LOG_TAIL_BYTES = 64 * 1024;
 
-    private static List<String> readTailFallback(Path logFile) {
+    /** A tail of the log, scrubbed whole before it is cut into lines. */
+    private static List<TerminalText> shown(Printed tail) {
+        return tail.scrubbed().lines().stream().map(TerminalText::guest).toList();
+    }
+
+    private static List<TerminalText> readTailFallback(Path logFile) {
         var tail = new ArrayDeque<String>(LOG_TAIL_LINES);
         try (var reader = Files.newBufferedReader(logFile)) {
             String line;
@@ -267,9 +275,9 @@ public class ProxyStartCommand extends BaseCommand {
                 tail.addLast(line);
             }
         } catch (IOException e) {
-            return List.of("(could not read log file: " + e.getMessage() + ")");
+            return List.of(format("(could not read log file: %s)", line(e.getMessage())));
         }
-        return List.copyOf(tail);
+        return shown(Printed.of(String.join("\n", tail)));
     }
 
     private boolean hasNonDefaultOptions() {
