@@ -640,9 +640,9 @@ public class YamlToolSetup implements ToolSetup {
                 .ownSession()
                 .run();
         return switch (outcome) {
-            case Subprocess.Outcome.Exited e when e.code() == 0 -> e.out().stdout().strip();
+            case Subprocess.Outcome.Exited e when e.code() == 0 -> e.out().stdout().forParsing().strip();
             case Subprocess.Outcome.Exited e -> {
-                var output = e.out().stdout().strip();
+                var output = e.out().stdout().toString();
                 throw new IOException(label + " failed (exit code " + e.code() + ")" + (output.isEmpty() ? "" : ": " + output));
             }
             case Subprocess.Outcome.FailedToStart f -> throw new IOException(label + " could not start: " + f.cause().getMessage(), f.cause());

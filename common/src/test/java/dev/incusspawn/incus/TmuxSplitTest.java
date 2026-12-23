@@ -32,14 +32,14 @@ class TmuxSplitTest {
         var exited = runPane(isx, "");
         assertEquals(0, exited.code());
         assertEquals(List.of("shell", "dev-1", "--no-attach"), Files.readAllLines(args));
-        assertTrue(exited.out().stdout().isEmpty(), "a shell that ended closes the pane at once: " + exited.out().stdout());
+        assertTrue(exited.out().stdout().forParsing().isEmpty(), "a shell that ended closes the pane at once: " + exited.out().stdout().forParsing());
     }
 
     @Test
     void anIsxThatFailedKeepsThePaneOpenUntilEnter(@TempDir Path dir) throws Exception {
         var isx = fakeIsx(dir, "echo 'Error: no such instance' >&2; exit 1");
         var exited = runPane(isx, "\n");
-        assertTrue(exited.out().stdout().contains("Press Enter to close this pane."), exited.out().stdout());
+        assertTrue(exited.out().stdout().forParsing().contains("Press Enter to close this pane."), exited.out().stdout().forParsing());
     }
 
     @Test

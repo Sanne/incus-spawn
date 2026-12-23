@@ -29,8 +29,8 @@ class SubprocessTest {
                 .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024).run();
         var exited = assertInstanceOf(Subprocess.Outcome.Exited.class, outcome);
         assertEquals(3, exited.code());
-        assertEquals("out\n", exited.out().stdout());
-        assertEquals("err\n", exited.out().stderr());
+        assertEquals("out\n", exited.out().stdout().forParsing());
+        assertEquals("err\n", exited.out().stderr().forParsing());
         assertFalse(exited.out().truncated());
     }
 
@@ -38,10 +38,10 @@ class SubprocessTest {
     void mergedOutputIsKeptInOrderAndBounded() {
         var exited = Subprocess.command(sh("echo a; echo b >&2; printf '%0100d' 0"))
                 .timeout(Duration.ofSeconds(30)).noInput().merged(10).run().orThrow(IllegalStateException::new);
-        assertEquals("0000000000", exited.out().stdout());
+        assertEquals("0000000000", exited.out().stdout().forParsing());
         assertEquals(104, exited.out().stdoutBytes());
         assertTrue(exited.out().truncated());
-        assertEquals("", exited.out().stderr());
+        assertEquals("", exited.out().stderr().forParsing());
     }
 
     @Test
@@ -49,7 +49,7 @@ class SubprocessTest {
         var exited = Subprocess.command(List.of("cat")).timeout(Duration.ofSeconds(30))
                 .input("hello".getBytes(StandardCharsets.UTF_8)).capture(1024, 1024).run()
                 .orThrow(IllegalStateException::new);
-        assertEquals("hello", exited.out().stdout());
+        assertEquals("hello", exited.out().stdout().forParsing());
     }
 
     @Test
@@ -64,7 +64,7 @@ class SubprocessTest {
         var exited = Subprocess.command(sh("pwd; echo \"$ISX_SUBPROCESS_TEST\""))
                 .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024)
                 .directory(dir).env("ISX_SUBPROCESS_TEST", "set").run().orThrow(IllegalStateException::new);
-        assertEquals(dir.toRealPath() + "\nset\n", exited.out().stdout());
+        assertEquals(dir.toRealPath() + "\nset\n", exited.out().stdout().forParsing());
     }
 
     @Test
@@ -84,8 +84,8 @@ class SubprocessTest {
                 .timeout(Duration.ofSeconds(30)).noInput().toFile(file, 1024).run().orThrow(IllegalStateException::new);
         assertEquals("out\n", Files.readString(file));
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
-        assertEquals("", exited.out().stdout());
-        assertEquals("err\n", exited.out().stderr());
+        assertEquals("", exited.out().stdout().forParsing());
+        assertEquals("err\n", exited.out().stderr().forParsing());
     }
 
     @Test
@@ -95,7 +95,7 @@ class SubprocessTest {
                 .timeout(Duration.ofSeconds(1)).noInput().capture(1024, 1024).run();
         var timedOut = assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome);
         assertEquals(Duration.ofSeconds(1), timedOut.after());
-        assertEquals("starting\n", timedOut.partial().stdout());
+        assertEquals("starting\n", timedOut.partial().stdout().forParsing());
         assertGone(Long.parseLong(Files.readString(pidFile).strip()));
     }
 
@@ -177,7 +177,7 @@ class SubprocessTest {
                 .timeout(Duration.ofSeconds(30)).noInput().merged(1024).run().orThrow(IllegalStateException::new);
         try {
             assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 10, "bounded by the drain");
-            assertEquals("started\n", exited.out().stdout());
+            assertEquals("started\n", exited.out().stdout().forParsing());
         } finally {
             // Not its descendant once it exited, so Subprocess leaves it: the test does not
             ProcessHandle.of(Long.parseLong(Files.readString(pidFile).strip())).ifPresent(ProcessHandle::destroyForcibly);
@@ -238,7 +238,7 @@ class SubprocessTest {
     @Test
     void aProbeIsBoundedAndMerged() {
         var exited = Subprocess.probe(sh("echo a; echo b >&2")).run().orThrow(IllegalStateException::new);
-        assertEquals("a\nb\n", exited.out().stdout());
+        assertEquals("a\nb\n", exited.out().stdout().forParsing());
     }
 
     /** A cancel source that throws: the process it was registered for is stopped before the error goes on. */
@@ -289,7 +289,7 @@ class SubprocessTest {
         Files.writeString(dir.resolve("in"), "from a file");
         var exited = Subprocess.command(List.of("cat")).timeout(Duration.ofSeconds(30))
                 .input(Path.of("in")).capture(1024, 1024).directory(dir).run().orThrow(IllegalStateException::new);
-        assertEquals("from a file", exited.out().stdout());
+        assertEquals("from a file", exited.out().stdout().forParsing());
     }
 
     @Test
@@ -298,7 +298,7 @@ class SubprocessTest {
         var exited = Subprocess.command(sh("echo a; echo b >&2")).timeout(Duration.ofSeconds(30)).noInput()
                 .merged(merged).run().orThrow(IllegalStateException::new);
         assertEquals("a\nb\n", merged.toString(StandardCharsets.UTF_8));
-        assertEquals("", exited.out().stdout(), "the caller's stream holds it, not Output");
+        assertEquals("", exited.out().stdout().forParsing(), "the caller's stream holds it, not Output");
 
         var stderr = new ByteArrayOutputStream();
         Subprocess.command(sh("echo out; echo err >&2")).timeout(Duration.ofSeconds(30)).noInput()
@@ -312,7 +312,7 @@ class SubprocessTest {
         var exited = Subprocess.command(List.of("/bin/sh", "-c", "echo \"${HOME-unset} $A $B\""))
                 .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024)
                 .environment(Map.of("A", "a")).env("B", "b").run().orThrow(IllegalStateException::new);
-        assertEquals("unset a b\n", exited.out().stdout());
+        assertEquals("unset a b\n", exited.out().stdout().forParsing());
     }
 
     @Test
@@ -345,7 +345,7 @@ class SubprocessTest {
     void whatTheStopMakesItPrintIsNotKept() {
         var outcome = Subprocess.command(sh("trap 'echo stopped; exit 143' TERM; echo started; sleep 60 & while :; do wait; done"))
                 .timeout(Duration.ofSeconds(1)).noInput().capture(1024, 1024).run();
-        assertEquals("started\n", assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome).partial().stdout());
+        assertEquals("started\n", assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome).partial().stdout().forParsing());
     }
 
     /** Whether {@code file} holds a whole line yet: echo writes it in one go, newline included. */
@@ -432,7 +432,7 @@ class SubprocessTest {
     void anInteractiveRunOnTheKeyboardAloneKeepsItsOutput() {
         var exited = Subprocess.interactive(sh("echo out")).timeout(Duration.ofSeconds(30)).keyboard()
                 .capture(1024, 1024).run().orThrow(IllegalStateException::new);
-        assertEquals("out\n", exited.out().stdout());
+        assertEquals("out\n", exited.out().stdout().forParsing());
     }
 
     @Test
@@ -461,7 +461,7 @@ class SubprocessTest {
     void aRunWithAStopOnIsxExitStillGivesItsExit() {
         var exited = Subprocess.command(sh("echo out")).timeout(Duration.ofSeconds(30)).noInput().merged(1024)
                 .onIsxExit(ProcessHandle::destroy, Subprocess.Rest.stopWithin(Duration.ofSeconds(2))).run().orThrow(IllegalStateException::new);
-        assertEquals("out\n", exited.out().stdout());
+        assertEquals("out\n", exited.out().stdout().forParsing());
     }
 
     @Test

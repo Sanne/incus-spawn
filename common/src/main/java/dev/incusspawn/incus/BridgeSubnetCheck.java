@@ -94,7 +94,7 @@ public final class BridgeSubnetCheck {
                 || exited.code() != 0 || exited.out().stdoutBytes() > ROUTES_OUTPUT) {
             return List.of();
         }
-        var output = exited.out().stdout().strip();
+        var output = exited.out().stdout().forParsing().strip();
         return output.isEmpty() ? List.of() : Arrays.asList(output.split("\n"));
     }
 

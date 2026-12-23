@@ -201,16 +201,16 @@ class IncusClientSmokeTest {
         var result = client.shellExec(CONTAINER, "sh", "-c",
                 "id -u agentuser > /tmp/expected-uid.txt");
         assertEquals(0, result.exitCode());
-        var expectedUid = result.stdout().strip();
+        var expectedUid = result.stdout().forParsing().strip();
         if (expectedUid.isEmpty()) expectedUid = client.shellExec(CONTAINER, "cat",
-                "/tmp/expected-uid.txt").stdout().strip();
+                "/tmp/expected-uid.txt").stdout().forParsing().strip();
 
         // Run as agentuser and write actual uid to a file.
         int exitCode = client.shellExecInteractiveAsUser(CONTAINER, "agentuser",
                 "id -u > /tmp/actual-uid.txt");
         assertEquals(0, exitCode, "shellExecInteractiveAsUser should exit 0");
 
-        var actualUid = client.shellExec(CONTAINER, "cat", "/tmp/actual-uid.txt").stdout().strip();
+        var actualUid = client.shellExec(CONTAINER, "cat", "/tmp/actual-uid.txt").stdout().forParsing().strip();
         assertEquals(expectedUid, actualUid,
                 "Should run as agentuser (uid=" + expectedUid + "), got uid=" + actualUid);
         System.out.println("shellExecInteractiveAsUser: agentuser uid=" + actualUid + " confirmed");
@@ -223,8 +223,8 @@ class IncusClientSmokeTest {
         // with a full login environment.
         var result = client.execInContainer(CONTAINER, "agentuser", "id -u");
         assertEquals(0, result.exitCode(), "execInContainer should succeed");
-        var uid = result.stdout().strip();
-        var expected = client.shellExec(CONTAINER, "id", "-u", "agentuser").stdout().strip();
+        var uid = result.stdout().forParsing().strip();
+        var expected = client.shellExec(CONTAINER, "id", "-u", "agentuser").stdout().forParsing().strip();
         assertEquals(expected, uid, "Should run as agentuser uid=" + expected + ", got: " + uid);
         System.out.println("execInContainer: ran as uid=" + uid + " confirmed");
     }
@@ -395,8 +395,8 @@ class IncusClientSmokeTest {
                 "runAsUser should succeed");
 
         // Verify the uid written matches agentuser's uid.
-        var expectedUid = client.shellExec(CONTAINER, "id", "-u", "agentuser").stdout().strip();
-        var actualUid   = client.shellExec(CONTAINER, "cat", "/tmp/run-as-user-uid.txt").stdout().strip();
+        var expectedUid = client.shellExec(CONTAINER, "id", "-u", "agentuser").stdout().forParsing().strip();
+        var actualUid   = client.shellExec(CONTAINER, "cat", "/tmp/run-as-user-uid.txt").stdout().forParsing().strip();
         assertEquals(expectedUid, actualUid,
                 "runAsUser should run as agentuser, expected uid=" + expectedUid
                 + " but got uid=" + actualUid);
@@ -462,7 +462,7 @@ class IncusClientSmokeTest {
 
             var result = client.shellExec(CONTAINER, "cat", "/tmp/smoke-push.txt");
             assertEquals(0, result.exitCode(), "cat of pushed file should succeed");
-            assertEquals(content, result.stdout().strip(),
+            assertEquals(content, result.stdout().forParsing().strip(),
                     "Pushed file content should match original");
             System.out.println("filePush: content round-trip confirmed");
         } finally {
@@ -490,7 +490,7 @@ class IncusClientSmokeTest {
                     "/tmp/smoke-single-file-push/" + filename);
             assertEquals(0, result.exitCode(),
                     "Single-file push: file should exist at destPath/filename");
-            assertEquals("fake-binary-content", result.stdout().strip());
+            assertEquals("fake-binary-content", result.stdout().forParsing().strip());
             System.out.println("filePushRecursive(single file): placed at destPath/filename confirmed");
         } finally {
             Files.deleteIfExists(tmpFile);
@@ -514,10 +514,10 @@ class IncusClientSmokeTest {
             client.filePushRecursive(tmpDir.toString(), CONTAINER, "/tmp/smoke-push-dir");
 
             assertEquals("file-a",
-                    client.shellExec(CONTAINER, "cat", "/tmp/smoke-push-dir/" + dirName + "/a.txt").stdout().strip(),
+                    client.shellExec(CONTAINER, "cat", "/tmp/smoke-push-dir/" + dirName + "/a.txt").stdout().forParsing().strip(),
                     "top-level file should be at destPath/dirName/file");
             assertEquals("file-b",
-                    client.shellExec(CONTAINER, "cat", "/tmp/smoke-push-dir/" + dirName + "/sub/b.txt").stdout().strip(),
+                    client.shellExec(CONTAINER, "cat", "/tmp/smoke-push-dir/" + dirName + "/sub/b.txt").stdout().forParsing().strip(),
                     "nested file should be at destPath/dirName/sub/file");
             System.out.println("filePushRecursive: directory tree round-trip confirmed");
         } finally {

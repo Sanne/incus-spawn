@@ -913,7 +913,7 @@ public class DoctorCommand extends BaseCommand {
         // From /, as a build reads it: a repository's own identity is not the instance's
         var outcome = Subprocess.command(command).timeout(HOST_PROBE_LIMIT).noInput()
                 .capture(GIT_CONFIG_LIMIT, GIT_CONFIG_LIMIT).directory(Path.of("/")).run();
-        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout() : "";
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout().forParsing() : "";
     }
 
     /**
@@ -1139,7 +1139,7 @@ public class DoctorCommand extends BaseCommand {
         var mkdir = CowPoolBacking.runCapturingStderr("sudo", "mkdir", "-p", CowPoolBacking.DISKS_DIR);
         if (mkdir.exitCode() != 0) {
             throw new RuntimeException("Failed to create " + CowPoolBacking.DISKS_DIR + ": "
-                    + SecretRedactor.scrubGuest(mkdir.stderr()).strip());
+                    + mkdir.stderr());
         }
     }
 
@@ -3137,7 +3137,7 @@ public class DoctorCommand extends BaseCommand {
         try {
             var result = ProxyConfig.readResolvConf(incus, name);
             if (result.success()) {
-                var content = result.stdout();
+                var content = result.stdout().forParsing();
                 if (!gatewayIp.isEmpty() && content.contains("nameserver " + gatewayIp)) {
                     findings.add(Finding.ok(prefix + "resolv.conf", "points to gateway"));
                 } else if (gatewayIp.isEmpty()) {
@@ -3161,11 +3161,11 @@ public class DoctorCommand extends BaseCommand {
                 var result = GuestExec.in(incus, name).within(DNS_CHECK_LIMIT).root("sh", "-c",
                         "getent hosts " + probeDomain + " 2>/dev/null | cut -d' ' -f1")
                         .capture(CHECK_OUTPUT_BYTES).orThrow();
-                if (result.success() && result.stdout().strip().equals(gatewayIp)) {
+                if (result.success() && result.stdout().forParsing().strip().equals(gatewayIp)) {
                     findings.add(Finding.ok(prefix + "DNS interception", probeDomain + " -> gateway"));
                 } else if (result.success()) {
                     findings.add(Finding.warn(prefix + "DNS interception",
-                            probeDomain + " resolves to " + result.stdout().strip()
+                            probeDomain + " resolves to " + result.stdout()
                                     + " (expected " + gatewayIp + ")", null));
                 } else {
                     findings.add(Finding.warn(prefix + "DNS interception", "(getent failed)", null));

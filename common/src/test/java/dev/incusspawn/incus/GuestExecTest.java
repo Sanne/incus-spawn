@@ -71,7 +71,7 @@ class GuestExecTest {
         var bounded = GuestExec.in(client, NAME).within(LIMIT).root("echo", "hello").capture(1024);
         var exited = assertInstanceOf(GuestExec.Outcome.Exited.class, bounded);
         assertTrue(exited.success());
-        assertEquals("hi\n", exited.stdout());
+        assertEquals("hi\n", exited.stdout().forParsing());
 
         var failed = GuestExec.in(client, NAME).unbounded("a test's command").root("fails").captureEnds();
         assertEquals(3, failed.orThrow().exitCode());

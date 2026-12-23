@@ -130,8 +130,8 @@ class ProxyNetworkIT {
                     "echo nameserver " + gatewayIp + " > /etc/resolv.conf");
             var result = client.shellExec(CONTAINER, "sh", "-c",
                     "timeout 3 getent ahostsv4 api.anthropic.com | head -1 | awk '{print $1}'");
-            answer = result.stdout().strip();
-            stderr = result.stderr();
+            answer = result.stdout().forParsing().strip();
+            stderr = result.stderr().forParsing();
             if (gatewayIp.equals(answer)) break;
             try { Thread.sleep(1000); } catch (InterruptedException e) { // pause is the test: spaces the DNS retries
                 Thread.currentThread().interrupt();
@@ -159,7 +159,7 @@ class ProxyNetworkIT {
         // First check if the proxy's TLS port is reachable from the container
         var portCheck = client.shellExec(CONTAINER, "sh", "-c",
                 "timeout 3 sh -c 'echo | nc " + proxyAddress + " 18443' >/dev/null 2>&1; echo $?");
-        Assumptions.assumeTrue("0".equals(portCheck.stdout().strip()),
+        Assumptions.assumeTrue("0".equals(portCheck.stdout().forParsing().strip()),
                 "Container can't reach proxy TLS port " + proxyAddress + ":18443");
 
         // Verify proxy is still alive before the TLS test
@@ -171,7 +171,7 @@ class ProxyNetworkIT {
         var result = client.shellExec(CONTAINER, "sh", "-c",
                 "echo Q | timeout 10 openssl s_client -connect " + proxyAddress + ":18443 " +
                 "-servername api.anthropic.com 2>&1");
-        var fullOutput = result.stdout();
+        var fullOutput = result.stdout().forParsing();
         var issuerLine = fullOutput.lines()
                 .filter(l -> l.toLowerCase().contains("issuer"))
                 .findFirst().orElse("");

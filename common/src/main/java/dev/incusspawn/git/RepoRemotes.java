@@ -211,7 +211,7 @@ public final class RepoRemotes {
     /** Whether the guest has a {@link #RECORD} to fill: one exec, which must say so, not only succeed. */
     public static boolean hasRecord(Container container) {
         var result = container.sh("if [ -s " + RECORD + " ]; then echo " + HAS_RECORD + "; fi");
-        return result.success() && result.stdout().strip().equals(HAS_RECORD);
+        return result.success() && result.stdout().forParsing().strip().equals(HAS_RECORD);
     }
 
     private static final String HAS_RECORD = "isx-repo-remotes";

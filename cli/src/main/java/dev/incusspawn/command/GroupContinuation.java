@@ -195,6 +195,6 @@ public class GroupContinuation {
 
     private static String capture(String... command) {
         var outcome = Subprocess.probe(List.of(command)).run();
-        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().strip() : "";
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().forParsing().strip() : "";
     }
 }

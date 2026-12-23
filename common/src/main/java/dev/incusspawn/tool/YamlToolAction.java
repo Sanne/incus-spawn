@@ -395,13 +395,13 @@ public class YamlToolAction implements ToolAction {
                 .timeout(EXTENSIONS_LIMIT).noInput().merged(EXTENSIONS_OUTPUT).run();
         // A list cut to its last part may have lost the extension, so that cannot tell either
         return !(outcome instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()
-                || exited.out().stdout().lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
+                || exited.out().stdout().forParsing().lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
     }
 
     static boolean isSchemeHandlerAvailable(String scheme) {
         if (dev.incusspawn.Platform.isLinux()) {
             var outcome = Subprocess.probe(List.of("xdg-mime", "query", "default", "x-scheme-handler/" + scheme)).run();
-            return !(outcome instanceof Subprocess.Outcome.Exited exited) || !exited.out().stdout().trim().isEmpty();
+            return !(outcome instanceof Subprocess.Outcome.Exited exited) || !exited.out().stdout().forParsing().trim().isEmpty();
         }
         if (dev.incusspawn.Platform.isMacOS()) {
             return isMacSchemeHandlerAvailable(scheme);
@@ -418,7 +418,7 @@ public class YamlToolAction implements ToolAction {
                 "r;";
         var outcome = Subprocess.probe(List.of("osascript", "-l", "JavaScript", "-e", script)).run();
         return !(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0
-                || !exited.out().stdout().trim().isEmpty();
+                || !exited.out().stdout().forParsing().trim().isEmpty();
     }
 
     private static boolean isMacAppInstalled(String appName) {

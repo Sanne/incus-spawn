@@ -4,7 +4,6 @@ import static dev.incusspawn.util.TerminalText.literal;
 
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.EnvEntry;
-import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
@@ -355,7 +354,7 @@ public class OpencodeSetup implements ToolSetup {
     /** The installed release of opencode, or empty when npm has not installed it. */
     public static String installedRelease(Container c) {
         var result = c.sh(RELEASE_SCRIPT);
-        return result.success() ? result.stdout().strip() : "";
+        return result.success() ? result.stdout().forParsing().strip() : "";
     }
 
     /**
@@ -376,7 +375,7 @@ public class OpencodeSetup implements ToolSetup {
         if (!result.success()) {
             var details = new java.util.ArrayList<TerminalText>();
             details.add(literal("The first run of opencode may not find a model newer than its release. Run it again."));
-            details.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(SecretRedactor.scrubGuest(result.stderr())))));
+            details.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(result.stderr().scrubbed()))));
             c.out().warn(literal("isx could not fetch opencode's model list."), details.toArray(TerminalText[]::new));
         }
     }

@@ -95,7 +95,7 @@ class SudoPromptTest {
                     ? new SudoPrompt.Ran(1, "", "sudo: a password is required\n") : new SudoPrompt.Ran(0, "<rules/>", "");
         });
         var out = RecordingOutput.during(() -> assertEquals("<rules/>",
-                SudoPrompt.read(SudoPrompt.SHORT, "sudo", "cat", "/etc/x").output()));
+                SudoPrompt.read(SudoPrompt.SHORT, "sudo", "cat", "/etc/x").output().forParsing()));
         assertEquals(List.of("sudo -n cat /etc/x", "sudo cat /etc/x"), ran);
         assertEquals(List.of(false, false), merged);
         assertEquals(1, out.events(RecordingOutput.Kind.RELEASE_TERMINAL).size());
@@ -108,7 +108,7 @@ class SudoPromptTest {
         assertEquals(new SudoPrompt.Ran(0, "out\n", "err\n"), read);
         var run = SudoPrompt.run(SudoPrompt.SHORT, "sh", "-c", "echo out; echo err >&2; exit 3");
         assertEquals(3, run.exit());
-        assertTrue(run.output().contains("out") && run.output().contains("err"), run.output());
+        assertTrue(run.output().contains("out") && run.output().contains("err"), run.output().forParsing());
     }
 
     /** A command that reads stdin reads end of file at once, so it cannot wait on a pipe nobody writes. */

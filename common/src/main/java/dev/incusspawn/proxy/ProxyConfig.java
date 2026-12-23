@@ -474,7 +474,7 @@ public final class ProxyConfig {
             // sudo may prompt on the tty: only then is a live step's line frozen (#2595)
             // Its stderr is kept apart: the content is written back, so a sudo warning must not join it
             var read = dev.incusspawn.util.SudoPrompt.read(dev.incusspawn.util.SudoPrompt.SHORT, "sudo", "cat", FIREWALLD_DIRECT_XML.toString());
-            var content = read.output();
+            var content = read.output().forParsing();
             if (read.exit() != 0) {
                 if (Files.exists(FIREWALLD_DIRECT_XML)) {
                     BuildOutput.warn(format("Could not read %s, so isx's redirect rule may stay in firewalld's saved rules.",

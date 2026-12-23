@@ -139,7 +139,7 @@ class BuildPipelineSmokeTest {
                 "User-level build step should succeed");
 
         var markerCheck = client.shellExec(BASE, "cat", "/home/agentuser/build-marker.txt");
-        assertEquals("build-step-ran", markerCheck.stdout().strip(),
+        assertEquals("build-step-ran", markerCheck.stdout().forParsing().strip(),
                 "User-level script output should be readable by root");
 
         // 8. Metadata tagging — simulates tagTemplateMetadata

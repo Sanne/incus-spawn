@@ -88,7 +88,7 @@ class InitSudoPromptTest {
         assertEquals(1, ran.size(), ran.toString());
         assertTrue(ran.getFirst().startsWith("sudo -n incus storage create"), ran.toString());
         assertEquals(1, attempt[0].exitCode());
-        assertEquals("Error: loop device missing\n", attempt[0].stderr());
+        assertEquals("Error: loop device missing\n", attempt[0].stderr().forParsing());
     }
 
     /**

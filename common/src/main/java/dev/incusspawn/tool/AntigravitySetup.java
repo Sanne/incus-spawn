@@ -477,7 +477,7 @@ public class AntigravitySetup implements ToolSetup {
         c.writeFile(STATUSLINE_PATH, ClaudeSetup.STATUSLINE_SH);
         c.exec("chmod", "+x", STATUSLINE_PATH).assertSuccess("Failed to mark Antigravity CLI statusline executable");
         McpStdioBridge.install(c);
-        c.writeFile(SETTINGS_PATH, settingsJson(read.stdout(), googleSignIn));
+        c.writeFile(SETTINGS_PATH, settingsJson(read.stdout().forParsing(), googleSignIn));
         c.chown(SETTINGS_PATH, "agentuser:agentuser");
         if (googleSignIn) {
             c.writeFile(LOGIN_SCRIPT_PATH, LOGIN_SCRIPT);

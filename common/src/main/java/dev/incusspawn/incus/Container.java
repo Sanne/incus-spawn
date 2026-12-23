@@ -91,7 +91,7 @@ public class Container {
      * output was printed and as it is shown ({@link SecretRedactor#scrubGuest}, #1878).
      */
     public static IncusException failed(Output out, TerminalText title, String message, IncusClient.ExecResult result) {
-        var streams = BuildOutput.guestStreams(result.stdout(), result.stderr());
+        var streams = BuildOutput.guestStreams(result.stdout().forParsing(), result.stderr().forParsing());
         var failure = new IncusException(message);
         if (streams.length == 0) return failure;
         out.warn(title, TerminalText.lastOf(TerminalText.guestLines(SecretRedactor.scrubGuest(streams))));

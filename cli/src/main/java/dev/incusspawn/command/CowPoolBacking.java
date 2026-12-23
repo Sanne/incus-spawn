@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.ClientLog;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.BtrfsUsage;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.SudoPrompt;
@@ -113,11 +114,11 @@ final class CowPoolBacking {
     /**
      * Why creating the CoW pool failed, worded after Incus's own error rather than a guess:
      * missing loop device support is only one cause, and naming it for any other sends the user
-     * after the wrong fix.
+     * after the wrong fix. The error is scrubbed whole before it is cut into lines.
      */
-    static List<String> failureExplanation(String incusError) {
+    static List<String> failureExplanation(Printed incusError) {
         var lines = new ArrayList<String>();
-        var error = incusError == null ? "" : incusError.strip();
+        var error = incusError.toString();
         error.lines().map(String::strip).filter(l -> !l.isEmpty()).forEach(lines::add);
         var lower = error.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("loop")) {
@@ -134,7 +135,12 @@ final class CowPoolBacking {
     }
 
     /** What a host command returned: its exit code and its stderr, for wording a failure. */
-    record Attempt(int exitCode, String stderr) {}
+    record Attempt(int exitCode, Printed stderr) {
+        /** One isx words itself, or a test's. */
+        Attempt(int exitCode, String stderr) {
+            this(exitCode, Printed.of(stderr));
+        }
+    }
 
     @FunctionalInterface
     interface Runner {

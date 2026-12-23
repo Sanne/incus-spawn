@@ -147,7 +147,7 @@ final class BuildLog implements CommandLog, AutoCloseable {
                 + RepoCloner.prompted(RepoCloner.commandSource(command)) + "\n";
         var printed = new ArrayList<String>();
         printed.add(header);
-        printed.addAll(List.of(BuildOutput.guestStreams(result.stdout(), result.stderr())));
+        printed.addAll(List.of(BuildOutput.guestStreams(result.stdout().forParsing(), result.stderr().forParsing())));
         // Scrubbed raw as well as shown, the command included: showing it can hide a secret's
         // shape (#1878, #1886). The footer is isx's own, after the scrub: a key header the command
         // printed with no end after it is redacted to the end of what it printed, never through

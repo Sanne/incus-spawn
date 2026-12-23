@@ -179,7 +179,7 @@ public final class McpClients {
             if (!read.success()) {
                 throw new IncusException("Could not read " + PiSetup.MCP_CONFIG_PATH + " to set Pi's MCP call timeouts");
             }
-            container.writeFile(PiSetup.MCP_CONFIG_PATH, piTimeouts(read.stdout(), timed));
+            container.writeFile(PiSetup.MCP_CONFIG_PATH, piTimeouts(read.stdout().forParsing(), timed));
             container.chown(PiSetup.MCP_CONFIG_PATH, "agentuser:agentuser");
         }
     };
@@ -224,7 +224,7 @@ public final class McpClients {
             if (!read.success()) {
                 throw new IncusException("Could not read " + OpencodeSetup.CONFIG_PATH + " to register MCP servers with opencode");
             }
-            container.writeFile(OpencodeSetup.CONFIG_PATH, opencodeConfig(read.stdout(), servers, stale));
+            container.writeFile(OpencodeSetup.CONFIG_PATH, opencodeConfig(read.stdout().forParsing(), servers, stale));
             container.chown(OpencodeSetup.CONFIG_PATH, "agentuser:agentuser");
         }
     };
@@ -381,7 +381,7 @@ public final class McpClients {
                 if (!read.success()) {
                     throw new IncusException("Could not read " + path + " to register MCP servers with " + agent);
                 }
-                var text = read.stdout().isBlank() ? "{}" : read.stdout();
+                var text = read.stdout().isBlank() ? "{}" : read.stdout().forParsing();
                 container.shAsUser("agentuser", "mkdir -p \"$(dirname " + path + ")\"").assertSuccess("Failed to create the directory of " + path);
                 container.writeFile(path, mergeServers(text, path, servers, stale, entry));
                 container.chown(path, "agentuser:agentuser");

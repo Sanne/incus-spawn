@@ -1,5 +1,6 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.config.Printed;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -314,8 +315,14 @@ public final class Subprocess {
      * holding the pipe once the process exited does not set it: when the process exits the JDK hands its reader
      * what the pipe holds, or the reader already took it, so the process's own output is whole either way.
      */
-    public record Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated,
+    public record Output(Printed stdout, Printed stderr, long stdoutBytes, long stderrBytes, boolean truncated,
                          boolean cutShort) {
+        /** The streams as they were printed. */
+        public Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated,
+                      boolean cutShort) {
+            this(Printed.of(stdout), Printed.of(stderr), stdoutBytes, stderrBytes, truncated, cutShort);
+        }
+
         static final Output NONE = new Output("", "", 0, 0, false);
 
         public Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated) {

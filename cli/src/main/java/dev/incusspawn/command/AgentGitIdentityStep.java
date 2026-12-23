@@ -110,7 +110,7 @@ final class AgentGitIdentityStep {
                 .directory(Path.of("/"))
                 .run();
         if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0 || exited.out().stdoutBytes() > GIT_CONFIG_OUTPUT) return null;
-        var out = exited.out().stdout().strip();
+        var out = exited.out().stdout().forParsing().strip();
         return out.isEmpty() ? null : out;
     }
 }

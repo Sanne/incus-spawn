@@ -132,8 +132,8 @@ class OpencodeSetupTest {
         var script = OpencodeSetup.MODELS_SCRIPT.replace("/home/agentuser/.cache", dir.resolve("cache").toString());
 
         // Offline, opencode exits 0 and still says it refreshed the list
-        assertEquals("", runFakeOpencode(script, "echo 'Models cache refreshed' >&2").out().stderr().strip());
-        assertEquals("boom", runFakeOpencode(script, "echo boom >&2; return 1").out().stderr().strip());
+        assertEquals("", runFakeOpencode(script, "echo 'Models cache refreshed' >&2").out().stderr().forParsing().strip());
+        assertEquals("boom", runFakeOpencode(script, "echo boom >&2; return 1").out().stderr().forParsing().strip());
     }
 
     private static int runWithFakeOpencode(String script, String fake) {

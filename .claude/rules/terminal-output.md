@@ -2,6 +2,7 @@
 paths:
   - "common/src/main/java/dev/incusspawn/**"
   - "cli/src/test/java/dev/incusspawn/TerminalTextGateTest.java"
+  - "cli/src/test/java/dev/incusspawn/PrintedGateTest.java"
   - "cli/src/main/java/dev/incusspawn/command/VmCommand.java"
   - "cli/src/test/java/dev/incusspawn/ReportTableGateTest.java"
   - "cli/src/main/java/dev/incusspawn/command/BuildProgress.java"
@@ -53,6 +54,9 @@ Before the TUI opens, bare `isx` holds `Warnings` for the TUI's log and waits fo
 The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for its help, version and start banner, the levels (`info`, `warn`, `error`, with advice lines) for what its lifecycle log keeps, and `trace` for a request's line, on stderr alone.
 
 **Text the seam draws is `TerminalText` (#3163).**
+A command's `stdout` and `stderr` are each a `Printed` (`ExecResult`, `GuestExec`, `Subprocess.Output`), which is scrubbed text once joined to a message, so quote it as it is, and take a part, such as its last line, from its `scrubbed()`.
+Call `forParsing()` only to read a value or write the output back, never for a message, a log or an error, not even through a variable; `PrintedGateTest` holds the direct case (design/terminal.md "What a command printed is a type").
+A new record or method that hands a command's output on for a message gives the `Printed` or its scrubbed text, not a raw `String`.
 A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `plain` for text a person may copy, keeping line feeds and tabs, `guest` for what a program printed, once scrubbed (`guestLines` and `lastOf` for its lines as a warning's details), `link` for a URL to click, `styled` for a constant colour and `boldRgb`/`boldIndexed` for one computed from numbers, and `format`/`concat`/`join` to join them (`%s` only; a number is `number(n)`).
 In cli and common, held by `TerminalTextGateTest`, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
 Only `Output.java` and `BuildOutput.java` (`SEAM`) are exempt, whose `String` overloads take that constant wording.
@@ -150,7 +154,7 @@ What a shift drops is reused for the next cells, so the screen holds what its ro
 Tab stops are searched 64 columns at a time, so neither a guest's stops nor a long CHT costs a line's worth of work per sequence.
 REP draws at most one cell for each raw character, and the screen is built only when a piece can move the cursor back or repeat (`Screen.mayMoveBack`), so most coloured output pays nothing for it.
 No order of two passes does the same: a raw pass first leaves a marker that cuts a split token short, and a shown pass first misses what showing hid.
-So the scrub gets the raw text: the error line quotes stderr raw, and `appendDiag` keeps the LXC log and dmesg raw.
+So the scrub gets the raw text: a `Printed` holds it and scrubs it whole, which is how the error line quotes stderr and the diagnostics quote dmesg, and `appendDiag` keeps the LXC log raw.
 `Container.failed`, `StepProgress` and npm's skip reasons scrub their output while it is still raw.
 A definition's own command is scrubbed the same way from the text the template wrote, in the build log's header and as `StepProgress.command` (`RepoCloner.commandText`, #1886).
 Its carriage returns, form feeds and vertical tabs go to that scrub as another control, which shows as a space but, unlike one, does not end a credential's shape, since a shell keeps each inside the word it splits.

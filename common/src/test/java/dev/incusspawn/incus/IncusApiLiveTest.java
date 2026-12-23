@@ -424,8 +424,8 @@ class IncusApiLiveTest {
             assertTrue(result.stdout().contains("hello-stdout"), "stdout: " + result.stdout());
             assertTrue(result.stderr().contains("hello-stderr"), "stderr: " + result.stderr());
             System.out.println("execCapture: exit=" + result.exitCode()
-                    + " stdout=" + result.stdout().strip()
-                    + " stderr=" + result.stderr().strip());
+                    + " stdout=" + result.stdout().forParsing().strip()
+                    + " stderr=" + result.stderr().forParsing().strip());
         } finally {
             deleteContainer(name);
         }
@@ -445,7 +445,7 @@ class IncusApiLiveTest {
             // Run id as root (uid=0)
             var rootResult = http.execCapture(name, List.of("id", "-u"), 0, 0, "/root", java.util.Map.of());
             assertEquals(0, rootResult.exitCode(), IncusApi::lastExecFailure);
-            assertEquals("0", rootResult.stdout().strip());
+            assertEquals("0", rootResult.stdout().forParsing().strip());
 
             // Create a user (Alpine: adduser -D, Fedora: useradd)
             var addResult = http.execCapture(name, List.of("adduser", "-D", "testuser"), 0, 0, null, java.util.Map.of());
@@ -455,13 +455,13 @@ class IncusApiLiveTest {
             assertEquals(0, addResult.exitCode(), "user creation should succeed: " + addResult.stderr() + " " + IncusApi.lastExecFailure());
             var uidResult = http.execCapture(name, List.of("id", "-u", "testuser"), 0, 0, null, java.util.Map.of());
             assertEquals(0, uidResult.exitCode(), () -> "id -u testuser should succeed: " + uidResult.stderr() + " " + IncusApi.lastExecFailure());
-            assertFalse(uidResult.stdout().strip().isEmpty(), "id -u should return a uid");
-            var uid = Integer.parseInt(uidResult.stdout().strip());
+            assertFalse(uidResult.stdout().forParsing().strip().isEmpty(), "id -u should return a uid");
+            var uid = Integer.parseInt(uidResult.stdout().forParsing().strip());
 
             var userResult = http.execCapture(name, List.of("id", "-u"), uid, uid, "/home/testuser",
                     java.util.Map.of("HOME", "/home/testuser"));
             assertEquals(0, userResult.exitCode(), IncusApi::lastExecFailure);
-            assertEquals(String.valueOf(uid), userResult.stdout().strip(), "should run as testuser");
+            assertEquals(String.valueOf(uid), userResult.stdout().forParsing().strip(), "should run as testuser");
             System.out.println("execCapture as user uid=" + uid + " confirmed");
         } finally {
             deleteContainer(name);

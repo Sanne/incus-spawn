@@ -222,7 +222,7 @@ public final class ResourceLimits {
                 && Subprocess.probe(List.of("sysctl", "-n", "hw.memsize")).run() instanceof Subprocess.Outcome.Exited e
                 && e.code() == 0 && !e.out().stdout().isBlank()) {
             try {
-                return Long.parseLong(e.out().stdout().strip());
+                return Long.parseLong(e.out().stdout().forParsing().strip());
             } catch (NumberFormatException notANumber) {
                 // fall through
             }

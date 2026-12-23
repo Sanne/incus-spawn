@@ -266,7 +266,7 @@ final class GitProcess {
         if (!(ran instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()) return null;
         try {
             var byPid = new HashMap<Long, Long>();
-            for (var line : exited.out().stdout().lines().toList()) {
+            for (var line : exited.out().stdout().forParsing().lines().toList()) {
                 var fields = WHITESPACE.split(line.strip());
                 if (fields.length == 2) byPid.put(Long.parseLong(fields[0]), parsePsTime(fields[1]));
             }

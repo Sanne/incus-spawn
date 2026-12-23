@@ -29,10 +29,10 @@ final class JsonFileMerge {
         var read = container.readIfPresent(path);
         if (read.exitCode() != Container.ABSENT && !read.success()) {
             throw new IncusException("tool '" + tool + "': could not read " + path + " to merge into it: "
-                    + read.stderr().strip());
+                    + read.stderr());
         }
         try {
-            return merged(read.exitCode() == Container.ABSENT ? null : read.stdout(), tool, path, entry);
+            return merged(read.exitCode() == Container.ABSENT ? null : read.stdout().forParsing(), tool, path, entry);
         } catch (IllegalArgumentException e) {
             throw new IncusException(e.getMessage());
         }

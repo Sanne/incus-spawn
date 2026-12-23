@@ -83,11 +83,11 @@ final class GuestNetwork {
                     + "echo '--- journalctl networkd ---'; "
                     + "journalctl -u systemd-networkd --no-pager -n 20 2>&1 || true").captureEnds().orThrow();
             return name + " did not acquire an IPv4 address within 15 seconds.\n"
-                    + "Diagnostics:\n" + diag.stdout() + diag.stderr();
+                    + "Diagnostics:\n" + diag.stdout() + "\n" + diag.stderr();
         }
         if (result.exitCode() != NO_MIRROR) {
             return "Could not check the network of " + name + " (exit code " + result.exitCode() + ")"
-                    + (result.stderr().isBlank() ? "." : ":\n" + result.stderr().strip());
+                    + (result.stderr().isBlank() ? "." : ":\n" + result.stderr());
         }
         var message = new StringBuilder(name + " cannot reach " + MIRROR
                 + ": DNS resolution is not working. Check your network setup.");

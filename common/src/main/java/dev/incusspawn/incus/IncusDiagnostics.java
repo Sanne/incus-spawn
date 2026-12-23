@@ -60,7 +60,7 @@ public final class IncusDiagnostics {
                     "grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /dev/.lxc/proc/meminfo 2>/dev/null || grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo");
             if (!result.success()) return null;
             long memTotal = 0, memAvail = 0, swapTotal = 0, swapFree = 0;
-            for (var line : result.stdout().strip().split("\n")) {
+            for (var line : result.stdout().forParsing().strip().split("\n")) {
                 var parts = WHITESPACE.split(line);
                 if (parts.length < 2) continue;
                 long kB = Long.parseLong(parts[1]);
@@ -106,7 +106,7 @@ public final class IncusDiagnostics {
             if (running == null) return "";
             var result = read(running, "sh", "-c",
                     "dmesg | grep 'lxc.payload." + containerName + "' | tail -10");
-            return result.success() ? result.stdout().strip() : "";
+            return result.success() ? result.stdout().toString() : "";
         } catch (Exception e) {
             return "";
         }
@@ -121,7 +121,7 @@ public final class IncusDiagnostics {
             var running = firstRunning();
             if (running == null) return "(no running container to query dmesg)";
             var result = read(running, "sh", "-c", "dmesg | tail -" + lines);
-            return result.success() ? result.stdout().strip() : "(dmesg query failed)";
+            return result.success() ? result.stdout().toString() : "(dmesg query failed)";
         } catch (ExecTimeLimitException e) {
             return "(dmesg did not finish within " + READ_LIMIT.toSeconds() + " s)";
         } catch (Exception e) {
@@ -140,7 +140,7 @@ public final class IncusDiagnostics {
             if (running == null) return -1;
             var result = read(running, "cat", "/proc/sys/fs/inotify/max_user_instances");
             if (result.success()) {
-                return Integer.parseInt(result.stdout().strip());
+                return Integer.parseInt(result.stdout().forParsing().strip());
             }
         } catch (Exception ignored) {}
         return -1;
@@ -155,7 +155,7 @@ public final class IncusDiagnostics {
             if (running == null) return "(no running container)";
             var result = read(running, "cat", "/proc/uptime");
             if (!result.success()) return "(could not read uptime)";
-            var parts = WHITESPACE.split(result.stdout().strip());
+            var parts = WHITESPACE.split(result.stdout().forParsing().strip());
             if (parts.length == 0 || parts[0].isEmpty()) {
                 return "(malformed uptime data)";
             }

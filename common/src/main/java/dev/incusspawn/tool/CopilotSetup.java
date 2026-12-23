@@ -200,7 +200,7 @@ public class CopilotSetup implements ToolSetup {
     @Override
     public void refreshInherited(Container c) {
         var settings = c.sh("if [ -f " + COPILOT_SETTINGS_PATH + " ]; then cat " + COPILOT_SETTINGS_PATH + "; fi")
-                .assertSuccess("Failed to read " + COPILOT_SETTINGS_PATH).stdout();
+                .assertSuccess("Failed to read " + COPILOT_SETTINGS_PATH).stdout().forParsing();
         c.writeFile(COPILOT_SETTINGS_PATH, withAllowAll(settings));
         c.chown("/home/agentuser/.copilot", "agentuser:agentuser");
     }

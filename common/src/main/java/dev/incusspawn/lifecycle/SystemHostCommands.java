@@ -28,10 +28,10 @@ class SystemHostCommands implements HostCommands {
             // Only the tail of a longer output is kept, which no caller can parse as a listing; a failure keeps its code and tail
             case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().truncated() ->
                     new Result(-1, "printed more than " + OUTPUT_LIMIT + " bytes, more than isx reads");
-            case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout());
+            case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout().forParsing());
             // What it said before it hung says why, often: its last line, read before the stop began
             case Subprocess.Outcome.TimedOut t -> {
-                var lines = t.partial().stdout().strip().lines().toList();
+                var lines = t.partial().stdout().forParsing().strip().lines().toList();
                 var said = lines.isEmpty() ? "" : lines.getLast() + "\n";
                 yield new Result(-1, said + "timed out after " + (timeout.toSeconds() > 0
                         ? timeout.toSeconds() + " seconds" : timeout.toMillis() + " milliseconds"));

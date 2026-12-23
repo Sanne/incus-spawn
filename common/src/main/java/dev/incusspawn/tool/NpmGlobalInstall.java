@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.config.Printed;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
@@ -206,13 +207,13 @@ public final class NpmGlobalInstall {
         return switch (result.exitCode()) {
             case 0 -> new Check(false, null);
             case NOT_INSTALLED -> new Check(true, null);
-            case PLATFORM_PACKAGE_MISSING -> new Check(false, result.stdout().strip());
+            case PLATFORM_PACKAGE_MISSING -> new Check(false, result.stdout().toString());
             default -> {
                 c.out().stepBreak();
                 // Its stdout is the check's answer, so only what went wrong is shown
                 throw Container.failed(c.out(), literal("The check printed:"), "Could not check " + cli.displayName()
                         + "'s platform package (exit code " + result.exitCode() + ")",
-                        new IncusClient.ExecResult(result.exitCode(), "", result.stderr()));
+                        new IncusClient.ExecResult(result.exitCode(), Printed.of(""), result.stderr(), null));
             }
         };
     }
@@ -256,7 +257,7 @@ public final class NpmGlobalInstall {
     }
 
     private static boolean registryMiss(IncusClient.ExecResult npm) {
-        return REGISTRY_MISS.matcher(npm.stdout()).find() || REGISTRY_MISS.matcher(npm.stderr()).find();
+        return REGISTRY_MISS.matcher(npm.stdout().forParsing()).find() || REGISTRY_MISS.matcher(npm.stderr().forParsing()).find();
     }
 
     private static IncusException npmFailed(Container c, String displayName, IncusClient.ExecResult npm) {
@@ -290,7 +291,7 @@ public final class NpmGlobalInstall {
      * of a key's body alone has no BEGIN header to be known by.
      */
     static List<ScrubbedText> skipReasons(IncusClient.ExecResult npm) {
-        return SecretRedactor.scrubGuest(npm.stdout() + "\n" + npm.stderr()).lines().stream()
+        return SecretRedactor.scrubGuest(npm.stdout().forParsing() + "\n" + npm.stderr().forParsing()).lines().stream()
                 .filter(l -> {
                     var lower = l.text().toLowerCase();
                     return lower.contains("fail") || lower.contains("error");

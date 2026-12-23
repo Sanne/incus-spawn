@@ -394,14 +394,14 @@ public class GhSetup implements ToolSetup {
             }
         }
         if (!result.success() || result.stdout().isBlank()) {
-            var detail = result.stderr().isBlank() ? "" : " (" + result.stderr().strip() + ")";
+            var detail = result.stderr().isBlank() ? "" : " (" + result.stderr() + ")";
             if (required || tokenConfigured) {
                 throw new IncusException("Could not determine git identity from GitHub" + detail);
             }
             return null;
         }
 
-        var parts = result.stdout().lines().findFirst().orElse("").split("\t", -1);
+        var parts = result.stdout().forParsing().lines().findFirst().orElse("").split("\t", -1);
         if (parts[0].isEmpty()) {
             // With a token configured this is a failed lookup like any other, and fails the build:
             // returning null would leave the template without an author and claiming nothing.
@@ -453,10 +453,10 @@ public class GhSetup implements ToolSetup {
             }
             result = c.sh(command);
         }
-        var login = result.success() ? result.stdout().strip() : "";
+        var login = result.success() ? result.stdout().forParsing().strip() : "";
         if (dev.incusspawn.git.RepoRemotes.validLogin(login)) return login;
         if (!tokenConfigured) return null;
-        var detail = result.stderr().isBlank() ? "" : " (" + result.stderr().strip() + ")";
+        var detail = result.stderr().isBlank() ? "" : " (" + result.stderr() + ")";
         throw new IncusException("Could not ask GitHub for the account's login" + detail);
     }
 
@@ -469,10 +469,10 @@ public class GhSetup implements ToolSetup {
                 ? JQ_NOREPLY + " // " + JQ_PRIMARY + " // " + JQ_ANY_VERIFIED
                 : JQ_PRIMARY + " // " + JQ_ANY_VERIFIED;
         var result = c.sh(LOGIN_TOKEN + " gh api user/emails --jq '" + jq + "'");
-        if (!result.success() || result.stdout().isBlank() || result.stdout().strip().equals("null")) {
+        if (!result.success() || result.stdout().isBlank() || result.stdout().forParsing().strip().equals("null")) {
             return null;
         }
-        return result.stdout().strip();
+        return result.stdout().forParsing().strip();
     }
 
     /** What every agentuser's Git is given, in the one exec that sets them all. */

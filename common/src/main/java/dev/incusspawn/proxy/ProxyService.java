@@ -213,7 +213,7 @@ public final class ProxyService {
         }
         var exited = serviceQuery(Subprocess.command(command).timeout(SERVICE_LIMIT).noInput()
                 .capture(SERVICE_OUTPUT_LIMIT, 0));
-        return exited != null && exited.code() == 0 ? exited.out().stdout().strip() : null;
+        return exited != null && exited.code() == 0 ? exited.out().stdout().forParsing().strip() : null;
     }
 
     /** How long a service manager may take to answer or act: systemd and launchd answer in well under a second. */
@@ -317,7 +317,7 @@ public final class ProxyService {
     private static String systemdActiveState() {
         var exited = serviceQuery(Subprocess.command(List.of("systemctl", "--user", "is-active", SERVICE_NAME))
                 .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
-        return exited == null ? null : exited.out().stdout().strip();
+        return exited == null ? null : exited.out().stdout().forParsing().strip();
     }
 
     private static final int REQUIRED_JAVA_MAJOR = 25;
@@ -1003,7 +1003,7 @@ public final class ProxyService {
         // fuser sends port label to stderr, PIDs to stdout
         var exited = serviceQuery(Subprocess.command(List.of("fuser", ProxyConfig.DEFAULT_HEALTH_PORT + "/tcp"))
                 .timeout(SERVICE_LIMIT).noInput().capture(SERVICE_OUTPUT_LIMIT, 0));
-        var stdout = exited == null ? "" : exited.out().stdout().strip();
+        var stdout = exited == null ? "" : exited.out().stdout().forParsing().strip();
         if (exited != null && exited.code() == 0 && !stdout.isBlank()) {
             try {
                 return Long.parseLong(WHITESPACE.split(stdout)[0]);
@@ -1047,7 +1047,7 @@ public final class ProxyService {
             if (exited.code() != 0) {
                 return "Could not determine Java version for " + javaBin;
             }
-            var output = exited.out().stdout().strip();
+            var output = exited.out().stdout().forParsing().strip();
             var vmatch = output.lines()
                     .map(JAVA_VERSION::matcher)
                     .filter(java.util.regex.Matcher::find)
@@ -1133,7 +1133,7 @@ public final class ProxyService {
         var exited = serviceQuery(Subprocess.command(
                         List.of("journalctl", "--user", "-u", SERVICE_NAME, "--no-pager", "-n", "10"))
                 .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
-        var output = exited == null ? "" : exited.out().stdout().strip();
+        var output = exited == null ? "" : exited.out().stdout().forParsing().strip();
         // journalctl's own words for an empty journal say nothing of why
         return output.isBlank() || output.equals("-- No entries --") ? List.of() : output.lines().toList();
     }
@@ -1305,7 +1305,7 @@ public final class ProxyService {
         }
         var exited = serviceQuery(Subprocess.command(List.of("launchctl", "print", "gui/" + uid + "/" + PROXY_LABEL))
                 .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
-        return exited != null && exited.code() == 0 ? exited.out().stdout() : null;
+        return exited != null && exited.code() == 0 ? exited.out().stdout().forParsing() : null;
     }
 
     /**
@@ -1831,7 +1831,7 @@ public final class ProxyService {
         command.add("launchctl");
         command.addAll(List.of(args));
         return switch (Subprocess.command(command).timeout(LAUNCHCTL_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT).run()) {
-            case Subprocess.Outcome.Exited e -> new LaunchdJob.Result(e.code(), e.out().stdout());
+            case Subprocess.Outcome.Exited e -> new LaunchdJob.Result(e.code(), e.out().stdout().forParsing());
             case Subprocess.Outcome.TimedOut t -> new LaunchdJob.Result(-1, "timed out after " + t.after().toSeconds() + " seconds");
             case Subprocess.Outcome.Cancelled c -> new LaunchdJob.Result(-1, "cancelled");
             case Subprocess.Outcome.Interrupted i -> new LaunchdJob.Result(-1, "interrupted");
@@ -1849,7 +1849,7 @@ public final class ProxyService {
 
     private static String getUid() {
         try {
-            var uid = Subprocess.probe(List.of("id", "-u")).run().orThrow(IllegalStateException::new).out().stdout().strip();
+            var uid = Subprocess.probe(List.of("id", "-u")).run().orThrow(IllegalStateException::new).out().stdout().forParsing().strip();
             if (uid.isEmpty() || !uid.chars().allMatch(Character::isDigit)) {
                 throw new IllegalStateException("unexpected id -u output: " + uid);
             }

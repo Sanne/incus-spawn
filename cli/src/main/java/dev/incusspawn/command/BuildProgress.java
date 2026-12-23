@@ -463,8 +463,8 @@ final class BuildProgress {
 
     /** Full captured output (stdout + stderr) of an exec, for surfacing on failure. */
     static String combinedOutput(IncusClient.ExecResult result) {
-        var out = result.stdout() == null ? "" : result.stdout().strip();
-        var err = result.stderr() == null ? "" : result.stderr().strip();
+        var out = result.stdout().forParsing().strip();
+        var err = result.stderr().forParsing().strip();
         if (out.isEmpty()) return err;
         if (err.isEmpty()) return out;
         return out + "\n" + err;

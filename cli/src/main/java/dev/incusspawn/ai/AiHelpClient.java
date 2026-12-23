@@ -3,7 +3,6 @@ package dev.incusspawn.ai;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.Jjq;
-import dev.incusspawn.config.SecretRedactor;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -1358,9 +1357,9 @@ public class AiHelpClient {
         };
         if (exited.code() != 0) {
             throw new IOException("gcloud auth print-access-token failed: "
-                    + SecretRedactor.scrubGuest(exited.out().stderr()).strip());
+                    + exited.out().stderr());
         }
-        var stdout = exited.out().stdout().strip();
+        var stdout = exited.out().stdout().forParsing().strip();
         if (stdout.isBlank()) {
             throw new IOException("gcloud returned an empty token. Run 'gcloud auth login'.");
         }

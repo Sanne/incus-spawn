@@ -90,7 +90,7 @@ public final class McpClientCheck {
             if (result.stdout().isBlank()) {
                 return new Outcome(false, null, 0, "the check did not run (exit code " + result.exitCode() + ")");
             }
-            return parse(result.stdout());
+            return parse(result.stdout().forParsing());
         } catch (RuntimeException e) {
             return new Outcome(false, null, 0, "the check did not run: " + e.getMessage());
         }

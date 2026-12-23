@@ -340,7 +340,7 @@ What a shift drops is reused for the next cells, so the screen holds what its ro
 Tab stops are searched 64 columns at a time, so neither a guest's stops nor a long CHT costs a line's worth of work per sequence.
 REP draws at most one cell for each raw character, and the screen is built only when a piece can move the cursor back or repeat (`Screen.mayMoveBack`), so most coloured output pays nothing for it.
 No order of two passes does the same: a raw pass first leaves a marker that cuts a split token short, and a shown pass first misses what showing hid.
-So the scrub gets the raw text: the error line quotes stderr raw, and `appendDiag` keeps the LXC log and dmesg raw.
+So the scrub gets the raw text: a `Printed` holds it and scrubs it whole, which is how the error line quotes stderr and the diagnostics quote dmesg, and `appendDiag` keeps the LXC log raw.
 `Container.failed`, `StepProgress` and npm's skip reasons scrub their output while it is still raw.
 A definition's own command is scrubbed the same way from the text the template wrote, in the build log's header and as `StepProgress.command` (`RepoCloner.commandText`, #1886).
 Its carriage returns, form feeds and vertical tabs go to that scrub as another control, which shows as a space but, unlike one, does not end a credential's shape, since a shell keeps each inside the word it splits.
@@ -647,6 +647,20 @@ Every output implements the typed methods, so the type reaches the terminal, the
 **What it gives up:** the gate, not the compiler, refuses a run-time `String`, so a mistake is found by the tests rather than while compiling.
 `list` takes `TerminalText` items alone, so there the compiler refuses a `String`.
 A credential namespace is still wrapped in `line` at each use.
+
+**What a command printed is a type** (#3163).
+A command's `stdout` and `stderr`, in a guest (`IncusClient.ExecResult`, `GuestExec`) or on the host (`Subprocess.Output`), are each a `Printed`.
+A failure message that quoted them as strings showed a credential whenever one caller forgot the scrub, and `ExecResult.assertSuccess` forgot it for all of its callers.
+`Printed.toString` is the scrubbed text, so `"Failed: " + result.stderr()` is safe as it is written, and so are a log line, a record's `toString` and `TerminalText.line(result.stderr())`.
+A part, such as the last line, is taken from `Printed.scrubbed()`, which is the whole output scrubbed.
+Code that reads a value from the output, or writes it back to a file, asks for `forParsing()`, which is an ordinary `String`.
+**What it covers:** the compiler refuses the stream where a `String` is wanted, so a new caller has to choose, and joining it to a message, which compiles, is the safe choice.
+**What it gives up:** after `forParsing()` the compiler no longer knows the text was printed.
+`PrintedGateTest` refuses `forParsing()` in a statement that throws, logs or shows, and does not follow a value kept in a variable, so that stays a rule.
+A tool that reads a value with `toString()` gets a stripped and possibly redacted one, and the compiler does not object.
+Incus's own logs (`getLog`, `consoleLog`) are still strings.
+**Alternative:** refuse to join a `Printed` at all.
+**Why not:** Java cannot refuse it, since `+` takes any object, so the join has to be the safe case.
 
 **`guest` takes only scrubbed output** (#3163).
 The saved copies of what a guest printed were scrubbed, while the warning on the screen showed the same output as it came, and each caller kept the order "scrub, then show" by hand.

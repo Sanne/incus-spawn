@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.Printed;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
@@ -259,7 +260,12 @@ public class IncusClient {
      * How a command ended: {@code noExit} says why, in Incus's words, when it has no exit code
      * ({@code exitCode} -1), and is null otherwise or when no reason is known (#3414).
      */
-    public record ExecResult(int exitCode, String stdout, String stderr, String noExit) {
+    public record ExecResult(int exitCode, Printed stdout, Printed stderr, String noExit) {
+        /** The streams as they were printed. */
+        public ExecResult(int exitCode, String stdout, String stderr, String noExit) {
+            this(exitCode, Printed.of(stdout), Printed.of(stderr), noExit);
+        }
+
         public ExecResult(int exitCode, String stdout, String stderr) {
             this(exitCode, stdout, stderr, null);
         }
@@ -270,7 +276,7 @@ public class IncusClient {
 
         public ExecResult assertSuccess(String context) {
             if (!success()) {
-                var printed = stderr.strip();
+                var printed = stderr.toString();
                 throw new IncusException(context + ": " + (noExit == null ? printed
                         : printed.isEmpty() ? noExit : printed + " " + noExit));
             }
@@ -537,7 +543,7 @@ public class IncusClient {
             try {
                 // Within a limit, as a readiness probe: a run killed at it, or given up on, did not succeed
                 var result = shellExecWithin(name, env, probeLimit(deadline, scriptLimit), GUEST_OUTPUT_BYTES, command);
-                if (result.success()) return result.stdout();
+                if (result.success()) return result.stdout().forParsing();
             } catch (Exception ignored) {
                 failIfDied(name, startupState(name));
             }
@@ -736,13 +742,13 @@ public class IncusClient {
      */
     static boolean answeredReady(ExecResult result) {
         if (!result.success()) return false;
-        var lines = result.stdout().strip().lines().toList();
+        var lines = result.stdout().forParsing().strip().lines().toList();
         return !lines.isEmpty() && lines.getLast().equals("ready");
     }
 
     /** What an answered probe printed before its {@code ready}. */
     static String answer(ExecResult result) {
-        var stdout = result.stdout().strip();
+        var stdout = result.stdout().forParsing().strip();
         return stdout.substring(0, stdout.length() - "ready".length()).strip();
     }
 

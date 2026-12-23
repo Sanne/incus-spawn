@@ -129,7 +129,7 @@ class TrustBindingsTest {
 
         assertEquals(1, run.exitCode(), run.toString());
         assertTrue(run.stderr().contains("Failed to enable unit"), run.toString());
-        assertEquals("", run.stdout(), "no helper ran after the failed write");
+        assertEquals("", run.stdout().forParsing(), "no helper ran after the failed write");
     }
 
     private static IncusClient.ExecResult runScript(Path root, String script) throws Exception {
