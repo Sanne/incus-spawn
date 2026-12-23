@@ -331,7 +331,7 @@ if [ -n "$SKIP_REVIEW" ]; then
 else
     if cd "$NIXPKGS" && git rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
         skip "nixpkgs-vet: shallow clone detected (needs full clone with base branch history)"
-    elif ! cd "$NIXPKGS" && git log --oneline -1 -- pkgs/by-name/in/incus-spawn/ 2>/dev/null | grep -q .; then
+    elif [ -z "$(git -C "$NIXPKGS" log --oneline -1 -- pkgs/by-name/in/incus-spawn/ 2>/dev/null)" ]; then
         skip "nixpkgs-vet: package not committed to git (commit first, then re-run)"
     elif [ ! -f "$NIXPKGS/ci/nixpkgs-vet.sh" ]; then
         skip "nixpkgs-vet: ci/nixpkgs-vet.sh not found in nixpkgs checkout"
@@ -360,7 +360,7 @@ else
         skip "nixpkgs-review: shallow clone detected (use a full clone or pass --skip-review)"
     else
         # Check there are commits with our package
-        if ! cd "$NIXPKGS" && git log --oneline -1 -- pkgs/by-name/in/incus-spawn/ 2>/dev/null | grep -q .; then
+        if [ -z "$(git -C "$NIXPKGS" log --oneline -1 -- pkgs/by-name/in/incus-spawn/ 2>/dev/null)" ]; then
             skip "nixpkgs-review: package not committed to git (commit first, then re-run)"
         else
             REVIEW_COMMIT=$(cd "$NIXPKGS" && git log --oneline -1 -- pkgs/by-name/in/incus-spawn/ | cut -d' ' -f1)
