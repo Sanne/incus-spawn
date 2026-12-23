@@ -148,6 +148,26 @@ class McpServerEntryTest {
         }
     }
 
+    /** A tool that may put a command on the PATH stays among the installed tools (#2373). */
+    @Test
+    void onlyAToolWithNoCommandIsServersAlone() throws Exception {
+        for (var name : List.of("jasolo", "atlassian-mcp")) {
+            try (var is = getClass().getClassLoader().getResourceAsStream("tools/" + name + ".yaml")) {
+                assertTrue(new YamlToolSetup(ToolDef.loadFromStream(is)).onlyMcpServers(), name);
+            }
+        }
+        var server = "mcp:\n  - name: s\n    command: [s]\n";
+        for (var installs : List.of("packages: [s]\n", "run: [npm install -g s]\n",
+                "files:\n  - path: /usr/local/bin/s\n    content: x\n",
+                "downloads:\n  - url: https://x/s\n    destination_file: /usr/local/bin/s\n",
+                "downloads:\n  - url: https://x/s.tgz\n    extract: /opt\n    links: { /opt/s/s: /usr/local/bin/s }\n",
+                "downloads:\n  - url: https://x/s.tgz\n    extract: /opt/s\n"
+                        + "env:\n  - name: PATH\n    value: /opt/s/bin\n    strategy: prepend\n    separator: \":\"\n")) {
+            assertFalse(new YamlToolSetup(def("name: t\n" + installs + server)).onlyMcpServers(), installs);
+        }
+        assertFalse(new YamlToolSetup(def("name: t\n")).onlyMcpServers(), "a tool with no server");
+    }
+
     @Test
     void claudeGetsItsAddJsonEntryAfterARemoval() {
         var json = (JqObject) JqValues.parseStrict(McpClients.claudeJson(STDIO));

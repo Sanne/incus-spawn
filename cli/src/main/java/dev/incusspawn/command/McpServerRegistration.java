@@ -44,8 +44,12 @@ final class McpServerRegistration {
 
     private McpServerRegistration() {}
 
-    static void register(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
-                         List<ResolvedTool> allTools) {
+    /**
+     * @return the names of the servers every agent in the image got, for the agent instructions,
+     *         which all agents share: a server one of them refused is not among them
+     */
+    static List<String> register(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
+                                 List<ResolvedTool> allTools) {
         // An ancestor's tool a layer reconfigures is listed twice: the layer's parameters win
         var tools = new LinkedHashMap<String, ResolvedTool>();
         for (var tool : allTools) tools.put(tool.name(), tool);
@@ -64,13 +68,14 @@ final class McpServerRegistration {
             // The one exception is a child built from a parent image older than a definition that
             // dropped its agent: that agent is then still installed, and keeps its entries until
             // the parent is rebuilt, which the staleness check asks for.
-            return;
+            return List.of();
         }
         var recorded = recorded(container);
-        if (servers.isEmpty() && recorded.isEmpty()) return;
+        if (servers.isEmpty() && recorded.isEmpty()) return List.of();
 
         requireCommands(container, servers);
         var record = new ArrayList<String>();
+        var everyAgentHas = new ArrayList<>(servers.stream().map(s -> s.server().name()).toList());
         try (var group = BuildOutput.group(TerminalText.literal("MCP servers"), line(servers.stream()
                 .map(s -> s.server().name()).collect(Collectors.joining(", "))))) {
             for (var client : clients) {
@@ -86,6 +91,7 @@ final class McpServerRegistration {
                 }
                 // What isx wrote before and does not write now, a server the agent refuses included
                 var names = taken.stream().map(McpServer::name).collect(Collectors.toSet());
+                everyAgentHas.retainAll(names);
                 var stale = recorded.getOrDefault(client.agent(), Set.of()).stream()
                         .filter(name -> !names.contains(name)).toList();
                 group.stepStart(format("Registering with %s", line(client.agent())));
@@ -99,6 +105,7 @@ final class McpServerRegistration {
         } else {
             container.writeFile(RECORD, String.join("\n", record) + "\n");
         }
+        return List.copyOf(everyAgentHas);
     }
 
     /** A server, with the tool that declared it. */

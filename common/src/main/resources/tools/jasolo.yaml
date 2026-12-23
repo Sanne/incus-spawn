@@ -1,6 +1,12 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: jasolo
 description: jasolo 0.3.0, an MCP server that reads the Java sources of dependencies
+agent_note: |
+  To read the source of a dependency (not the project's own checkout), use jasolo's tools
+  before searching `~/.m2`, running `javap` or decompiling.
+  jasolo downloads a missing sources jar itself, so do not fetch one first.
+  If its download fails, run `mvn dependency:get -Dartifact=<group>:<artifact>:<version>:jar:sources -Dtransitive=false`
+  in the project, whose own repositories jasolo does not ask, then ask jasolo again.
 parameters:
   git_roots:
     type: string
@@ -24,3 +30,9 @@ mcp:
     command: [java, -jar, /opt/jasolo/jasolo.jar]
     env:
       JASOLO_GIT_ROOTS: "${param_git_roots}"
+      # Off by default in jasolo: it runs `mvn dependency:get` for a sources jar ~/.m2 lacks (#2373)
+      JASOLO_MAVEN_FETCH_ENABLED: "true"
+      # From /, so Maven does not load the project the agent works in, with its extensions, first
+      JASOLO_MAVEN_FETCH_COMMAND: "env,-C,/,mvn"
+    # A fetch can outlast an agent's default deadline, and jasolo sets none of its own
+    call-timeout: 10m

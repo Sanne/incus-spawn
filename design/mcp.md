@@ -978,6 +978,22 @@ Pi gets `--exposure direct`, as `isx`'s own entry does, so the tools are declare
 Root records what it registered in `/var/lib/isx/mcp-servers`, one `<agent> <server>` per line, so a later build removes a server no tool declares any more and leaves an entry isx did not make alone.
 A stdio command not on agentuser's PATH fails the build, since every agent would list a server that cannot start and say so only when a session tries it.
 
+**The agent instructions name the servers apart from the installed tools** (#2373).
+Listed as installed, jasolo was looked for on the PATH, where it has no command.
+So the step returns the servers every agent in the image got, and the instructions name those as tools to call.
+A server one agent refused is left out for all of them, since the agents share one text.
+A tool that declares servers and no package, root step, file, linked download or `PATH` entry is taken to have no command, and is left off the installed list.
+What it gives up: a tool whose `run_as_user` installs a command beside its server is left off too, and names the command in its `agent_note`.
+
+**jasolo fetches a missing sources jar itself** (#2373).
+Its entry turns on jasolo's own on-demand fetch, which runs the guest's `mvn dependency:get` and so goes through the proxy and its Maven cache like any build.
+jasolo would start Maven in the agent's directory, usually a project, and Maven would first load that project and download its build extensions.
+In a Quarkus checkout with nothing cached, the call had no answer when it was stopped, so the entry starts Maven from `/`, where the same fetch takes seconds (docs/dev/PERFORMANCE-NOTES.md "jasolo fetching a missing sources jar").
+What it gives up: a repository declared only in a project's pom is not asked, while one in `~/.m2/settings.xml` is.
+The entry also sets a `call-timeout`, since jasolo gives the fetch no time limit and an agent's default can end the call first.
+The tool's `agent_note` gives the command to run in the project when that fetch fails, since jasolo remembers a failure and does not try again until it restarts.
+Making that command the only way was the alternative: it costs a failed call for every missing jar and depends on the agent following it.
+
 **A credential never enters an entry.**
 An HTTP server reaches one only through `bearer-token-env`, a variable each agent reads when it connects: Claude Code's `headersHelper`, Codex's and Pi's `--bearer-token-env-var`, opencode's `{env:...}`, and `Bearer ${VAR}` in the header of Gemini CLI and Copilot and `Bearer ${env:VAR}` in Bob Shell's, which resolve it when they connect.
 Pointed at the tool's proof placeholder, as `atlassian-mcp`'s is, that variable carries a proof the proxy checks before it injects the account's credential, as for any other tool.

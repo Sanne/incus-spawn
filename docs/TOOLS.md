@@ -895,10 +895,13 @@ The proxy runs as a systemd user service and starts automatically when the insta
 
 The `jasolo` tool gives every coding agent in the instance the jasolo MCP server.
 An agent asks it for the source of a class in a dependency, at the version the project uses.
+
 It reads the template's own clones with `git show`, so a checkout is never touched.
 Otherwise it reads the `-sources.jar` files in `~/.m2/repository`.
+When a sources jar is missing there, jasolo downloads it with `mvn`.
+That download asks Maven Central and the repositories in `~/.m2/settings.xml`, not those a project's `pom.xml` adds.
 
-It needs a JDK 21 or newer on the `PATH`, which `tpl-java` and its children have.
+It needs a JDK 21 or newer on the `PATH`, and Maven for those downloads; `tpl-java` and its children have both.
 
 ```yaml
 tools:

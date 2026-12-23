@@ -2213,11 +2213,11 @@ public class BuildCommand extends BaseCommand {
         updateAntigravityTrust(container, imageDef, defs);
         // After every tool's setup, which may have rewritten an agent's config, and after the
         // repos a server may name: the whole chain's servers, with every agent in the image.
-        McpServerRegistration.register(container, imageDef, defs, allTools);
+        var mcpServers = McpServerRegistration.register(container, imageDef, defs, allTools);
         GuestProvisioning.markClaudeAutocompactNoticeShown(container);
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
         // After the repos it lists have actually been cloned, matching buildFromScratch.
-        writeAgentContext(container, imageDef, defs, allTools, canonicalName);
+        writeAgentContext(container, imageDef, defs, allTools, mcpServers, canonicalName);
         if (machineType == MachineType.VM) {
             assertGuestSelinuxNotEnforcing(container);
         }
@@ -2515,10 +2515,10 @@ public class BuildCommand extends BaseCommand {
         // The last layer's env file already holds every tool: nothing since changed what it writes
         GuestProvisioning.verifyTools(container, allTools, true, verifyingTitle(chain));
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
-        McpServerRegistration.register(container, imageDef, defs, allTools);
+        var mcpServers = McpServerRegistration.register(container, imageDef, defs, allTools);
         GuestProvisioning.markClaudeAutocompactNoticeShown(container);
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
-        writeAgentContext(container, imageDef, defs, allTools, canonicalName);
+        writeAgentContext(container, imageDef, defs, allTools, mcpServers, canonicalName);
         trust.bindTrustStores();
         if (machineType == MachineType.VM) {
             assertGuestSelinuxNotEnforcing(container);

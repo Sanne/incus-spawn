@@ -3269,3 +3269,20 @@ Each cell is the CPU time of its thread, the median of 15 samples, in two runs o
 - **Raw control characters cost more**, since each is escaped: a message of 4,000,000 raw newlines takes 23 ms of wall time, and one of as many letters 2.7 ms.
 - **In a native image**, the same harness built with the box's GraalVM at `-O3 -march=haswell`, without a profile, in wall time over two runs: a 4 KiB answer took 8.6 µs instead of 17 µs, a 1 MiB answer 2.2 ms instead of 8.4 to 8.5 ms, and a 1 MiB request 2.0 ms instead of 8.8 to 8.9 ms.
 - Not measured: the released proxy, which is built with a profile, and a whole call through it.
+
+
+## jasolo fetching a missing sources jar (issue #2373)
+
+Measured 2026-12-23 in an isx instance, through the isx proxy, with jasolo 0.3.0 driven over stdio.
+Each run asked once for the classes of `org.jboss.logging:jboss-logging:3.6.3.Final`, with an empty Maven repository of its own, and the time includes jasolo's start.
+
+| Where jasolo's Maven starts | Time |
+|---|---|
+| `~/quarkus`, first run | no answer within 55 s, when it was stopped |
+| `~/quarkus` with `mvn -N`, first run, beside the one above | no answer within 55 s, when it was stopped |
+| `~/quarkus`, later run | 8 s |
+| `/`, beside that later run | 3 s |
+
+- In a project, Maven first loads the project and downloads its build extensions, which `-N` does not avoid.
+- One run each.
+- Not measured: a first run from `/`, before the proxy had served these downloads, and a large sources jar.

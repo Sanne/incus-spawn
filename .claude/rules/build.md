@@ -132,7 +132,7 @@ A start failure that names the device is the only one that drops it (`DnfCacheDe
 
 Every build regenerates the agent instructions via `GuestProvisioning.writeAgentContext()`, called once in **both** build paths, in each case after all layer work (tools, skills, repo clones) is done.
 So it sees the fully resolved image rather than one layer at a time, and the repos it lists have actually been cloned.
-Content comes from `AgentContextGenerator` (`common/config/`), a pure renderer that takes a template name, tool names, repos and notes, which is what makes the format unit-testable without Incus.
+Content comes from `AgentContextGenerator` (`common/config/`), a pure renderer that takes a template name, tool names, MCP server names, repos and notes, which is what makes the format unit-testable without Incus.
 `AgentInstructions` stores them once, in `/etc/isx/agent-instructions.md` (root, 0644), and hardlinks that file into each location a resolved tool declares with `ToolSetup.environmentContextPath` (#1788).
 `ClaudeSetup` declares `/etc/claude-code/CLAUDE.md` (`MANAGED_MEMORY_PATH`), so it exists only with the `claude` tool; `PiSetup` declares `/AGENTS.md`.
 A location under `/home/agentuser` is never a link (all links share one owner and mode): it gets `agentuser`'s own copy.
