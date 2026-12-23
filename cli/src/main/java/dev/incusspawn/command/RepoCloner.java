@@ -254,7 +254,7 @@ class RepoCloner {
             try {
                 var result = container.sh(COVER_STAGING_DIRECTORY);
                 if (result.success()) return;
-                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + SecretRedactor.scrubGuest(result.stderr()).strip());
+                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + result.stderr());
             } catch (Exception e) {
                 why = e.getMessage();
             }
@@ -716,7 +716,7 @@ class RepoCloner {
                 + " -c protocol.git.allow=always -c protocol.file.allow=never ls-remote --symref -- "
                 + shellQuote(repo.getUrl()) + GitPreparation.lsRemotePatterns(repo.getBranch()).stream()
                         .map(pattern -> " " + shellQuote(pattern)).collect(java.util.stream.Collectors.joining()));
-        return access.success() ? access.stdout() : null;
+        return access.success() ? access.stdout().forParsing() : null;
     }
 
     /** How many times a snapshot may be refreshed; the guest's refs are read again once more than that (#1980). */

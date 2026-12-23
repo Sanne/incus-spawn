@@ -114,10 +114,10 @@ class IncusApiLossyTunnelTest {
         server.stdout = "the end\n";
         var result = exec(api());
         assertEquals(0, result.exitCode());
-        assertTrue(result.stdout().length() <= 2 * CapturedOutput.KEPT + 100,
-                "held in bounded memory: " + result.stdout().length());
-        assertTrue(result.stdout().startsWith("xxxx"));
-        assertTrue(result.stdout().endsWith("x\nthe end\n") || result.stdout().endsWith("xthe end\n"),
+        assertTrue(result.stdout().forParsing().length() <= 2 * CapturedOutput.KEPT + 100,
+                "held in bounded memory: " + result.stdout().forParsing().length());
+        assertTrue(result.stdout().forParsing().startsWith("xxxx"));
+        assertTrue(result.stdout().forParsing().endsWith("x\nthe end\n") || result.stdout().forParsing().endsWith("xthe end\n"),
                 "the end of the output is kept");
         assertTrue(result.stdout().contains("\n[isx left out " + (1024 * 1024 + "the end\n".length())
                 + " bytes of this output]\n"), "and says how much was left out");
@@ -403,7 +403,7 @@ class IncusApiLossyTunnelTest {
         server.stdout = "a";
         // Each gap is half the drain's idle window, so the drain must keep extending.
         var clock = new PacedClock(OutputDrain.IDLE_MS / 2, List.of("b", "c", "d", "e", "f").iterator(), true);
-        assertEquals("abcdef", exec(api(clock)).stdout(),
+        assertEquals("abcdef", exec(api(clock)).stdout().forParsing(),
                 "output still in flight when /wait returns must not be truncated");
         // Bounded by the ceiling, not by the idle window: a chunk is stamped when a reader takes
         // it, so a late reader moves the drain's end out in drain time too.

@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.config.DocsLinksTest;
 import org.junit.jupiter.api.Tag;
@@ -103,20 +104,20 @@ class CowPoolBackingTest {
     @Test
     void cowPoolFailureIsWordedAfterIncusError() {
         var unrelated = CowPoolBacking.failureExplanation(
-                "Error: Invalid option \"btrfs.create_options\"\n");
+                Printed.of("Error: Invalid option \"btrfs.create_options\"\n"));
         assertEquals(List.of("Error: Invalid option \"btrfs.create_options\""), unrelated);
 
-        var loop = CowPoolBacking.failureExplanation("Error: Failed to find a free loop device");
+        var loop = CowPoolBacking.failureExplanation(Printed.of("Error: Failed to find a free loop device"));
         assertTrue(loop.stream().anyMatch(l -> l.contains("modprobe loop")), loop.toString());
 
-        var mkfs = CowPoolBacking.failureExplanation("Error: exec: \"mkfs.btrfs\": not found");
+        var mkfs = CowPoolBacking.failureExplanation(Printed.of("Error: exec: \"mkfs.btrfs\": not found"));
         assertTrue(mkfs.stream().anyMatch(l -> l.contains("btrfs-progs")), mkfs.toString());
 
         var leftover = CowPoolBacking.failureExplanation(
-                "Error: Storage pool directory \"/var/lib/incus/storage-pools/cow\" already exists");
+                Printed.of("Error: Storage pool directory \"/var/lib/incus/storage-pools/cow\" already exists"));
         assertTrue(leftover.stream().anyMatch(l -> l.contains("leftover /var/lib/incus/storage-pools/cow")), leftover.toString());
 
-        assertEquals(List.of(), CowPoolBacking.failureExplanation(""));
+        assertEquals(List.of(), CowPoolBacking.failureExplanation(Printed.of("")));
     }
 
     @Test

@@ -185,7 +185,7 @@ final class McpServerRegistration {
     static Map<String, Set<String>> recorded(Container container) {
         var read = container.exec("cat", RECORD);
         if (!read.success()) return Map.of();
-        return parseRecord(read.stdout());
+        return parseRecord(read.stdout().forParsing());
     }
 
     static Map<String, Set<String>> parseRecord(String content) {
@@ -209,9 +209,9 @@ final class McpServerRegistration {
         var check = container.shAsUser("agentuser", "for c in " + McpClient.quoted(commands)
                 + "; do command -v \"$c\" >/dev/null 2>&1 || printf '%s\\n' \"$c\"; done");
         if (!check.success()) {
-            throw new IncusException("Could not check the MCP servers' commands: " + OutputFormat.oneLine(check.stderr()));
+            throw new IncusException("Could not check the MCP servers' commands: " + OutputFormat.oneLine(check.stderr().toString()));
         }
-        var missing = check.stdout().lines().map(String::strip).filter(l -> !l.isEmpty()).collect(Collectors.toSet());
+        var missing = check.stdout().forParsing().lines().map(String::strip).filter(l -> !l.isEmpty()).collect(Collectors.toSet());
         for (var server : servers) {
             if (server.server().stdio() && missing.contains(server.server().command().getFirst())) {
                 throw new IncusException(OutputFormat.oneLine("The " + server.tool() + " tool's MCP server '"

@@ -187,7 +187,7 @@ class ExecAdmissionTest {
         int held = IncusApi.BOUNDED_EXECS.drainPermits();
         try {
             assertEquals("nameserver 10.0.0.1\n", incus.shellExecWithin("dev", Duration.ofSeconds(5), 4096,
-                    "head", "-c", "4096", "/etc/resolv.conf").stdout());
+                    "head", "-c", "4096", "/etc/resolv.conf").stdout().forParsing());
         } finally {
             IncusApi.BOUNDED_EXECS.release(held);
         }

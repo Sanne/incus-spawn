@@ -106,7 +106,7 @@ class ContainerTest {
             var file = java.nio.file.Files.writeString(dir.resolve("a file"), "{\"x\": 1}\n");
             var dangling = java.nio.file.Files.createSymbolicLink(dir.resolve("dangling"), dir.resolve("gone"));
             assertEquals(0, readIfPresent(file.toString()).exitCode());
-            assertEquals("{\"x\": 1}\n", readIfPresent(file.toString()).stdout());
+            assertEquals("{\"x\": 1}\n", readIfPresent(file.toString()).stdout().forParsing());
             assertEquals(Container.ABSENT, readIfPresent(dir.resolve("missing").toString()).exitCode());
             assertEquals(Container.ABSENT, readIfPresent(dangling.toString()).exitCode());
             assertEquals(Container.ABSENT, readIfPresent("-n").exitCode());
@@ -124,7 +124,7 @@ class ContainerTest {
                         java.util.List.of("sh", "-c", Container.READ_IF_PRESENT, "sh", path))
                 .timeout(java.time.Duration.ofSeconds(30)).noInput().capture(4096, 4096).run()
                 .orThrow(IllegalStateException::new);
-        return new IncusClient.ExecResult(exited.code(), exited.out().stdout(), exited.out().stderr());
+        return new IncusClient.ExecResult(exited.code(), exited.out().stdout().forParsing(), exited.out().stderr().forParsing());
     }
 
     @Test

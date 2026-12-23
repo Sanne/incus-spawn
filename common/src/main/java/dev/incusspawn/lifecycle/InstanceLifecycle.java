@@ -1303,7 +1303,7 @@ public final class InstanceLifecycle {
                 }
                 return result;
             });
-            if (delivery.success() && !InstanceSecret.missingIn(delivery.stdout())) return BootSecret.HELD;
+            if (delivery.success() && !InstanceSecret.missingIn(delivery.stdout().forParsing())) return BootSecret.HELD;
             failure = delivery.success() ? "the guest did not keep it" : "exit code " + delivery.exitCode();
             // The command ran: what it answered is the guest's root's to decide, after as long as
             // it likes within the limit, so isx mcp must not ask again on every call. Only -1, an
@@ -1413,7 +1413,7 @@ public final class InstanceLifecycle {
                     .root("sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation))
                     .capture(GUEST_OUTPUT_BYTES).orThrow();
             if (result.exitCode() < 0) return AgentProbe.DOWN;
-            if (result.success()) return new AgentProbe(result.stdout(), false);
+            if (result.success()) return new AgentProbe(result.stdout().forParsing(), false);
             // Each of the probe's two lines ends with a command that succeeds ("true", or the echo
             // after a grep), so only a guest that changed its shell exits otherwise
             out.warn(probeInconclusive(name, format("exited %s", number(result.exitCode()))), probeInconclusiveAdvice(name));
@@ -1631,7 +1631,7 @@ public final class InstanceLifecycle {
         // stdout alone: a line on stderr must not turn the uid into the fallback
         if (!(Subprocess.command(List.of("id", "-u")).timeout(UID_LIMIT).noInput().capture(UID_OUTPUT, 0).run()
                 instanceof Subprocess.Outcome.Exited exited)) return "1000";
-        var output = exited.out().stdout().strip();
+        var output = exited.out().stdout().forParsing().strip();
         if (exited.code() != 0 || output.isEmpty() || !output.chars().allMatch(Character::isDigit)) {
             return "1000";
         }

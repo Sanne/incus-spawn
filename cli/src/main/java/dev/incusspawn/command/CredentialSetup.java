@@ -12,7 +12,6 @@ import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NamespaceAccounts;
 import dev.incusspawn.tool.GhSetup;
-import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
@@ -1742,12 +1741,12 @@ class CredentialSetup {
                 .timeout(Duration.ofSeconds(15)).noInput().capture(CLI_OUTPUT, CLI_OUTPUT).run();
         switch (outcome) {
             case Subprocess.Outcome.Exited exited -> {
-                var stdout = exited.out().stdout().strip();
-                var stderr = exited.out().stderr().strip();
+                var stdout = exited.out().stdout().forParsing().strip();
+                var stderr = exited.out().stderr();
                 if (exited.code() != 0 || stdout.isBlank()) {
-                    var detail = !stderr.isBlank() ? stderr : stdout;
+                    var detail = !stderr.isBlank() ? stderr : exited.out().stdout();
                     return AuthResult.unchecked(
-                            "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(SecretRedactor.scrubGuest(detail).text()) + ")")
+                            "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(detail.toString()) + ")")
                             + ". Run 'gcloud auth login'.");
                 }
                 accessToken = stdout;
@@ -1945,7 +1944,7 @@ class CredentialSetup {
         command.addAll(List.of(args));
         // Keep none of stderr: gh's warnings must not leak into the interactive init flow
         var outcome = Subprocess.command(command).timeout(Duration.ofSeconds(30)).noInput().capture(CLI_OUTPUT, 0).run();
-        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout().trim() : null;
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout().forParsing().trim() : null;
     }
 
     /** All a CLI asked for a token or a login prints, and more. */

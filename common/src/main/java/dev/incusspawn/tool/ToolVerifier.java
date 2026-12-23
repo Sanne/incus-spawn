@@ -5,6 +5,7 @@ import static dev.incusspawn.util.TerminalText.guest;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
@@ -107,12 +108,12 @@ public final class ToolVerifier {
      * {@code WARNING:} line) is no version, so it is passed over.
      */
     static TerminalText version(IncusClient.ExecResult result) {
-        return firstLine(result.stdout(), false).or(() -> firstLine(result.stderr(), true))
+        return firstLine(result.stdout().scrubbed(), false).or(() -> firstLine(result.stderr().scrubbed(), true))
                 .orElse(literal(NO_VERSION));
     }
 
-    private static java.util.Optional<TerminalText> firstLine(String text, boolean skipDiagnostics) {
-        return SecretRedactor.scrubGuest(text).filledLines().stream()
+    private static java.util.Optional<TerminalText> firstLine(ScrubbedText text, boolean skipDiagnostics) {
+        return text.filledLines().stream()
                 .filter(l -> !skipDiagnostics || !(l.text().startsWith("Picked up ") || l.text().startsWith("WARNING")))
                 .findFirst().map(TerminalText::guest);
     }
@@ -129,10 +130,10 @@ public final class ToolVerifier {
         return format("Verification failed (%s): %s", guest(SecretRedactor.scrubGuest(command)), line(reason));
     }
 
-    private static String joinedLines(String text) {
+    private static String joinedLines(Printed text) {
         // Scrubbed and made safe before the cut: a secret cut in two has no shape left to know it
         // by, and an escape must not count toward the length
-        var joined = String.join(" ", SecretRedactor.scrubGuest(text).filledLines().stream().map(ScrubbedText::text).toList());
+        var joined = String.join(" ", text.scrubbed().filledLines().stream().map(ScrubbedText::text).toList());
         return joined.length() > MAX_REASON ? joined.substring(0, MAX_REASON - 1) + "…" : joined;
     }
 }

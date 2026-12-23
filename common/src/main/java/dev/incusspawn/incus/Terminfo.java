@@ -94,7 +94,7 @@ public final class Terminfo {
         if (!(outcome instanceof Subprocess.Outcome.Exited exited)) return new Unread();
         if (exited.code() != 0) return new NoEntry();
         if (exited.out().stdoutBytes() > READ_OUTPUT) return new Unread();
-        var source = exited.out().stdout().strip();
+        var source = exited.out().stdout().forParsing().strip();
         return source.isEmpty() ? new Unread() : new Entry(source);
     }
 

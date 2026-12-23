@@ -58,7 +58,7 @@ class RepoClonerShallowTest {
         when(incus.execInContainer(eq("test"), eq("agentuser"), anyString())).thenAnswer(inv -> {
             String cmd = inv.getArgument(2);
             var result = sh(rewrite.apply(cmd.replaceAll("\\{ ! command -v mountpoint .*?; \\} && ", "")));
-            stderr.add(result.stderr());
+            stderr.add(result.stderr().forParsing());
             return result;
         });
     }

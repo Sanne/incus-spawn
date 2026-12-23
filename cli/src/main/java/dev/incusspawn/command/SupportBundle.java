@@ -333,7 +333,7 @@ final class SupportBundle {
         // Past the limit the end of the log is kept, which is the part a bundle is for
         var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(lines), src.toString()))
                 .timeout(TAIL_TIME).noInput().capture(LOG_TAIL_BYTES, 0).run();
-        return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
+        return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout().forParsing() : null;
     }
 
     private static String readTail(Path src, int lines) throws IOException {
@@ -354,7 +354,7 @@ final class SupportBundle {
         var exited = Subprocess.command(List.of("tar", "czf", archive.toString(), "-C", dir.toString(), "."))
                 .timeout(ARCHIVE_TIME).noInput().merged(TAR_MESSAGES).run().orThrow(why -> new IllegalStateException("tar " + why));
         if (exited.code() != 0) {
-            throw new IOException("tar failed: " + exited.out().stdout().strip());
+            throw new IOException("tar failed: " + exited.out().stdout());
         }
     }
 }

@@ -108,7 +108,7 @@ final class AgentInstructions {
     static void install(Container container, String content, Collection<Location> declared) {
         var result = container.sh(script("", content, declared))
                 .assertSuccess("Failed to write the agent instructions");
-        for (var line : result.stdout().split("\n")) {
+        for (var line : result.stdout().forParsing().split("\n")) {
             if (line.startsWith(KEPT)) {
                 BuildOutput.warn(TerminalText.format("Kept %s, which the template wrote: its agent gets no environment instructions",
                                 TerminalText.line(line.substring(KEPT.length()))),

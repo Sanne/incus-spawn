@@ -425,7 +425,7 @@ final class InteractiveShell {
     static String capture(String... command) {
         return Subprocess.command(List.of(command)).timeout(CAPTURE_LIMIT).noInput().capture(CAPTURE_OUTPUT, CAPTURE_ERRORS)
                 .run() instanceof Subprocess.Outcome.Exited e
-                && e.code() == 0 && e.out().stdoutBytes() <= CAPTURE_OUTPUT ? e.out().stdout().strip() : null;
+                && e.code() == 0 && e.out().stdoutBytes() <= CAPTURE_OUTPUT ? e.out().stdout().forParsing().strip() : null;
     }
 
     /** How long a host command run for its effect alone may take: tmux answers at once. */

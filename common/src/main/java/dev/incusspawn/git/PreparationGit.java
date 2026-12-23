@@ -199,7 +199,7 @@ final class PreparationGit {
                 .environment(environment).ownSession().run();
         if (!(read instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()) return Optional.empty();
         return switch (exited.code()) {
-            case 0 -> Optional.of(exited.out().stdout().strip());
+            case 0 -> Optional.of(exited.out().stdout().forParsing().strip());
             case 1 -> Optional.of("");
             default -> Optional.empty();
         };

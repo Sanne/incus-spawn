@@ -872,6 +872,6 @@ public final class BtrfsUsage {
         var stages = Subprocess.command(cmd).timeout(limit);
         var outcome = (input == null ? stages.noInput() : stages.input(input)).capture(STDOUT_LIMIT, STDERR_LIMIT).run();
         if (!(outcome instanceof Subprocess.Outcome.Exited e) || e.out().stdoutBytes() > STDOUT_LIMIT) return null;
-        return new ProcResult(e.code(), e.out().stdout(), e.out().stderr());
+        return new ProcResult(e.code(), e.out().stdout().forParsing(), e.out().stderr().forParsing());
     }
 }

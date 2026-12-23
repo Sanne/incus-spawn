@@ -292,7 +292,7 @@ public final class SshKeyManager {
                 case Subprocess.Outcome.Cancelled c -> throw new IOException("ssh-keygen was cancelled");
                 case Subprocess.Outcome.FailedToStart f -> throw f.cause();
             };
-            var pubKey = exited.out().stdout().strip();
+            var pubKey = exited.out().stdout().forParsing().strip();
             // ssh-keygen says this of a passphrase hasPassphrase did not see, and of a key whose check
             // integers differ: only the person can tell which, so the key is kept for them to decide
             if (exited.code() != 0 && exited.out().stderr().contains("incorrect passphrase")) {

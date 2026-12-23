@@ -4885,7 +4885,7 @@ public class InitCommand extends BaseCommand {
         }
         var outcome = Subprocess.command(List.of(command)).timeout(Duration.ofSeconds(30)).noInput().merged(HOST_OUTPUT).run();
         return outcome instanceof Subprocess.Outcome.Exited exited
-                ? new Query(exited.code(), exited.out().stdout().strip()) : new Query(-1, "");
+                ? new Query(exited.code(), exited.out().stdout().forParsing().strip()) : new Query(-1, "");
     }
 
     /** All a host command init reads prints, a firewall's rules included, and more. */
@@ -5161,9 +5161,9 @@ public class InitCommand extends BaseCommand {
             var output = ran.output();
             var exit = ran.exit();
             ClientLog.debug("$ " + dev.incusspawn.util.RootFile.shown(command) + " (exit " + exit + ")");
-            output.lines().map(String::strip).filter(l -> !l.isEmpty()).forEach(ClientLog::debug);
+            output.toString().lines().map(String::strip).filter(l -> !l.isEmpty()).forEach(ClientLog::debug);
             if (exit != 0) {
-                var lines = SecretRedactor.scrubGuest(output).filledLines();
+                var lines = output.scrubbed().filledLines();
                 for (var line : lines.subList(Math.max(0, lines.size() - FAILED_OUTPUT_LINES), lines.size())) {
                     BuildOutput.stepNote(TerminalText.guest(line));
                 }
@@ -5181,7 +5181,7 @@ public class InitCommand extends BaseCommand {
         var outcome = Subprocess.command(List.of(command))
                 .unbounded("sudo may ask the person for their password on the terminal")
                 .noInput().merged(HOST_OUTPUT).run();
-        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().strip() : "";
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().forParsing().strip() : "";
     }
 
     /**
@@ -5212,7 +5212,7 @@ public class InitCommand extends BaseCommand {
             var exitCode = ran.exit();
             if (exitCode != 0) {
                 // The host's own text, shown as text: notes, which the caller's report of the failure follows
-                SecretRedactor.scrubGuest(output).filledLines()
+                output.scrubbed().filledLines()
                         .forEach(line -> BuildOutput.note(TerminalText.guest(line)));
             }
             return exitCode;

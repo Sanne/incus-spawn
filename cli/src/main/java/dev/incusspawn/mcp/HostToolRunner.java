@@ -134,7 +134,7 @@ final class HostToolRunner {
     }
 
     private static Result result(int exitCode, Subprocess.Output out, long durationMs, boolean timedOut) {
-        return new Result(exitCode, out.stdout(), out.stderr(), out.stdoutBytes(), out.stderrBytes(),
+        return new Result(exitCode, out.stdout().forParsing(), out.stderr().forParsing(), out.stdoutBytes(), out.stderrBytes(),
                 durationMs, timedOut, out.truncated());
     }
 }

@@ -71,7 +71,7 @@ final class AppStoreCliClient implements TailscaleClient {
         Outcome.Exited exited = start("whois", quick, "whois", "--json", address.getHostAddress());
         if (exited.code() != 0) {
             // The CLI turns LocalAPI's 404 into an error of its own words, which changed over time.
-            var errors = exited.out().stderr().toLowerCase(Locale.ROOT);
+            var errors = exited.out().stderr().forParsing().toLowerCase(Locale.ROOT);
             if (errors.contains("peer not found") || errors.contains("no match for")) return Optional.empty();
             throw failed("whois", exited);
         }
@@ -92,7 +92,7 @@ final class AppStoreCliClient implements TailscaleClient {
     public TailscaleCertificate certificate(String domain) throws TailscaleUnavailable {
         var exited = run("cert", issue, "cert", "--cert-file=-", "--key-file=-", LocalApiClient.checkedDomain(domain));
         try {
-            return TailscaleCertificate.fromPemPair(exited.out().stdout().getBytes(StandardCharsets.US_ASCII));
+            return TailscaleCertificate.fromPemPair(exited.out().stdout().forParsing().getBytes(StandardCharsets.US_ASCII));
         } catch (GeneralSecurityException | IllegalArgumentException e) {
             throw new TailscaleUnavailable(Reason.FAILED, "isx could not read the certificate: " + e.getMessage(), e);
         }
@@ -132,7 +132,7 @@ final class AppStoreCliClient implements TailscaleClient {
 
     private static JqValue json(Outcome.Exited exited, String what) throws TailscaleUnavailable {
         try {
-            return Jjq.parseForeign(exited.out().stdout().getBytes(StandardCharsets.UTF_8), "Tailscale's " + what);
+            return Jjq.parseForeign(exited.out().stdout().forParsing().getBytes(StandardCharsets.UTF_8), "Tailscale's " + what);
         } catch (IllegalArgumentException e) {
             throw new TailscaleUnavailable(Reason.FAILED, e.getMessage(), e);
         }
@@ -144,7 +144,7 @@ final class AppStoreCliClient implements TailscaleClient {
      * the error, about a version unlike the daemon's after an update for one.
      */
     private static TailscaleUnavailable failed(String what, Outcome.Exited exited) {
-        var errors = exited.out().stderr();
+        var errors = exited.out().stderr().toString();
         var said = errors.lines().filter(l -> !l.isBlank() && !l.startsWith("Warning: ")).findFirst().orElse(errors);
         var line = LocalApiClient.firstLine(said.getBytes(StandardCharsets.UTF_8));
         var lower = errors.toLowerCase(Locale.ROOT);

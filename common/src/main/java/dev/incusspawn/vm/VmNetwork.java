@@ -107,7 +107,7 @@ public final class VmNetwork {
         var vmPrefix = vmIp.substring(0, vmIp.lastIndexOf('.') + 1);
         // What it printed is read whatever it exited with, as before
         var output = switch (Subprocess.command(List.of("ifconfig")).timeout(IFCONFIG_LIMIT).noInput().merged(IFCONFIG_OUTPUT).run()) {
-            case Subprocess.Outcome.Exited e -> e.out().stdout();
+            case Subprocess.Outcome.Exited e -> e.out().stdout().forParsing();
             default -> "";
         };
         for (var line : output.split("\n")) {

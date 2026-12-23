@@ -54,7 +54,7 @@ class BranchAndShellIT {
         Assumptions.assumeTrue(client.exists(CONTAINER));
         var result = client.shellExec(CONTAINER, "echo", "hello-from-incus");
         assertTrue(result.success(), "exit code should be 0");
-        assertEquals("hello-from-incus", result.stdout().strip());
+        assertEquals("hello-from-incus", result.stdout().forParsing().strip());
     }
 
     @Test @Order(3)
@@ -62,7 +62,7 @@ class BranchAndShellIT {
         Assumptions.assumeTrue(client.exists(CONTAINER));
         var result = client.shellExec(CONTAINER, "sh", "-c", "echo oops >&2; exit 0");
         assertTrue(result.success());
-        assertTrue(result.stderr().strip().contains("oops"),
+        assertTrue(result.stderr().forParsing().strip().contains("oops"),
                 "stderr should contain 'oops', got: " + result.stderr());
     }
 
@@ -79,7 +79,7 @@ class BranchAndShellIT {
         Assumptions.assumeTrue(client.exists(CONTAINER));
         var result = client.shellExec(CONTAINER, "id", "-u");
         assertTrue(result.success());
-        assertEquals("0", result.stdout().strip());
+        assertEquals("0", result.stdout().forParsing().strip());
     }
 
     @Test @Order(6)
@@ -103,7 +103,7 @@ class BranchAndShellIT {
         Assumptions.assumeTrue(client.exists(BRANCH));
         var result = client.shellExec(BRANCH, "echo", "hello-from-branch");
         assertTrue(result.success());
-        assertEquals("hello-from-branch", result.stdout().strip());
+        assertEquals("hello-from-branch", result.stdout().forParsing().strip());
     }
 
     @Test @Order(9)

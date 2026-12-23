@@ -133,7 +133,7 @@ class YamlToolSetupTest {
         def.setFiles(List.of(file));
         var recorded = new java.util.ArrayList<String>();
         var container = Container.forBuildSteps(incus, CONTAINER, dev.incusspawn.util.RecordingOutput.QUIET,
-                (step, command, result, took) -> recorded.add(step + " | " + command + " | " + result.stdout() + result.stderr()));
+                (step, command, result, took) -> recorded.add(step + " | " + command + " | " + result.stdout().forParsing() + result.stderr().forParsing()));
 
         new YamlToolSetup(def).install(container, Map.of("version", "21"));
 

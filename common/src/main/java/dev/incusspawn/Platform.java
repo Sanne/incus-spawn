@@ -271,6 +271,6 @@ public final class Platform {
 
     private static String lsappinfo(List<String> command) {
         return Subprocess.command(command).timeout(ACTIVATE_LIMIT).noInput().capture(LSAPPINFO_LIMIT, 0).run()
-                instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
+                instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout().forParsing() : null;
     }
 }

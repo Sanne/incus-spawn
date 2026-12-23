@@ -648,7 +648,7 @@ public class ClaudeSetup implements ToolSetup {
             why = "Could not read " + CLAUDE_JSON_PATH;
         } else {
             try {
-                if (parseClaudeJson(existing.stdout()) instanceof JqObject previous) {
+                if (parseClaudeJson(existing.stdout().forParsing()) instanceof JqObject previous) {
                     var isx = (JqObject) JqValues.parseStrict(isxJson);
                     return JqValues.toPrettyJsonString(previous.without(API_KEY_RESPONSES).deepMerge(isx)) + "\n";
                 }

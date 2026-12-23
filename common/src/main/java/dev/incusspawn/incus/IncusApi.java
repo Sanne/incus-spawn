@@ -2574,7 +2574,7 @@ class IncusApi {
         if (Subprocess.interactive(List.of("stty", "size")).timeout(STTY_LIMIT).keyboard().merged(STTY_OUTPUT).run()
                 instanceof Subprocess.Outcome.Exited exited && exited.code() == 0) {
             // output is "rows cols" e.g. "24 80"
-            var parts = WHITESPACE.split(exited.out().stdout().strip());
+            var parts = WHITESPACE.split(exited.out().stdout().forParsing().strip());
             if (parts.length >= 2) {
                 try {
                     return new int[]{Integer.parseInt(parts[1]), Integer.parseInt(parts[0])};

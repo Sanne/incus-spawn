@@ -49,7 +49,7 @@ final class TmuxSplit {
         return switch (outcome) {
             case Subprocess.Outcome.Exited exited when exited.code() == 0 -> null;
             case Subprocess.Outcome.Exited exited -> {
-                var why = exited.out().stderr().strip();
+                var why = exited.out().stderr().toString();
                 yield "tmux did not split the pane" + (why.isEmpty() ? "" : ": " + why);
             }
             case Subprocess.Outcome.FailedToStart _ -> "tmux could not be run";

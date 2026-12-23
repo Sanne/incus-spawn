@@ -926,7 +926,7 @@ public final class HostResourceSetup {
                 "sh", lowerDir, upperDir, workDir, containerPath);
         if (!mountResult.success()) {
             BuildOutput.warn(format("Could not mount the host resource %s as an overlay, so it is skipped: %s",
-                    line(hr.getSource()), line(SecretRedactor.scrubGuest(mountResult.stderr()).strip())));
+                    line(hr.getSource()), line(mountResult.stderr())));
             return;
         }
 

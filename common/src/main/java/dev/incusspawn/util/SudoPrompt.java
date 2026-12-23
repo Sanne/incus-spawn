@@ -1,5 +1,7 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.config.Printed;
+
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -32,7 +34,11 @@ public final class SudoPrompt {
      * How a command ended: its exit code, what it printed on stdout (and stderr, when merged), and
      * what it printed on stderr when that was kept apart.
      */
-    public record Ran(int exit, String output, String errors) {
+    public record Ran(int exit, Printed output, Printed errors) {
+        public Ran(int exit, String output, String errors) {
+            this(exit, Printed.of(output), Printed.of(errors));
+        }
+
         public Ran(int exit, String output) {
             this(exit, output, "");
         }
@@ -105,7 +111,7 @@ public final class SudoPrompt {
         unasked.add(1, "-n");
         var first = runner.run(unasked, stages, true, merged);
         // Succeeded, or ran and failed: running it again would only fail again
-        if (first.exit() == 0 || !needsPassword(first.output() + "\n" + first.errors())) return first;
+        if (first.exit() == 0 || !needsPassword(first.output().forParsing() + "\n" + first.errors().forParsing())) return first;
         BuildOutput.releaseTerminal();
         return runner.run(asGiven, stages, false, merged);
     }

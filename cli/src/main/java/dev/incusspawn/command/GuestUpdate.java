@@ -9,6 +9,8 @@ import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 
+import java.util.List;
+
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
@@ -129,7 +131,7 @@ final class GuestUpdate {
             var result = GuestExec.in(incus, name.value()).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
             if (!result.success()) {
                 BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", name),
-                        TerminalText.guest(SecretRedactor.scrubGuest(result.stderr()).strip()));
+                        TerminalText.guest(result.stderr().scrubbed().strip()));
             }
         } catch (RuntimeException e) {
             BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", name),
@@ -146,7 +148,7 @@ final class GuestUpdate {
         var script = fastForward ? GIT_FAST_FORWARD_SCRIPT : GIT_FETCH_SCRIPT;
         var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).loginShell("agentuser", script).captureEnds().orThrow();
         if (!finish(result, fastForward ? "git fetch and fast-forward" : "git fetch")) return false;
-        for (var kept : result.stdout().lines().filter(l -> l.startsWith(KEPT)).toList()) {
+        for (var kept : result.stdout().forParsing().lines().filter(l -> l.startsWith(KEPT)).toList()) {
             var reasonAndDir = kept.substring(KEPT.length()).split(" ", 2);
             if (reasonAndDir.length < 2) continue;
             var why = switch (reasonAndDir[0]) {
@@ -169,8 +171,8 @@ final class GuestUpdate {
     static boolean finish(IncusClient.ExecResult result, String what) {
         if (!result.success()) {
             var output = format("%s failed (exit code %s)", line(what), TerminalText.number(result.exitCode()));
-            for (var stream : new String[] {result.stdout(), result.stderr()}) {
-                if (!stream.isBlank()) output = format("%s\n%s", output, TerminalText.guest(SecretRedactor.scrubGuest(stream).lastLines(TAIL_LINES)));
+            for (var stream : List.of(result.stdout(), result.stderr())) {
+                if (!stream.isBlank()) output = format("%s\n%s", output, TerminalText.guest(stream.scrubbed().lastLines(TAIL_LINES)));
             }
             BuildOutput.stepFail(output);
             return false;

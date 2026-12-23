@@ -131,7 +131,7 @@ final class SetupTokenCapture {
     private static String sttySettings() {
         var outcome = Subprocess.interactive(List.of("stty", "-g")).timeout(STTY_LIMIT).keyboard().capture(4096, 0).run();
         if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0) return null;
-        var settings = exited.out().stdout().strip();
+        var settings = exited.out().stdout().forParsing().strip();
         // Only what stty -g writes: colon-separated hex and the like, never an option
         return !settings.isEmpty() && settings.chars().allMatch(c -> c == ':' || c == '=' || Character.isLetterOrDigit(c))
                 && !settings.startsWith("-") ? settings : null;

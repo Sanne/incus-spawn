@@ -204,8 +204,8 @@ public class McpCommand extends BaseCommand {
             var ready = Subprocess.command(command).timeout(CLIENT_LIMIT).noInput().merged(CLIENT_OUTPUT_LIMIT);
             if (directory != null) ready.directory(directory.toPath());
             return switch (ready.run()) {
-                case Subprocess.Outcome.Exited e -> new Ran(e.code(), e.out().stdout());
-                case Subprocess.Outcome.TimedOut t -> new Ran(-1, (t.partial().stdout().strip() + "\ngave no answer in "
+                case Subprocess.Outcome.Exited e -> new Ran(e.code(), e.out().stdout().toString());
+                case Subprocess.Outcome.TimedOut t -> new Ran(-1, (t.partial().stdout() + "\ngave no answer in "
                         + t.after().toSeconds() + " seconds").strip());
                 case Subprocess.Outcome.Cancelled c -> new Ran(-1, "cancelled");
                 case Subprocess.Outcome.Interrupted i -> new Ran(-1, "interrupted");

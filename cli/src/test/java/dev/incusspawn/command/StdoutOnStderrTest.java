@@ -41,7 +41,7 @@ class StdoutOnStderrTest {
         var copied = stderrDuring(() -> attempt[0] = CowPoolBacking.runCapturingStderr("sh", "-c", "echo created; echo why >&2"));
         assertEquals("", copied);
         assertEquals(0, attempt[0].exitCode());
-        assertEquals("why\n", attempt[0].stderr(), "its stderr is still the caller's, to word a failure");
+        assertEquals("why\n", attempt[0].stderr().forParsing(), "its stderr is still the caller's, to word a failure");
     }
 
     @Test

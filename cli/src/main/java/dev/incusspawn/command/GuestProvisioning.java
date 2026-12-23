@@ -261,11 +261,11 @@ public class GuestProvisioning {
      */
     private static void ensureCoprPlugin(GuestFlushes flushes, Container container) {
         var probe = container.sh(MISSING_COPR_PLUGIN);
-        var missing = probe.stdout().strip();
+        var missing = probe.stdout().forParsing().strip();
         if (probe.success() && missing.isEmpty()) return;
         if (!missing.equals(DNF5_COPR_PLUGIN) && !missing.equals(DNF4_COPR_PLUGIN)) {
             throw new IncusException("Could not tell whether dnf's copr plugin is installed: "
-                    + OutputFormat.oneLine(probe.stdout() + probe.stderr()).strip());
+                    + OutputFormat.oneLine(probe.stdout() + " " + probe.stderr()).strip());
         }
         runDnf(flushes, container, "Installing the COPR plugin", "Failed to install " + missing,
                 dnfCommand("install", "-y", missing));
@@ -376,7 +376,7 @@ public class GuestProvisioning {
         var written = container.sh(SYSTEM_STORE_CHECK + Container.writeFileScript(path, resolver.resolve()));
         if (written.exitCode() == MISSING_STORE_EXIT) {
             throw new IncusException("The base image has no system CA store at "
-                    + written.stdout().strip() + " (what ca-certificates' update-ca-trust extracts)");
+                    + written.stdout() + " (what ca-certificates' update-ca-trust extracts)");
         }
         written.assertSuccess("Failed to write file in container: " + path);
     }
@@ -680,8 +680,8 @@ public class GuestProvisioning {
             var exec = container.sh(String.join("\n", script)).assertSuccess(failure);
             helperInstalled = true;
             // Only a run whose frame says it failed: the exec succeeded, so the script ran through
-            warnIfFailed(framed(exec.stdout()), "as root on " + String.join(", ", TRUST_SYSTEM_DIRS));
-            warnIfFailed(framed(exec.stderr()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
+            warnIfFailed(framed(exec.stdout().forParsing()), "as root on " + String.join(", ", TRUST_SYSTEM_DIRS));
+            warnIfFailed(framed(exec.stderr().forParsing()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
         }
 
         private void warnIfFailed(IncusClient.ExecResult run, String where) {
@@ -738,10 +738,10 @@ public class GuestProvisioning {
      * result alone, as a failure, when it did not run the script to its end.
      */
     static List<IncusClient.ExecResult> trustHelperResults(IncusClient.ExecResult exec) {
-        var root = framed(exec.stdout());
-        var home = framed(exec.stderr());
+        var root = framed(exec.stdout().forParsing());
+        var home = framed(exec.stderr().forParsing());
         if (!exec.success() || root == null || home == null) {
-            return List.of(new IncusClient.ExecResult(exec.success() ? 1 : exec.exitCode(), exec.stdout(), exec.stderr()));
+            return List.of(new IncusClient.ExecResult(exec.success() ? 1 : exec.exitCode(), exec.stdout(), exec.stderr(), exec.noExit()));
         }
         return List.of(root, home);
     }
@@ -881,7 +881,7 @@ public class GuestProvisioning {
         var catResult = container.readIfPresent(CODEX_CONFIG_PATH);
         if (!catResult.success()) return;
 
-        var existing = catResult.stdout();
+        var existing = catResult.stdout().forParsing();
         var sb = new StringBuilder();
 
         for (var repo : repos) {
@@ -922,7 +922,7 @@ public class GuestProvisioning {
         if (read.stdout().isBlank()) return;
         try {
             var folders = repos.stream().map(repo -> expandHome(repo.getPath())).toList();
-            var updated = AntigravitySetup.withTrustedWorkspaces(read.stdout(), folders);
+            var updated = AntigravitySetup.withTrustedWorkspaces(read.stdout().forParsing(), folders);
             if (updated == null) return;
             container.writeFile(path, updated);
             container.chown(path, "agentuser:agentuser");
@@ -947,7 +947,7 @@ public class GuestProvisioning {
         }
         if (read.stdout().isBlank()) return;
         try {
-            var updated = ClaudeSetup.withAutocompactNoticeShown(read.stdout());
+            var updated = ClaudeSetup.withAutocompactNoticeShown(read.stdout().forParsing());
             if (updated == null) return;
             container.writeFile(CLAUDE_JSON_PATH, updated);
             container.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
@@ -979,7 +979,7 @@ public class GuestProvisioning {
         try {
             // Like the old casts: a file that is not the shape Claude Code writes is left alone,
             // never rewritten from the part that could be read.
-            if (!(ClaudeSetup.parseClaudeJson(catResult.stdout()) instanceof JqObject root)) {
+            if (!(ClaudeSetup.parseClaudeJson(catResult.stdout().forParsing()) instanceof JqObject root)) {
                 throw new IllegalStateException("not a JSON object");
             }
             var projects = objectOrEmpty(root, "projects");

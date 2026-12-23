@@ -82,7 +82,7 @@ final class GuestFlushes {
         // A live step of its own: the guest's first dnf command also loads the package metadata
         BuildOutput.stepStart("Preparing package installs");
         var probe = container.sh(INSTALL);
-        var state = probe.success() ? probe.stdout().strip() : "";
+        var state = probe.success() ? probe.stdout().forParsing().strip() : "";
         if (!state.equals("present") && !state.equals("installed")) {
             BuildOutput.stepDone();
             BuildOutput.note(format("Package installs flush to disk as usual: %s.", lines(whyKept(probe, state))));

@@ -305,7 +305,7 @@ public class GeminiSetup implements ToolSetup {
     public void refreshInherited(Container c) {
         // Interactive Gemini needs an explicit auth selection even when the environment has
         // a key. Keep the parent's model and custom settings while upgrading #1407's files.
-        var settings = c.exec("cat", CONFIG_PATH).assertSuccess("Failed to read Gemini settings").stdout();
+        var settings = c.exec("cat", CONFIG_PATH).assertSuccess("Failed to read Gemini settings").stdout().forParsing();
         c.writeFile(CONFIG_PATH, selectApiKeyAuth(settings));
         c.chown(CONFIG_PATH, "agentuser:agentuser");
         // A parent built before #1784 has no extension for the instructions to load from.

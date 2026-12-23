@@ -39,7 +39,7 @@ public final class TerminalProgress {
     static int terminalWidth() {
         // On stdin alone: stty reads the size of the terminal it is given there
         var outcome = Subprocess.interactive(List.of("stty", "size")).timeout(STTY_LIMIT).keyboard().merged(STTY_OUTPUT).run();
-        return outcome instanceof Subprocess.Outcome.Exited exited ? widthOf(exited.out().stdout()) : DEFAULT_WIDTH;
+        return outcome instanceof Subprocess.Outcome.Exited exited ? widthOf(exited.out().stdout().forParsing()) : DEFAULT_WIDTH;
     }
 
     private static final int DEFAULT_WIDTH = 120;

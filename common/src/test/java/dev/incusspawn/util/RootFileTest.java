@@ -64,7 +64,7 @@ class RootFileTest {
         Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-------"));
         try (var staged = RootFile.stage("fs.inotify.max_user_watches = 1048576\n")) {
             var ran = run(staged.replace(target.toString(), "0644"));
-            assertEquals(0, ran.code(), ran.out().stdout());
+            assertEquals(0, ran.code(), ran.out().stdout().forParsing());
         }
         assertEquals("fs.inotify.max_user_watches = 1048576\n", Files.readString(target));
         assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)),
@@ -79,7 +79,7 @@ class RootFileTest {
         Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r-----"));
         try (var staged = RootFile.stage("*nat\nCOMMIT\n*filter\nCOMMIT\n")) {
             var ran = run(staged.replaceKeepingMode(target.toString()));
-            assertEquals(0, ran.code(), ran.out().stdout());
+            assertEquals(0, ran.code(), ran.out().stdout().forParsing());
         }
         assertEquals("*nat\nCOMMIT\n*filter\nCOMMIT\n", Files.readString(target));
         assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
@@ -254,7 +254,7 @@ class RootFileTest {
         var outcome = assertInstanceOf(Subprocess.Outcome.Exited.class, Subprocess.command(List.of("sh", "-euc", script))
                 .timeout(Duration.ofSeconds(30)).noInput().merged(64 * 1024)
                 .env("PATH", bin + ":" + System.getenv("PATH")).run());
-        assertEquals(0, outcome.code(), outcome.out().stdout());
+        assertEquals(0, outcome.code(), outcome.out().stdout().forParsing());
         assertEquals("new conf\n", Files.readString(conf));
         assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(conf)));
         assertEquals("new rules\n", Files.readString(rules));

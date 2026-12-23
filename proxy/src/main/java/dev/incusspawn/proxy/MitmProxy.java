@@ -3226,10 +3226,10 @@ public class MitmProxy {
                     "Failed to obtain GCP access token: " + f.cause().getMessage()
                             + ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", f.cause());
         };
-        var stdout = exited.out().stdout().strip();
+        var stdout = exited.out().stdout().forParsing().strip();
         if (exited.code() != 0) {
             throw new RuntimeException("gcloud auth print-access-token failed (exit " + exited.code() + "): "
-                    + exited.out().stderr().strip());
+                    + exited.out().stderr());
         }
         if (stdout.isBlank()) {
             throw new RuntimeException("gcloud auth print-access-token returned an empty token");

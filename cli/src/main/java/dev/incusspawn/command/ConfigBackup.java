@@ -167,7 +167,7 @@ final class ConfigBackup {
             case Subprocess.Outcome.TimedOut t -> throw new IOException("tar timed out"); // unbounded: never
             case Subprocess.Outcome.Cancelled c -> throw new IOException("cancelled"); // no cancel source: never
         };
-        var errors = exited.out().stderr().strip();
+        var errors = exited.out().stderr().toString();
         int exit = exited.code();
         if (exit == 0) return;
         // Past the limit the first line kept may be the end of a cut one, which says nothing

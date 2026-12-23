@@ -248,7 +248,7 @@ public class ProxyStartCommand extends BaseCommand {
         var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), logFile.toString()))
                 .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
         if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 && !exited.out().stdout().isBlank()) {
-            var lines = exited.out().stdout().lines().toList();
+            var lines = exited.out().stdout().forParsing().lines().toList();
             // Kept from its end: a cut first line is only part of one
             return exited.out().stdoutBytes() > LOG_TAIL_BYTES && lines.size() > 1 ? lines.subList(1, lines.size()) : lines;
         }

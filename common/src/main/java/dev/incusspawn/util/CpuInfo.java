@@ -101,7 +101,7 @@ public final class CpuInfo {
                 instanceof Subprocess.Outcome.Exited e) || e.code() != 0) {
             return new int[0];
         }
-        var lines = LINE_BREAK.split(e.out().stdout().strip());
+        var lines = LINE_BREAK.split(e.out().stdout().forParsing().strip());
         if (lines.length != keys.length) return new int[0];
         try {
             var values = new int[keys.length];

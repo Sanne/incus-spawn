@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.TerminalStreams;
 
 import java.io.InputStream;
@@ -91,7 +92,12 @@ public final class GuestExec {
     /** How a guest command ended. */
     public sealed interface Outcome {
         /** It exited with {@code code}; the streams are empty unless the output stage captured them. */
-        record Exited(int code, String stdout, String stderr, String noExit) implements Outcome {
+        record Exited(int code, Printed stdout, Printed stderr, String noExit) implements Outcome {
+            /** The streams as they were printed. */
+            public Exited(int code, String stdout, String stderr, String noExit) {
+                this(code, Printed.of(stdout), Printed.of(stderr), noExit);
+            }
+
             /** One that exited, or ended with no exit code and no known reason. */
             public Exited(int code, String stdout, String stderr) {
                 this(code, stdout, stderr, null);

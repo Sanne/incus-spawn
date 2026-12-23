@@ -78,7 +78,7 @@ public final class FirewalldCheck {
             switch (Subprocess.command(command).timeout(QUERY_LIMIT).noInput().capture(RULES_LIMIT, 0).run()) {
                 // Only stdout's size counts: a warning on stderr, kept in no bytes, does not make the rules unknown
                 case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().stdoutBytes() <= RULES_LIMIT -> {
-                    return e.out().stdout();
+                    return e.out().stdout().forParsing();
                 }
                 case Subprocess.Outcome.Interrupted i -> {
                     return null;
@@ -113,7 +113,7 @@ public final class FirewalldCheck {
             case Subprocess.Outcome.TimedOut t -> throw new IOException(command.getFirst() + " did not answer in " + t.after().toSeconds() + " seconds");
             case Subprocess.Outcome.Cancelled c -> throw new IOException(command.getFirst() + " was cancelled");
         };
-        var output = exited.out().stdout().strip();
+        var output = exited.out().stdout().forParsing().strip();
         // it prints the state either way, and exits non-zero for every state but active
         if (exited.code() == 0 && RUNNING.contains(output)) return State.ACTIVE;
         return "failed".equals(output) ? State.FAILED : State.INACTIVE;

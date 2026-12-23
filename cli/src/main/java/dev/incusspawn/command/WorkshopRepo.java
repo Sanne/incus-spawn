@@ -127,7 +127,7 @@ final class WorkshopRepo {
                 .run();
         if (outcome instanceof Subprocess.Outcome.Exited exited) {
             if (exited.code() == 0) return null;
-            var err = exited.out().stderr().strip();
+            var err = exited.out().stderr().toString();
             return err.isEmpty() ? "git bundle exited with " + exited.code() : err;
         }
         return "git bundle did not finish";
@@ -155,7 +155,7 @@ final class WorkshopRepo {
                 .run();
         if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0
                 || exited.out().stdoutBytes() > GIT_READ_OUTPUT) return null;
-        var out = exited.out().stdout().strip();
+        var out = exited.out().stdout().forParsing().strip();
         return out.isEmpty() ? null : out;
     }
 }
