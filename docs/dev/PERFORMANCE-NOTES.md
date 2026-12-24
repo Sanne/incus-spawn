@@ -3312,3 +3312,27 @@ A client asked for `GET /1.0/instances?recursion=2` with four containers running
 | with `isx-system` | 15 ms, 20 ms | 16 ms, 40 ms | 80 MiB, 0 MiB |
 
 - Not measured: a Mac's VM, where the overload is larger and swap slower; `bench/vm-overload.sh` measures it there.
+
+## The Mac's VM out of memory, under emulation (issue #3565)
+
+Measured 2026-12-24 with `bench/vm-thrash.sh` against the aarch64 appliance built from this change (kernel 7.4) with the daemons' `memory.min` of #3564, under QEMU without hardware acceleration: 3 vCPUs, 1992 MB of usable RAM, and 2 GiB of swap held to 30 MB/s and 3000 IOPS.
+Six processes in two containers kept rewriting random parts of the memory they held, for 40 s a run.
+Emulated CPUs are many times slower than a Mac's, so these figures show how the guard behaves, not which value a Mac needs.
+
+| Held, of the RAM | `min_ttl_ms` | First kill, s | Killed | Longest gap in another container, s | Slowest instance listing, s | All tasks waiting for memory |
+|---|---|---|---|---|---|---|
+| 130% | 0, the guard off | none | 0 | 2 | 8 | 26% |
+| 130% | 1000 | none, none | 0, 0 | 1, 1 | 8, 4 | 13%, 30% |
+| 130% | 10000 | 19, 18 | 2, 2 | 1, 1 | 3, 3 | 8%, 9% |
+| 85% | 1000 | none | 0 | 1 | 4 | 10% |
+| 85% | 10000 | none, none | 0, 0 | 2, 1 | 6, 4 | 12%, 10% |
+
+- Every process killed was one of the six, and more than 90% of the swap was free each time.
+- **`incusd` was killed once**, with 988 MB of RAM at 1000 ms, in one of two runs.
+  It held 124 MiB and each of the six about 100 MiB at that moment, so it was the largest process, and Incus stayed down.
+  At 10000 ms the same VM killed three of the six, the first after 9 s.
+- Without #3564's `memory.min`, the same 988 MB VM killed nothing at 1000 ms in its one run, and at 10000 ms one process, after 14 s.
+  The guard does not count protected memory, so the daemons' older pages no longer hold it back, which can make it fire sooner.
+- Writing a 2.9 GB file and reading it twice at 10000 ms, before that change too, did not kill anything, though the kernel scanned about 8 GB of pages for it.
+- The two options cost little kernel size: the aarch64 image grew by 2 KB, 30 KB gzipped, and the x86_64 one by 32 KB.
+- Not measured: anything on a Mac, a build that needs swap for a short time but fits, and a build's time with and without the multi-gen LRU and PSI.

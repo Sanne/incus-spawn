@@ -57,6 +57,17 @@ Templates that auto-attach zmx or tmux send every plain `isx shell` and TUI Shel
 Sharing that session keeps your agent and terminal alive across disconnects, and makes a second terminal mirror the first screen.
 See [`isx shell`](CLI.md#isx-shell) and [Terminal Session Persistence (zmx)](TOOLS.md#terminal-session-persistence-zmx) for the session options.
 
+### Why was my build killed on a Mac?
+
+The Mac's virtual machine probably ran out of memory.
+Run fewer heavy builds at once, or stop an instance you do not need, then start the build again.
+
+All instances on a Mac share the memory of one virtual machine.
+When they keep using more than it has, everything in it can stall while it swaps.
+Its kernel is set to end one memory-hungry process instead, so that the other instances can carry on.
+
+That process is often a build, which then reports `Killed` or exit code 137.
+
 ### What do I do when an agent in an instance reports an authentication error?
 
 Run `isx doctor` on the host, and do not log in inside the instance, even when the agent asks you to.

@@ -66,6 +66,12 @@ if [ -b /dev/vdb ]; then
     fi
 fi
 
+#-- Thrash guard (#3565) --#
+# When the VM cannot keep in memory what its processes used in the last this many ms, the kernel
+# ends one memory-hungry process instead of swapping for minutes. 0 would turn the guard off.
+# Why this value: appliance/DESIGN.md "When the VM runs out of memory".
+echo 10000 > /sys/kernel/mm/lru_gen/min_ttl_ms || echo "incus-spawn: the memory thrash guard is off for this boot"
+
 #-- Data disk: persistent Incus state (survives root disk upgrades) --#
 if [ -b /dev/vdc ]; then
     if ! blkid /dev/vdc | grep -q btrfs; then
