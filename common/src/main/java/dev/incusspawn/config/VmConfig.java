@@ -48,13 +48,22 @@ public record VmConfig(String memory) {
         }
         var memory = map.get("memory");
         if (memory == null) return DEFAULT;
-        // A bare number would be bytes, which nobody means here. 1 stands in for the RAM: only the form is checked.
-        if (!(memory instanceof String text) || MemorySize.ofLimit(text, 1) < 0
-                || text.strip().chars().allMatch(Character::isDigit)) {
+        if (!(memory instanceof String text) || !isSize(text)) {
             warn.accept("Ignoring " + KEY + ".memory: " + memory + " in config.yaml (expected a share of this computer's RAM,"
                     + " such as 50%, or a size with its unit, such as 20GiB)");
             return DEFAULT;
         }
         return new VmConfig(text.strip());
+    }
+
+    /** Whether {@code memory:} takes {@code text}: a share, or a size with its unit. */
+    public static boolean isSize(String text) {
+        // A bare number would be bytes, which nobody means here. 1 stands in for the RAM: only the form is checked.
+        return MemorySize.ofLimit(text, 1) >= 0 && !text.strip().chars().allMatch(Character::isDigit);
+    }
+
+    /** The section as config.yaml holds it, or null when it sets nothing. */
+    Map<String, Object> toYaml() {
+        return memory == null ? null : Map.of("memory", memory);
     }
 }

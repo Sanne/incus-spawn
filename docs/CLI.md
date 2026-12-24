@@ -40,7 +40,9 @@ It asks its questions first, so the long work then runs while nobody has to watc
 3. As which GitHub account the agent acts: one of its own, your own, or none for now.
 4. With no GitHub account, whether the agent may commit under your own Git name and email.
    Enter is No.
-5. On Linux, your sudo password.
+5. On a Mac, how much of its memory the VM that runs your instances may use.
+   Enter accepts the size shown.
+6. On Linux, your sudo password.
 
 Before the first question, the welcome says how to be asked [every step](#every-step) instead.
 
@@ -121,6 +123,7 @@ Approving templates for agents stays your step too, which you do with `isx mcp s
 A question no flag answers is skipped when there is no terminal, and the step says how to answer it later.
 
 Without a terminal init builds no template and opens nothing.
+On a Mac it gives the VM the default memory, says how much that is, and names [the setting](CONFIGURATION.md#memory-for-the-vm-on-macos) that changes it.
 
 With `--format=json` or `plain`, init ends with a summary on stdout and its progress on stderr.
 The summary has a record per step, with the fields `isx init --plan` prints, their values read after the run.

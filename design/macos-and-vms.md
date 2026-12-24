@@ -710,6 +710,15 @@ The setting is host config alone, so no template or cloned project can size the 
 A value out of range is moved into it with a warning rather than refused, so a typo does not leave a person without a VM.
 A number without a unit is ignored with a warning, since it would mean bytes.
 
+**A Mac's first setup shows the size and asks** (#3572).
+Before that a person learned of the setting from the docs, or once the Mac ran short of memory, when changing it stops every running instance.
+So the question is one of the first run's, answered before the VM's first start (`InitCommand.vmMemoryUndecided`).
+Enter accepts the default and writes nothing: writing it would pin that person to today's value.
+Nothing records that it was accepted either; the init-complete marker keeps a later run from asking.
+What it gives up is an existing user's choice: Sanne decided that a Mac init set up before gets no new question.
+A run stopped before it completed asks again, unless a size was typed or its VM already runs.
+Without a terminal init takes the default and names the setting, and `isx init --plan` says the same in the VM step's note.
+
 **A changed size waits for a restart, which only the person starts**, since it stops every running instance.
 `isx vm status` shows the running size and, when it differs, the configured one and the command that applies it.
 It is not a `RestartReason`: those are for an upgrade the person may not know of, and the TUI's header would show it to everyone whose VM an older isx started.

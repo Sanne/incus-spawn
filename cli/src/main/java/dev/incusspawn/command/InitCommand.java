@@ -20,6 +20,7 @@ import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.lifecycle.InstanceNetwork;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.McpClientRegistration;
 import dev.incusspawn.ssh.SshKeyManager;
@@ -32,6 +33,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
@@ -506,8 +508,8 @@ public class InitCommand extends BaseCommand {
      * @return true if init is complete (either already or just ran), false if user aborted
      */
     public static boolean requireInit() {
-        if (!requireIncusHost()) return false;
-        if (hasBeenInitialized()) return true;
+        if (hasBeenInitialized()) return requireIncusHost();
+        // The VM is init's to start: a Mac's first run asks for its memory before that (#3572)
 
         // The continuation under sg (#1436) carries on from the header its parent printed
         try (var ignored = isContinuation() ? Output.Block.noop() : BuildOutput.header("First-time setup required.", "Running 'isx init'...")) {
@@ -696,6 +698,7 @@ public class InitCommand extends BaseCommand {
         // From here this process elevates nothing: every sudo is the script's (#2074)
         if (noSudo) Privilege.forbid();
         // A first run on macOS asks its questions before the VM starts, which can download its appliance
+        if (!firstRun && Platform.isMacOS()) sayVmMemory();
         if (!(firstRun && Platform.isMacOS()) && !requireIncusHost()) return CommandResult.valueOf(1);
         ownConfigDirectory(Environment.configDir());
         // On macOS a first run reaches Incus only once its VM runs, after the questions, and a
@@ -1731,7 +1734,7 @@ public class InitCommand extends BaseCommand {
             out.add(boxLine(concat(literal(INTRO_INDENT), row)));
         }
         out.add(boxLine());
-        var stages = List.of(introQuestions(questions, asksAboutPodman()), introSetup(macOs, noSudo),
+        var stages = List.of(introQuestions(questions, asksAboutPodman(), asksAboutVmMemory()), introSetup(macOs, noSudo),
                 "Your agent is ready to open in an instance: its own isolated Linux system.");
         for (int n = 0; n < stages.size(); n++) {
             var lines = Lines.wrap(stages.get(n), BOX_WIDTH - 2 * INTRO_INDENT.length() - INTRO_INDENT.length());
@@ -1792,14 +1795,16 @@ public class InitCommand extends BaseCommand {
 
     /**
      * The intro's first stage: the questions this run asks, the agent's among them always, and
-     * {@code podman}, the question about AppArmor's user namespace restriction, when it is asked.
+     * {@code podman}, the question about AppArmor's user namespace restriction, and {@code memory},
+     * the one about the Mac's VM, each when it is asked.
      */
-    static String introQuestions(Questions questions, boolean podman) {
+    static String introQuestions(Questions questions, boolean podman, boolean memory) {
         var asked = new ArrayList<>(List.of("your preferred coding agent"));
         if (questions.accountIsGitHub()) asked.add("its GitHub account");
         else if (questions.account()) asked.add("its account");
         if (questions.gitHub()) asked.add("GitHub");
         if (podman) asked.add("Podman in instances");
+        if (memory) asked.add("memory for instances");
         if (asked.size() == 1) return "A question about " + asked.getFirst() + ".";
         return "A few questions about " + String.join(", ", asked.subList(0, asked.size() - 1))
                 + " and " + asked.getLast() + ".";
@@ -1976,7 +1981,8 @@ public class InitCommand extends BaseCommand {
         var declinedByFlag = noService && !servicesInstalledAlready();
         // Not for another command's init, which builds nothing: that command carries on with its own template
         var askTemplate = all && !automatic && !declinedByFlag;
-        var extra = (all ? 1 : 0) + later.size() + (askTemplate ? 1 : 0) + (askServices ? 1 : 0);
+        var askVmMemory = asksAboutVmMemory();
+        var extra = (all ? 1 : 0) + later.size() + (askTemplate ? 1 : 0) + (askServices ? 1 : 0) + (askVmMemory ? 1 : 0);
         moreAgents = List.of();
         moreAnswers.clear();
         servicesDeclined = declinedByFlag;
@@ -2088,6 +2094,7 @@ public class InitCommand extends BaseCommand {
                 totalKnown = true;
             }
             offerUserNamespaces();
+            if (askVmMemory) begin(vmMemoryStep());
             for (var step : later) begin(step);
             if (askServices) {
                 begin(servicesQuestionStep());
@@ -2141,6 +2148,57 @@ public class InitCommand extends BaseCommand {
         liftUserNamespaces = host().askToLiftUserNamespaces(prompts());
         recap.add(liftUserNamespaces ? new Answered("Podman", "allowed for every program on " + Platform.thisComputer(), Mark.DONE)
                 : new Answered("Podman", "left for later", Mark.LATER));
+    }
+
+    /**
+     * Whether this first run asks how much memory the Mac's VM gets (#3572): with the other
+     * questions, so before the VM's first start, which a later change would need a restart for.
+     */
+    private boolean asksAboutVmMemory() {
+        return macOsRun && prompts() != null && vmMemoryUndecided();
+    }
+
+    /**
+     * Whether a Mac being set up for the first time has a VM to size: init never completed, no
+     * size is in config.yaml and no VM runs. An accepted default is not recorded, since writing it
+     * would pin it: once init completes, its marker keeps the question from being asked again.
+     */
+    private boolean vmMemoryUndecided() {
+        return !Files.exists(Environment.initCompleteMarker()) && hostMemoryBytes() > 0
+                && SpawnConfig.load().vm(w -> {}).memory() == null && !vmRunning();
+    }
+
+    /** This computer's RAM, 0 or less when it cannot be read; tests choose it. */
+    long hostMemoryBytes() {
+        return ResourceLimits.totalMemoryBytes();
+    }
+
+    /** Whether the Mac's VM runs; tests answer it. */
+    boolean vmRunning() {
+        // The platform's constant, not macOsRun: it is what keeps the VM's code out of the Linux binary
+        return Platform.isMacOS() && VmManager.isRunning();
+    }
+
+    /** The first run's question about the memory of the Mac's VM, with its line in the recap. */
+    private InitStep vmMemoryStep() {
+        return new InitStep("vm-memory", "Memory for Instances", Lines.wrap("All your instances share one Linux VM on "
+                + Platform.thisComputer() + ". Memory the VM has used returns to " + Platform.thisComputer()
+                + " only when the VM stops.").toArray(String[]::new), () -> {
+            var host = hostMemoryBytes();
+            var bytes = VmMemoryStep.ask(prompts(), host);
+            recap.add(new Answered("Memory", MemorySize.shown(bytes) + " of " + MemorySize.shown(host), Mark.DONE));
+        }, null);
+    }
+
+    /** What a Mac's first setup says where it cannot ask: the size the VM gets, and the setting that changes it. */
+    void sayVmMemory() {
+        if (vmMemoryUndecided()) for (var text : Lines.wrap(vmMemoryNote())) BuildOutput.note(line(text));
+    }
+
+    private String vmMemoryNote() {
+        var host = hostMemoryBytes();
+        return "The VM that runs your instances gets " + MemorySize.shown(VmMemoryStep.defaultBytes(host)) + " of the "
+                + MemorySize.shown(host) + " of memory on " + Platform.thisComputer() + ". " + VmMemoryStep.CHANGE_LATER;
     }
 
     /** Every answer of the questions that just ended, for {@link #printQuestionsDone}. */
@@ -5143,7 +5201,7 @@ public class InitCommand extends BaseCommand {
                     Environment.applianceDir().toString()));
         }
         changes.add(InitPlan.Change.run("Start the VM", InitPlan.Who.NONE, "isx vm start"));
-        return InitPlan.Assessment.of(changes);
+        return InitPlan.Assessment.of(changes).noting(vmMemoryUndecided() ? vmMemoryNote() : null);
     }
 
     /** What {@link #setupMacOsCa} would change. */

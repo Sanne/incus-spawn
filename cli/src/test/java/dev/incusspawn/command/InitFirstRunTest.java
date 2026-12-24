@@ -5,6 +5,7 @@ import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.GitIdentity;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +56,12 @@ class InitFirstRunTest {
         final List<String> opened = new ArrayList<>();
         final List<String> downloads = new ArrayList<>();
 
+        /** The RAM of the computer: the test's, whatever runs it. */
+        long hostMemory = 32 * MemorySize.GIB;
+        /** Whether its VM runs: so on a Mac too, only {@link #macRun} is asked for the VM's memory. */
+        boolean vmRuns = true;
+        @Override long hostMemoryBytes() { return hostMemory; }
+        @Override boolean vmRunning() { return vmRuns; }
         @Override Prompts prompts() { return prompts; }
         @Override List<HostAgentProbe.HostAgent> probeAgents() { return found; }
         @Override String ghLogin() { return login; }
@@ -985,6 +992,96 @@ class InitFirstRunTest {
         // The provider a first run chose reaches the continuation under sg, which writes the template (#2536)
         var withProvider = new InitCommand.FirstRunAnswers(false, false, true, false, java.util.Map.of("provider", "openai"));
         assertEquals(withProvider, InitCommand.FirstRunAnswers.decode(withProvider.encode()));
+    }
+
+    /** A Mac's first run whose agent and GitHub questions are answered, the memory question given {@code answers}. */
+    private static FirstRunInit macRun(String... answers) {
+        var init = new FirstRunInit();
+        init.macOsRun = true;
+        init.vmRuns = false;
+        init.found = List.of(CLAUDE_SUBSCRIPTION);
+        init.credentialGiven = true;
+        init.gitHubGiven = true;
+        var typed = new ArrayList<>(List.of(""));
+        typed.addAll(List.of(answers));
+        init.prompts = ScriptedPrompts.lines(typed.toArray(String[]::new));
+        return init;
+    }
+
+    private static String vmMemory() {
+        return SpawnConfig.load().vm(w -> {}).memory();
+    }
+
+    /** On a Mac the VM's memory is asked before it starts (#3572): Enter keeps the default, and does not pin it. */
+    @Test
+    void aMacsFirstRunShowsTheVmsMemoryAndEnterAcceptsIt() throws Exception {
+        for (var accepted : List.of("", "19.2 GiB", "19.2gib")) {
+            var init = macRun(accepted);
+
+            RecordingOutput.during(init::askFirstRunQuestions);
+
+            var prompts = (ScriptedPrompts) init.prompts;
+            prompts.assertFullyConsumed();
+            assertEquals("Memory [19.2 GiB]: ", prompts.questions().getLast());
+            assertNull(vmMemory(), "the default is not written: " + accepted);
+        }
+    }
+
+    /** A size the VM cannot have is said to be one and asked again; the one it can have is saved as typed. */
+    @Test
+    void aMacsFirstRunSavesTheMemoryTyped() throws Exception {
+        var init = macRun("16", "12.5GiB", "1GiB", "64GiB", "150%", " 50% ");
+
+        RecordingOutput.during(init::askFirstRunQuestions);
+
+        var prompts = (ScriptedPrompts) init.prompts;
+        prompts.assertFullyConsumed();
+        assertEquals("50%", vmMemory());
+        var said = said(prompts);
+        assertEquals(2, said.split("not a size isx can read", -1).length - 1, said);
+        assertEquals(1, said.split("needs at least 2 GiB", -1).length - 1, said);
+        assertEquals(2, said.split("has only 32 GiB", -1).length - 1, said);
+    }
+
+    /** Asked only where it decides something: never on Linux, of a person set up before, over a set size, or beside a running VM. */
+    @Test
+    void theVmsMemoryIsAskedOnlyAtAMacsFirstSetup() throws Exception {
+        var linux = macRun();
+        linux.macOsRun = false;
+        var running = macRun();
+        running.vmRuns = true;
+        var unknown = macRun();
+        unknown.hostMemory = -1;
+        for (var init : List.of(linux, running, unknown)) assertMemoryNotAsked(init);
+
+        var config = SpawnConfig.load();
+        config.useVm(new dev.incusspawn.config.VmConfig("8GiB"));
+        config.save();
+        assertMemoryNotAsked(macRun());
+        assertEquals("8GiB", vmMemory());
+
+        config = SpawnConfig.load();
+        config.useVm(dev.incusspawn.config.VmConfig.DEFAULT);
+        config.save();
+        Files.writeString(dev.incusspawn.Environment.initCompleteMarker(), "1");
+        assertMemoryNotAsked(macRun());
+        assertEquals(List.of(), RecordingOutput.during(macRun()::sayVmMemory).lines());
+    }
+
+    private static void assertMemoryNotAsked(FirstRunInit init) throws Exception {
+        RecordingOutput.during(init::askFirstRunQuestions);
+        ((ScriptedPrompts) init.prompts).assertFullyConsumed();
+        assertFalse(said((ScriptedPrompts) init.prompts).contains("memory"), said((ScriptedPrompts) init.prompts));
+    }
+
+    /** Without a terminal the default is taken, and the line that says so names the setting. */
+    @Test
+    void aMacsFirstSetupWithoutATerminalNamesTheSetting() throws Exception {
+        var init = macRun();
+        init.prompts = null;
+        var said = String.join(" ", RecordingOutput.during(init::sayVmMemory).lines());
+        assertTrue(said.contains("19.2 GiB of the 32 GiB"), said);
+        assertTrue(said.contains("vm.memory"), said);
     }
 
     /** {@code --all} asks the steps a first run leaves for later too, before the work. */

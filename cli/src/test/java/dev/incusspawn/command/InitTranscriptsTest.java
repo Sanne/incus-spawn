@@ -262,6 +262,11 @@ class InitTranscriptsTest {
         }
 
         @Override boolean macOsServicesInstalled() { return false; }
+        /** A Mac of the test's, whose VM does not run yet. */
+        @Override long hostMemoryBytes() { return 32 * dev.incusspawn.util.MemorySize.GIB; }
+        @Override boolean vmRunning() { return false; }
+        /** What the person types at the Mac's memory question, in turn, before the Enter that accepts the size shown. */
+        final java.util.ArrayDeque<String> memoryTyped = new java.util.ArrayDeque<>();
 
         @Override int validateSudo() { screen.println("⟪sudo asks for the password here⟫"); return 0; }
 
@@ -407,6 +412,9 @@ class InitTranscriptsTest {
         // The path Sanne ran: Claude Code with a subscription, a GitHub account of the agent's own
         b.add(new Branch("01-claude-subscription-agent-github", "Claude Code signed in with a subscription; the agent's own GitHub account",
                 i -> { i.found = sub; i.login = "jdoe"; }, h -> { h.commands.add("claude"); h.screenTokens = List.of(OAUTH_TOKEN); },
+                new ScriptedPrompts().line("", "", "1").secret(GITHUB_TOKEN).line("")));
+        b.add(new Branch("01b-mac-memory-typed", "Claude Code; everything given; another size for the VM, after two it cannot have",
+                i -> { i.found = sub; i.login = "jdoe"; i.memoryTyped.addAll(List.of("16", "64GiB", "16GiB")); }, h -> { h.commands.add("claude"); h.screenTokens = List.of(OAUTH_TOKEN); },
                 new ScriptedPrompts().line("", "", "1").secret(GITHUB_TOKEN).line("")));
         b.add(new Branch("02-claude-subscription-own-github", "Claude Code with a subscription; the token not read from the screen, so pasted; your own GitHub account, from gh",
                 i -> { i.found = sub; i.login = "jdoe"; },
@@ -833,9 +841,9 @@ class InitTranscriptsTest {
     @Test
     void aGitHubAccountAnEarlierTemplateListsIsAskedInItsOwnStep() throws Exception {
         var text = transcriptOf("38-earlier-tpl-agent-lists-gh");
-        assertTrue(flowing(text).contains("1. A few questions about your preferred coding agent, its account and GitHub."), text);
-        assertTrue(text.contains("Claude Code Account                                               [2/3]"), text);
-        assertTrue(text.contains("GitHub Account                                                    [3/3]"), text);
+        assertTrue(flowing(text).contains("1. A few questions about your preferred coding agent, its account, GitHub and memory for instances."), text);
+        assertTrue(text.contains("Claude Code Account                                               [2/4]"), text);
+        assertTrue(text.contains("GitHub Account                                                    [3/4]"), text);
         // GitHub's account is not the agent's: the closing box does not ask for it as Claude Code's
         assertFalse(text.contains("Add Claude Code's account"), text);
         // Named on its own, since the build inside init does not warn of it, and the agent is not offered before it
@@ -951,6 +959,7 @@ class InitTranscriptsTest {
         var echoing = new Echoing(branch.answers(), out);
         init.prompts = new Prompts() {
             boolean atWelcome;
+            boolean atMemory;
             @Override public String readLine() {
                 // Every branch presses Enter at the welcome's pause: no script lists it
                 if (atWelcome) {
@@ -958,11 +967,19 @@ class InitTranscriptsTest {
                     out.println(init.atWelcome + "⏎");
                     return init.atWelcome;
                 }
+                // And Enter at the Mac's memory question, which accepts the size shown
+                if (atMemory) {
+                    atMemory = false;
+                    var typed = init.memoryTyped.isEmpty() ? "" : init.memoryTyped.poll();
+                    out.println(typed + "⏎");
+                    return typed;
+                }
                 return echoing.readLine();
             }
             @Override public char[] readPassword() { return echoing.readPassword(); }
             @Override public void show(dev.incusspawn.util.TerminalText question) {
                 atWelcome = question.text().equals(InitCommand.BEGIN_PROMPT);
+                atMemory = question.text().startsWith("Memory [");
                 branch.answers().show(question);
             }
             @Override public void say(dev.incusspawn.util.TerminalText line) { branch.answers().say(line); }

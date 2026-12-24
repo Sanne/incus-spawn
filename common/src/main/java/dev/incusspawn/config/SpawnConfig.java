@@ -800,6 +800,9 @@ public class SpawnConfig extends UnreadableFile {
     /** The {@code vm:} section, or its default when absent or wrong (said through {@code warn}). */
     public VmConfig vm(java.util.function.Consumer<String> warn) { return VmConfig.of(vm, warn); }
 
+    /** Sets {@code vm:}; {@link VmConfig#DEFAULT} clears the section so saving writes nothing. */
+    public void useVm(VmConfig config) { this.vm = config.toYaml(); }
+
     /** The {@code host-write-tuning:} section, or its default (offer) when absent or wrong (said through {@code warn}). */
     public HostWriteTuning hostWriteTuning(java.util.function.Consumer<String> warn) { return HostWriteTuning.of(hostWriteTuning, warn); }
 
