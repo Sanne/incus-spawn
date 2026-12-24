@@ -33,7 +33,7 @@ final class CodexEvents {
                     if (itemType.equals("agent_message") && type.equals("item.completed")) messages++;
                     var text = itemType + ": " + JsonRpc.orDefault(item.getField("text"),
                             JsonRpc.orDefault(item.getField("command"), JsonRpc.text(item, "status", "")));
-                    recent.add(text.substring(0, Math.min(300, text.length())));
+                    recent.add(StreamJsonEvents.snippet(text));
                     while (recent.size() > keep) recent.removeFirst();
                 }
             } catch (Exception ignored) { /* partial lines and future events are harmless */ }

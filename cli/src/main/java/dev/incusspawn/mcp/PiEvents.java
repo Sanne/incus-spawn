@@ -16,7 +16,6 @@ import java.util.List;
  */
 final class PiEvents {
 
-    private static final int SNIPPET = 300;
 
     private PiEvents() {}
 
@@ -45,7 +44,7 @@ final class PiEvents {
                     for (var block : content.asList()) {
                         if (!"text".equals(JsonRpc.text(block, "type", ""))) continue;
                         var text = JsonRpc.text(block, "text", "").strip();
-                        if (!text.isEmpty()) recent.add("said: " + snippet(text));
+                        if (!text.isEmpty()) recent.add("said: " + StreamJsonEvents.snippet(text));
                     }
                 }
                 default -> { }
@@ -77,13 +76,8 @@ final class PiEvents {
     private static String describeArgs(JqValue args) {
         for (var key : List.of("command", "path", "file_path", "pattern", "url")) {
             var v = JsonRpc.text(args, key, "");
-            if (!v.isEmpty()) return ": " + snippet(v);
+            if (!v.isEmpty()) return ": " + StreamJsonEvents.snippet(v);
         }
         return "";
-    }
-
-    static String snippet(String text) {
-        var oneLine = text.replace('\n', ' ');
-        return oneLine.length() <= SNIPPET ? oneLine : oneLine.substring(0, SNIPPET) + "...";
     }
 }

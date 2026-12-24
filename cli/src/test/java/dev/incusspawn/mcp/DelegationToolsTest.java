@@ -69,6 +69,8 @@ class DelegationToolsTest {
     private volatile int busyElsewhere;
     /** When set, reading a task's status fails, as an exec Incus cannot run would. */
     private volatile boolean failStatus;
+    /** What a finished or lost task wrote to stderr. */
+    private volatile String taskStderr = "";
     /** The latest run launched of each task, which its status reports. */
     private final Map<String, String> launchedRun = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -152,10 +154,27 @@ class DelegationToolsTest {
             return taskState.equals("running")
                     ? "run=" + run + "\nkind=agent\nstate=running\n" + who + "events_bytes=10\nstderr_marker=---stderr\n---\n" + EVENTS.lines().limit(2)
                             .reduce("", (a, b) -> a + b + "\n") + "\n---stderr\n"
-                    : taskState.equals("lost") ? "run=" + run + "\nkind=agent\nstate=lost\n" + who + "events_bytes=400\nstderr_marker=---stderr\n---\n" + EVENTS + "\n---stderr\n"
+                    : taskState.equals("lost") ? "run=" + run + "\nkind=agent\nstate=lost\n" + who + "events_bytes=400\nstderr_marker=---stderr\n---\n" + EVENTS + "\n---stderr\n" + taskStderr
                     : "run=" + run + "\nkind=agent\nstate=finished\nexit=0\n" + who + "events_bytes=400\nstderr_marker=---stderr\n---\n"
-                            + (finishedEvents != null ? finishedEvents : EVENTS) + "\n---stderr\n";
+                            + (finishedEvents != null ? finishedEvents : EVENTS) + "\n---stderr\n" + taskStderr;
         };
+    }
+
+    @Test
+    void whyAnAgentEndedQuotesNoCredential() throws Exception {
+        taskStderr = "fatal: could not read https://bob:hunter2secret@git.example/x\n";
+        var redacted = "https://bob:<isx:redacted:url-credentials>@git.example/x";
+        var id = call("delegate", "{\"template\":\"tpl-agent\",\"instruction\":\"fix it\"}")
+                .path("structuredContent").path("task_id").asText();
+        taskState = "lost";
+        var status = call("task_status", "{\"task_id\":\"" + id + "\"}");
+        assertEquals("fatal: could not read " + redacted, status.path("structuredContent").path("agent_stderr").asText());
+        assertFalse(text(status).contains("hunter2"), text(status));
+        taskState = "finished";
+        finishedEvents = "";
+        var result = call("task_result", "{\"task_id\":\"" + id + "\"}");
+        assertTrue(result.path("isError").asBoolean(false));
+        assertTrue(text(result).contains(redacted), text(result));
     }
 
     private static boolean isStateProbe(String script) {

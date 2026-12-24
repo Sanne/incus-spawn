@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.lifecycle.TempHome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -163,9 +164,9 @@ class WaitForReadyTest {
 
     @Test
     void firstShutdownDecides() {
-        assertTrue(HostSideStartFailure.hostQuitFirst(FakeIncusDaemon.HOST_QUIT_QMP_LOG));
-        assertFalse(HostSideStartFailure.hostQuitFirst(GUEST_PANIC_QMP_LOG));
-        assertFalse(HostSideStartFailure.hostQuitFirst(""));
+        assertTrue(HostSideStartFailure.hostQuitFirst(Printed.of(FakeIncusDaemon.HOST_QUIT_QMP_LOG)));
+        assertFalse(HostSideStartFailure.hostQuitFirst(Printed.of(GUEST_PANIC_QMP_LOG)));
+        assertFalse(HostSideStartFailure.hostQuitFirst(Printed.of("")));
         assertFalse(HostSideStartFailure.hostQuitFirst(null));
     }
 

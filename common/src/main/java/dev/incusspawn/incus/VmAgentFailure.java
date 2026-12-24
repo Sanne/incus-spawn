@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.SecretRedactor;
@@ -35,11 +36,11 @@ public final class VmAgentFailure {
      * The lines of {@code consoleLog} that report the agent failing, trimmed and deduplicated, as
      * text that cannot drive a terminal: whatever runs in the guest can write its console (#1588).
      */
-    public static List<String> matchingLines(String consoleLog) {
-        if (consoleLog == null || consoleLog.isEmpty()) return List.of();
+    public static List<String> matchingLines(Printed consoleLog) {
+        if (consoleLog == null) return List.of();
         // Scrubbed whole, before a line is taken from it; a log that names no agent needs none
         if (!consoleLog.contains("incus-agent")) return List.of();
-        return SecretRedactor.scrubGuest(String.join("\n", consoleLog.lines().toList())).text().lines()
+        return SecretRedactor.scrubGuest(String.join("\n", consoleLog.forParsing().lines().toList())).text().lines()
                 .filter(l -> l.contains("incus-agent"))
                 .map(l -> OutputFormat.oneLine(l).strip())
                 .filter(VmAgentFailure::isFailure)
@@ -53,11 +54,11 @@ public final class VmAgentFailure {
      * a failure the agent recovered from says nothing about why it is unresponsive now.
      * systemd reports both on the console only during boot, so their order is comparable.
      */
-    public static List<String> unrecoveredLines(String consoleLog) {
-        if (consoleLog == null || consoleLog.isEmpty()) return List.of();
+    public static List<String> unrecoveredLines(Printed consoleLog) {
+        if (consoleLog == null) return List.of();
         int lastFailure = -1;
         int lastStart = -1;
-        var lines = consoleLog.lines().toList();
+        var lines = consoleLog.forParsing().lines().toList();
         for (int i = 0; i < lines.size(); i++) {
             var line = lines.get(i);
             if (!line.contains("incus-agent")) continue;
@@ -85,9 +86,9 @@ public final class VmAgentFailure {
      * API, so this works on macOS, whose host has no
      * {@code incus console} (#1139).
      */
-    public static Path save(String name, String log) {
-        if (log.isEmpty()) return null;
-        var printed = SecretRedactor.scrubGuest(log).text();
+    public static Path save(String name, Printed log) {
+        if (log.forParsing().isEmpty()) return null;
+        var printed = log.scrubbed().text();
         try {
             var file = Environment.consoleLogFile(name);
             // What the guest printed is the user's alone, as it is through the Incus API: the

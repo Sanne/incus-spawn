@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.lifecycle.TempHome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,20 +25,20 @@ class VmAgentFailureTest {
         Files.writeString(file, "old");
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
         Files.setPosixFilePermissions(file.getParent(), PosixFilePermissions.fromString("rwxr-xr-x"));
-        var saved = VmAgentFailure.save("vm1", "boot log\n");
+        var saved = VmAgentFailure.save("vm1", Printed.of("boot log\n"));
 
         assertEquals(file, saved);
         assertEquals("boot log\n", Files.readString(file));
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
 
         // And again, over its own earlier copy: a second failure of the same VM is still saved
-        assertEquals(file, VmAgentFailure.save("vm1", "second\n"));
+        assertEquals(file, VmAgentFailure.save("vm1", Printed.of("second\n")));
         assertEquals("second\n", Files.readString(file));
     }
 
     @Test
     void aNewConsoleLogDirectoryIsCreatedPrivate() throws Exception {
-        var saved = VmAgentFailure.save("vm2", "x");
+        var saved = VmAgentFailure.save("vm2", Printed.of("x"));
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(saved.getParent())));
     }
 
@@ -46,7 +47,7 @@ class VmAgentFailureTest {
         // Whatever runs in the guest can write the console (#1588).
         var log = "systemd[1]: Failed to start incus-agent.service\033]52;c;eA==\007\u009b2J\033[31m.\033[0m\r\n";
 
-        assertEquals(List.of("systemd[1]: Failed to start incus-agent.service."), VmAgentFailure.matchingLines(log));
+        assertEquals(List.of("systemd[1]: Failed to start incus-agent.service."), VmAgentFailure.matchingLines(Printed.of(log)));
     }
 
     @Test
@@ -58,7 +59,7 @@ class VmAgentFailureTest {
                 [  OK  ] Reached target multi-user.target
                 """;
 
-        var lines = VmAgentFailure.matchingLines(log);
+        var lines = VmAgentFailure.matchingLines(Printed.of(log));
 
         assertEquals(2, lines.size(), lines.toString());
         assertTrue(lines.get(0).contains("tclass=vsock_socket"));
@@ -70,7 +71,7 @@ class VmAgentFailureTest {
         var log = "\u001B[0;1;31mFAILED\u001B[0m] Failed to start \u001B[0;1;39mincus-agent.service\u001B[0m - Incus - agent.\r\n";
 
         assertEquals(List.of("FAILED] Failed to start incus-agent.service - Incus - agent."),
-                VmAgentFailure.matchingLines(log));
+                VmAgentFailure.matchingLines(Printed.of(log)));
     }
 
     @Test
@@ -87,10 +88,10 @@ class VmAgentFailureTest {
                 """;
 
         var failure = List.of("[FAILED] Failed to start incus-agent.service - Incus - agent.");
-        assertEquals(failure, VmAgentFailure.matchingLines(log));
-        assertEquals(failure, VmAgentFailure.unrecoveredLines(log));
-        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(
-                log + "[  OK  ] Started incus-agent.service - Incus - agent.\r\n"));
+        assertEquals(failure, VmAgentFailure.matchingLines(Printed.of(log)));
+        assertEquals(failure, VmAgentFailure.unrecoveredLines(Printed.of(log)));
+        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(Printed.of(
+                log + "[  OK  ] Started incus-agent.service - Incus - agent.\r\n")));
     }
 
     @Test
@@ -101,7 +102,7 @@ class VmAgentFailureTest {
                 incus-agent: Connected to host
                 """;
 
-        assertEquals(List.of(), VmAgentFailure.matchingLines(log));
+        assertEquals(List.of(), VmAgentFailure.matchingLines(Printed.of(log)));
     }
 
     @Test
@@ -111,7 +112,7 @@ class VmAgentFailureTest {
                         .mapToObj(i -> "avc: denied { listen } comm=\"incus-agent\" pid=" + i + "\n")
                         .collect(Collectors.joining());
 
-        var lines = VmAgentFailure.matchingLines(log);
+        var lines = VmAgentFailure.matchingLines(Printed.of(log));
 
         assertEquals(VmAgentFailure.MAX_LINES, lines.size());
         assertEquals(1, lines.stream().filter(l -> l.startsWith("Failed to start")).count());
@@ -119,7 +120,7 @@ class VmAgentFailureTest {
 
     @Test
     void emptyOrMissingLogMatchesNothing() {
-        assertEquals(List.of(), VmAgentFailure.matchingLines(""));
+        assertEquals(List.of(), VmAgentFailure.matchingLines(Printed.of("")));
         assertEquals(List.of(), VmAgentFailure.matchingLines(null));
     }
 
@@ -128,16 +129,16 @@ class VmAgentFailureTest {
         var failed = "[FAILED] Failed to start incus-agent.service - Incus - agent.";
         var started = "[  OK  ] Started incus-agent.service - Incus - agent.";
 
-        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(failed + "\n" + started + "\n"));
-        assertEquals(List.of(failed), VmAgentFailure.unrecoveredLines(failed + "\n"));
-        assertEquals(List.of(failed), VmAgentFailure.unrecoveredLines(started + "\n" + failed + "\n"),
+        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(Printed.of(failed + "\n" + started + "\n")));
+        assertEquals(List.of(failed), VmAgentFailure.unrecoveredLines(Printed.of(failed + "\n")));
+        assertEquals(List.of(failed), VmAgentFailure.unrecoveredLines(Printed.of(started + "\n" + failed + "\n")),
                 "a failure after a start is current again");
         assertEquals(List.of(), VmAgentFailure.unrecoveredLines(null));
     }
 
     @Test
     void aSavedConsoleLogHoldsNoCredential() throws Exception {
-        var saved = VmAgentFailure.save("vm3", "cloning https://bob:hunter2secret@git.example/x\n");
+        var saved = VmAgentFailure.save("vm3", Printed.of("cloning https://bob:hunter2secret@git.example/x\n"));
         assertEquals("cloning https://bob:<isx:redacted:url-credentials>@git.example/x\n", Files.readString(saved));
     }
 }

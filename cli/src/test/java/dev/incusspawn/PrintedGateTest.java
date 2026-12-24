@@ -18,8 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PrintedGateTest {
 
     /** {@code forParsing()} in the same statement as an error, a log line or a message, on either side of it. */
-    private static final String SHOWS = "\\bnew\\s+\\w*(?:Exception|Unavailable)\\s*\\(|\\bthrow\\b"
-            + "|\\b(?:ClientLog|ProxyLog|Warnings)\\s*\\.\\s*\\w+\\s*\\("
+    private static final String SHOWS = "\\bnew\\s+\\w*(?:Exception|Unavailable|ToolError)\\s*\\(|\\bthrow\\b"
+            + "|\\b(?:ClientLog|ProxyLog|McpLog|Warnings)\\s*\\.\\s*\\w+\\s*\\("
             + "|\\bBuildOutput\\s*\\.\\s*(?!guestStreams\\b)\\w+\\s*\\("
             + "|\\bTerminalText\\s*\\.\\s*\\w+\\s*\\("
             + "|(?<![.\\w])(?:line|lines|plain|exact|toCopy|format)\\s*\\(";
@@ -39,7 +39,7 @@ class PrintedGateTest {
 
     @Test
     void theGateSeesRawOutputInAMessage() {
-        assertEquals(List.of(1, 2, 3, 4, 5, 7, 11, 12), found("""
+        assertEquals(List.of(1, 2, 3, 4, 5, 7, 11, 12, 13, 14), found("""
                 throw new IncusException("no: " + r.stderr().forParsing());
                 return new IOException(r.stderr().forParsing().strip());
                 BuildOutput.warn(line(r.stdout().forParsing()));
@@ -52,6 +52,8 @@ class PrintedGateTest {
                 throw new IncusException("no: " + r.stderr());
                 var e = exact(r.stderr().forParsing());
                 var c = toCopy(r.stdout().forParsing());
+                return new ToolError(Code.UNAVAILABLE, "no: " + r.stderr().forParsing());
+                McpLog.log("no: " + r.stderr().forParsing());
                 """));
     }
 

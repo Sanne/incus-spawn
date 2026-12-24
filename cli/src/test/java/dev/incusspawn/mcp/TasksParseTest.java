@@ -76,7 +76,7 @@ class TasksParseTest {
         var withMarker = "run=1\nkind=command\nstate=finished\nexit=0\nstderr_marker=---stderr-0123456789abcdef\n---\n"
                 + "out1\n---stderr\nout2\n\n---stderr-0123456789abcdef\nerr1\n---stderr\nerr2\n";
         var parsedMarker = Tasks.parse(withMarker);
-        assertEquals("out1\n---stderr\nout2", parsedMarker.output());
-        assertEquals("err1\n---stderr\nerr2\n", parsedMarker.stderr());
+        assertEquals("out1\n---stderr\nout2", parsedMarker.output().forParsing());
+        assertEquals("err1\n---stderr\nerr2\n", parsedMarker.stderr().forParsing());
     }
 }

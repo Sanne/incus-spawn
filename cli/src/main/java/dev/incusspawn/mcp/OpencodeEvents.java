@@ -39,7 +39,7 @@ final class OpencodeEvents {
                     var id = JsonRpc.text(part, "messageID", "");
                     if (!id.isEmpty()) messageIds.add(id);
                     var text = JsonRpc.text(part, "text", "").strip();
-                    if (!text.isEmpty()) recent.add("said: " + PiEvents.snippet(text));
+                    if (!text.isEmpty()) recent.add("said: " + StreamJsonEvents.snippet(text));
                 }
                 default -> { }
             }
@@ -52,7 +52,7 @@ final class OpencodeEvents {
         var input = state instanceof JqObject s ? s.getField("input") : JsonRpc.nullNode();
         for (var key : List.of("command", "filePath", "path", "pattern", "url")) {
             var v = JsonRpc.text(input, key, "");
-            if (!v.isEmpty()) return ": " + PiEvents.snippet(v);
+            if (!v.isEmpty()) return ": " + StreamJsonEvents.snippet(v);
         }
         return "";
     }

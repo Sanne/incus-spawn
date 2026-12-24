@@ -663,7 +663,12 @@ Code that reads a value from the output, or writes it back to a file, asks for `
 `PrintedGateTest` refuses `forParsing()` in a statement that throws, logs or shows, and does not follow a value kept in a variable, so that stays a rule.
 A record that hands a command's output on, such as `SudoPrompt.Ran` or `LaunchdJob.Result`, holds the `Printed`, since a message made from its `String` looks the same and is not scrubbed.
 A tool that reads a value with `toString()` gets a stripped and possibly redacted one, and the compiler does not object.
-Incus's own logs (`getLog`, `consoleLog`) are still strings.
+Incus's own logs of an instance (`IncusClient.getLog`, `consoleLog`, `qmpLogOrNull`) are a `Printed` too, since whatever runs in the guest can write to its console, and so is what a `TailBuffer` kept.
+So is what a delegated task printed (`Tasks.Status`, `Tasks.run`).
+There the coordinator is the program that asked: the output of an `exec` or a command task's result, an agent's report and its diff reach it as printed, since a marker in a diff or a file it reads would mislead it.
+What isx picks to say why something failed or what an agent is doing is scrubbed: a refusal, `agent_stderr`, the recent activity and the last lines of a command `task_status` shows.
+A line of that activity is scrubbed before it is cut to its length (`StreamJsonEvents.snippet`), since a URL cut inside its password no longer holds the `@` it is known by.
+**What that gives up:** a coordinator that reads a file with a credential in it still receives the credential.
 **Alternative:** refuse to join a `Printed` at all.
 **Why not:** Java cannot refuse it, since `+` takes any object, so the join has to be the safe case.
 

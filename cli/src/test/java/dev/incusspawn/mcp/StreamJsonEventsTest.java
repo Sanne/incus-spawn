@@ -52,6 +52,18 @@ class StreamJsonEventsTest {
         assertTrue(said.endsWith("..."));
     }
 
+    /** Cut inside the password, the URL no longer has the {@code @} it is known by. */
+    @Test
+    void aUrlPasswordIsRedactedBeforeTheTextIsCut() {
+        var text = "x".repeat(270) + " https://bob:hunter2secret" + "z".repeat(40) + "@git.example/x";
+        var claude = StreamJsonEvents.summarize("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\""
+                + text + "\"}]}}\n", 1).recent().getFirst();
+        var codex = CodexEvents.summarize("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\""
+                + text + "\"}}", 1).recent().getFirst();
+        assertFalse(claude.contains("hunter2"), claude);
+        assertFalse(codex.contains("hunter2"), codex);
+    }
+
     /** Claude Code's JSON.stringify writes a lone surrogate escape for a report cut inside a pair. */
     @Test
     void aResultWithALoneSurrogateEscapeStillFinishes() {

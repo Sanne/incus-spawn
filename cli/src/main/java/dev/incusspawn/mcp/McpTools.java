@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.ExecScript;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.McpScope;
@@ -558,21 +559,21 @@ final class McpTools {
         return "Use the installed skill at ~/.agents/skills/" + brief.skill() + "/SKILL.md.\nArguments: " + brief.args();
     }
 
-    private static StreamJsonEvents.Summary summarize(Tasks.Task task, String output, int keep) {
-        return StreamJsonEvents.summarize(task.agent(), output, keep);
+    private static StreamJsonEvents.Summary summarize(Tasks.Task task, Printed output, int keep) {
+        return StreamJsonEvents.summarize(task.agent(), output.forParsing(), keep);
     }
 
     /** {@code task_result} for an agent whose runner recorded its outcome and report ({@link DelegateAgent#usesRunner}). */
     private ToolResult runnerResult(Tasks.Task task, Tasks.Status status, JqObject.Builder node, int limit, String question, boolean events) {
-        var summary = StreamJsonEvents.summarize(task.agent(), status.output(), events ? 20 : 0);
+        var summary = summarize(task, status.output(), events ? 20 : 0);
         if (!summary.finished()) throw new ToolError(ToolError.Code.TASK_FAILED,
-                task.agent().label + " ended without a recorded outcome (exit " + status.exit() + "): " + status.stderr().strip());
+                task.agent().label + " ended without a recorded outcome (exit " + status.exit() + "): " + status.stderr());
         var result = summary.result();
         var failed = status.exit() == null || status.exit() != 0 || summary.isError();
         node.put("outcome", failed ? "error" : "success");
         node.put("is_error", failed);
         var report = tasks.run(task.instance(), TaskScripts.ifFile(TaskScripts.dir(task.id()) + "/result-" + status.run() + ".txt",
-                "head -c " + (question == null ? limit : AskScript.INPUT_LIMIT)) + "; exit 0", null);
+                "head -c " + (question == null ? limit : AskScript.INPUT_LIMIT)) + "; exit 0", null).forParsing();
         var reportBytes = Jjq.longOr(result.getField("report_bytes"), 0);
         node.put("report_bytes", reportBytes);
         if (question == null) {
@@ -590,7 +591,7 @@ final class McpTools {
             var count = Jjq.exactLong(usage.getField(field));
             if (count != null) node.put(field, count);
         }
-        if (failed) node.put("agent_stderr", (JsonRpc.text(result, "result", "") + "\n" + status.stderr()).strip());
+        if (failed) node.put("agent_stderr", (Printed.of(JsonRpc.text(result, "result", "")) + "\n" + status.stderr()).strip());
         return ToolResult.json(node.build(), "Review the changes with get_diff; continue this conversation with send_message.");
     }
 
@@ -1132,7 +1133,7 @@ final class McpTools {
         var millis = millisSince(start);
         AskScript.Answer answer = null;
         if (ask != null && exit == 0) {
-            answer = AskScript.parse(out.text());
+            answer = AskScript.parse(out.text().forParsing());
             if (answer.exit() != null) exit = answer.exit();
         }
         McpAuditLog.record(session.id, ask == null ? "exec" : "exec(ask)", name, command, millis, "exit=" + exit);
@@ -1147,8 +1148,8 @@ final class McpTools {
         if (answer != null) {
             node.put("answer", answer(answer));
         } else {
-            node.put("stdout", out.text());
-            node.put("stderr", err.text());
+            node.put("stdout", out.text().forParsing());
+            node.put("stderr", err.text().forParsing());
             node.put("stdout_bytes", out.total());
             node.put("stderr_bytes", err.total());
             node.put("truncated", out.truncated() || err.truncated());
@@ -1184,9 +1185,9 @@ final class McpTools {
                 stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "could not ask about it in " + instance + " (exit " + exit + "): "
-                    + err.text().strip());
+                    + err.text());
         }
-        return AskScript.parse(out.text());
+        return AskScript.parse(out.text().forParsing());
     }
 
     private static JqObject answer(AskScript.Answer answer) {
@@ -1203,7 +1204,7 @@ final class McpTools {
     }
 
     private static void appendStream(StringBuilder sb, String label, TailBuffer buffer) {
-        appendStream(sb, label, buffer.total() == 0 ? "" : buffer.text(), buffer.total(), buffer.truncated());
+        appendStream(sb, label, buffer.total() == 0 ? "" : buffer.text().forParsing(), buffer.total(), buffer.truncated());
     }
 
     private ToolResult delegate(McpTool.Args args, ToolContext ctx) {
@@ -1474,12 +1475,12 @@ final class McpTools {
             }
             node.put("recent", strings(summary.recent()));
             if ("lost".equals(status.state()) || (status.exit() != null && status.exit() != 0 && !summary.finished())) {
-                sb.append("\nagent stderr:\n").append(status.stderr().strip());
-                node.put("agent_stderr", status.stderr().strip());
+                sb.append("\nagent stderr:\n").append(status.stderr());
+                node.put("agent_stderr", status.stderr().toString());
             }
         } else {
-            var stdoutTail = BuildOutput.lastLines(status.output(), 20);
-            var stderrTail = BuildOutput.lastLines(status.stderr(), 20);
+            var stdoutTail = status.output().scrubbed().lastLines(20).text();
+            var stderrTail = status.stderr().scrubbed().lastLines(20).text();
             sb.append("\nstdout_bytes: ").append(status.outputBytes())
                     .append("\nstderr_bytes: ").append(status.stderrBytes())
                     .append("\n--- stdout (tail) ---\n").append(stdoutTail)
@@ -1616,19 +1617,19 @@ final class McpTools {
                 return ToolResult.text(sb.toString(), node.build());
             }
             sb.append("\n--- stdout").append(tailNote(status.outputBytes(), limit)).append(" ---\n")
-                    .append(status.output())
+                    .append(status.output().forParsing())
                     .append("\n--- stderr").append(tailNote(status.stderrBytes(), limit)).append(" ---\n")
-                    .append(status.stderr());
-            node.put("stdout", status.output());
-            node.put("stderr", status.stderr());
+                    .append(status.stderr().forParsing());
+            node.put("stdout", status.output().forParsing());
+            node.put("stderr", status.stderr().forParsing());
             node.put("truncated", status.outputBytes() > limit || status.stderrBytes() > limit);
             return ToolResult.text(sb.toString(), node.build());
         }
         if (task.agent().usesRunner()) return runnerResult(task, status, node, limit, ask, args.bool("events"));
-        var summary = StreamJsonEvents.summarize(status.output(), args.bool("events") ? 20 : 0);
+        var summary = summarize(task, status.output(), args.bool("events") ? 20 : 0);
         if (!summary.finished()) {
             sb.append("\nThe agent ended without a final report.\nagent stderr:\n")
-                    .append(status.stderr().strip());
+                    .append(status.stderr());
             throw new ToolError(ToolError.Code.TASK_FAILED, sb.toString());
         }
         var result = summary.result();
@@ -1760,7 +1761,7 @@ final class McpTools {
         }
         var max = args.integer("max_bytes");
         int limit = max == null ? DEFAULT_DIFF_BYTES : Math.clamp(max, 1024, MAX_DIFF_BYTES);
-        var diff = Diff.parse(tasks.diff(task, args.string("path"), limit, stat), stat);
+        var diff = Diff.parse(tasks.diff(task, args.string("path"), limit, stat).forParsing(), stat);
         return ToolResult.text(diff.text(), diff.structured());
     }
 

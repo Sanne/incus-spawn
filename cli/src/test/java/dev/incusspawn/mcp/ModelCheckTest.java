@@ -1,6 +1,9 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.Printed;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,17 +17,21 @@ class ModelCheckTest {
 
     private static final String OK = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"OK\"}";
 
+    private static String refusal(int exit, String out, String err) {
+        return ModelCheck.refusal(exit, Printed.of(out), Printed.of(err));
+    }
+
     /** The refusal for this outcome, failing the test if it passed the check. */
     private static String refused(int exit, String out, String err, String what) {
-        var why = ModelCheck.refusal(exit, out, err);
+        var why = refusal(exit, out, err);
         assertNotNull(why, "must refuse: " + what);
         return why;
     }
 
     @Test
     void onlyAReportedSuccessPasses() {
-        assertNull(ModelCheck.refusal(0, OK + "\n", ""));
-        assertNull(ModelCheck.refusal(0, "a warning first\n" + OK + "\n", "a warning on stderr"), "the result is the last line");
+        assertNull(refusal(0, OK + "\n", ""));
+        assertNull(refusal(0, "a warning first\n" + OK + "\n", "a warning on stderr"), "the result is the last line");
     }
 
     @Test
@@ -49,5 +56,14 @@ class ModelCheckTest {
                 .contains("API Error: 404"));
         assertTrue(refused(1, "", "Not logged in", "a failed exit").contains("Not logged in"));
         refused(1, OK, "", "a non-zero exit, even with a result");
+    }
+
+    @Test
+    void aRefusalQuotesNoCredential() {
+        var url = "https://bob:hunter2secret@git.example/x";
+        for (var why : List.of(refused(1, "", url, "stderr"), refused(1, url, "", "stdout"),
+                refused(0, "{\"is_error\":true,\"result\":\"" + url + "\"}", "", "an error result"))) {
+            assertTrue(why.contains("bob:<isx:redacted:url-credentials>@git.example/x"), why);
+        }
     }
 }

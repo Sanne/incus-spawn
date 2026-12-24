@@ -83,7 +83,7 @@ final class AntigravityEvents {
                 recent.add(entry.getValue().toString());
             } else {
                 var text = entry.getValue().toString().strip();
-                if (!text.isEmpty()) recent.add("said: " + PiEvents.snippet(text));
+                if (!text.isEmpty()) recent.add("said: " + StreamJsonEvents.snippet(text));
             }
         }
         var from = Math.max(0, recent.size() - keep);
@@ -95,7 +95,7 @@ final class AntigravityEvents {
         var input = info instanceof JqObject i ? i.getField("parameters") : JsonRpc.nullNode();
         for (var key : INPUTS) {
             var v = JsonRpc.text(input, key, "");
-            if (!v.isEmpty()) return ": " + PiEvents.snippet(v);
+            if (!v.isEmpty()) return ": " + StreamJsonEvents.snippet(v);
         }
         return "";
     }

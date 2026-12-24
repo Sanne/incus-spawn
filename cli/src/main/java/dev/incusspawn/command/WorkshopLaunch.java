@@ -242,7 +242,7 @@ class WorkshopLaunch {
         var outcome = stage.loginShell("agentuser", script).piped(stdin, OutputStream.nullOutputStream(), errors);
         if (outcome instanceof GuestExec.Outcome.Exited exited) {
             if (exited.success()) return null;
-            var said = errors.text().strip();
+            var said = errors.text().toString();
             return said.isEmpty() ? "it exited with " + exited.code() : said;
         }
         return "it did not finish in time";
@@ -378,12 +378,12 @@ class WorkshopLaunch {
         var errors = new dev.incusspawn.util.TailBuffer(CLONE_OUTPUT);
         var outcome = GuestExec.in(incus(), instance).within(limit).loginShell("agentuser", script)
                 .piped(InputStream.nullInputStream(), out, errors);
-        var said = out.text();
+        var said = out.text().forParsing();
         if (outcome instanceof GuestExec.Outcome.Exited exited) {
             // Output past the cap is not read as a whole answer, whatever the exit
             if (exited.success() && out.truncated()) return new String[] {said, "it printed more than " + CLONE_OUTPUT + " bytes"};
             if (exited.success()) return new String[] {said, null};
-            var why = errors.text().strip();
+            var why = errors.text().toString();
             return new String[] {said, why.isEmpty() ? "it exited with " + exited.code() : why};
         }
         return new String[] {said, "it did not finish in time"};

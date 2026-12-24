@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.BuildOutput;
@@ -2410,8 +2411,8 @@ class BuildCommandTest {
     private static IncusClient vmBuildThatStopped(String qmpLog, String consoleLog) {
         var incus = mock(IncusClient.class);
         when(incus.instanceMetadata("tpl-vm-rebuilding")).thenReturn(stoppedVm());
-        when(incus.qmpLogOrNull("tpl-vm-rebuilding")).thenReturn(qmpLog);
-        when(incus.consoleLogOrNull("tpl-vm-rebuilding")).thenReturn(consoleLog);
+        when(incus.qmpLogOrNull("tpl-vm-rebuilding")).thenReturn(qmpLog == null ? null : Printed.of(qmpLog));
+        when(incus.consoleLogOrNull("tpl-vm-rebuilding")).thenReturn(consoleLog == null ? null : Printed.of(consoleLog));
         when(incus.instanceMetadataOrThrow("tpl-vm-rebuilding")).thenReturn(stoppedVm());
         return incus;
     }
