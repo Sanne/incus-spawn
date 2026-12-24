@@ -3297,6 +3297,62 @@ A client asked for `GET /1.0/instances?recursion=2` with four containers running
 
 - Not measured: a Mac's VM, where the overload is larger and swap slower; `bench/vm-overload.sh` measures it there.
 
+## The Mac's VM out of memory, on a Mac (issue #3565)
+
+Measured 2026-12-30 with this change's appliance (kernel 7.4) and a native isx, under `isx-vm`: an M-series Mac with 16 GB of RAM, a VM with 9.4 GiB, 2 CPUs and 12 GiB of swap.
+`bench/vm-thrash.sh` ran on `tpl-minimal` with `gawk` added, which it lacks: six processes in two containers that keep rewriting random parts of what they hold.
+The runs lasted 25 to 120 s.
+
+| Held, of the RAM | `min_ttl_ms` | Runs that killed | First kill, s | Killed a run | All tasks waiting for memory |
+|---|---|---|---|---|---|
+| 130% | 0, the guard off | 0 of 2 | none | 0 | 34% |
+| 130% | 50, 100, 250 | 0 of 3 | none | 0 | 26% to 33% |
+| 130% | 500 | 1 of 1 | 2 | 2 | 10% |
+| 130% | 1000 | 2 of 4 | 1 to 2 | 2 | 0% to 1%, and 28% to 32% without a kill |
+| 130% | 2000 | 2 of 3 | 1 to 2 | 2 | 0% to 1%, and 25% without a kill |
+| 130% | **5000** | 7 of 7 | 1 to 4 | 1 to 2 | 0% to 9% |
+| 130% | 10000 | 4 of 4 | 2 | 2 | 0% to 1% |
+| 130% | 30000, 60000, 120000 | 3 of 3 | 2 | 2 | 0% |
+| 110% | 0 and 100 | 0 of 2 | none | 0 | 16% and 19% |
+| 110% | 1000 and 10000 | 2 of 2 | 2 | 1 | 0% to 1% |
+| 100% | 0 | 0 of 1 | none | 0 | 4% |
+| 100% | 100, 1000, 5000 and 10000 | 5 of 5 | 1 to 3 | 1 | 0% |
+| 85% | 5000 | 0 of 2 | none | 0 | 0% |
+
+- Every process killed was one of the six, never `incusd`.
+- **This Mac did not stall with the guard off.** Another container never went more than 1 s without running, and Incus's listing took 1 s at most in every run.
+- So on it the guard ends a process of such a load earlier than anyone would notice a stall.
+- `isx doctor` said `Incus reachable` three times while the guard was off and the VM swapped, and offered no restart.
+
+200 processes of 86 MB in two containers, 180% of the RAM, for 60 s, one run each:
+
+| `min_ttl_ms` | First kill, s | Killed | All tasks waiting for memory | Listing, median and slowest |
+|---|---|---|---|---|
+| 0 | none | 0 | 5% | 102 ms, 2.1 s |
+| 5000 | 1 | 15 | 10% | 94 ms, 1.9 s |
+| 10000 | 1 | 40 | 11% | 66 ms, 1.6 s |
+
+Native-image builds of isx's CLI with Maven, each in its own container, at once (one alone took 93 s, and `native-image` peaked at about 2.9 GiB):
+
+| Builds | `min_ttl_ms` | Swapped out | Slowest build | Killed |
+|---|---|---|---|---|
+| 2 | 0, 1000, 10000 | nothing | 199, 199, 200 s | 0 |
+| 3 | 0 | 3.9 GiB | 356 s | 0 |
+| 3 | 1000 | 3.9 GiB | 361 s | 0 |
+| 3 | 10000 | 4.3 GiB | 360 s | 0 |
+| 4 | 5000 | 39.7 GiB | 871 s | 0 |
+
+One build alone, three runs each, on this appliance at 5000 ms and on `main`'s, which has neither the multi-gen LRU nor PSI:
+
+| Build | `main` | This change |
+|---|---|---|
+| Maven, JVM | 13.6, 14.1, 14.2 s | 13.5, 13.6, 14.0 s |
+| Maven, native | 95.8, 96.6, 96.6 s | 96.1, 96.6, 97.9 s |
+
+- In an instance, `systemctl is-system-running` said `running` and `systemd-oomd` was `active`, now that `/proc/pressure` exists.
+- In a VM with 6.3 GiB on the same Mac, one run each at 130%: nothing was killed with the guard off, and two processes at 5000 ms, the first after 1 s.
+- Not measured: a Mac with a slower disk, builds in a smaller VM, and four builds with the guard off.
+
 ## The Mac's VM out of memory, under emulation (issue #3565)
 
 Measured 2026-12-24 with `bench/vm-thrash.sh` against the aarch64 appliance built from this change (kernel 7.4) with the daemons' `memory.min` of #3564, under QEMU without hardware acceleration: 3 vCPUs, 1992 MB of usable RAM, and 2 GiB of swap held to 30 MB/s and 3000 IOPS.
@@ -3319,7 +3375,6 @@ Emulated CPUs are many times slower than a Mac's, so these figures show how the 
   The guard does not count protected memory, so the daemons' older pages no longer hold it back, which can make it fire sooner.
 - Writing a 2.9 GB file and reading it twice at 10000 ms, before that change too, did not kill anything, though the kernel scanned about 8 GB of pages for it.
 - The two options cost little kernel size: the aarch64 image grew by 2 KB, 30 KB gzipped, and the x86_64 one by 32 KB.
-- Not measured: anything on a Mac, a build that needs swap for a short time but fits, and a build's time with and without the multi-gen LRU and PSI.
 
 ## AES key schedules on GraalVM 25.5 and 25.6 (issue #3720)
 
