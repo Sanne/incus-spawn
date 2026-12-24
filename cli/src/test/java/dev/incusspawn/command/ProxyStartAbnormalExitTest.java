@@ -49,6 +49,16 @@ class ProxyStartAbnormalExitTest {
         assertFalse(shown.contains("hunter2secret") || shown.contains(body), shown);
     }
 
+    @Test
+    void aLongLogLosesOnlyTheLineTheCutFellIn() throws Exception {
+        var log = dir.resolve("proxy.log");
+        Files.writeString(log, "x".repeat(70 * 1024) + "\nwhy it failed\nlast line\n");
+
+        var lines = List.of(TerminalText.texts(ProxyStartCommand.abnormalExitLines(137, log)));
+
+        assertEquals(List.of("  why it failed", "  last line"), lines.subList(2, 4));
+    }
+
     /** The banner prints its lines as given, so a log line cannot drive the terminal. */
     @Test
     void aLogLineIsShownAsText() throws Exception {

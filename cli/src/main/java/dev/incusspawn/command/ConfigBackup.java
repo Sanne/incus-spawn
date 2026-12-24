@@ -159,7 +159,7 @@ final class ConfigBackup {
      * passes when every line it printed is {@link #CHANGED}: the archive is whole, and the read
      * back that follows proves it.
      */
-    private static void run(Subprocess.Ready command, boolean changesAllowed) throws IOException {
+    static void run(Subprocess.Ready command, boolean changesAllowed) throws IOException {
         var exited = switch (command.run()) {
             case Subprocess.Outcome.Exited e -> e;
             case Subprocess.Outcome.FailedToStart f -> throw f.cause();
@@ -170,9 +170,8 @@ final class ConfigBackup {
         var errors = exited.out().stderr().toString();
         int exit = exited.code();
         if (exit == 0) return;
-        // Past the limit the first line kept may be the end of a cut one, which says nothing
-        var whole = errors.lines().skip(exited.out().truncated() ? 1 : 0).toList();
-        var onlyChanges = exit == 1 && !whole.isEmpty() && whole.stream().allMatch(line -> line.contains(CHANGED));
+        // Past the limit these are whole lines too: Printed leaves out one whose start was dropped
+        var onlyChanges = exit == 1 && !errors.isEmpty() && errors.lines().allMatch(line -> line.contains(CHANGED));
         if (changesAllowed && onlyChanges) return;
         throw new IOException(errors.isEmpty() ? "tar exited with " + exit : errors);
     }
