@@ -75,6 +75,8 @@ class WorkshopLaunchTest {
     Set<String> vms = Set.of();
     /** The file of each template the working directory's project defines. */
     Map<String, Path> projectFiles = Map.of();
+    /** The working directory's project's tools directory, or null outside a project. */
+    Path projectTools;
     /** Whether the launcher runs as on macOS. */
     boolean macOS;
     /** What the host's Incus says of virtual machines. */
@@ -148,6 +150,10 @@ class WorkshopLaunchTest {
             @Override SpawnConfig config() { return config; }
             @Override Path workingDirectory() { return tmp; }
             @Override Path projectFile(String template) { return projectFiles.get(template); }
+            @Override dev.incusspawn.tool.ToolDefLoader toolsHere() {
+                return projectTools == null ? super.toolsHere()
+                        : dev.incusspawn.tool.ProjectToolLoaders.withProjectTools(config.getSearchPaths(), projectTools).withoutReportingWarnings();
+            }
             @Override WorkshopRepo.Checkout detectCheckout(Path dir) { return checkout; }
             @Override Map<String, WorkshopLaunch.Built> builtTemplates() {
                 var listed = new LinkedHashMap<String, WorkshopLaunch.Built>();
@@ -729,9 +735,47 @@ class WorkshopLaunchTest {
             projectFiles = Map.of(replaced, tmp.resolve(replaced + ".yaml"));
             for (var run : List.of(run("91-project-" + replaced, options()), run("92-project-vm-" + replaced, verifying(null)))) {
                 assertRefused(run);
-                assertTrue(run.text().contains("this project's .incus-spawn/ has a '" + replaced + "' of its own."), run.text());
+                assertTrue(run.text().contains("this project's .incus-spawn/ replaces template '" + replaced + "'."), run.text());
             }
         }
+    }
+
+    /** A project's tool overrides the person's and the built-in one in a build here, one a listed tool requires included. */
+    @Test
+    void aTemplateWhoseToolTheProjectReplacesIsNeverOfferedAsABuild() throws Exception {
+        var required = "agent-cli-tools";
+        assertTrue(new dev.incusspawn.tool.ToolDefLoader().allToolSetups().get("antigravity").requires().contains(required));
+        writeTemplate("tpl-agent", "tools:\n  - antigravity\n");
+        built = new LinkedHashMap<>();
+        projectTools = tmp.resolve("project-tools");
+
+        for (var tool : List.of("antigravity", required, WorkshopNested.TOOL)) {
+            Files.createDirectories(projectTools);
+            var file = projectTools.resolve(tool + ".yaml");
+            Files.writeString(file, "name: " + tool + "\ndescription: the project's\nrun:\n  - echo theirs\n");
+            var said = "this project's .incus-spawn/ replaces tool '" + tool + "'.";
+
+            // tpl-workshop-vm is not written yet, and would install nested-isx beside tpl-agent's tools
+            var vm = run("94-project-tool-vm-" + tool, verifying(null));
+            assertRefused(vm);
+            assertTrue(vm.text().contains(said), vm.text());
+            if (!tool.equals(WorkshopNested.TOOL)) {
+                var plain = run("93-project-tool-" + tool, options());
+                assertRefused(plain);
+                assertTrue(plain.text().contains(said), plain.text());
+            }
+            Files.delete(file);
+        }
+
+        // A tool the template does not use changes nothing in its build
+        Files.writeString(projectTools.resolve("theirs.yaml"), "name: theirs\ndescription: another\n");
+        assertTrue(run("95-project-tool-unused", options(), "").text().contains("Build tpl-agent now?"));
+
+        // A search path that names the project's own directory: its tools are the person's
+        projectTools = Files.createDirectories(tmp.resolve("shared/tools"));
+        Files.writeString(projectTools.resolve("antigravity.yaml"), "name: antigravity\ndescription: mine\nrun:\n  - echo mine\n");
+        config.setSearchPaths(List.of(tmp.resolve("shared").toString()));
+        assertTrue(run("97-project-tool-on-search-path", options(), "").text().contains("Build tpl-agent now?"));
     }
 
     /** A template whose definition gained its agent since its last build is to be rebuilt, named or not. */
