@@ -40,9 +40,10 @@ import static dev.incusspawn.util.TerminalText.literal;
  *
  * <p>What isx did is recorded on the host, one file per instance name in {@code records}: the id hc
  * reported for the machine isx added, or {@link #NOT_ADDED} when it decided not to (an untrusted
- * build, a machine of that name the user has) or could not, or {@link #RETRY} after a first failed
- * add, which the next start tries once more. hc's id is the remote core's, which a copy of the
- * instance's home shares, so a machine is isx's only when it carries the recorded id and targets
+ * build, a machine of that name the user has) or could not, or {@link #RETRY} from before an add
+ * until its outcome is known, and after a first failed one, which the next start tries once more.
+ * hc's id is the remote core's, which a copy of the instance's home shares, so a
+ * machine is isx's only when it carries the recorded id and targets
  * the instance's name. A destroy removes only that machine, by the name it has now (the user may
  * have renamed it), never one the user added for a real host of the same name, and a destroy with
  * no record runs nothing. A destroy while hc is not on the {@code PATH} keeps the id in
@@ -62,8 +63,9 @@ public final class HcIntegration implements HostIntegration {
     /** Recorded when isx added no machine for the instance, so it neither retries nor removes one. */
     static final String NOT_ADDED = "-";
     /**
-     * Recorded after a first failed add (a timeout, a refused connection): the next start tries once
-     * more, and a second failure is {@link #NOT_ADDED} (Sanne's decision on #1823).
+     * Recorded before an add and kept after a first one that failed or never answered (a timeout, a
+     * refused connection, isx exiting, #3458): hc may have saved the machine. The next start tries
+     * once more, and a second failure is {@link #NOT_ADDED} (Sanne's decision on #1823).
      */
     static final String RETRY = "retry";
     /**
@@ -147,6 +149,15 @@ public final class HcIntegration implements HostIntegration {
             try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", waiting -> out.step(line(waiting)))) {
                 if (done(name.value())) return;
                 var retrying = RETRY.equals(firstLine(name.value()));
+                if (!retrying) {
+                    // Asked before RETRY is recorded: a machine found on a retry is taken as isx's own
+                    if (listedIdOrNull(name.value()) != null) {
+                        notAddedNameTaken(name.value(), shown, out);
+                        return;
+                    }
+                    // Before the add, so one isx does not live to see the end of is looked for (#3458)
+                    record(name.value(), RETRY);
+                }
                 var added = add(name.value());
                 var answer = lastJson(added.output());
                 if ("already_added".equals(errorKind(answer))) {
@@ -173,23 +184,20 @@ public final class HcIntegration implements HostIntegration {
                     return;
                 }
                 if ("name_taken".equals(errorKind(answer))) {
-                    // A first add that timed out after hc saved the machine: isx's own, at the instance's name
+                    // A first add that timed out or was cut off after hc saved the machine: isx's own, at the instance's name
                     var earlier = retrying ? listedIdOrNull(name.value()) : null;
                     if (earlier != null) {
                         record(name.value(), earlier);
                         out.step(format("Added %s to hc.", shown));
                         return;
                     }
-                    // The user's own machine of that name, which isx never replaces or removes
-                    out.step(format("Not adding %s to hc: it already has a machine of that name.", shown));
-                    record(name.value(), NOT_ADDED);
+                    notAddedNameTaken(name.value(), shown, out);
                     return;
                 }
                 var why = failure(added, answer);
                 if (!retrying) {
                     // Once more on the next start: the guest's sshd may not have been up yet
                     out.step(format("Could not add %s to hc yet (%s); isx tries again on its next start.", shown, why));
-                    record(name.value(), RETRY);
                     return;
                 }
                 out.warn(format("Could not add %s to hc: %s", shown, why), advice(answer, shown));
@@ -198,6 +206,12 @@ public final class HcIntegration implements HostIntegration {
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to hc", shown));
         }
+    }
+
+    /** The user's own machine has the name, which isx never replaces or removes. */
+    private void notAddedNameTaken(String name, TerminalText shown, Output out) throws IOException {
+        out.step(format("Not adding %s to hc: it already has a machine of that name.", shown));
+        record(name, NOT_ADDED);
     }
 
     private HostCommands.Result add(String name) {
@@ -276,6 +290,8 @@ public final class HcIntegration implements HostIntegration {
         var removedMachine = false;
         try {
             var id = recordedId(name.value());
+            // An add whose answer isx never saw may have saved the machine
+            if (id == null && RETRY.equals(firstLine(name.value())) && host.onPath(HC)) id = listedId(name.value());
             if (id != null && !host.onPath(HC)) {
                 // Kept so a later isx with hc removes it, but not under the name: a new instance
                 // of that name must not be taken as already added (review of #1823)
@@ -365,13 +381,18 @@ public final class HcIntegration implements HostIntegration {
     /** The id of the machine named and targeting {@code name}, or null, also when hc could not list them. */
     private String listedIdOrNull(String name) {
         try {
-            return listed().stream()
-                    .filter(m -> name.equals(m.pathText("name", "")) && name.equals(m.pathText("target", "")))
-                    .map(m -> m.pathText("id", "")).filter(id -> HC_ID.matcher(id).matches())
-                    .findFirst().orElse(null);
+            return listedId(name);
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** The id of the machine named and targeting {@code name}, or null when hc lists none. */
+    private String listedId(String name) {
+        return listed().stream()
+                .filter(m -> name.equals(m.pathText("name", "")) && name.equals(m.pathText("target", "")))
+                .map(m -> m.pathText("id", "")).filter(id -> HC_ID.matcher(id).matches())
+                .findFirst().orElse(null);
     }
 
     /**

@@ -56,6 +56,8 @@ class RexIntegrationTest {
         HostCommands.Result failEdit;
         /** Thrown from the next edit, as a start killed while rex runs never returns from it. */
         Error killDuringEdit;
+        /** Thrown from the next add once it saved the host. */
+        Error killAfterAdd;
 
         String add(String label, String... endpoints) {
             var id = "host:01a218e9-f7cd-7ec7-b9e3-5dd08f6481%02x".formatted(next++);
@@ -137,6 +139,11 @@ class RexIntegrationTest {
                     return new Result(1, "Error: a host named \"" + args.get(2) + "\" already exists (" + hosts.get(args.get(2))[1] + ").");
                 }
                 add(args.get(2), endpoints);
+                if (killAfterAdd != null) {
+                    var killed = killAfterAdd;
+                    killAfterAdd = null;
+                    throw killed;
+                }
                 return new Result(0, "Added " + args.get(2) + ".");
             }
             if (args.size() == 3 && args.subList(0, 2).equals(List.of("hosts", "remove"))) {
@@ -186,7 +193,7 @@ class RexIntegrationTest {
         var rex = rex(host);
 
         var first = started(rex, daemon, "ws");
-        assertEquals(List.of("rex hosts add -- ws ssh://ws", "rex hosts list --json"), host.ran);
+        assertEquals(List.of("rex hosts list --json", "rex hosts add -- ws ssh://ws", "rex hosts list --json"), host.ran);
         assertEquals("ssh://ws", host.hosts.get("ws")[1], "never the start alias: Rex must not start a stopped instance");
         assertEquals(host.hosts.get("ws")[0], recorded("ws"));
         assertEquals(List.of("Added ws to Rex."), steps(first));
@@ -429,6 +436,45 @@ class RexIntegrationTest {
         assertFalse(host.directories.isEmpty());
         var working = records.resolve(RexIntegration.WORKING_DIRECTORY);
         assertTrue(host.directories.stream().allMatch(working::equals), host.directories.toString());
+    }
+
+    /** The start that ends isx once Rex saved the host: isx records nothing after. */
+    private void startCutOffDuringTheAdd(FakeRex host, FakeIncusDaemon daemon) {
+        host.killAfterAdd = new Error("isx exits");
+        assertThrows(Error.class, () -> started(rex(host), daemon, "ws"));
+        assertNotNull(host.hosts.get("ws"));
+        host.ran.clear();
+    }
+
+    /** The next start takes the host a cut-off add saved as isx's own, not the user's (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsFoundByTheNextStart() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        startCutOffDuringTheAdd(host, daemon);
+        assertEquals(List.of("Added ws to Rex."), steps(started(rex(host), daemon, "ws")));
+        assertEquals(host.hosts.get("ws")[0], recorded("ws"));
+    }
+
+    /** The user's own host at the instance's endpoint is known before the add, so an exit cannot make it isx's. */
+    @Test
+    void theUsersOwnHostIsFoundBeforeTheFirstAdd() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        host.add("ws", "ssh://ws");
+        assertEquals(List.of("Not adding ws to Rex: it already has a host of that name."), steps(started(rex(host), daemon, "ws")));
+        assertEquals(List.of("rex hosts list --json"), host.ran, "never added");
+        assertEquals(RexIntegration.NOT_ADDED, recorded("ws"));
+    }
+
+    /** A destroy with no start in between removes the host a cut-off add saved (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsRemovedByADestroy() {
+        var host = new FakeRex();
+        startCutOffDuringTheAdd(host, daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false))));
+        assertTrue(rex(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
+        assertEquals(Map.of(), host.hosts);
+        assertFalse(Files.exists(records.resolve("ws")));
     }
 
     /** An add killed for its time after Rex saved the host: the retry takes it as isx's own, so a destroy removes it. */

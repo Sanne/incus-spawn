@@ -34,7 +34,9 @@ import static dev.incusspawn.util.TerminalText.line;
  * and reconnects to them by itself, which the instance's own block never answers. What isx did is
  * recorded on the host, one file per instance name in {@code records}: the id of the machine it
  * added and, on a second line, its target, or {@link #NOT_ADDED} when it decided not to
- * (an untrusted build) or could not (a failed add, whose warning says how to add it by hand). So a
+ * (an untrusted build) or could not (a failed add, whose warning says how to add it by hand).
+ * {@link #RETRY} is recorded before each add, so when isx exits before herdr answers (#3458), the
+ * next start or destroy finds the machine by its target, which only isx gives a machine. So a
  * later start reads one file and runs nothing, a copy or a renamed instance (another name) gets
  * its own, and a destroy removes only the machine isx added: never one the user added for a real
  * host that happens to share the instance's name. A destroy with no record runs nothing. A record
@@ -54,8 +56,9 @@ public final class HerdrIntegration implements HostIntegration {
     /** Recorded when isx added no machine for the instance, so it neither retries nor removes one. */
     static final String NOT_ADDED = "-";
     /**
-     * Recorded after a first failed add (a timeout, a refused connection): the next start tries once
-     * more, and a second failure is {@link #NOT_ADDED} (Sanne's decision on #1823).
+     * Recorded before an add and kept after a first one that failed or never answered (a timeout, a
+     * refused connection, isx exiting): herdr may have saved the machine. The next start looks for
+     * it, then tries once more, and a second failure is {@link #NOT_ADDED} (Sanne's decision on #1823).
      */
     static final String RETRY = "retry";
     /** Recorded as a third line after isx disabled the machine for a stop; the next start enables it. */
@@ -286,14 +289,32 @@ public final class HerdrIntegration implements HostIntegration {
                         return;
                     }
                 }
-                var retrying = Files.exists(record(name.value())) && RETRY.equals(Files.readString(record(name.value())).strip());
+                var retrying = retrying(name.value());
+                if (retrying) {
+                    // The earlier add may have saved the machine without isx learning its id
+                    String earlier;
+                    try {
+                        earlier = listedAt(target);
+                    } catch (RuntimeException e) {
+                        // Adding now could make a second machine
+                        out.step(format("Could not add %s to herdr yet (herdr machine list failed); isx tries again on its next start.", shown));
+                        return;
+                    }
+                    if (earlier != null) {
+                        record(name.value(), earlier + "\n" + target);
+                        out.step(format("Added %s to herdr.", shown));
+                        return;
+                    }
+                } else {
+                    // Before the add, so one isx does not live to see the end of is looked for (#3458)
+                    record(name.value(), RETRY);
+                }
                 var added = host.run(ADD_TIMEOUT, List.of(TOOL, "machine", "add", target, "--label", name.value()));
                 var id = added.ok() ? addedId(added.output()) : null;
                 if (id == null) {
                     if (!retrying) {
                         // Once more on the next start: the guest's sshd may not have been up yet
                         out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, added.lastLine()));
-                        record(name.value(), RETRY);
                         return;
                     }
                     out.warn(format("Could not add %s to herdr: %s", shown, added.lastLine()),
@@ -340,6 +361,7 @@ public final class HerdrIntegration implements HostIntegration {
             record = record(name.value());
             if (!Files.exists(record)) return false;
             var id = recordedId(name.value());
+            if (id == null && retrying(name.value()) && host.onPath(TOOL)) id = listedAt(SshKeyManager.startAlias(name.value()));
             if (id == null) id = "";
             if (HERDR_ID_PATTERN.matcher(id).matches() && !host.onPath(TOOL)) {
                 // Kept so a later isx with herdr removes it, but not under the name: a new instance
@@ -406,12 +428,29 @@ public final class HerdrIntegration implements HostIntegration {
         return matcher.find() ? matcher.group(1) : null;
     }
 
+    /** Whether {@code name}'s record says an add was tried and its machine's id is not known. */
+    private boolean retrying(String name) {
+        var lines = lines(name);
+        return !lines.isEmpty() && RETRY.equals(lines.getFirst());
+    }
+
     /** Whether the host's herdr still has machine {@code id}: the user may have removed it by hand. */
     private boolean listed(String id) {
+        return machines().stream().anyMatch(machine -> id.equals(machine.pathText("id", "")));
+    }
+
+    /** The id of the machine whose target is {@code target}, or null when herdr has none. */
+    private String listedAt(String target) {
+        return machines().stream().filter(machine -> target.equals(machine.pathText("target", "")))
+                .map(machine -> machine.pathText("id", "")).filter(id -> HERDR_ID_PATTERN.matcher(id).matches())
+                .findFirst().orElse(null);
+    }
+
+    /** The machines the host's herdr has saved; throws when it could not say. */
+    private List<JqValue> machines() {
         var listed = host.run(QUICK, List.of(TOOL, "machine", "list", "--json"));
         if (!listed.ok()) throw new IllegalStateException("herdr machine list: " + listed.lastLine());
-        return Jjq.parseForeign(listed.output(), "herdr machine list --json").asList().stream()
-                .anyMatch(machine -> id.equals(machine.pathText("id", "")));
+        return Jjq.parseForeign(listed.output(), "herdr machine list --json").asList();
     }
 
     private Path record(String name) {
