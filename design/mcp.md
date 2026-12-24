@@ -929,6 +929,8 @@ Rex's client keeps a list of hosts and reaches each one's server over SSH, so th
 The Rex app for macOS keeps its `rex` inside the app, on the `PATH` only of the terminals it opens itself, and only a Homebrew install links it into a `PATH` directory.
 So on a Mac with no `rex` on the `PATH`, isx runs the one of the server the app installed under the user's `Library/Application Support`, which is the one those terminals run, else the one in `Rex.app` under `/Applications` or the user's `Applications` (`RexIntegration.appClis`), after the same `rex version` check.
 A `rex` on the `PATH` comes first, since it is the one the user chose.
+`rex hosts add` fills the hosts of the CLI alone: the Rex app (1.0.2) lists its own, and its `client.host.add` action takes no address and needs the app's Remote Control setting, which is off by default.
+So on a Mac the add also says what to enter in the app's Add Remote Host, and isx does not touch the app's list.
 What this gives up: isx runs a program from a path it names itself, which whoever can write the user's `Library` or `Applications` directory can replace, as they could a `PATH` directory.
 When the proxy's Rex bridge serves the instance over Tailscale, the host is given that URL too and kept in step with it (design/proxy.md "Each instance's Tailscale URL is shown from what the bridge publishes").
 `rex hosts add` only writes to the user's home server and connects to nothing, so it costs a few milliseconds and never reaches the guest from a start.

@@ -205,6 +205,7 @@ class RexIntegrationTest {
         assertEquals("ssh://ws", host.hosts.get("ws")[1], "never the start alias: Rex must not start a stopped instance");
         assertEquals(host.hosts.get("ws")[0], recorded("ws"));
         assertEquals(List.of("Added ws to Rex."), steps(first));
+        assertFalse(first.events().toString().contains("Rex app"), "only a Mac has the app: " + first.events());
         assertTrue(rex.done("ws"));
         assertTrue(rex.registered("ws"));
         assertFalse(rex.done("ws-2"), "a copy, another name, adds itself");
@@ -252,9 +253,12 @@ class RexIntegrationTest {
         var system = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
         var users = Path.of("/Users/me/Applications").resolve(RexIntegration.APP_CLI);
         host.executables.add(users);
-        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(system, users));
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(system, users), true);
         var recorded = started(rex, daemon, "ws");
         assertEquals(List.of("Added ws to Rex."), steps(recorded));
+        // The app lists its own hosts, which no rex command fills
+        assertTrue(recorded.events().toString().contains("To see it in the Rex app too, choose Add Remote Host there and enter ssh://ws"),
+                recorded.events().toString());
         assertEquals(List.of(users + " hosts list --json", users + " hosts add -- ws ssh://ws", users + " hosts list --json"), host.ran);
         assertTrue(rex.registered("ws"));
 
@@ -273,7 +277,7 @@ class RexIntegrationTest {
         var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
         host.executables.add(app);
         host.failAdd = new HostCommands.Result(1, "Error: connecting to home: timed out");
-        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app));
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app), true);
         started(rex, daemon, "ws");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
                 "Could not add ws to Rex: Error: connecting to home: timed out",
@@ -289,7 +293,7 @@ class RexIntegrationTest {
         host.onPath = false;
         var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
         host.executables.add(app);
-        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app));
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app), true);
         started(rex, daemon, "ws");
         host.ran.clear();
 
@@ -307,7 +311,7 @@ class RexIntegrationTest {
         var host = new FakeRex();
         var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
         host.executables.add(app);
-        started(new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app)), daemon, "ws");
+        started(new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app), true), daemon, "ws");
         assertEquals(List.of("rex hosts list --json", "rex hosts add -- ws ssh://ws", "rex hosts list --json"), host.ran);
     }
 

@@ -65,10 +65,13 @@ A host with both herdr and `hc` gets each instance in both.
 3. Branch it: `isx branch agent-1 --from tpl-rex`.
 
 isx adds `agent-1` to your Rex hosts when the instance first starts.
+Those are the hosts of the `rex` command.
+The Rex app for macOS keeps its own list, which no command fills: choose Add Remote Host there and enter `ssh://agent-1`.
 The instance's Rex server starts at boot with a session named `main`, so `rex -S agent-1 ls` lists it.
 
 When you destroy the instance, isx removes the host from Rex.
 A host you added to Rex yourself is never removed or replaced by isx, even one with the instance's name.
+So a host you added in the Rex app stays in its list after you destroy the instance, until you remove it there.
 
 Rex does not start a stopped instance.
 Start it with `isx start agent-1` or `isx shell agent-1`, and Rex reaches it again.
