@@ -1428,9 +1428,16 @@ A full read first names each file in which `SecretRedactor` finds a credential, 
 
 The session's manifest is written before the branch, since the workshop server refuses an instance whose session it cannot find.
 The instance is `workshop-` and the first eight characters of the session's id, branched with the `workshop-session` stamp in the copy request, full network and no coordinator grant.
-It starts from `--from`, else `tpl-agent`, else the first built template that holds the preferred agent, else the first with any agent the workshop runs (`WorkshopAgent`).
+It starts from `--from`, else from `tpl-agent` alone, which must have an agent the workshop runs (`WorkshopAgent`).
+A `tpl-agent` that is defined with an agent but not built is offered as a build, and otherwise the launcher stops and names `isx init` and `--from` (#3520).
+No other template stands in, and isx does not ask which one to take.
+A build in a project's directory takes the project's definitions, so the launcher offers none there when the project replaces the template or one it builds on.
+A person who ran `isx init` has a `tpl-agent`, and a newcomer could not answer that question, since choosing takes the knowledge the workshop is there to supply.
+A lean, known start also makes the agent's checks mean something: in a large template the packages a project needs are often installed already, so a check there passes for a template that then fails to build on the host.
+What this gives up: a person who has no `tpl-agent` on purpose passes `--from` every time.
+A template whose definition has an agent and whose last build does not is refused with the rebuild named.
 A `--from` is checked for an agent in its definition before whether it is built, so a template that could never hold the workshop is not built first, and the refusal names the templates that qualify (#3490).
-`--verify-builds` without a fitting template offers to write `tpl-workshop-vm` and build it, then goes on (#3481).
+`--verify-builds` follows the same rule with `tpl-workshop-vm`, which it offers to write and build when that is not built or does not fit, then goes on (#3481).
 Those agents are the ones `McpClientRegistration` registers the workshop server in on every start: Claude Code, Codex, Pi, opencode and Antigravity CLI.
 
 The repository reaches the instance in one of two ways, and never through a mount of the host's checkout.
@@ -1495,7 +1502,7 @@ The proof is that a command the template asked for ran in the guest and exited w
 Every other failure, and one whose output names a full disk, an unresolved host, a server that does not answer or a missing sign-in, is taken for the host's (`WorkshopFailure.templateMayBeAtFault`).
 So is one whose diagnostics found the storage pool full, whatever the command printed: a workshop would branch one more instance on that pool.
 A failing `verify` only warns, so it leaves no report and names no workshop.
-Built-in and project-local templates are left out, since a workshop does not change them, as is a host with no built template that holds an agent.
+Built-in and project-local templates are left out, since a workshop does not change them, as is a host with no built `tpl-agent` that holds an agent, since the command it names starts from that one.
 
 The saved report was scrubbed, but the scrub is hygiene and not a boundary, so the report reaches the agent only on the person's answer, whose default shows it first.
 What is shown is what is given: the text is read once, scrubbed again and made safe to draw before either.
@@ -1638,7 +1645,7 @@ Nothing of the host's isx takes part: the host gives the instance no Incus socke
 
 The instance must be a VM, since an isx and its Incus do not run inside a container instance yet (#846 lists what fails there).
 Its template installs the `nested-isx` tool: the released isx from its COPR repository, set up by `isx init` at build time, so every branch starts with a working isx and an empty Incus.
-The launcher refuses the mode before it asks anything or makes a session (`WorkshopNested`): on macOS, which runs no VM, and when no built VM template installs the tool.
+The launcher refuses the mode before it asks anything or makes a session (`WorkshopNested`): on macOS, which runs no VM, and when `tpl-workshop-vm`, or the template `--from` names, does not fit and is not built on the offer.
 It asks the host's Incus whether it runs VMs only on that refusal, to say why, so the launch path gains no request.
 The refusal shows the definition to build, `tpl-agent` with `type: vm` and the tool, rather than shipping it as a built-in template every host would list.
 

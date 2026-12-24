@@ -4,7 +4,6 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
-import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -93,7 +92,7 @@ final class WorkshopFailure {
         if (!workshopChanges(template)) return;
         try {
             DestinationPolicy.validateName(WorkshopManifest.DefinitionKind.TEMPLATE, template.getName());
-            if (WorkshopLaunch.pick(WorkshopLaunch.builtTemplates(incus), SpawnConfig.load().getPreferredAgent()) == null) return;
+            if (!WorkshopLaunch.startsFrom(WorkshopLaunch.builtTemplates(incus))) return;
         } catch (RuntimeException e) {
             // The build's failure is said already; without an answer the suggestion is left out
             return;

@@ -70,7 +70,7 @@ import static dev.incusspawn.util.TerminalText.literal;
  */
 class WorkshopLaunch {
 
-    /** The template a workshop starts from when the person names none and it is built. */
+    /** The one template a workshop starts from when the person names none (#3520). */
     static final String DEFAULT_SOURCE = "tpl-agent";
     /** The prefix of every workshop instance's name, followed by the start of its session's id. */
     static final String INSTANCE_PREFIX = StagingStore.INSTANCE_PREFIX;
@@ -930,8 +930,7 @@ class WorkshopLaunch {
             }
             if (nested && WorkshopNested.unfit(from, template) != null) {
                 // The template the workshop would take without --from is named to pass, else the definition to build one
-                built.values().removeIf(other -> !WorkshopNested.fits(other));
-                var fitting = pick(built, preferred);
+                var fitting = usable(built, WorkshopNested.TEMPLATE, preferred, true);
                 var details = fitting != null
                         ? List.of(format("Template '%s' fits: pass --from %s.", line(fitting.template()), line(fitting.template())))
                         : WorkshopNested.offer();
@@ -941,39 +940,106 @@ class WorkshopLaunch {
             var tools = template.tools();
             var agent = WorkshopAgent.of(tools, preferred);
             if (agent == null) {
-                refuseNoAgent(from, definitions, requires, built, preferred);
+                if (WorkshopAgent.of(chainTools(definitions, requires, from), preferred) != null) refuseOldBuild(from);
+                else refuseNoAgent(from, definitions, requires, built, preferred);
                 return null;
             }
             return new Source(from, agent);
         }
-        if (nested) built.values().removeIf(template -> !WorkshopNested.fits(template));
-        var picked = pick(built, preferred);
-        if (picked != null) return picked;
-        if (nested) {
-            var runsVms = runsVirtualMachines();
-            var offered = runsVms.isEmpty() || runsVms.get() ? offerNestedTemplate() : Offer.DECLINED;
+        var template = nested ? WorkshopNested.TEMPLATE : DEFAULT_SOURCE;
+        var source = usable(built, template, preferred, nested);
+        if (source == null) {
+            var runsVms = nested ? runsVirtualMachines() : java.util.Optional.<Boolean>empty();
+            var offered = !nested ? offerDefaultTemplate(built, preferred)
+                    : runsVms.orElse(true) ? offerNestedTemplate() : Offer.DECLINED;
             if (offered == Offer.REFUSED) return null;
             if (offered == Offer.BUILT) {
-                Map<String, Built> again;
                 try {
-                    again = builtTemplates();
+                    source = usable(builtTemplates(), template, preferred, nested);
                 } catch (RuntimeException e) {
                     BuildOutput.error(lines(BaseCommand.failure(e)));
                     return null;
                 }
-                again.values().removeIf(template -> !WorkshopNested.fits(template));
-                picked = pick(again, preferred);
-                if (picked != null) return picked;
             }
-            var lines = WorkshopNested.noTemplate(runsVms);
-            BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
-            return null;
+            if (source == null) {
+                var lines = nested ? WorkshopNested.noTemplate(runsVms) : List.of(
+                        format("the workshop needs %s to be built.", line(DEFAULT_SOURCE)),
+                        format("'isx build %s' builds it.", line(DEFAULT_SOURCE)));
+                BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
+                return null;
+            }
         }
-        BuildOutput.error(literal("the workshop needs a built template with a coding agent."),
-                format("'isx init' builds %s with your agent.", line(DEFAULT_SOURCE)),
-                literal("Or name another template with --from."),
-                format("The workshop runs %s.", line(String.join(", ", WorkshopAgent.toolNames()))));
-        return null;
+        sayOtherAgent(source, preferred);
+        return source;
+    }
+
+    /** Says that {@code source}, which the person did not name, has another agent than the one they prefer. */
+    private static void sayOtherAgent(Source source, String preferred) {
+        if (preferred == null || source.agent().tool.equals(preferred)) return;
+        var title = line(HostAgentProbe.title(preferred));
+        if (WorkshopAgent.toolNames().contains(preferred)) {
+            BuildOutput.step(format("%s has %s, not %s; --from names another.", line(source.template()), line(source.agent().label), title));
+        } else {
+            // No template would change that, so --from is not offered as the way to it
+            BuildOutput.step(format("The workshop runs %s; it cannot run %s.", line(source.agent().label), title));
+        }
+    }
+
+    /** Refuses {@code template}, whose definition has an agent that its last build does not. */
+    private static void refuseOldBuild(String template) {
+        BuildOutput.error(format("the last build of template '%s' has no coding agent.", line(template)),
+                format("Its definition has one: 'isx build %s' rebuilds it.", line(template)));
+    }
+
+    /**
+     * Offers to build {@link #DEFAULT_SOURCE} when it is defined with an agent and not built;
+     * anything else that keeps the workshop from it is refused, and no other template stands in (#3520).
+     */
+    private Offer offerDefaultTemplate(Map<String, Built> built, String preferred) {
+        if (refusedNotLoaded(DEFAULT_SOURCE, config())) return Offer.REFUSED;
+        var definitions = definitions();
+        var name = line(DEFAULT_SOURCE);
+        if (WorkshopAgent.of(chainTools(definitions, toolRequires(), DEFAULT_SOURCE), preferred) != null) {
+            if (built.containsKey(DEFAULT_SOURCE)) {
+                refuseOldBuild(DEFAULT_SOURCE);
+                return Offer.REFUSED;
+            }
+            if (refusedByProject(DEFAULT_SOURCE, definitions)) return Offer.REFUSED;
+            BuildOutput.step(format("The workshop starts from %s, which is not built.", name));
+            if (!BaseCommand.askYesNo(prompts, "Build " + DEFAULT_SOURCE + " now? It takes a few minutes.", false)) return Offer.DECLINED;
+            return buildTemplate(DEFAULT_SOURCE) ? Offer.BUILT : Offer.REFUSED;
+        }
+        var another = literal("Or name another template with --from.");
+        var runs = format("The workshop runs %s.", line(String.join(", ", WorkshopAgent.toolNames())));
+        if (definitions.containsKey(DEFAULT_SOURCE)) {
+            // Init keeps a tpl-agent of the person's own, so it alone would not help here
+            BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", name),
+                    format("'isx templates edit %s' lets you add one.", name),
+                    format("'isx init' writes %s with your agent once yours is gone.", name), another, runs);
+        } else {
+            BuildOutput.error(format("the workshop starts from %s, which you do not have.", name),
+                    format("'isx init' writes %s with your agent.", name), another, runs);
+        }
+        return Offer.REFUSED;
+    }
+
+    /**
+     * Whether the working directory's project replaces {@code template} or one it builds on, once
+     * that is said: a build here takes the project's file, so the offer would build an untrusted
+     * definition in place of the person's.
+     */
+    private boolean refusedByProject(String template, Map<String, ImageDef> definitions) {
+        var names = new java.util.LinkedHashSet<>(List.of(template));
+        for (var def : ImageDef.chain(definitions.get(template), definitions)) names.add(def.getName());
+        for (var name : names) {
+            var project = projectFile(name);
+            if (project == null || isOwnFile(project, definitions.get(name))) continue;
+            BuildOutput.error(format("this project's .incus-spawn/ has a '%s' of its own.", line(name)),
+                    format("A build of %s here would use it in place of yours.", line(template)),
+                    literal("Run isx workshop outside the project to build yours."));
+            return true;
+        }
+        return false;
     }
 
     /** Refuses {@code from}, which has no agent, naming the templates that have one. */
@@ -1115,7 +1181,7 @@ class WorkshopLaunch {
         return tools;
     }
 
-    /** How the offer of {@code tpl-workshop-vm} ended: built, declined or not made, or refused with its own error. */
+    /** How the offer to build the template the workshop starts from ended: built, declined or not made, or refused with its own error. */
     enum Offer { BUILT, DECLINED, REFUSED }
 
     /**
@@ -1182,23 +1248,17 @@ class WorkshopLaunch {
         }
     }
 
-    /**
-     * The template a workshop takes from {@code built} when none is named: {@link #DEFAULT_SOURCE}
-     * when it has an agent, else the first with the preferred agent, else the first with any; null for none.
-     */
-    static Source pick(Map<String, Built> built, String preferred) {
-        var defaultTemplate = built.get(DEFAULT_SOURCE);
-        if (defaultTemplate != null && WorkshopAgent.of(defaultTemplate.tools(), preferred) != null) {
-            return new Source(DEFAULT_SOURCE, WorkshopAgent.of(defaultTemplate.tools(), preferred));
-        }
-        Source fallback = null;
-        for (var entry : built.entrySet()) {
-            var agent = WorkshopAgent.of(entry.getValue().tools(), preferred);
-            if (agent == null) continue;
-            if (agent.tool.equals(preferred)) return new Source(entry.getKey(), agent);
-            if (fallback == null) fallback = new Source(entry.getKey(), agent);
-        }
-        return fallback;
+    /** Whether a workshop started without {@code --from} would find its template among {@code built}. */
+    static boolean startsFrom(Map<String, Built> built) {
+        return usable(built, DEFAULT_SOURCE, null, false) != null;
+    }
+
+    /** {@code template} with its agent when {@code built} holds it with one, and it fits a nested isx when {@code nested}; else null. */
+    private static Source usable(Map<String, Built> built, String template, String preferred, boolean nested) {
+        var found = built.get(template);
+        if (found == null || nested && !WorkshopNested.fits(found)) return null;
+        var agent = WorkshopAgent.of(found.tools(), preferred);
+        return agent == null ? null : new Source(template, agent);
     }
 
     // ── the questions ────────────────────────────────────────────────────────
@@ -1250,23 +1310,32 @@ class WorkshopLaunch {
 
     /** Whether a workshop on {@code template} would be about another file than the one in effect, once that is said. */
     private boolean refused(String template, SpawnConfig config) {
-        var broken = notLoaded(config, template);
-        if (broken != null) {
-            BuildOutput.error(format("the file of template '%s' could not be loaded.", line(template)),
-                    WorkshopReview.shown(broken), literal("'isx templates list' says what to fix in it."));
-            return true;
-        }
+        if (refusedNotLoaded(template, config)) return true;
         var live = definitions(config).get(template);
-        var own = live == null || live.isBuiltIn() ? null : Path.of(live.getSource());
+        var own = live != null && !live.isBuiltIn();
         var project = projectFile(template);
         // A search path can name the project's own directory, whose files a workshop then does change
-        if (project == null || own != null && sameFile(project, own)) return false;
+        if (project == null || isOwnFile(project, live)) return false;
         var details = new ArrayList<TerminalText>();
         details.add(literal("It is defined in the project's .incus-spawn/, and a workshop"));
         details.add(literal("changes only the templates in your own directories."));
-        if (own != null) details.add(literal("To improve your own of that name, run it outside the project."));
+        if (own) details.add(literal("To improve your own of that name, run it outside the project."));
         BuildOutput.error(format("template '%s' belongs to this project.", line(template)), details.toArray(TerminalText[]::new));
         return true;
+    }
+
+    /** Whether {@code template} has a file of the person's that could not be loaded, once that is said. */
+    private boolean refusedNotLoaded(String template, SpawnConfig config) {
+        var broken = notLoaded(config, template);
+        if (broken == null) return false;
+        BuildOutput.error(format("the file of template '%s' could not be loaded.", line(template)),
+                WorkshopReview.shown(broken), literal("'isx templates list' says what to fix in it."));
+        return true;
+    }
+
+    /** Whether {@code project} is the file of {@code live} itself, as when a search path names the project's directory. */
+    private static boolean isOwnFile(Path project, ImageDef live) {
+        return live != null && !live.isBuiltIn() && sameFile(project, Path.of(live.getSource()));
     }
 
     private static boolean sameFile(Path a, Path b) {

@@ -3218,7 +3218,11 @@ public class InitCommand extends BaseCommand {
         later.add(laterLine("See your instances", literal("isx")));
         if (!plain) later.add(laterLine("Change " + c.template(), line("isx templates edit " + c.template())));
         // The agent writes a template of the person's project with them (#3339), when the workshop runs it
-        if (!plain && WorkshopAgent.titled(c.agent()) != null) later.add(laterLine("Let it write a template", literal("isx workshop")));
+        if (!plain && WorkshopAgent.titled(c.agent()) != null) {
+            // Without --from it starts from tpl-agent alone, which one who chose another template need not have (#3520)
+            later.add(laterLine("Let it write a template", WorkshopLaunch.DEFAULT_SOURCE.equals(c.template())
+                    ? literal("isx workshop") : line("isx workshop --from " + c.template())));
+        }
         // One page that routes to the rest, a template of the person's own first (design/init.md "The completion message")
         later.add(laterLine("What to set up next", TerminalText.link(NEXT_GUIDE)));
         if (c.listLater()) later.add(laterLine("Set up more", literal("isx init")));
