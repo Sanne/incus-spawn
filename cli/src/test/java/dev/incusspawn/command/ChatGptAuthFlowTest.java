@@ -235,8 +235,8 @@ class ChatGptAuthFlowTest {
         for (var option : List.of("  2. ChatGPT, signed in with a browser on " + dev.incusspawn.Platform.thisComputer(),
                 "  3. ChatGPT, signed in with a code on another device")) {
             var at = conversation.indexOf(option);
-            assertEquals(List.of("     Experimental.", "     Uses your ChatGPT plan's allowance."),
-                    conversation.subList(at + 1, at + 3), option);
+            assertEquals(List.of("     Experimental.", "     Uses your ChatGPT plan's allowance.",
+                    "     Only Codex can use this sign-in."), conversation.subList(at + 1, at + 4), option);
         }
         assertEquals(List.of("Choice: ", "Choice: "), prompts.questions(),
                 "None for now is an option, never what Enter does");
