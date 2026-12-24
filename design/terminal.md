@@ -475,7 +475,11 @@ The check itself runs on the UI thread on what was read, since its setups come f
 An action key's last checks read the same way, and the key acts when they land (#3363).
 A shell's network mode, proxy check and repairs, Shift+F2's read of the tasks, F5's and the branch dialog's proxy checks, and `c`'s pool scan, under its progress line, all wait off the UI thread.
 A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
-What this gives up: a key that opens another dialog, or a second action key, even one the listing answers at once, pressed before the first one's read lands drops the first, which does nothing.
+Enter in the clean dialog deletes off the UI thread too, and the dialog stays and says so until the result replaces it (#3448).
+No key closes it meanwhile, since a build started beside a clean could lose the base image it starts from.
+Ctrl+C quits isx, so a wedged Incus does not hold the terminal; the clean then stops between two deletes, and the next scan finds what is left.
+What this gives up: nothing else can be done in the TUI while a long clean runs.
+What reading before acting gives up: a key that opens another dialog, or a second action key, even one the listing answers at once, pressed before the first one's read lands drops the first, which does nothing.
 A destroy the person already confirmed is the exception, and follows its check whatever the screen does meanwhile.
 A shell whose checks land after a stop, restart or destroy of its instance began does not open, and the status line says why.
 One whose instance was destroyed meanwhile says it no longer exists, not that Incus failed, at the cost of one listing of the instances after a failed step, which must answer without it.

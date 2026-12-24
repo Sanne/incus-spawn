@@ -87,6 +87,13 @@ class CleanModalTest {
     }
 
     @Test
+    void rendersTheCleanUnderWay() {
+        var dialog = dialog();
+        TuiSnapshot.assertMatches("clean-modal-cleaning-80x24",
+                TuiSnapshot.render(80, 24, f -> dialog.renderCleaningModal(f, f.area())));
+    }
+
+    @Test
     void rendersTheResultOfAClean() {
         // The scan found one failed build, which starts checked, and the pool holds it. The fake
         // pool reports no usage, so the before/after line is not part of this rendering.

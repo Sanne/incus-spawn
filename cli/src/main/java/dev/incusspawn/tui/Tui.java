@@ -313,7 +313,7 @@ public class Tui {
         BROWSE(false), CONFIRM_DELETE(false), CONFIRM_MARKED_STOP(false), CONFIRM_STOP_FOR_RENAME(false),
         CONFIRM_BUILD_FOR_BRANCH(false), BUILD_MENU(true), BRANCH(true), EDIT(true), TEMPLATE_DETAIL(false),
         INSTANCE_DETAIL(false), ACCOUNTS(false), INFO(false), ERROR(false), ACTIONS(false), NEW_TEMPLATE(true),
-        CLEAN_CONFIRM(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false), TASK_PICKER(false),
+        CLEAN_CONFIRM(false), CLEANING(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false), TASK_PICKER(false),
         WORKSHOP(false);
 
         private final boolean ownsDigits;
@@ -1297,8 +1297,9 @@ public class Tui {
         if (event instanceof TickEvent) {
             // First: the branch's build below must not take its place, or be taken for its success
             if (workshopBuildRequested) return lendToWorkshopBuild(tui);
-            // Not over the workshop dialog, whose question after a build would be lost: it waits for the close
-            if (deferredBuildForBranch && !proxyRestartInProgress && mode != Mode.WORKSHOP) {
+            // Not over the workshop dialog, whose question after a build would be lost: it waits for the close.
+            // Nor beside a clean, which may delete the image the build starts from
+            if (deferredBuildForBranch && !proxyRestartInProgress && mode != Mode.WORKSHOP && mode != Mode.CLEANING) {
                 var status = proxyRestartStatus;
                 if (status != null) {
                     deferredBuildForBranch = false;
@@ -1392,7 +1393,12 @@ public class Tui {
                 yield true;
             }
             case ERROR -> { mode = Mode.BROWSE; yield true; }
-            case CLEAN_CONFIRM -> handleCleanConfirmEvent(key, tui, tableState);
+            case CLEAN_CONFIRM -> handleCleanConfirmEvent(key, tableState);
+            case CLEANING -> {
+                // Nothing starts beside a clean; quitting stays possible, or a wedged Incus would hold the TUI
+                if (key.isCtrlC()) tui.quit();
+                yield true;
+            }
             case CLEAN_RESULT -> { mode = Mode.BROWSE; yield true; }
             case ACTIONS -> handleActionsEvent(key, tui);
             case TASK_PICKER -> handleTaskPickerEvent(key, tui);
@@ -1465,7 +1471,7 @@ public class Tui {
                 }
             }, cleanScan -> {
                 if (cleanScan.isEmpty()) {
-                    statusMessage = "There is no copy-on-write storage pool to clean.";
+                    statusMessage = NO_POOL_TO_CLEAN;
                 } else {
                     clean = new CleanModal(modal, theme, cleanScan.get());
                     mode = Mode.CLEAN_CONFIRM;
@@ -2681,14 +2687,17 @@ public class Tui {
         tui.quit();
     }
 
-    private boolean handleCleanConfirmEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
+    private boolean handleCleanConfirmEvent(KeyEvent key, TableState tableState) {
         return switch (clean.handleKey(key)) {
             case HANDLED -> true;
             case CLOSE -> {
                 mode = Mode.BROWSE;
                 yield true;
             }
-            case CLEAN -> cleanPool(tui, tableState);
+            case CLEAN -> {
+                cleanPool(tableState);
+                yield true;
+            }
         };
     }
 
@@ -2709,27 +2718,41 @@ public class Tui {
         return Math.min(half, Math.max(templateIdeal + 1, available - instanceIdeal));
     }
 
-    /** Enter in the cleanup dialog with something checked: clean it, with the progress overlay, and show what it did. */
-    private boolean cleanPool(TuiRunner tui, TableState tableState) {
-        progressMessage = "Cleaning the storage pool";
-        tui.draw(frame -> render(frame, tableState));
-        CleanCommand.CleanResult cleanResult;
-        try {
-            cleanResult = clean.clean(incus);
-        } catch (Exception e) {
-            progressMessage = null;
-            statusMessage = "Failed to clean the pool: " + e.getMessage();
-            mode = Mode.BROWSE;
-            return true;
-        }
-        progressMessage = null;
-        if (cleanResult == null) {
-            mode = Mode.BROWSE;
-        } else {
-            if (cleanResult.found()) refreshDataAfterChange(tableState);
-            mode = Mode.CLEAN_RESULT;
-        }
-        return true;
+    private static final String NO_POOL_TO_CLEAN = "There is no copy-on-write storage pool to clean.";
+
+    /**
+     * Enter in the cleanup dialog with something checked: clean it off the UI thread, so a slow Incus
+     * never freezes the TUI (#3448), while the dialog says so, and then show what it did.
+     */
+    private void cleanPool(TableState tableState) {
+        var dialog = clean;
+        var client = incus;
+        mode = Mode.CLEANING;
+        readForDialog(() -> {
+            try {
+                var result = dialog.clean(client);
+                onUiThread.add(() -> {
+                    if (result == null) {
+                        mode = Mode.BROWSE;
+                        setStatusMessage(NO_POOL_TO_CLEAN);
+                        return;
+                    }
+                    mode = Mode.CLEAN_RESULT;
+                    if (result.found()) refreshDataAfterChange(tableState);
+                });
+            } catch (RuntimeException | Error e) {
+                // An Error too, or the dialog would say the clean is under way for ever
+                var why = e instanceof RuntimeException failed ? BaseCommand.failure(failed) : e.toString();
+                onUiThread.add(() -> {
+                    mode = Mode.BROWSE;
+                    setStatusMessage("Failed to clean the pool: " + why);
+                });
+            } finally {
+                landed();
+            }
+        });
+        // A reader that ran it already, as the tests' does, shows it now
+        runUiTasks();
     }
 
     /** Whether {@code read}, shown for an instance of {@code row}'s name, was made of this instance: after it was created. */
@@ -2982,6 +3005,7 @@ public class Tui {
             case TASK_PICKER -> taskPicker.render(frame, screen);
             case ERROR -> modal.renderErrorModal(frame, screen, errorMessage);
             case CLEAN_CONFIRM -> clean.renderCleanConfirmModal(frame, screen);
+            case CLEANING -> clean.renderCleaningModal(frame, screen);
             case CLEAN_RESULT -> clean.renderCleanResultModal(frame, screen);
             default -> {}
         }
@@ -5370,7 +5394,8 @@ public class Tui {
 
     /** Says the instance no longer exists and refreshes the listing. */
     private void sayVanished(String name) {
-        mode = Mode.BROWSE;
+        // A confirmed destroy's late check must not close the dialog that keeps a build from starting beside a clean
+        if (mode != Mode.CLEANING) mode = Mode.BROWSE;
         statusMessage = name + " no longer exists";
         needsRefresh.set(true);
     }

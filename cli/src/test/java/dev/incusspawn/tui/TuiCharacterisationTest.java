@@ -1247,6 +1247,83 @@ class TuiCharacterisationTest {
         assertFalse(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains("Scanning the storage pool"));
     }
 
+    private static final String FAILED_BUILD = "tpl-dev-failed-build";
+
+    /** A pool with a failed build, and its cleanup dialog open, whose clean Enter leaves in {@code reads}. */
+    private Tui cleanDialog(FakeIncusDaemon daemon, List<Runnable> reads) {
+        var tui = tui(true, daemon.pool("default", "btrfs")
+                .container(FAILED_BUILD, Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD)));
+        press(tui, KeyEvent.ofChar('c'));
+        assertEquals(Tui.Mode.CLEAN_CONFIRM, tui.mode());
+        tui.dialogReader = reads::add;
+        daemon.clearRequests();
+        return tui;
+    }
+
+    /** Enter cleans off the UI thread, and until the result lands no key starts anything beside it (#3448). */
+    @Test
+    void enterInTheCleanDialogCleansThePoolOffTheUiThread() {
+        var daemon = new FakeIncusDaemon();
+        var reads = new java.util.ArrayList<Runnable>();
+        var tui = cleanDialog(daemon, reads);
+        press(tui, ENTER, ENTER, ESC, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('c'));
+        assertEquals(Tui.Mode.CLEANING, tui.mode());
+        assertEquals(List.of(), daemon.requests(), "the key asks Incus nothing on the UI thread");
+        assertEquals(1, reads.size(), "one clean, however often Enter is pressed");
+        readsLand(tui, reads);
+        assertNull(daemon.instance(FAILED_BUILD));
+        assertEquals(Tui.Mode.CLEAN_RESULT, tui.mode());
+    }
+
+    /** A destroy confirmed before the clean, whose check finds its instance gone, leaves the clean's dialog up. */
+    @Test
+    void aDestroyWhoseInstanceIsGoneLeavesTheCleaningDialogUp() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon.pool("default", "btrfs")
+                .container(FAILED_BUILD, Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD)));
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+        var target = tui.selectedInstance().name();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        press(tui, KeyEvent.ofChar('y'));
+        var check = reads.removeFirst();
+        daemon.client().delete(target, true);
+        press(tui, KeyEvent.ofChar('c'));
+        readsLand(tui, reads);
+        press(tui, ENTER);
+        var clean = reads.removeFirst();
+        reads.add(check);
+        readsLand(tui, reads);
+        assertEquals(target + " no longer exists", tui.statusMessage);
+        assertEquals(Tui.Mode.CLEANING, tui.mode(), "nothing may start beside the clean");
+        reads.add(clean);
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.CLEAN_RESULT, tui.mode());
+    }
+
+    /** A wedged Incus never ends the clean: Ctrl+C still quits. */
+    @Test
+    void ctrlCQuitsWhileACleanRuns() {
+        var tui = cleanDialog(new FakeIncusDaemon(), new java.util.ArrayList<>());
+        press(tui, ENTER, KeyEvent.ofChar('c', KeyModifiers.CTRL));
+        assertFalse(runner.isRunning());
+        assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
+    }
+
+    /** A clean that throws closes the dialog and says why. */
+    @Test
+    void aCleanThatFailsClosesTheDialogAndSaysWhy() {
+        var daemon = new FakeIncusDaemon();
+        var reads = new java.util.ArrayList<Runnable>();
+        var tui = cleanDialog(daemon, reads);
+        press(tui, ENTER);
+        daemon.failInstanceListing();
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        assertTrue(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains("Failed to clean the pool: "));
+    }
+
     @Test
     void shiftF2OrAlt2JoinsTheTaskOfTheRowTheSearchFoundAndThePickerKeepsTheFilter() {
         var tui = searchedMcpTui("task t1-abcd finished 1700000000\nsid t1-abcd sess-1\ncwd t1-abcd /a\n");
