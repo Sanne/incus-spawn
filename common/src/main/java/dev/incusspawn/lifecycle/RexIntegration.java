@@ -88,8 +88,14 @@ public final class RexIntegration implements HostIntegration {
     private static final String NONE = "-";
     /** Recorded in place of the bridge when Rex could not be brought in step with it: no state is ever this. */
     private static final String UNSETTLED = "retry";
-    /** Where the Rex app for macOS keeps its CLI, under the directory the app is in. */
+    /** The CLI inside the Rex app for macOS, under the directory the app is in: what its Homebrew cask links. */
     static final String APP_CLI = "Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
+    /**
+     * The CLI of the server the Rex app installs for its user, under the user's home: the
+     * {@code rex} on the {@code PATH} of the terminals the app opens (seen with the app 1.0.x).
+     */
+    static final String SERVER_CLI =
+            "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex";
 
     /**
      * Where a Mac may hold the Rex app's CLI, and nothing on any other host. The app's own
@@ -99,8 +105,10 @@ public final class RexIntegration implements HostIntegration {
      */
     static List<Path> appClis() {
         if (!dev.incusspawn.Platform.isMacOS()) return List.of();
-        return List.of(Path.of("/Applications").resolve(APP_CLI),
-                dev.incusspawn.Environment.home().resolve("Applications").resolve(APP_CLI));
+        var home = dev.incusspawn.Environment.home();
+        // First the one the app's own terminals run, which follows the app's updates
+        return List.of(home.resolve(SERVER_CLI), Path.of("/Applications").resolve(APP_CLI),
+                home.resolve("Applications").resolve(APP_CLI));
     }
 
     /**
