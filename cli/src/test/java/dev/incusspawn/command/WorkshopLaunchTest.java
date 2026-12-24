@@ -1791,6 +1791,22 @@ class WorkshopLaunchTest {
         assertTrue(builtByLaunch.isEmpty());
     }
 
+    /** A file that does not load is there all the same, so writing it is never offered. */
+    @Test
+    void verifyBuildsNamesATemplateFileThatDoesNotLoadRatherThanOfferingToWriteIt() throws Exception {
+        writeAgentTemplate();
+        for (var broken : List.of("tpl-workshop-vm", "tpl-agent")) {
+            var file = ImageDef.userImagesDir().resolve(broken + ".yaml");
+            Files.writeString(file, "name: " + broken + "\npackages: [\n");
+
+            var run = run("49-verify-builds-broken-" + broken, verifying(null));
+
+            assertRefused(run);
+            assertTrue(run.text().contains("the file of template '" + broken + "' could not be loaded."), run.text());
+            Files.delete(file);
+        }
+    }
+
     /** Without tpl-agent, which the written definition builds on, nothing is offered to write. */
     @Test
     void verifyBuildsWithoutTplAgentDoesNotOfferToWriteItsTemplate() throws Exception {

@@ -1216,6 +1216,8 @@ class WorkshopLaunch {
         var name = WorkshopNested.TEMPLATE;
         var definitions = definitions();
         var defined = definitions.containsKey(name);
+        // One that does not load looks as if it were not there, and is never written over
+        if (refusedNotLoaded(name, config()) || !defined && refusedNotLoaded(DEFAULT_SOURCE, config())) return Offer.REFUSED;
         // The definition it writes builds on tpl-agent: without that, it would leave a file that never builds
         if (!defined && !definitions.containsKey(DEFAULT_SOURCE)) return Offer.DECLINED;
         if (defined) {
