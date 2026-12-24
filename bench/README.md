@@ -735,6 +735,25 @@ instances you can lose, once per appliance to compare:
 bench/vm-overload.sh tpl-minimal
 ```
 
+## The Mac's VM Out of Memory (`vm-thrash.sh`)
+
+Overloads the appliance VM's memory at several values of its thrash guard (`min_ttl_ms`, #3565,
+appliance/DESIGN.md "When the VM runs out of memory"). Two containers hold more than the VM's RAM,
+though less than its RAM and swap, and keep touching it. For each value it prints how long until the
+kernel killed a process and how many it killed, the longest a third container stood still, the
+slowest Incus request, and the share of the run in which every task waited for memory. It refuses an
+`OVERCOMMIT` that does not fit in the VM's RAM and swap. Figures under emulation are in
+docs/dev/PERFORMANCE-NOTES.md "The Mac's VM out of memory, under emulation".
+
+**It stalls the VM, and the kernel may kill a process of any instance in it.** Run it on a Mac whose
+instances you can lose. It changes the guard with plain `incus`, through a privileged container, and
+puts it back at the end:
+
+```shell
+INCUS_SOCKET=~/.local/state/incus-spawn/vm.incus.sock bench/vm-thrash.sh tpl-minimal 0 1000 10000 30000
+SECONDS_PER_RUN=600 bench/vm-thrash.sh tpl-minimal 0     # how long the stall lasts with the guard off
+```
+
 ## The Mac's VM Under vfkit and Under `isx-vm` (`vm-launcher-compare.sh`)
 
 Compares the Mac's own VM under two isx builds: one that runs vfkit (the previous release) and one
@@ -829,6 +848,7 @@ bench/
   request-cost.sh         # What one Incus request costs, outside isx
   vm-boot.sh              # Where a VM's boot goes, firmware to exec
   vm-overload.sh          # Incus, the agent and isx while instances overload the Mac's VM
+  vm-thrash.sh            # The appliance VM out of memory, at several values of its thrash guard
   vm-disk-bus.sh          # A VM root disk's bus and cache mode, measured in the guest
   vm-disk-cache.sh        # A VM disk's io.cache per context: /tmp, branches, a build, a template
   slow-disk-build.sh      # Whole template builds on emulated slow disks, with and without guest flushes
