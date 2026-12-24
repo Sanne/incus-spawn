@@ -323,7 +323,7 @@ class CredentialSetup {
         if ("chatgpt".equals(existing)) {
             BuildOutput.step("OpenAI: configured with a ChatGPT session.");
             prompts.say("s. Sign in again (replaces the session and every instance proof made from it)");
-            prompts.say("k. Switch to an API key instead");
+            prompts.say("k. Switch to an API key instead (billed to your OpenAI API account)");
             var choice = readInput(prompts.ask(Prompts.choiceEnterDoes("keep it as it is")));
             switch (choice) {
                 case "s" -> { signInChatGptInBrowser(config, target, prompts); return; }
@@ -334,18 +334,20 @@ class CredentialSetup {
 
         // A ChatGPT session serves Codex alone: a first run for Pi or opencode, which spend the
         // account's API key, is offered only the key (#2536, #2525). The key comes first and the
-        // experimental ChatGPT kinds after it, each chosen only past its notice (#2651).
+        // experimental ChatGPT kinds after it, each chosen only past its notice (#2651). Someone may
+        // have both, so the question is which one pays for Codex, and each option says it (#3349).
         var chatGpt = !firstRun || agent == null || agent.equals("codex");
         var options = new ArrayList<String>();
-        options.add("An OpenAI API key\nFrom platform.openai.com, billed by use.");
+        options.add("An OpenAI API key\nBilled by use to your OpenAI API account, at platform.openai.com.");
         if (chatGpt) {
-            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
-            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nWith a browser on a phone or another computer.");
+            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nUses your ChatGPT plan's allowance.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
+            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nUses your ChatGPT plan's allowance.\nWith a browser on a phone or another computer.");
         }
         options.add("None for now\nAdd one later with 'isx account add openai'.");
+        var question = chatGpt ? "How do you want to pay for Codex usage?" : "Which kind of OpenAI account do you have?";
         // Each option says what it is, and "None for now" is one of them: Enter asks again (#2528)
         while (true) {
-            var answer = prompts.choose("Which kind of OpenAI account do you have?", options, null, null);
+            var answer = prompts.choose(question, options, null, null);
             var choice = answer == null ? "4" : answer.strip();
             // Numbered as the full list is, when the ChatGPT kinds are left out
             if (!chatGpt && choice.equals("2")) choice = "4";
@@ -411,10 +413,10 @@ class CredentialSetup {
         // The sign-in is experimental, so this step names what it is before asking, and Enter
         // does not start it (#2651)
         chatGptNotice();
-        prompts.say("Sign in to ChatGPT now?");
+        prompts.say("Sign in to ChatGPT now? Codex then uses your ChatGPT plan's allowance.");
         prompts.say("  y  get a sign-in link for a browser on " + here);
         prompts.say("  c  sign in with a code on another device");
-        prompts.say("  o  use another kind of OpenAI account");
+        prompts.say("  o  choose another way to pay for Codex usage");
         prompts.say("  s  skip for now");
         while (true) {
             var answer = prompts.ask(Prompts.choice());
@@ -456,8 +458,8 @@ class CredentialSetup {
             if (ask) {
                 BuildOutput.gap();
                 prompts.say("Set up an OpenAI API key now?");
-                prompts.say("  Y  paste an OpenAI API key");
-                prompts.say("  o  use another kind of OpenAI account");
+                prompts.say("  Y  paste an OpenAI API key, billed to your OpenAI API account");
+                prompts.say("  o  choose another way to pay for Codex usage");
                 prompts.say("  s  skip for now");
                 ask = false;
             }
