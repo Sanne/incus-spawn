@@ -1024,24 +1024,46 @@ class WorkshopLaunch {
     }
 
     /**
-     * Whether the working directory's project replaces {@code template} or one it builds on, once
-     * that is said: a build here takes the project's file, so the offer would build an untrusted
-     * definition in place of the person's.
+     * Whether the working directory's project replaces {@code template}, one it builds on or a tool
+     * they install, once that is said: a build here takes the project's file, so the offer would
+     * build an untrusted definition in place of the person's.
      */
     private boolean refusedByProject(String template, Map<String, ImageDef> definitions) {
-        var names = new java.util.LinkedHashSet<>(List.of(template));
-        // One not written yet builds on tpl-agent
-        var start = definitions.getOrDefault(template, definitions.get(DEFAULT_SOURCE));
-        for (var def : ImageDef.chain(start, definitions)) names.add(def.getName());
-        for (var name : names) {
-            var project = projectFile(name);
-            if (project == null || isOwnFile(project, definitions.get(name))) continue;
-            BuildOutput.error(format("this project's .incus-spawn/ has a '%s' of its own.", line(name)),
-                    format("A build of %s here would use it in place of yours.", line(template)),
-                    literal("Run isx workshop outside the project to build yours."));
+        var start = definitions.get(template);
+        // The one template that can be offered before it is written
+        if (start == null) start = WorkshopNested.parsed();
+        var chain = ImageDef.chain(start, definitions);
+        for (var def : chain) {
+            var project = projectFile(def.getName());
+            if (project == null || isOwnFile(project, definitions.get(def.getName()))) continue;
+            sayProjectReplaces("template", def.getName(), template);
+            return true;
+        }
+        var tools = toolsHere();
+        var projectTools = tools.projectToolNames();
+        if (projectTools.isEmpty()) return false;
+        var ownTools = ToolDefLoader.withoutProjectTools(config().getSearchPaths()).withoutReportingWarnings();
+        for (var tool : InitCommand.chainTools(chain, tools.allToolSetups())) {
+            if (!projectTools.contains(tool)) continue;
+            // As with a template, a search path can name the project's own directory. A tool without a file of
+            // the person's has the source "built-in", never read as a path: the project could hold a link of that name
+            var own = ownTools.getSource(tool);
+            if (!"built-in".equals(own) && sameFile(Path.of(tools.getSource(tool)), Path.of(own))) continue;
+            sayProjectReplaces("tool", tool, template);
             return true;
         }
         return false;
+    }
+
+    private static void sayProjectReplaces(String kind, String name, String template) {
+        BuildOutput.error(format("this project's .incus-spawn/ replaces %s '%s'.", line(kind), line(name)),
+                format("A build of %s here would use the project's, not yours.", line(template)),
+                literal("Run isx workshop outside the project to build yours."));
+    }
+
+    /** The tools a build in the working directory reads, its project's included, read afresh as the build does; a seam for tests. */
+    ToolDefLoader toolsHere() {
+        return new ToolDefLoader(config().getSearchPaths()).withoutReportingWarnings();
     }
 
     /** Refuses {@code from}, which has no agent, naming the templates that have one. */

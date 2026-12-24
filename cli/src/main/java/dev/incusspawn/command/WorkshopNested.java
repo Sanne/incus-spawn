@@ -2,11 +2,14 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
+import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NamespaceName;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.TerminalText;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -88,6 +91,15 @@ final class WorkshopNested {
                 type: vm
                 tools:
                   - nested-isx""";
+    }
+
+    /** {@link #definition()} as isx reads it once it is written. */
+    static ImageDef parsed() {
+        try {
+            return ImageDef.parseYaml(definition());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** Why the template named with {@code --from} cannot hold this mode, or null when it can. */
