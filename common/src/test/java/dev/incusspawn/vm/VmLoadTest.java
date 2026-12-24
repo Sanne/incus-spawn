@@ -103,6 +103,24 @@ class VmLoadTest {
         assertEquals(Optional.empty(), first.swappingSince(first));
     }
 
+    /** With 2 connections held on the host and 1 counted in the guest, the counts alone blame the launcher. */
+    @Test
+    void anUnansweredCommandIsNotToldToRestartAVmShortOfMemory() {
+        var launcher = Optional.of(VmManager.leakLayer(2, 1));
+        assertEquals(Optional.of(VmManager.LeakLayer.LAUNCHER), launcher);
+        var advice = VmManager.unreachableAdvice(() -> Optional.of(load(true, GIB / 5, -1)), Optional::empty,
+                () -> launcher).orElseThrow();
+        assertTrue(advice.contains("short of memory"), advice);
+        assertFalse(advice.contains("isx vm restart"), advice);
+
+        for (var other : List.of(Optional.<VmLoad>empty(), Optional.of(load(true, 6 * GIB, -1)))) {
+            var wedged = VmManager.unreachableAdvice(() -> other, Optional::empty, () -> launcher).orElseThrow();
+            assertTrue(wedged.contains("isx vm restart"), wedged);
+        }
+        assertEquals(Optional.empty(), VmManager.unreachableAdvice(() -> Optional.of(load(true, GIB / 5, -1)),
+                () -> Optional.of(new VmDisk(0, 60 * GIB, 0)), () -> launcher), "the generic diagnosis explains a full disk");
+    }
+
     @Test
     void recoveryLeavesTheForwarderAloneWhileTheVmIsShortOfMemory() {
         // LAUNCHER too: connections the slow guest has not accepted yet look like a launcher's leak
