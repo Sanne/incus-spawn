@@ -721,6 +721,20 @@ one it runs in a Fedora Cloud VM nested inside it. Its pool must be the only cop
 pool, which it empties between disks. The script's header lists the setup. Every build's log and
 timing is kept under `--out`.
 
+## The Mac's VM Overloaded by Its Instances (`vm-overload.sh`)
+
+Overloads the appliance VM's memory and times what a person needs to get out of it (#3564,
+appliance/DESIGN.md "The daemons' memory"): Incus's instance listing and the control agent's `ping`,
+at rest and overloaded, then `isx branch`, `isx exec` and `isx stop` during the overload. Two
+containers hold more than the VM's RAM and keep touching it.
+
+**It stalls the VM, and the kernel may kill a process of any instance in it.** Run it on a Mac whose
+instances you can lose, once per appliance to compare:
+
+```shell
+bench/vm-overload.sh tpl-minimal
+```
+
 ## The Mac's VM Under vfkit and Under `isx-vm` (`vm-launcher-compare.sh`)
 
 Compares the Mac's own VM under two isx builds: one that runs vfkit (the previous release) and one
@@ -814,6 +828,7 @@ bench/
   trace-branch.sh         # Daemon-side timeline of one isx branch
   request-cost.sh         # What one Incus request costs, outside isx
   vm-boot.sh              # Where a VM's boot goes, firmware to exec
+  vm-overload.sh          # Incus, the agent and isx while instances overload the Mac's VM
   vm-disk-bus.sh          # A VM root disk's bus and cache mode, measured in the guest
   vm-disk-cache.sh        # A VM disk's io.cache per context: /tmp, branches, a build, a template
   slow-disk-build.sh      # Whole template builds on emulated slow disks, with and without guest flushes

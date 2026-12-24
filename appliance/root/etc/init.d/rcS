@@ -18,6 +18,18 @@ mount -t cgroup2 cgroup2 /sys/fs/cgroup
 ts() { cut -d' ' -f1 /proc/uptime; }
 echo "incus-spawn: starting... ($(ts)s)"
 
+#-- The daemons' memory, kept when the instances overload the VM (#3564) --#
+# What this script starts inherits both settings, so a daemon added here needs nothing of its own.
+# Why the lower cgroup, this size and incusd's own score: appliance/DESIGN.md "The daemons' memory".
+SYSTEM_CGROUP=/sys/fs/cgroup/isx-system
+if ! { echo +memory > /sys/fs/cgroup/cgroup.subtree_control \
+        && mkdir -p "$SYSTEM_CGROUP/daemons" \
+        && echo 512M > "$SYSTEM_CGROUP/memory.min" \
+        && echo $$ > "$SYSTEM_CGROUP/daemons/cgroup.procs"; }; then
+    echo "incus-spawn: the daemons' memory is not protected for this boot"
+fi
+echo -1000 > /proc/$$/oom_score_adj || echo "incus-spawn: the OOM killer may take a daemon in this boot"
+
 #-- Remount root with fstab options (noatime, compression, online trim) --#
 mount -o remount,noatime,commit=300,compress=zstd:1,discard=async /
 
@@ -159,7 +171,9 @@ while [ ! -f /run/lxcfs.pid ]; do
 done
 
 #-- Incus daemon --#
-incusd &
+# With the usual OOM score, not this script's: "incus exec" gives a container's processes incusd's
+# own, and a build the OOM killer may not take would leave it nothing to kill.
+( echo 0 > /proc/self/oom_score_adj; exec incusd ) &
 echo "incus-spawn: incusd started ($(ts)s)"
 
 #-- First-boot initialization (bridge, storage pool, iptables) --#

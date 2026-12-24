@@ -57,11 +57,10 @@ echo "  PASS: bridge 'incusbr0' exists"
 # rejected creation and an unfetchable image both collapsed into "SKIP: no network to fetch
 # image", so a broken profile still reported PASSED.
 #
-# Two constraints shape the replacement. rcS runs this script synchronously *before* it echoes
-# "ISX READY", so nothing here may block on the network — an earlier attempt to fetch an image
-# on demand hung the boot past the CI timeout. And the profile invariant is worth asserting even
-# when no image is available. So check the profile directly, offline, which is the part that
-# actually catches the regression, and attempt a real creation only opportunistically.
+# rcS runs this script synchronously *before* it echoes "ISX READY", so nothing here may block on
+# the network — an earlier attempt to fetch an image on demand hung the boot past the CI timeout.
+# So check the profile directly, which is the part that actually catches the regression; the
+# container check below runs on an image made here.
 #
 # These mirror the device names incus-spawn-vm-init writes; here that is the point, since what
 # is being verified is that vm-init populated the profile.
@@ -154,22 +153,69 @@ grep -qw sched_core_share_pid /proc/kallsyms \
     || fail "kernel lacks core scheduling (CONFIG_SCHED_CORE); Incus 7 cannot start a container"
 echo "  PASS: core scheduling available (Incus 7 containers start)"
 
-# Filter to CONTAINER images — picking a VIRTUAL-MACHINE image would fail creation spuriously.
-IMAGE=$(incus image list --format csv --columns ft 2>/dev/null \
-    | grep -i ',container' | head -n1 | cut -d, -f1)
-
-if [ -z "$IMAGE" ]; then
-    # Deliberately does not fetch one: see above. The profile is already covered.
-    echo "  SKIP: container creation (no image cached locally; not fetching during boot)"
-else
-    if ! incus init "$IMAGE" smoke --no-start > /tmp/smoke-init.log 2>&1; then
-        echo "  --- incus init output ---"
-        cat /tmp/smoke-init.log
-        fail "container creation rejected (default profile may lack a root disk)"
-    fi
-    incus delete smoke > /dev/null 2>&1 || true
-    echo "  PASS: container creation works"
+# The VM's own daemons keep their memory when the instances overload the VM, and the OOM killer
+# spares them (#3564, appliance/DESIGN.md "The daemons' memory"). rcS only warns when that fails.
+MEMORY_MIN=$(cat /sys/fs/cgroup/isx-system/memory.min 2>/dev/null || echo 0)
+[ "$MEMORY_MIN" -gt 0 ] || fail "isx-system has no memory.min: the daemons' memory is not protected"
+# Check that process $1 is in the daemons' cgroup with OOM score $2; $3 names it.
+check_protected() {
+    cg=$(cat /proc/"$1"/cgroup) score=$(cat /proc/"$1"/oom_score_adj)
+    [ "$cg" = 0::/isx-system/daemons ] || fail "$3 is in cgroup $cg, not isx-system/daemons"
+    [ "$score" = "$2" ] || fail "$3 has OOM score $score, not $2"
+}
+# $1 is a pgrep -f pattern; every process it matches is checked.
+check_daemon() {
+    pids=$(pgrep -f "$1") || fail "no process matches '$1'"
+    for p in $pids; do check_protected "$p" -1000 "$1"; done
+}
+check_daemon '^dbus-daemon '
+check_daemon '^lxcfs '
+check_daemon '^chronyd '
+# By the PID it reports: a container's monitor has the same command line. Why 0: see rcS.
+check_protected "$(incus info | awk '$1 == "server_pid:" { print $2 }')" 0 incusd
+# These run only when the host asked for their vsock port.
+if grep -q 'isx.ga_vsock=' /proc/cmdline; then check_daemon '^qemu-ga '; fi
+if grep -q 'isx.agent_vsock=' /proc/cmdline; then check_daemon '^socat .*EXEC:/usr/local/sbin/isx-agent'; fi
+if grep -q 'isx.vsock_incus=' /proc/cmdline; then
+    check_daemon 'isx-vsock-forwarder .*--target /var/lib/incus/unix.socket'
 fi
+echo "  PASS: the daemons' memory is protected ($MEMORY_MIN bytes) and the OOM killer spares them"
+
+# A container, from an image of the appliance's own busybox, since nothing here may use the
+# network. It must be outside the daemons' cgroup, or their memory.min would cover it. The OOM
+# killer must be able to take its processes, those "incus exec" starts included. And it must be
+# free to swap beside a memory limit, as isx sets on macOS (design/instances.md).
+IMG=/tmp/smoke-image
+mkdir -p $IMG/rootfs/bin $IMG/rootfs/lib $IMG/rootfs/sbin $IMG/rootfs/proc $IMG/rootfs/sys $IMG/rootfs/dev $IMG/rootfs/etc
+cp /bin/busybox $IMG/rootfs/bin/
+cp /lib/ld-musl-*.so.1 $IMG/rootfs/lib/
+ln -s busybox $IMG/rootfs/bin/cat
+ln -s busybox $IMG/rootfs/bin/sh
+printf '#!/bin/sh\nexec /bin/busybox sleep 600\n' > $IMG/rootfs/sbin/init
+chmod 755 $IMG/rootfs/sbin/init
+printf 'architecture: %s\ncreation_date: 1\n' "$(uname -m)" > $IMG/metadata.yaml
+if ! { tar cf $IMG.tar -C $IMG metadata.yaml rootfs && incus image import $IMG.tar --alias isx-smoke \
+        && incus init isx-smoke smoke -c limits.memory=80% && incus start smoke; } > /tmp/smoke-container.log 2>&1; then
+    cat /tmp/smoke-container.log
+    incus info smoke --show-log 2>&1 | tail -n 20
+    fail "could not create and start a container"
+fi
+INIT=$(incus list smoke -f csv -c p)
+CG=$(cat /proc/"$INIT"/cgroup)
+case "$CG" in
+    0::/lxc.payload.smoke*) ;;
+    *) fail "the container's init is in cgroup $CG, not in one of its own at the root" ;;
+esac
+SCORE=$(cat /proc/"$INIT"/oom_score_adj)
+[ "$SCORE" = 0 ] || fail "the container's init has OOM score $SCORE, not 0"
+SCORE=$(incus exec smoke -- cat /proc/self/oom_score_adj < /dev/null)
+[ "$SCORE" = 0 ] || fail "a process started by incus exec has OOM score $SCORE, not 0"
+SWAP_MAX=$(cat /sys/fs/cgroup/lxc.payload.smoke/memory.swap.max)
+[ "$SWAP_MAX" = max ] || fail "a container with a memory limit has memory.swap.max $SWAP_MAX, not max"
+incus delete -f smoke > /dev/null
+incus image delete isx-smoke > /dev/null
+rm -rf $IMG $IMG.tar
+echo "  PASS: a container runs outside the daemons' cgroup, killable and free to swap"
 
 # incusd's local listener peeks 8 bytes of every new connection to detect a STARTTLS upgrade.
 # Before lxc/incus@2cb2549 it did so inside Accept() with no deadline, so one client that sent

@@ -288,6 +288,7 @@ The appliance's Incus finds no swap accounting (appliance/DESIGN.md "Expected Co
 For the same reason it sets no swap limit of 0 there: without the key `memory.swap.max` is `max`, and a container that allocated 8 GB in a 6.3 GiB VM put 2.4 GiB of it in the VM's swap.
 Chosen: no key on macOS.
 Alternative: make the appliance's Incus find the accounting, by giving it an `init.scope` cgroup to look in; its containers without the key would then get a swap limit of 0, existing ones included.
+The cgroup that protects the appliance's daemons is laid out so that Incus still finds none (appliance/DESIGN.md "The daemons' memory").
 
 **On macOS the ceiling is a percentage, which Incus reads against the VM's RAM** (#3569, decided by Sanne).
 A size worked out from the Mac's RAM was larger than the VM, so the ceiling never bound: one runaway could take all of the VM's RAM and swap, and the VM's kernel then chose which process of which instance to kill.
