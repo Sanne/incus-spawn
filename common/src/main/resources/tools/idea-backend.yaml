@@ -101,9 +101,9 @@ run_as_user:
       fi
       IJ_DATA_DIR=~/.local/share/JetBrains/$(grep -o '"dataDirectoryName": "[^"]*"' /opt/idea/product-info.json | head -1 | cut -d'"' -f4)
       IJ_CFG_DIR=~/.config/JetBrains/$(grep -o '"dataDirectoryName": "[^"]*"' /opt/idea/product-info.json | head -1 | cut -d'"' -f4)
-      PLUGIN_DIR="$IJ_DATA_DIR/plugins"
-      mkdir -p "$PLUGIN_DIR" "$IJ_CFG_DIR/options"
-      unzip -qo /opt/index-mcp-plugin.zip -d "$PLUGIN_DIR"
+      # On Linux the IDE loads user plugins from the data directory itself, not from a plugins/ under it
+      mkdir -p "$IJ_DATA_DIR" "$IJ_CFG_DIR/options"
+      unzip -qo /opt/index-mcp-plugin.zip -d "$IJ_DATA_DIR"
       cat > "$IJ_CFG_DIR/options/mcp-plugin.xml" << 'MCPCFG'
     <application>
       <component name="McpPluginSettings">
@@ -123,7 +123,7 @@ reconfigure:
   run_as_user:
     - *heap
 
-verify: test -x /opt/idea/bin/remote-dev-server.sh && test -x /usr/local/bin/idea-warm-up && if [ "${param_index-mcp}" = "true" ]; then ls -d ~/.local/share/JetBrains/*/plugins/jetbrains-index-mcp-plugin >/dev/null; fi
+verify: test -x /opt/idea/bin/remote-dev-server.sh && test -x /usr/local/bin/idea-warm-up && if [ "${param_index-mcp}" = "true" ]; then ls -d ~/.local/share/JetBrains/*/jetbrains-index-mcp-plugin >/dev/null; fi
 
 actions:
   - label: "Open repo '${repo_name}' in Gateway"
