@@ -3286,3 +3286,29 @@ Each run asked once for the classes of `org.jboss.logging:jboss-logging:3.6.3.Fi
 - In a project, Maven first loads the project and downloads its build extensions, which `-N` does not avoid.
 - One run each.
 - Not measured: a first run from `/`, before the proxy had served these downloads, and a large sources jar.
+
+## The appliance's daemons and an overload (issue #3564)
+
+Measured 2026-12-24 in an isx instance (aarch64, kernel 7.3.9), without a VM.
+The daemons are the v0.6.6 appliance's own files, started by `rcS`'s lines in namespaces of their own, on Incus 7.0.2.
+`lxcfs`, `chronyd`, the control agent and the vsock forwarder could not run there, so their memory is not counted.
+The containers run one busybox process each.
+
+| `isx-system` with | `memory.current` | of it, anonymous |
+|---|---|---|
+| no instance | 87 MiB | 26 MiB |
+| 10 running containers | 248 MiB | 181 MiB |
+| 10 running containers, an `incus exec` open in each, after 40 listings | 323 MiB | 254 MiB |
+
+- `incusd` itself holds 49 MiB of anonymous memory, and each open session about 6 MiB.
+- `rcS` sets `memory.min` to 512 MiB, about 60% above the last row.
+
+The overload: the whole group of daemons and containers was limited to 700 MiB of RAM, and three processes in one container kept touching about 800 MB.
+A client asked for `GET /1.0/instances?recursion=2` with four containers running, for 22 s, one run each.
+
+| `rcS` | At rest, mean and slowest | Overloaded, mean and slowest | `incusd` in RAM and in swap |
+|---|---|---|---|
+| before | 11 ms, 20 ms | 152 ms, 1990 ms | 22 MiB, 32 MiB |
+| with `isx-system` | 15 ms, 20 ms | 16 ms, 40 ms | 80 MiB, 0 MiB |
+
+- Not measured: a Mac's VM, where the overload is larger and swap slower; `bench/vm-overload.sh` measures it there.

@@ -143,7 +143,7 @@ These appear during boot and are **expected** — deliberate tradeoffs, not faul
 
 - **`AppArmor support has been disabled because of lack of kernel support`** — the minimal kernel omits `CONFIG_SECURITY_APPARMOR`. Container isolation relies on the VM boundary, user namespaces, and seccomp; we do not ship AppArmor (it would also require the `apparmor` userspace). A deliberate choice for this single-tenant dev appliance.
 - **`Instance type not operational … KVM support is missing (no /dev/kvm)`** — there is no nested virtualization (the host hypervisor, e.g. Apple Virtualization.framework, does not expose it). Not fixable in the guest kernel: on macOS isx runs **containers** only, and `isx build` refuses a VM build (a `type: vm` template, or `--type vm`) up front when Incus says it cannot run VMs: `/1.0` lists no `virtual-machine` instance type or, where it does not list them (as Incus 6.21 did in the appliance before #2045), its `driver` has no `qemu` (#1391).
-- **`Couldn't find the CGroup memory swap accounting, swap limits will be ignored`** — **misleading**. The kernel has `CONFIG_MEMCG` + `CONFIG_SWAP`, and `memory.swap.*` files are present in cgroup v2 (verified), so the kernel can limit swap. Incus looks for them in its own cgroup, which here is the root cgroup and never has them, and in systemd's `init.scope`, which the appliance does not have. So Incus neither limits a container's swap nor accepts a size for `limits.memory.swap` beside a memory limit, and isx sets none on macOS (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap").
+- **`Couldn't find the CGroup memory swap accounting, swap limits will be ignored`** — **misleading**. The kernel has `CONFIG_MEMCG` + `CONFIG_SWAP`, and `memory.swap.*` files are present in cgroup v2 (verified), so the kernel can limit swap. Incus looks for them in its own cgroup, which here is one without a memory controller of its own ([The daemons' memory](#the-daemons-memory)), and in systemd's `init.scope`, which the appliance does not have. So Incus neither limits a container's swap nor accepts a size for `limits.memory.swap` beside a memory limit, and isx sets none on macOS (design/instances.md "A container's ceiling is most of the host's RAM, and it may swap").
 
 ## Init System
 
@@ -157,7 +157,7 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 
 ### Boot Sequence (`rcS`)
 
-1. Mount virtual filesystems (`/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/run`, `/tmp`)
+1. Mount virtual filesystems (`/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/run`, `/tmp`); then join the daemons' cgroup and take their OOM score, which everything `rcS` starts inherits ([The daemons' memory](#the-daemons-memory))
 2. Remount root with `noatime,commit=300,compress=zstd:1,discard=async`
 3. Set hostname
 4. Apply sysctl settings (IP forwarding for Incus bridge NAT)
@@ -168,11 +168,42 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 9. Start `chronyd` for NTP clock sync (see [Clock Synchronization](#clock-synchronization))
 10. Start `dbus-daemon` (required by Incus)
 11. Start `lxcfs` (required by Incus for /proc virtualization)
-12. Start `incusd`
+12. Start `incusd`, with the usual OOM score
 13. Run `incus-spawn-vm-init` (bridge, storage pool, iptables), which starts the control agent before it waits for `incusd`, so the agent answers even when Incus cannot start on a full data disk (#2555); its `forwarder-restart` answers `error: forwarder not started yet` until the Incus forwarder has started once, so a restart in that window cannot leave two forwarders on one port: `isx-start-vsock-forwarder` writes `/run/isx-forwarder-started` just before its `exec`. A boot whose wait for Incus gives up gets no forwarder at all, since vm-init never set up the bridge, the pool or the redirect to the proxy; a VM restart brings Incus back
 14. Run smoke test if `isx.smoke_test` is on kernel cmdline
 15. Schedule diagnostics dump (30s delay, background)
 16. Echo `=== ISX READY ===` marker
+
+### The daemons' memory
+
+When the instances together need more memory than the VM has, the kernel used to page out the VM's own daemons along with the builds.
+Incus then stopped answering for minutes, so a person could not list, enter or stop the instance that caused it (#3564, seen in #3562).
+
+`rcS` now moves itself into the cgroup `isx-system/daemons` and gives itself an OOM score of -1000 before it starts anything.
+Every daemon it starts inherits both: `qemu-ga`, `chronyd`, `dbus-daemon`, `lxcfs`, `incusd`, the control agent's `socat` with each `isx-agent` it runs, and the vsock forwarder, one that the agent restarts included.
+
+- **`isx-system` has a `memory.min`**, the memory the kernel does not reclaim from it.
+  With ten running instances and a session open in each, the group used about two thirds of the value (docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
+  Each running instance and each open session adds to it, since Incus keeps a process for each.
+- **What it gives up**: the memory the daemons hold is not available to instances under pressure.
+  Only what they use is held back, never the unused part of `memory.min`.
+  A group that outgrows the value is protected up to it.
+- **The containers stay outside.**
+  liblxc makes `lxc.payload.<name>` and `lxc.monitor.<name>` beside PID 1's cgroup, not beside `incusd`'s.
+  So PID 1 must stay in the root cgroup: moved into `isx-system`, it would take every container under the daemons' `memory.min`.
+- **The daemons are one level down so that a container may still swap.**
+  Incus looks for `memory.swap.current` in its own cgroup.
+  In `isx-system` it finds it, and then gives every container with a memory limit and no swap size a swap limit of 0, existing instances included (measured).
+  `isx-system` does not hand the memory controller to `daemons`, so `daemons` has no `memory.*` files, its memory counts as `isx-system`'s, and Incus behaves as it did in the root cgroup.
+  Never enable the memory controller in `isx-system/cgroup.subtree_control`.
+- **`incusd` keeps an OOM score of 0.**
+  Incus resets the score of a container's init, but a process started through `incus exec`, as every isx shell, build step and agent is, inherits `incusd`'s (measured).
+  With -1000 there, the OOM killer could take none of them.
+  So it may still take `incusd`, but it picks by memory use, and `incusd` is small beside a build.
+  Alternative: a patch to Incus that resets the score in `incus exec`, one more patch to carry to each release.
+
+A boot where a step of this fails goes on without the protection and says so on the console; the smoke test fails on it.
+`bench/vm-overload.sh` overloads a Mac's VM and times the listing, the agent and `isx`.
 
 ### Clock Synchronization
 
@@ -406,7 +437,7 @@ Runs `isx` and `isx-proxy` in their macOS roles against the appliance, from the 
 4. The default profile has a root disk and a NIC
 5. The inotify instance limit took
 6. The nft `bridge` family is available (`nft add table bridge ...`), so `security.ipv4_filtering` can be enforced. Without it Incus fails every filtered start and isx silently falls back to no filtering, which nothing else here would notice (#905). A `ct state` rule is accepted in that family (bridge conntrack), which the proxy-only ACL's chains need (#1137); and bridged frames skip iptables (the kernel has no bridge netfilter, so `bridge-nf-call-iptables` does not exist), so that ACL sees the gateway's 443 before the DNAT to the host
-7. Container creation works (if an image is already cached; the smoke test never fetches one)
+7. The daemons are in `isx-system/daemons` with their OOM scores, and `isx-system` has a `memory.min`. A container starts, from an image of the appliance's own busybox so that nothing is fetched; its init is outside that cgroup, its init and a process of `incus exec` have an OOM score of 0, and it may swap beside a memory limit ([The daemons' memory](#the-daemons-memory))
 8. On the local socket, requests are served next to connections that sent nothing or 7 bytes, alone and eight at once, well inside incusd's 3 s initial-read deadline; incusd closes those connections near the deadline; and a request completed 1 s after its first bytes is still served (#1313). It prints `/etc/isx-incus` first, and adds about 16 s to a test boot
 
 Output goes to the serial console as `=== SMOKE TEST PASSED ===` or `=== SMOKE TEST FAILED: <reason> ===`. CI checks for this marker.
