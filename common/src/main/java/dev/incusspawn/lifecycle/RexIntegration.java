@@ -173,10 +173,12 @@ public final class RexIntegration implements HostIntegration {
     private final BiPredicate<String, String> reachable;
     private final Supplier<Path> bridgeState;
     private final Supplier<List<Path>> appClis;
+    /** Whether this host may have the Rex app, whose list of hosts no command fills. */
+    private final boolean mac;
 
     public RexIntegration(HostCommands host, Supplier<Path> records) {
         this(host, records, HerdrIntegration.SshAlias.MANAGED::resolves, dev.incusspawn.Environment::rexBridgeStateFile,
-                RexIntegration::appClis);
+                RexIntegration::appClis, dev.incusspawn.Platform.isMacOS());
     }
 
     /**
@@ -190,12 +192,16 @@ public final class RexIntegration implements HostIntegration {
     /** @param bridgeState where the proxy publishes what its Rex bridge serves ({@link RexBridgeState}) */
     RexIntegration(HostCommands host, Supplier<Path> records, BiPredicate<String, String> reachable,
                    Supplier<Path> bridgeState) {
-        this(host, records, reachable, bridgeState, List::of);
+        this(host, records, reachable, bridgeState, List::of, false);
     }
 
-    /** @param appClis where the Rex app's CLI may be, asked for only when no {@code rex} is on the {@code PATH} */
+    /**
+     * @param appClis where the Rex app's CLI may be, asked for only when no {@code rex} is on the {@code PATH}
+     * @param mac     whether the host is a Mac, where an add also says how to add the instance to the Rex app
+     */
     RexIntegration(HostCommands host, Supplier<Path> records, BiPredicate<String, String> reachable,
-                   Supplier<Path> bridgeState, Supplier<List<Path>> appClis) {
+                   Supplier<Path> bridgeState, Supplier<List<Path>> appClis, boolean mac) {
+        this.mac = mac;
         this.appClis = appClis;
         this.host = host;
         this.records = records;
@@ -346,7 +352,7 @@ public final class RexIntegration implements HostIntegration {
                     if (earlier != null) {
                         // Saved with the endpoints of its own attempt: the next start brings them in step
                         record(name.value(), earlier.id(), earlier.endpoints());
-                        out.step(format("Added %s to Rex.", shown));
+                        added(name, out);
                         return;
                     }
                     notAddedNameTaken(name.value(), shown, out);
@@ -371,7 +377,7 @@ public final class RexIntegration implements HostIntegration {
                 return;
             }
             record(name.value(), id, wanted);
-            out.step(format("Added %s to Rex.", shown));
+            added(name, out);
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to Rex", shown));
         }
@@ -381,6 +387,17 @@ public final class RexIntegration implements HostIntegration {
     private void notAddedNameTaken(String name, TerminalText shown, Output out) throws IOException {
         out.step(format("Not adding %s to Rex: it already has a host of that name.", shown));
         record(name, NOT_ADDED);
+    }
+
+    /**
+     * Say that Rex has the instance. {@code rex hosts add} fills the hosts of Rex's CLI alone: the
+     * Rex app for macOS lists its own, and its Add Remote Host action takes no address, so on a
+     * Mac a second line says what a person enters there (Rex 1.0.2).
+     */
+    private void added(InstanceName name, Output out) {
+        var shown = name.shown();
+        out.step(format("Added %s to Rex.", shown));
+        if (mac) out.stepNote(format("To see it in the Rex app too, choose Add Remote Host there and enter %s", line(endpoint(name.value()))));
     }
 
     /**
