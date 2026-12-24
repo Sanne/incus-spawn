@@ -154,6 +154,7 @@ for key in load uptime cpus mem_total mem_available; do
     expect 'grep -Eq "^$key=[0-9]*[1-9][0-9.]*$|^$key=0\.[0-9]+$" <<<"$l"' "load reported $key ('$(grep "^$key=" <<<"$l")')"
 done
 expect 'grep -Eq "^swapped_out=[0-9]+$" <<<"$l"' "load reported the swap counters"
+expect 'grep -Eq "^pressure=[0-9.]+$" <<<"$l"' "load reported the memory pressure ('$(grep "^pressure=" <<<"$l")')"
 expect 'grep -qx "serving=1" <<<"$l"' "load saw incusd and the forwarder running"
 
 # The pool's qgroup lookup must resolve and answer key=value lines. A fresh pool has quotas

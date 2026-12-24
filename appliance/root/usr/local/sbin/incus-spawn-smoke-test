@@ -83,6 +83,23 @@ INOTIFY_INSTANCES=$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || e
     || fail "fs.inotify.max_user_instances is $INOTIFY_INSTANCES (99-incus-spawn.conf did not apply)"
 echo "  PASS: inotify instance limit raised ($INOTIFY_INSTANCES)"
 
+# Out of memory, the VM must end one process rather than swap for minutes (#3565). That takes the
+# kernel's multi-gen LRU (bit 0 of "enabled") and the time rcS writes, which only warns when it fails.
+LRU_GEN=$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null || echo 0)
+[ $((LRU_GEN & 1)) -eq 1 ] || fail "the multi-gen LRU is off (CONFIG_LRU_GEN, CONFIG_LRU_GEN_ENABLED): $LRU_GEN"
+MIN_TTL=$(cat /sys/kernel/mm/lru_gen/min_ttl_ms)
+[ "$MIN_TTL" -gt 0 ] || fail "the memory thrash guard is off (min_ttl_ms is 0; rcS did not set it)"
+echo "  PASS: memory thrash guard on (min_ttl_ms $MIN_TTL)"
+
+# Pressure-stall information, for the VM and for each cgroup. No container runs yet, so the
+# per-cgroup file is read in a cgroup of the smoke test's own.
+mkdir /sys/fs/cgroup/isx_smoke
+PSI=0
+cat /proc/pressure/memory /sys/fs/cgroup/isx_smoke/memory.pressure > /dev/null 2>&1 || PSI=$?
+rmdir /sys/fs/cgroup/isx_smoke
+[ "$PSI" -eq 0 ] || fail "no pressure-stall information (CONFIG_PSI)"
+echo "  PASS: memory pressure reported (/proc/pressure/memory and per cgroup)"
+
 # With bridge netfilter calling iptables, the gateway's :443 DNAT happens before the per-NIC
 # chains, and the --proxy-only ACL drops every connection to the proxy (#1137). The kernel has
 # no bridge netfilter (isx.config), so the switch for it must not exist at all.
