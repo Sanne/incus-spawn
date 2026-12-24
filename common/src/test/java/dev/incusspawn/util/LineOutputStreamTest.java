@@ -39,4 +39,18 @@ class LineOutputStreamTest {
         }
         assertEquals(List.of("café"), seen);
     }
+
+    /** Cut inside a URL's password, the start alone is not recognized as a credential (#3594). */
+    @Test
+    void aLineOverTheLimitLosesTheWordItIsCutIn() throws Exception {
+        var start = "x".repeat(LineOutputStream.MAX_LINE_BYTES - 15) + " ";
+        var line = (start + "https://bob:hunter2secret@git.example/x\nnext\n").getBytes(StandardCharsets.UTF_8);
+        for (int chunk : new int[] {line.length, 64 * 1024}) {
+            var seen = new ArrayList<String>();
+            try (var out = new LineOutputStream(seen::add)) {
+                for (int i = 0; i < line.length; i += chunk) out.write(line, i, Math.min(chunk, line.length - i));
+            }
+            assertEquals(List.of(start + "... (cut)", "next"), seen);
+        }
+    }
 }
