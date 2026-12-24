@@ -367,6 +367,14 @@ class McpToolsTest {
     }
 
     @Test
+    void anExecsOutputIsHandedOnAsPrinted() throws Exception {
+        var name = createJava();
+        backend.execStdout = "https://bob:hunter2secret@git.example/x\n";
+        var r = call("exec", "{\"instance\":\"" + name + "\",\"command\":\"cat config\"}");
+        assertEquals(backend.execStdout, r.path("structuredContent").path("stdout").asText());
+    }
+
+    @Test
     void aForkCountsAgainstTheInstanceLimit() throws Exception {
         config.setMaxInstances(2);
         var source = createJava();

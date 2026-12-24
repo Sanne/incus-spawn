@@ -828,30 +828,34 @@ public class IncusClient {
      * A VM's serial console so far, as {@code incus console --show-log} prints it, where systemd
      * reports units that failed to start. Empty if it cannot be read.
      */
-    public String consoleLog(String name) {
+    public Printed consoleLog(String name) {
         var log = consoleLogOrNull(name);
-        return log == null ? "" : log;
+        return log == null ? Printed.of("") : log;
     }
 
     /**
      * The QEMU monitor log of VM {@code name}'s current or last boot ({@code qemu.qmp.log}, which
      * Incus rotates at every start), or null when it cannot be read.
      */
-    public String qmpLogOrNull(String name) {
+    public Printed qmpLogOrNull(String name) {
         try {
-            return http().getTextOrNull("/1.0/instances/" + name + "/logs/qemu.qmp.log");
+            return printedOrNull(http().getTextOrNull("/1.0/instances/" + name + "/logs/qemu.qmp.log"));
         } catch (Exception e) {
             return null;
         }
     }
 
     /** {@link #consoleLog}, but null when it could not be read rather than "". */
-    public String consoleLogOrNull(String name) {
+    public Printed consoleLogOrNull(String name) {
         try {
-            return http().getTextOrNull("/1.0/instances/" + name + "/console");
+            return printedOrNull(http().getTextOrNull("/1.0/instances/" + name + "/console"));
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static Printed printedOrNull(String log) {
+        return log == null ? null : Printed.of(log);
     }
 
     public void waitForSystemd(String name) {
@@ -2086,9 +2090,10 @@ public class IncusClient {
         if (!resp.isSuccess()) throw failedOp(resp, "Failed to copy " + source + " to " + target);
     }
 
-    public String getLog(String instance) {
+    /** What {@code instance} printed on its console, or the last log Incus lists for it without one; empty for none. */
+    public Printed getLog(String instance) {
         var logsResp = http().get("/1.0/instances/" + instance + "/logs");
-        if (!logsResp.isSuccess()) return "";
+        if (!logsResp.isSuccess()) return Printed.of("");
         var logs = logsResp.body().path("metadata");
         // Prefer lxc.console (actual console output with kernel messages like "Exec format error").
         // Fall back to the last entry in the list if the console log isn't present.
@@ -2099,8 +2104,7 @@ public class IncusClient {
             if (path.endsWith("lxc.console")) consolePath = path;
         }
         var logPath = consolePath != null ? consolePath : lastPath;
-        if (logPath == null) return "";
-        return http().getText(logPath);
+        return Printed.of(logPath == null ? "" : http().getText(logPath));
     }
 
     private static final byte[] START_STATE_BODY =

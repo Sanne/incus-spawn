@@ -326,7 +326,7 @@ public final class TaskJoin {
         var out = new ByteArrayOutputStream();
         if (probe(incus, instance, TaskScripts.status(entry.id(), 4096), out) != 0) return List.of();
         var summary = StreamJsonEvents.summarize(DelegateAgent.parse(entry.agent()),
-                Tasks.parse(out.toString(StandardCharsets.UTF_8)).output(), keep);
+                Tasks.parse(out.toString(StandardCharsets.UTF_8)).output().forParsing(), keep);
         return summary.recent().stream().map(line -> OutputFormat.oneLine(line).strip()).toList();
     }
 

@@ -1,5 +1,7 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.config.Printed;
+
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -104,14 +106,14 @@ public final class TailBuffer extends OutputStream {
         return cachedLastLine;
     }
 
-    /** The retained tail, decoded as UTF-8 (a character cut at the start is replaced). */
-    public synchronized String text() {
+    /** What was printed, as far as it was kept: the retained tail, decoded as UTF-8 (a character cut at the start is replaced). */
+    public synchronized Printed text() {
         int size = (int) Math.min(total, ring.length);
         var out = new byte[size];
         int start = (int) ((total - size) % ring.length);
         int first = Math.min(size, ring.length - start);
         System.arraycopy(ring, start, out, 0, first);
         System.arraycopy(ring, 0, out, first, size - first);
-        return new String(out, StandardCharsets.UTF_8);
+        return Printed.of(new String(out, StandardCharsets.UTF_8));
     }
 }

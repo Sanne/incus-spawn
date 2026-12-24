@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.ExecScript;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.config.McpConfig;
@@ -118,10 +119,11 @@ final class Tasks {
      * wrote output, by the instance's clock; null when it has not. With a pid,
      * {@code attachedTty} says whether that agent has a controlling terminal, and
      * {@code attachedLastInputAt} when that terminal last had input (null without one): facts for
-     * the caller to weigh, which never change the state.
+     * the caller to weigh, which never change the state. {@code output} and {@code stderr} are
+     * what the task printed: raw only where a coordinator reads them, scrubbed in isx's own messages.
      */
     record Status(String state, int run, Integer exit, long outputBytes,
-                  long stderrBytes, String output, String stderr, Long attachedPid,
+                  long stderrBytes, Printed output, Printed stderr, Long attachedPid,
                   Instant startedAt, Instant lastActivity, String sessionId, boolean sessionGone,
                   boolean attachedTty, Instant attachedLastInputAt) {
         boolean running() {
@@ -349,7 +351,7 @@ final class Tasks {
             };
             try {
                 var recovered = run(task.instance(), "node -e " + ExecScript.quote(WorkerRunners.of(task.agent())) + " \""
-                        + TaskScripts.dir(task.id()) + "\" recover" + empty, null).strip();
+                        + TaskScripts.dir(task.id()) + "\" recover" + empty, null).forParsing().strip();
                 if (!SESSION_ID.matcher(recovered).matches())
                     throw new ToolError(ToolError.Code.WRONG_STATE, "the recovered " + what + " ID is not valid");
                 attached = status(task, 0).attachedPid();
@@ -380,9 +382,9 @@ final class Tasks {
         }
         if (task.agent() == DelegateAgent.PI && !current.running()) {
             // Pi would write the message into a new session under the same ID before the runner stops it.
-            var why = run(task.instance(), TaskScripts.piSessionStatus(task.id()), null).strip();
-            if (!why.equals("ok")) throw new ToolError(ToolError.Code.WRONG_STATE, "task " + task.id() + " cannot continue: "
-                    + (why.isEmpty() ? "its Pi session could not be checked" : why) + "; start a new delegated task.");
+            var why = run(task.instance(), TaskScripts.piSessionStatus(task.id()), null);
+            if (!why.forParsing().strip().equals("ok")) throw new ToolError(ToolError.Code.WRONG_STATE, "task " + task.id() + " cannot continue: "
+                    + (why.isBlank() ? "its Pi session could not be checked" : why) + "; start a new delegated task.");
         }
         if (attached != null) {
             throw new ToolError(ToolError.Code.WRONG_STATE, "a person is in task " + task.id() + "'s conversation (agent, pid " + attached
@@ -406,7 +408,7 @@ final class Tasks {
         task.agent().requireKnown();
         String out;
         try {
-            out = run(task.instance(), Reclaim.script(task.id(), task.agent(), who, expected, Reclaim.WAIT_SECONDS), null);
+            out = run(task.instance(), Reclaim.script(task.id(), task.agent(), who, expected, Reclaim.WAIT_SECONDS), null).forParsing();
         } catch (RuntimeException e) {
             // The exec failed part way (a ToolError, or Incus's own failure): SIGHUP may have been sent,
             // so this is unreadable, for the caller to record.
@@ -435,7 +437,7 @@ final class Tasks {
         markUnread(instance);
         var adopted = new java.util.ArrayList<String>();
         var identities = new HashMap<String, DelegateAgent>();
-        var listing = run(instance, TaskScripts.list(), null).split("\n");
+        var listing = run(instance, TaskScripts.list(), null).forParsing().split("\n");
         for (var line : listing) {
             if (!line.startsWith("identity ")) continue;
             var p = line.split(" ", 3);
@@ -541,7 +543,7 @@ final class Tasks {
 
     /** {@link #status(Task)} with this much of the end of the output. */
     Status status(Task task, int tailBytes) {
-        var status = parse(run(task.instance(), TaskScripts.status(task.id(), tailBytes), null));
+        var status = parse(run(task.instance(), TaskScripts.status(task.id(), tailBytes), null).forParsing());
         // "unknown" says nothing about the task: keep what we last knew rather than free its slot.
         if (!"unknown".equals(status.state())) markStates(Map.of(task.id(), status.state()));
         // A task whose directory is gone reads as run 0.
@@ -647,10 +649,10 @@ final class Tasks {
         var watching = watcher.enabled();
         var out = run(instance, TaskScripts.cancelAll(ids, watching ? TaskScripts.watchBody(ids) : ""), null);
         markStates(list.stream().collect(Collectors.toMap(Task::id, t -> t.running() ? "unknown" : t.state())));
-        if (watching) observeWatch(instance, ids, out);
+        if (watching) observeWatch(instance, ids, out.forParsing());
     }
 
-    String diff(Task task, String path, int maxBytes, boolean statOnly) {
+    Printed diff(Task task, String path, int maxBytes, boolean statOnly) {
         return run(task.instance(), TaskScripts.diff(task.id(), path, maxBytes, statOnly), null);
     }
 
@@ -1025,7 +1027,7 @@ final class Tasks {
      */
     private void watch(String instance, List<Task> watched) {
         var ids = watched.stream().map(Task::id).toList();
-        observeWatch(instance, ids, run(instance, TaskScripts.watch(ids), null));
+        observeWatch(instance, ids, run(instance, TaskScripts.watch(ids), null).forParsing());
     }
 
     /** Report what {@link TaskScripts#watch} said about these tasks. */
@@ -1126,7 +1128,7 @@ final class Tasks {
                 if (t != null && !t.launching()) runsBefore.put(id, t.runs());
             }
         }
-        for (var line : run(instance, TaskScripts.states(ids), null).split("\n")) {
+        for (var line : run(instance, TaskScripts.states(ids), null).forParsing().split("\n")) {
             var parts = line.strip().split(" ");
             if (parts.length != 2) continue;
             // As parse() does: anything else the guest wrote says nothing about the task.
@@ -1162,7 +1164,7 @@ final class Tasks {
     private static final int MAX_CONTROL_ERR = 64 * 1024;
 
     /** Run a control script in the instance and return its stdout; stdin null for none. */
-    String run(String instance, String script, String stdin) {
+    Printed run(String instance, String script, String stdin) {
         // Grows with what the script prints, as most print a few lines: a preallocated ring of
         // MAX_CONTROL_OUT would cost that much per call, and keeping only a tail would hand the
         // parsers output whose head (headers, stat records) is gone.
@@ -1172,13 +1174,13 @@ final class Tasks {
         var exit = backend.exec(instance, script, in, out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
-                    + "): " + err.text().strip());
+                    + "): " + err.text());
         }
         if (out.overflowed) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx's task control script in " + instance
                     + " printed more than " + MAX_CONTROL_OUT + " bytes, so its output was not read");
         }
-        return out.toString(StandardCharsets.UTF_8);
+        return Printed.of(out.toString(StandardCharsets.UTF_8));
     }
 
     /** Collects up to {@code limit} bytes; past that it drops what it held and keeps nothing more. */
@@ -1221,7 +1223,7 @@ final class Tasks {
             else header.put(key, lines[i].substring(eq + 1));
         }
         if ("missing".equals(header.get("state"))) {
-            return new Status("lost", 0, null, 0, 0, "", "", null, null, null, null, false, false, null);
+            return new Status("lost", 0, null, 0, 0, Printed.of(""), Printed.of(""), null, null, null, null, false, false, null);
         }
         var rest = i < lines.length ? String.join("\n", List.of(lines).subList(i + 1, lines.length)) : "";
         var marker = header.get("stderr_marker");
@@ -1240,7 +1242,7 @@ final class Tasks {
         long outputBytes = parseLong(header.getOrDefault(agent ? "events_bytes" : "stdout_bytes", "0"));
         return new Status(state, (int) parseLong(header.getOrDefault("run", "0")), exit,
                 outputBytes, parseLong(header.getOrDefault("stderr_bytes", "0")),
-                output.endsWith("\n") ? output.substring(0, output.length() - 1) : output, stderr, attached,
+                Printed.of(output.endsWith("\n") ? output.substring(0, output.length() - 1) : output), Printed.of(stderr), attached,
                 epochSeconds(header.get("started")), epochSeconds(header.get("activity")),
                 SESSION_ID.matcher(header.getOrDefault("session_id", "")).matches() ? header.get("session_id") : null,
                 "1".equals(header.get("session_gone")),

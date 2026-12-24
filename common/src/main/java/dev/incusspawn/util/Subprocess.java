@@ -871,8 +871,8 @@ public final class Subprocess {
             boolean cutShort = stdoutFailed.get();
             if (Arrays.stream(readers).anyMatch(t -> t != null && t.isAlive())) closeStreams(process);
             if (interrupted) Thread.currentThread().interrupt();
-            var output = out == null && err == null && !cutShort ? Output.NONE : new Output(out == null ? "" : out.text(),
-                    err == null ? "" : err.text(), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
+            var output = out == null && err == null && !cutShort ? Output.NONE : new Output(out == null ? Printed.of("") : out.text(),
+                    err == null ? Printed.of("") : err.text(), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
                     (out != null && out.truncated()) || (err != null && err.truncated()), cutShort);
             return switch (outcome) {
                 case Outcome.Exited e -> new Outcome.Exited(e.code(), output);

@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -1554,7 +1555,7 @@ public class BuildCommand extends BaseCommand {
     private boolean diagnosedFullPool;
 
     /** A VM build's whole QEMU monitor log as {@link #printBuildDiagnostics} last read it, or "" (#2675). */
-    private String diagnosedVmLog = "";
+    private Printed diagnosedVmLog = Printed.of("");
 
     /** The template and the error line of the failure {@link #printBuildDiagnostics} reports, or "". */
     private String diagnosedTemplate = "";
@@ -1563,7 +1564,7 @@ public class BuildCommand extends BaseCommand {
     String printBuildDiagnostics(String buildName, boolean created) {
         diagnosedStatus = "";
         diagnosedFullPool = false;
-        diagnosedVmLog = "";
+        diagnosedVmLog = Printed.of("");
         var diag = new StringBuilder();
         try {
             // Without a container only the host's state is left to report: a full pool can be
@@ -1581,10 +1582,10 @@ public class BuildCommand extends BaseCommand {
                 appendDiag(diag, "  " + kind + " status: " + (status.isEmpty() ? "(unknown)" : status));
 
                 var log = vm ? incus.qmpLogOrNull(buildName) : incus.getLog(buildName);
-                if (vm) diagnosedVmLog = log == null ? "" : log;
+                if (vm) diagnosedVmLog = log == null ? Printed.of("") : log;
                 if (log != null && !log.isBlank()) {
                     // Scrubbed before the cut: the end of a key has no BEGIN header to be known by
-                    var lines = SecretRedactor.scrubGuest(log.lines()
+                    var lines = SecretRedactor.scrubGuest(log.forParsing().lines()
                             .filter(l -> !l.contains("No security context received"))
                             .collect(java.util.stream.Collectors.joining("\n"))).lines();
                     if (lines.isEmpty()) {
@@ -1740,7 +1741,7 @@ public class BuildCommand extends BaseCommand {
      * telling QEMU to quit (#2675): Incus 6.23 does so to a healthy VM when it loses its monitor's
      * event stream. Null for any other failure, a guest's own shutdown or panic included.
      */
-    static String diagnoseHostSideStart(String status, String qmpLog) {
+    static String diagnoseHostSideStart(String status, Printed qmpLog) {
         if (!"Stopped".equals(status) || !HostSideStartFailure.hostQuitFirst(qmpLog)) return null;
         return "Incus told QEMU to quit, so the VM was stopped from the host, not by its guest."
                 + " If nobody stopped it, Incus did, and running the build again should work.";
@@ -1989,7 +1990,7 @@ public class BuildCommand extends BaseCommand {
         if (noVirtiofsd) {
             diagnosedStatus = "";
             diagnosedFullPool = false;
-            diagnosedVmLog = "";
+            diagnosedVmLog = Printed.of("");
             diagnostics = "";
         } else {
             diagnostics = scrubbed(printBuildDiagnostics(buildName, created));
@@ -2071,7 +2072,7 @@ public class BuildCommand extends BaseCommand {
             if (diagnosedVmLog.isBlank()) return null;
             Files.createDirectories(file.getParent());
             BuildLog.ownerOnly(file);
-            Files.writeString(file, scrubbed(diagnosedVmLog));
+            Files.writeString(file, diagnosedVmLog.scrubbed().text());
             return file;
         } catch (Exception e) {
             BuildOutput.warn(format("Could not save the build's QEMU monitor log: %s", line(BaseCommand.failure(e))));

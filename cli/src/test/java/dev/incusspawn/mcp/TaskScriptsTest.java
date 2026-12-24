@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.Eventually;
 import java.time.Duration;
 import dev.incusspawn.incus.ExecScript;
@@ -164,7 +165,7 @@ class TaskScriptsTest {
         var status = awaitFinished(id);
         assertEquals("finished", status.state());
         assertEquals(0, status.exit());
-        var summary = StreamJsonEvents.summarize(status.output(), 5);
+        var summary = StreamJsonEvents.summarize(status.output().forParsing(), 5);
         assertTrue(summary.finished());
         assertEquals("Done: fix the 'flaky' test; don't push", summary.resultText());
         assertEquals(java.util.List.of("said: Looking at it", "ran Bash: make test"), summary.recent());
@@ -191,7 +192,7 @@ class TaskScriptsTest {
                 "now open a PR");
         var second = awaitFinished(id);
         assertEquals(2, second.run());
-        assertEquals("Done: now open a PR", StreamJsonEvents.summarize(second.output(), 1).resultText());
+        assertEquals("Done: now open a PR", StreamJsonEvents.summarize(second.output().forParsing(), 1).resultText());
         assertTrue(Files.readString(home.resolve("claude-args")).contains("--resume " + sessionId()));
     }
 
@@ -235,7 +236,7 @@ class TaskScriptsTest {
         sh(TaskScripts.launch(id, 2, Tasks.AGENT, TaskScripts.agentRun(id, 2, work.toString(), Tasks.Profile.NONE)), "carry on");
         var second = awaitFinished(id);
         assertEquals(125, second.exit());
-        assertTrue(second.stderr().contains("never saved a Claude Code session"), second.stderr());
+        assertTrue(second.stderr().contains("never saved a Claude Code session"), second.stderr().toString());
         assertFalse(Files.exists(home.resolve("claude-args")), "Claude Code was not started");
     }
 
@@ -268,7 +269,7 @@ class TaskScriptsTest {
         sh(TaskScripts.launch(id, 2, Tasks.AGENT, TaskScripts.agentRun(id, 2, work.toString(), Tasks.Profile.NONE)), "carry on");
         var refused = awaitFinished(id);
         assertEquals(125, refused.exit());
-        assertTrue(refused.stderr().contains("its Claude Code conversation is gone"), refused.stderr());
+        assertTrue(refused.stderr().contains("its Claude Code conversation is gone"), refused.stderr().toString());
         assertFalse(Files.exists(home.resolve("claude-args")), "Claude Code was not started");
     }
 
@@ -327,7 +328,7 @@ class TaskScriptsTest {
         assertTrue(check("broken").contains("issue with the selected model"));
         Files.delete(bin.resolve("claude"));
         assertTrue(check("good").contains("no Claude Code"));
-        assertTrue(ModelCheck.refusal(124, "", "").contains("did not answer within"), "timeout's exit says what happened");
+        assertTrue(ModelCheck.refusal(124, Printed.of(""), Printed.of("")).contains("did not answer within"), "timeout's exit says what happened");
         assertTrue(ModelCheck.script("good").contains("timeout " + ModelCheck.TIMEOUT_SECONDS + " claude -p"),
                 "a stalled API cannot hold the call");
     }
@@ -340,8 +341,8 @@ class TaskScriptsTest {
         var p = pb.start();
         p.getOutputStream().close();
         assertTrue(p.waitFor(30, TimeUnit.SECONDS));
-        return ModelCheck.refusal(p.exitValue(), new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8),
-                new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+        return ModelCheck.refusal(p.exitValue(), Printed.of(new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8)),
+                Printed.of(new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8)));
     }
 
     @Test
@@ -380,8 +381,8 @@ class TaskScriptsTest {
                         "echo \"$GREETING\"; echo oops >&2; exit 4")), "");
         var status = awaitFinished(id);
         assertEquals(4, status.exit());
-        assertTrue(status.output().startsWith("it's me"), status.output());
-        assertTrue(status.stderr().startsWith("oops"), status.stderr());
+        assertTrue(status.output().forParsing().startsWith("it's me"), status.output().toString());
+        assertTrue(status.stderr().forParsing().startsWith("oops"), status.stderr().toString());
     }
 
     @Test
@@ -813,7 +814,7 @@ class TaskScriptsTest {
         var status = Tasks.parse(sh(TaskScripts.status("t12-abc", 65536), ""));
         assertEquals(1, status.run());
         assertEquals("finished", status.state(), "the first run's result is still there");
-        assertTrue(StreamJsonEvents.summarize(status.output(), 0).finished());
+        assertTrue(StreamJsonEvents.summarize(status.output().forParsing(), 0).finished());
     }
 
     /** A task whose current run is {@code run}, as launch leaves it, with a unit running while {@code running}. */
@@ -1199,8 +1200,8 @@ class TaskScriptsTest {
                 "printf 'out1\\n---stderr\\nout2\\n'; printf 'err1\\n---stderr\\nerr2\\n' >&2")), "");
         var status = awaitFinished(id);
         assertEquals(0, status.exit());
-        assertEquals("out1\n---stderr\nout2", status.output());
-        assertEquals("err1\n---stderr\nerr2\n", status.stderr());
+        assertEquals("out1\n---stderr\nout2", status.output().forParsing());
+        assertEquals("err1\n---stderr\nerr2\n", status.stderr().forParsing());
     }
 
     @Test
@@ -1277,7 +1278,7 @@ class TaskScriptsTest {
                 """);
         launchCodex("t1-codex", 1, "fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely");
         var first = awaitFinished("t1-codex");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         assertEquals("codex-session-123", first.sessionId());
         assertFalse(Files.exists(work.resolve("SHOULD_NOT_EXIST")));
         assertTrue(Files.readString(home.resolve("codex-prompt")).contains("You are a delegate"));
@@ -1286,13 +1287,13 @@ class TaskScriptsTest {
         Files.delete(home.resolve(".isx-mcp/tasks/t1-codex/session_id"));
         launchCodex("t1-codex", 2, "follow up with $HOME and `literal`");
         var resumed = awaitFinished("t1-codex");
-        assertEquals(0, resumed.exit(), resumed.stderr());
+        assertEquals(0, resumed.exit(), resumed.stderr().toString());
         var argv = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(Files.readString(home.resolve("codex-args")));
         assertEquals("resume", argv.getElement(1).asText());
         assertEquals("codex-session-123", argv.getElement(argv.size() - 2).asText());
         assertEquals("-", argv.getElement(argv.size() - 1).asText());
         assertEquals("follow up with $HOME and `literal`", Files.readString(home.resolve("codex-prompt")));
-        assertTrue(CodexEvents.summarize(resumed.output(), 8).finished());
+        assertTrue(CodexEvents.summarize(resumed.output().forParsing(), 8).finished());
     }
 
     @Test
@@ -1310,10 +1311,10 @@ class TaskScriptsTest {
         Files.createSymbolicLink(d.resolve("outcome-1.json"), home.resolve("must-not-write"));
         launchCodex("t2-codex", 1, "large report");
         var status = awaitFinished("t2-codex");
-        assertEquals(0, status.exit(), status.stderr());
+        assertEquals(0, status.exit(), status.stderr().toString());
         assertEquals(300000, Files.size(d.resolve("result-1.txt")));
         assertFalse(Files.exists(home.resolve("must-not-write")));
-        assertEquals(300000, CodexEvents.summarize(status.output(), 0).result().path("report_bytes").asInt(0));
+        assertEquals(300000, CodexEvents.summarize(status.output().forParsing(), 0).result().path("report_bytes").asInt(0));
     }
 
     @Test
@@ -1338,8 +1339,8 @@ class TaskScriptsTest {
                 """);
         launchCodex("t3-codex", 1, "large fallback report");
         var status = awaitFinished("t3-codex");
-        assertEquals(0, status.exit(), status.stderr());
-        var result = CodexEvents.summarize(status.output(), 0).result();
+        assertEquals(0, status.exit(), status.stderr().toString());
+        var result = CodexEvents.summarize(status.output().forParsing(), 0).result();
         assertEquals(1200001, result.path("report_bytes").asInt(0));
         assertTrue(result.path("report_truncated").asBoolean(false));
         assertEquals(1024 * 1024 - 1, Files.size(home.resolve(".isx-mcp/tasks/t3-codex/result-1.txt")), "cut before the split character");
@@ -1356,7 +1357,7 @@ class TaskScriptsTest {
             launchCodex(id, 1, "fail");
             var status = awaitFinished(id);
             assertTrue(status.exit() != 0, status.toString());
-            assertTrue(CodexEvents.summarize(status.output(), 0).isError());
+            assertTrue(CodexEvents.summarize(status.output().forParsing(), 0).isError());
         }
     }
 
@@ -1442,7 +1443,7 @@ class TaskScriptsTest {
         piStub(PI_SUCCESS);
         launchPi("t1-pi", 1, "fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely");
         var first = awaitFinished("t1-pi");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         var d = home.resolve(".isx-mcp/tasks/t1-pi");
         var session = first.sessionId();
         assertTrue(session.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), session);
@@ -1454,7 +1455,7 @@ class TaskScriptsTest {
         assertFalse(Files.exists(work.resolve("SHOULD_NOT_EXIST")));
         assertEquals("The report: fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely", Files.readString(d.resolve("result-1.txt")));
         assertTrue(sh(TaskScripts.list(), "").contains("identity t1-pi 1 pi"));
-        var summary = PiEvents.summarize(first.output(), 8);
+        var summary = PiEvents.summarize(first.output().forParsing(), 8);
         assertFalse(summary.isError(), first.toString());
         assertEquals(1, summary.result().path("turns").asInt(0));
         assertEquals(0.125, summary.result().path("cost_usd").asDouble(0), 1e-9);
@@ -1468,7 +1469,7 @@ class TaskScriptsTest {
 
         launchPi("t1-pi", 2, "follow up with $HOME and `literal`");
         var resumed = awaitFinished("t1-pi");
-        assertEquals(0, resumed.exit(), resumed.stderr());
+        assertEquals(0, resumed.exit(), resumed.stderr().toString());
         assertEquals(session, resumed.sessionId());
         argv = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(Files.readString(home.resolve("pi-args")));
         assertEquals(session, argv.getElement(4).asText(), "the same session, by its exact id");
@@ -1483,7 +1484,7 @@ class TaskScriptsTest {
         piStub(PI_SUCCESS);
         launchPi("t2-pi", 1, "first");
         var first = awaitFinished("t2-pi");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         var d = home.resolve(".isx-mcp/tasks/t2-pi");
         assertEquals("ok", sh(TaskScripts.piSessionStatus("t2-pi"), "").strip(), "what send_message asks first");
 
@@ -1498,7 +1499,7 @@ class TaskScriptsTest {
         launchPi("t2-pi", 2, "second");
         var refusedRun = awaitFinished("t2-pi");
         assertEquals(125, refusedRun.exit(), refusedRun.toString());
-        assertTrue(refusedRun.stderr().contains("its Pi session file is gone"), refusedRun.stderr());
+        assertTrue(refusedRun.stderr().contains("its Pi session file is gone"), refusedRun.stderr().toString());
         assertFalse(Files.exists(home.resolve("pi-args")), "Pi never started");
         try (var files = Files.list(sessions)) {
             assertEquals(0, files.count(), "and wrote no replacement session");
@@ -1512,7 +1513,7 @@ class TaskScriptsTest {
         var stopped = awaitFinished("t2-pi-b");
         Files.delete(home.resolve("pi-fake-header"));
         assertTrue(stopped.exit() != 0, stopped.toString());
-        var summary = PiEvents.summarize(stopped.output(), 0);
+        var summary = PiEvents.summarize(stopped.output().forParsing(), 0);
         assertTrue(summary.resultText().contains("no longer has session"), summary.resultText());
         assertEquals("", Files.readString(home.resolve(".isx-mcp/tasks/t2-pi-b/result-2.txt")), "no report from the new conversation");
 
@@ -1522,7 +1523,7 @@ class TaskScriptsTest {
         launchPi("t2-pi", 3, "third");
         var refused = awaitFinished("t2-pi");
         assertEquals(125, refused.exit(), refused.toString());
-        assertTrue(refused.stderr().contains("its Pi session was never recorded"), refused.stderr());
+        assertTrue(refused.stderr().contains("its Pi session was never recorded"), refused.stderr().toString());
 
         // Pi that fails before opening its session (an unknown model, say) leaves no ID to resume.
         stub("pi", "echo 'Error: Model not found' >&2; exit 1");
@@ -1530,7 +1531,7 @@ class TaskScriptsTest {
         var never = awaitFinished("t3-pi-none");
         assertEquals(1, never.exit(), never.toString());
         assertNull(never.sessionId());
-        assertTrue(PiEvents.summarize(never.output(), 0).resultText().contains("before opening its session"));
+        assertTrue(PiEvents.summarize(never.output().forParsing(), 0).resultText().contains("before opening its session"));
     }
 
     @Test
@@ -1547,11 +1548,11 @@ class TaskScriptsTest {
             launchPi(id, 1, "fail");
             var status = awaitFinished(id);
             assertTrue(status.exit() != 0, ending + " " + status);
-            assertTrue(PiEvents.summarize(status.output(), 0).isError(), ending);
+            assertTrue(PiEvents.summarize(status.output().forParsing(), 0).isError(), ending);
         }
         piStub("say('', {stopReason: 'error', errorMessage: 'overloaded'}); emit({type: 'agent_settled', aborted: false});");
         launchPi("t3-pi-err", 1, "fail");
-        assertEquals("overloaded", PiEvents.summarize(awaitFinished("t3-pi-err").output(), 0).resultText());
+        assertEquals("overloaded", PiEvents.summarize(awaitFinished("t3-pi-err").output().forParsing(), 0).resultText());
     }
 
     @Test
@@ -1565,9 +1566,9 @@ class TaskScriptsTest {
                 """);
         launchPi("t4-pi", 1, "large report");
         var status = awaitFinished("t4-pi");
-        assertEquals(0, status.exit(), status.stderr());
+        assertEquals(0, status.exit(), status.stderr().toString());
         assertEquals(300000, Files.size(home.resolve(".isx-mcp/tasks/t4-pi/result-1.txt")));
-        assertEquals(300000, PiEvents.summarize(status.output(), 0).result().path("report_bytes").asInt(0));
+        assertEquals(300000, PiEvents.summarize(status.output().forParsing(), 0).result().path("report_bytes").asInt(0));
 
         piStub("""
                 say('an earlier message');
@@ -1578,7 +1579,7 @@ class TaskScriptsTest {
         var lost = awaitFinished("t5-pi");
         assertTrue(lost.exit() != 0, lost.toString());
         assertEquals("", Files.readString(home.resolve(".isx-mcp/tasks/t5-pi/result-1.txt")));
-        assertTrue(PiEvents.summarize(lost.output(), 0).resultText().contains("too large"));
+        assertTrue(PiEvents.summarize(lost.output().forParsing(), 0).resultText().contains("too large"));
     }
 
     @Test
@@ -1699,7 +1700,7 @@ class TaskScriptsTest {
         opencodeStub(OPENCODE_SUCCESS);
         launchOpencode("t1-oc", 1, "fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely", Tasks.Profile.NONE);
         var first = awaitFinished("t1-oc");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         var d = home.resolve(".isx-mcp/tasks/t1-oc");
         var session = first.sessionId();
         assertTrue(session.matches("ses_[a-z0-9]+"), session);
@@ -1713,7 +1714,7 @@ class TaskScriptsTest {
         assertEquals("The report: fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely", Files.readString(d.resolve("result-1.txt")),
                 "the last message's text, not the earlier one's");
         assertTrue(sh(TaskScripts.list(), "").contains("identity t1-oc 1 opencode"));
-        var summary = OpencodeEvents.summarize(first.output(), 8);
+        var summary = OpencodeEvents.summarize(first.output().forParsing(), 8);
         assertFalse(summary.isError(), first.toString());
         assertEquals(2, summary.result().path("turns").asInt(0));
         assertEquals(0.25, summary.result().path("cost_usd").asDouble(0), 1e-9);
@@ -1725,7 +1726,7 @@ class TaskScriptsTest {
 
         launchOpencode("t1-oc", 2, "follow up with $HOME and `literal`", Tasks.Profile.NONE);
         var resumed = awaitFinished("t1-oc");
-        assertEquals(0, resumed.exit(), resumed.stderr());
+        assertEquals(0, resumed.exit(), resumed.stderr().toString());
         assertEquals(session, resumed.sessionId());
         argv = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(Files.readString(home.resolve("opencode-args")));
         assertEquals(List.of("run", "--format", "json", "--auto", "--session", session),
@@ -1792,7 +1793,7 @@ class TaskScriptsTest {
         launchOpencode("t4-oc", 1, "go", new Tasks.Profile("gemini-3.7-pro"));
         var unknown = awaitFinished("t4-oc");
         assertTrue(unknown.exit() != 0, unknown.toString());
-        assertTrue(unknown.stderr().contains("provider/model"), unknown.stderr());
+        assertTrue(unknown.stderr().contains("provider/model"), unknown.stderr().toString());
     }
 
     @Test
@@ -1800,7 +1801,7 @@ class TaskScriptsTest {
         opencodeStub(OPENCODE_SUCCESS);
         launchOpencode("t5-oc", 1, "first", Tasks.Profile.NONE);
         var first = awaitFinished("t5-oc");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         try (var sessions = Files.list(home.resolve("opencode-sessions"))) {
             for (var f : sessions.toList()) Files.delete(f);
         }
@@ -1808,10 +1809,10 @@ class TaskScriptsTest {
         launchOpencode("t5-oc", 2, "second", Tasks.Profile.NONE);
         var lost = awaitFinished("t5-oc");
         assertTrue(lost.exit() != 0, lost.toString());
-        var result = OpencodeEvents.summarize(lost.output(), 0);
+        var result = OpencodeEvents.summarize(lost.output().forParsing(), 0);
         assertTrue(result.isError());
         assertTrue(result.resultText().contains("start a new delegated task"), result.resultText());
-        assertTrue(lost.stderr().contains("Session not found"), lost.stderr());
+        assertTrue(lost.stderr().contains("Session not found"), lost.stderr().toString());
         try (var sessions = Files.list(home.resolve("opencode-sessions"))) {
             assertEquals(0, sessions.count(), "opencode never opened another session in its place");
         }
@@ -1832,11 +1833,11 @@ class TaskScriptsTest {
             launchOpencode(id, 1, "fail", Tasks.Profile.NONE);
             var status = awaitFinished(id);
             assertTrue(status.exit() != 0, ending + " " + status);
-            assertTrue(OpencodeEvents.summarize(status.output(), 0).isError(), ending);
+            assertTrue(OpencodeEvents.summarize(status.output().forParsing(), 0).isError(), ending);
         }
         opencodeStub("step('partial'); console.log(JSON.stringify({type: 'error', sessionID, error: {name: 'APIError', data: {message: 'overloaded'}}}));");
         launchOpencode("t6-oc-err", 1, "fail", Tasks.Profile.NONE);
-        assertEquals("overloaded", OpencodeEvents.summarize(awaitFinished("t6-oc-err").output(), 0).resultText());
+        assertEquals("overloaded", OpencodeEvents.summarize(awaitFinished("t6-oc-err").output().forParsing(), 0).resultText());
     }
 
     @Test
@@ -1851,7 +1852,7 @@ class TaskScriptsTest {
         var lost = awaitFinished("t8-oc");
         assertTrue(lost.exit() != 0, lost.toString());
         assertEquals("", Files.readString(home.resolve(".isx-mcp/tasks/t8-oc/result-1.txt")));
-        assertTrue(OpencodeEvents.summarize(lost.output(), 0).resultText().contains("too large"));
+        assertTrue(OpencodeEvents.summarize(lost.output().forParsing(), 0).resultText().contains("too large"));
 
         // A later step's message is a report of its own
         opencodeStub("""
@@ -1962,7 +1963,7 @@ class TaskScriptsTest {
         antigravityStub(ANTIGRAVITY_SUCCESS);
         launchAntigravity("t1-agy", 1, "fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely", Tasks.Profile.NONE);
         var first = awaitFinished("t1-agy");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         var d = home.resolve(".isx-mcp/tasks/t1-agy");
         var conversation = first.sessionId();
         assertTrue(conversation.matches("[0-9a-f-]{36}"), conversation);
@@ -1976,7 +1977,7 @@ class TaskScriptsTest {
         assertFalse(Files.exists(work.resolve("SHOULD_NOT_EXIST")));
         assertEquals("The report: fix 'quotes'; $(touch SHOULD_NOT_EXIST) — safely\n", Files.readString(d.resolve("result-1.txt")));
         assertTrue(sh(TaskScripts.list(), "").contains("identity t1-agy 1 antigravity"));
-        var summary = AntigravityEvents.summarize(first.output(), 8);
+        var summary = AntigravityEvents.summarize(first.output().forParsing(), 8);
         assertFalse(summary.isError(), first.toString());
         // This run's own model calls, never the result's count of the whole conversation.
         assertEquals(2, summary.result().path("turns").asInt(0));
@@ -1989,7 +1990,7 @@ class TaskScriptsTest {
 
         launchAntigravity("t1-agy", 2, "follow up with $HOME and `literal`", new Tasks.Profile("some-model"));
         var resumed = awaitFinished("t1-agy");
-        assertEquals(0, resumed.exit(), resumed.stderr());
+        assertEquals(0, resumed.exit(), resumed.stderr().toString());
         assertEquals(conversation, resumed.sessionId());
         assertEquals(List.of("-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions",
                 "--conversation", conversation, "--model", "some-model"), args(home.resolve("agy-args")), "the same conversation, by its id");
@@ -2004,7 +2005,7 @@ class TaskScriptsTest {
         antigravityStub(ANTIGRAVITY_SUCCESS);
         launchAntigravity("t5-agy", 1, "first", Tasks.Profile.NONE);
         var first = awaitFinished("t5-agy");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         assertFalse(first.sessionGone());
         var conversations = home.resolve(".gemini/antigravity-cli/conversations");
         Files.delete(conversations.resolve(first.sessionId() + ".db"));
@@ -2014,7 +2015,7 @@ class TaskScriptsTest {
         launchAntigravity("t5-agy", 2, "second", Tasks.Profile.NONE);
         var lost = awaitFinished("t5-agy");
         assertTrue(lost.exit() != 0, lost.toString());
-        assertTrue(lost.stderr().contains("start a new delegated task"), lost.stderr());
+        assertTrue(lost.stderr().contains("start a new delegated task"), lost.stderr().toString());
         assertFalse(Files.exists(home.resolve("agy-args")), "agy never ran, so it opened no conversation in its place");
         try (var left = Files.list(conversations)) {
             assertEquals(0, left.count());
@@ -2026,7 +2027,7 @@ class TaskScriptsTest {
         antigravityStub(ANTIGRAVITY_SUCCESS);
         launchAntigravity("t11-agy", 1, "first", Tasks.Profile.NONE);
         var first = awaitFinished("t11-agy");
-        assertEquals(0, first.exit(), first.stderr());
+        assertEquals(0, first.exit(), first.stderr().toString());
         // One that ignores --conversation: a new conversation, whatever it was asked.
         antigravityStub("say('wrong place'); result('wrong place');");
         var script = Files.readString(home.resolve("agy-stub.cjs")).replace("let id = args.includes", "let id = '' && args.includes");
@@ -2034,7 +2035,7 @@ class TaskScriptsTest {
         launchAntigravity("t11-agy", 2, "second", Tasks.Profile.NONE);
         var other = awaitFinished("t11-agy");
         assertTrue(other.exit() != 0, other.toString());
-        var result = AntigravityEvents.summarize(other.output(), 0);
+        var result = AntigravityEvents.summarize(other.output().forParsing(), 0);
         assertTrue(result.isError());
         assertTrue(result.resultText().contains("did not open conversation " + first.sessionId()), result.resultText());
         assertEquals("", Files.readString(home.resolve(".isx-mcp/tasks/t11-agy/result-2.txt")));
@@ -2056,11 +2057,11 @@ class TaskScriptsTest {
             launchAntigravity(id, 1, "fail", Tasks.Profile.NONE);
             var status = awaitFinished(id);
             assertTrue(status.exit() != 0, ending + " " + status);
-            assertTrue(AntigravityEvents.summarize(status.output(), 0).isError(), ending);
+            assertTrue(AntigravityEvents.summarize(status.output().forParsing(), 0).isError(), ending);
         }
         antigravityStub("say('partial'); result('', 'ERROR', 'Error 429, quota'); process.exitCode = 3;");
         launchAntigravity("t6-agy-err", 1, "fail", Tasks.Profile.NONE);
-        assertEquals("Error 429, quota", AntigravityEvents.summarize(awaitFinished("t6-agy-err").output(), 0).resultText());
+        assertEquals("Error 429, quota", AntigravityEvents.summarize(awaitFinished("t6-agy-err").output().forParsing(), 0).resultText());
     }
 
     @Test
@@ -2075,7 +2076,7 @@ class TaskScriptsTest {
         launchAntigravity("t6-agy-retried", 1, "go", Tasks.Profile.NONE);
         var status = awaitFinished("t6-agy-retried");
         assertEquals(0, status.exit(), status.toString());
-        assertFalse(AntigravityEvents.summarize(status.output(), 0).isError());
+        assertFalse(AntigravityEvents.summarize(status.output().forParsing(), 0).isError());
         // Without an answer after the failure, or with an empty response, it still fails.
         int trial = 0;
         for (var ending : List.of(
@@ -2088,7 +2089,7 @@ class TaskScriptsTest {
             launchAntigravity(id, 1, "go", Tasks.Profile.NONE);
             var failed = awaitFinished(id);
             assertTrue(failed.exit() != 0, ending);
-            assertTrue(AntigravityEvents.summarize(failed.output(), 0).isError(), ending);
+            assertTrue(AntigravityEvents.summarize(failed.output().forParsing(), 0).isError(), ending);
         }
     }
 
@@ -2099,7 +2100,7 @@ class TaskScriptsTest {
         var lost = awaitFinished("t8-agy");
         assertTrue(lost.exit() != 0, lost.toString());
         assertEquals("", Files.readString(home.resolve(".isx-mcp/tasks/t8-agy/result-1.txt")));
-        assertTrue(AntigravityEvents.summarize(lost.output(), 0).resultText().contains("too large"));
+        assertTrue(AntigravityEvents.summarize(lost.output().forParsing(), 0).resultText().contains("too large"));
     }
 
     @Test
@@ -2308,8 +2309,8 @@ class TaskScriptsTest {
         var join = (TaskJoin.Outcome.Join) TaskJoin.resolve(TaskJoin.parse(sh(TaskScripts.joinable(), "")), id);
         Files.delete(conversation);
         var refused = joinAs(join.entry().guestCommand());
-        assertEquals(1, refused.exit(), refused.stderr());
-        assertTrue(refused.stderr().contains("its Antigravity CLI conversation is gone"), refused.stderr());
+        assertEquals(1, refused.exit(), refused.stderr().toString());
+        assertTrue(refused.stderr().contains("its Antigravity CLI conversation is gone"), refused.stderr().toString());
         assertFalse(Files.exists(ready), "agy never started");
     }
 
@@ -2337,8 +2338,8 @@ class TaskScriptsTest {
         var join = (TaskJoin.Outcome.Join) TaskJoin.resolve(TaskJoin.parse(sh(TaskScripts.joinable(), "")), id);
         Files.delete(transcript);
         var refused = joinAs(join.entry().guestCommand());
-        assertEquals(1, refused.exit(), refused.stderr());
-        assertTrue(refused.stderr().contains("its Claude Code conversation is gone"), refused.stderr());
+        assertEquals(1, refused.exit(), refused.stderr().toString());
+        assertTrue(refused.stderr().contains("its Claude Code conversation is gone"), refused.stderr().toString());
         assertFalse(Files.exists(ready), "Claude Code never started");
     }
 
@@ -2367,8 +2368,8 @@ class TaskScriptsTest {
         var elsewhere = Files.createDirectories(home.resolve(".pi/agent/sessions/--home-someone-other-project--"));
         Files.move(file, elsewhere.resolve(file.getFileName()));
         var misplaced = joinAs(join.entry().guestCommand());
-        assertEquals(1, misplaced.exit(), misplaced.stderr());
-        assertTrue(misplaced.stderr().contains("its Pi session file is gone"), misplaced.stderr());
+        assertEquals(1, misplaced.exit(), misplaced.stderr().toString());
+        assertTrue(misplaced.stderr().contains("its Pi session file is gone"), misplaced.stderr().toString());
         assertFalse(Files.exists(ready), "Pi never started");
         Files.move(elsewhere.resolve(file.getFileName()), file);
         // Pi's own derivation of that folder (getDefaultSessionDirPath in Pi 1.4.0).
@@ -2379,14 +2380,14 @@ class TaskScriptsTest {
         for (var replacement : List.of("", "2026-10-31T08-00-00-000Z_" + sessionId() + ".jsonl")) {
             if (!replacement.isEmpty()) Files.writeString(file.resolveSibling(replacement), "{}\n");
             var refused = joinAs(join.entry().guestCommand());
-            assertEquals(1, refused.exit(), refused.stderr());
-            assertTrue(refused.stderr().contains("its Pi session file is gone"), refused.stderr());
+            assertEquals(1, refused.exit(), refused.stderr().toString());
+            assertTrue(refused.stderr().contains("its Pi session file is gone"), refused.stderr().toString());
             assertFalse(Files.exists(ready), "Pi never started");
         }
         Files.delete(d.resolve("session_started"));
         var unrecorded = joinAs(join.entry().guestCommand());
         assertEquals(1, unrecorded.exit());
-        assertTrue(unrecorded.stderr().contains("its Pi session was never recorded"), unrecorded.stderr());
+        assertTrue(unrecorded.stderr().contains("its Pi session was never recorded"), unrecorded.stderr().toString());
         assertFalse(Files.exists(ready));
     }
 
@@ -2416,7 +2417,7 @@ class TaskScriptsTest {
             var file = Files.writeString(Files.createDirectories(c.getValue()).resolve(name), "{}\n");
             Files.deleteIfExists(ready);
             var joined = joinAs(join.entry().guestCommand(), c.getKey());
-            assertEquals(0, joined.exit(), c.getKey() + ": " + joined.stderr());
+            assertEquals(0, joined.exit(), c.getKey() + ": " + joined.stderr().toString());
             assertTrue(Files.exists(ready), c.getKey() + ": Pi started");
             Files.delete(file);
         }
@@ -2424,7 +2425,7 @@ class TaskScriptsTest {
         Files.writeString(Files.createDirectories(home.resolve("x/sessions").resolve(project)).resolve(name), "{}\n");
         Files.deleteIfExists(ready);
         var refused = joinAs(join.entry().guestCommand(), Map.of("PI_CODING_AGENT_DIR", "~nobody/x"));
-        assertEquals(1, refused.exit(), refused.stderr());
+        assertEquals(1, refused.exit(), refused.stderr().toString());
         assertFalse(Files.exists(ready));
     }
 
@@ -2446,8 +2447,8 @@ class TaskScriptsTest {
         for (var run : List.of("2", "4")) {
             sh("systemd-run --unit=" + TaskScripts.unit(id, run) + " -- sleep 300", "");
             var refused = joinAs(join.entry().guestCommand());
-            assertEquals(1, refused.exit(), refused.stderr());
-            assertTrue(refused.stderr().contains("isx: a run of it is going, so not joining t11-join."), refused.stderr());
+            assertEquals(1, refused.exit(), refused.stderr().toString());
+            assertTrue(refused.stderr().contains("isx: a run of it is going, so not joining t11-join."), refused.stderr().toString());
             assertFalse(Files.exists(ready), "the agent never started");
             sh("kill -TERM -- -" + Files.readString(home.resolve("units/" + TaskScripts.unit(id, run))).strip(), "");
         }
@@ -2460,8 +2461,8 @@ class TaskScriptsTest {
         try {
             dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5), () -> Presence.parse(sh(Presence.script(""), "").lines().toList()).holderOf(DelegateAgent.CLAUDE, sessionId(), "/x") != null);
             var held = joinAs(join.entry().guestCommand());
-            assertEquals(1, held.exit(), held.stderr());
-            assertTrue(held.stderr().contains("a person is already in its conversation (agent pid " + resumer.pid() + ")"), held.stderr());
+            assertEquals(1, held.exit(), held.stderr().toString());
+            assertTrue(held.stderr().contains("a person is already in its conversation (agent pid " + resumer.pid() + ")"), held.stderr().toString());
         } finally {
             resumer.destroy();
             assertTrue(resumer.waitFor(5, TimeUnit.SECONDS));
@@ -2473,8 +2474,8 @@ class TaskScriptsTest {
             var agentPid = joinedAgent(ready, first);
             Files.delete(ready);
             var second = joinAs(join.entry().guestCommand());
-            assertEquals(1, second.exit(), second.stderr());
-            assertTrue(second.stderr().contains("a person is already in its conversation (agent pid " + agentPid + ")"), second.stderr());
+            assertEquals(1, second.exit(), second.stderr().toString());
+            assertTrue(second.stderr().contains("a person is already in its conversation (agent pid " + agentPid + ")"), second.stderr().toString());
             assertFalse(Files.exists(ready));
         } finally {
             stopAll(first);
@@ -2483,8 +2484,8 @@ class TaskScriptsTest {
         sh("kill -TERM -- -" + Files.readString(home.resolve("units/" + TaskScripts.unit("t12-other", "1"))).strip(), "");
         stub("systemctl", "exit 1"); // systemd cannot be asked: that is not "nothing is running"
         var unknown = joinAs(join.entry().guestCommand());
-        assertEquals(1, unknown.exit(), unknown.stderr());
-        assertTrue(unknown.stderr().contains("systemd cannot say whether a run is going"), unknown.stderr());
+        assertEquals(1, unknown.exit(), unknown.stderr().toString());
+        assertTrue(unknown.stderr().contains("systemd cannot say whether a run is going"), unknown.stderr().toString());
         assertFalse(Files.exists(ready));
     }
 
@@ -2749,8 +2750,8 @@ class TaskScriptsTest {
             assertTrue(Files.exists(locked), "the run did not take the lock");
             var nonce = TaskJoin.nonce();
             var refused = joinAs(join.entry().guestCommand(nonce));
-            assertEquals(1, refused.exit(), refused.stderr());
-            assertTrue(refused.stderr().contains("a run of it, or another person, took its conversation first"), refused.stderr());
+            assertEquals(1, refused.exit(), refused.stderr().toString());
+            assertTrue(refused.stderr().contains("a run of it, or another person, took its conversation first"), refused.stderr().toString());
             assertFalse(Files.exists(ready));
             assertEquals("a run of it, or another person, took its conversation first\n", sh(TaskScripts.joinRefusal(id, nonce), ""));
             assertEquals("", sh(TaskScripts.joinRefusal(id, nonce), ""), "read once");

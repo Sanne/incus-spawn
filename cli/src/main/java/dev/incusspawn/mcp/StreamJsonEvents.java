@@ -1,6 +1,7 @@
 package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.config.SecretRedactor;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -19,7 +20,7 @@ final class StreamJsonEvents {
     private static final int SNIPPET = 300;
 
     /**
-     * @param recent  the last few things the agent said or did, oldest first
+     * @param recent  the last few things the agent said or did, oldest first, each a scrubbed {@link #snippet}
      * @param result  the {@code result} event, or null while the run is still going
      */
     record Summary(List<String> recent, int assistantMessages, JqValue result) {
@@ -111,8 +112,12 @@ final class StreamJsonEvents {
         return "";
     }
 
-    private static String snippet(String text) {
-        var oneLine = text.replace('\n', ' ');
+    /**
+     * The start of {@code text} on one line, scrubbed before it is cut: a URL cut inside its
+     * password no longer holds the {@code @} it is known by.
+     */
+    static String snippet(String text) {
+        var oneLine = SecretRedactor.scrubGuest(text).text().replace('\n', ' ');
         return oneLine.length() <= SNIPPET ? oneLine : oneLine.substring(0, SNIPPET) + "...";
     }
 }

@@ -4,6 +4,7 @@ import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.McpConfig;
 
+import dev.incusspawn.config.Printed;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
@@ -85,11 +86,11 @@ final class ModelCheck {
      * a {@code result} event of subtype {@code success}, not flagged {@code is_error}, with an
      * exit of 0, passes -- an empty, unreadable or error answer is no evidence the model can be used.
      */
-    static String refusal(int exit, String out, String err) {
+    static String refusal(int exit, Printed out, Printed err) {
         String result = null;
         var isError = false;
         var success = false;
-        var last = out.strip().lines().reduce((a, b) -> b).orElse("");
+        var last = out.forParsing().strip().lines().reduce((a, b) -> b).orElse("");
         try {
             var json = last.isEmpty() ? null : Jjq.parseForeign(last, "Claude Code's answer");
             if (json instanceof io.hyperfoil.tools.jjq.value.JqObject obj) {
@@ -102,8 +103,8 @@ final class ModelCheck {
             // not a result: the exit code and stderr say what happened
         }
         if (exit == 0 && success && !isError && result != null) return null;
-        var detail = !err.isBlank() ? err.strip() : last;
-        var why = isError && result != null && !result.isBlank() ? result
+        var detail = (!err.isBlank() ? err.scrubbed().strip() : out.scrubbed().lastFilledLine()).text();
+        var why = isError && result != null && !result.isBlank() ? Printed.of(result).toString()
                 : exit == 0 ? "Claude Code did not report a successful result" + (detail.isEmpty() ? "" : ": " + detail)
                 : exit == 124 ? "Claude Code did not answer within " + TIMEOUT_SECONDS + " seconds"
                 : !detail.isEmpty() ? detail
