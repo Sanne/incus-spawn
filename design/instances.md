@@ -707,6 +707,7 @@ A host that names no block, such as the instance's IP typed into Gateway's conne
 Its `index-mcp` parameter (default `false`) installs the third-party IDE Index MCP Server plugin and registers it in Claude Code at user scope as `intellij-index` (`http://127.0.0.1:29170/index-mcp/streamable-http`).
 It is opt-in because it is a third-party download every build would otherwise depend on: the Marketplace's build-matched URL it first used began answering 404, which failed every `idea-backend` build.
 The plugin comes from the author's GitHub release, pinned to the sha256 GitHub publishes for that asset; the Marketplace publishes no checksum, and its copy is re-signed, so it differs.
+The plugin is unpacked into the IDE's data directory itself, which is its `idea.plugins.path` on Linux (#3578).
 `mcp-plugin.xml` pins `serverPort` to the port the registration names, so the two agree by construction rather than through the plugin's per-IDE default.
 The registration is a build step, not start-time reconciliation like `McpClientRegistration`: `claude mcp add` needs Claude Code already installed (a parent template or earlier in the tool list), and the step fails the build rather than skip it, since `run_as_user` output is discarded on success and a skip would go unseen.
 `ClaudeSetup` lays its own keys of `~/.claude.json` over the file a parent left rather than rewriting it, so a child template that reconfigures `claude` (a different `model`, say) keeps the registration (#1638).

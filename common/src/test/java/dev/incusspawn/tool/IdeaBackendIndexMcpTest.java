@@ -52,13 +52,16 @@ class IdeaBackendIndexMcpTest {
         assertEquals(0, run.exitCode(), run.output());
         var calls = run.calls().lines().toList();
         assertEquals(List.of("unzip", "claude"), run.commands());
+        // On Linux the IDE's idea.plugins.path is its data directory itself, with no plugins/ under it (#3578)
+        assertEquals("unzip -qo " + home + "/index-mcp-plugin.zip -d " + home + "/.local/share/JetBrains/IntelliJIdea2026.2",
+                calls.get(0));
 
         var registration = Pattern.compile("http://127\\.0\\.0\\.1:(\\d+)/index-mcp/streamable-http").matcher(calls.get(1));
         assertTrue(calls.get(1).startsWith("claude mcp add ") && registration.find(), calls.get(1));
         var pluginXml = Files.readString(home.resolve(".config/JetBrains/IntelliJIdea2026.2/options/mcp-plugin.xml"));
         assertTrue(pluginXml.contains("name=\"serverPort\" value=\"" + registration.group(1) + "\""), pluginXml);
 
-        assertTrue(verifyCommand(params).contains("if [ \"true\" = \"true\" ]; then ls -d ~/.local/share/JetBrains/*/plugins/jetbrains-index-mcp-plugin"),
+        assertTrue(verifyCommand(params).contains("if [ \"true\" = \"true\" ]; then ls -d ~/.local/share/JetBrains/*/jetbrains-index-mcp-plugin"),
                 "verify checks the plugin");
     }
 
