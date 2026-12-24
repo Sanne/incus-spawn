@@ -99,6 +99,24 @@ final class TaskScripts {
         return ExecScript.ifFile(file, command);
     }
 
+    /** How much of the end of an agent's stderr isx quotes to say why it failed. */
+    static final int QUOTED_STDERR = 2000;
+
+    /** Reads the size of {@code file} (a path the shell expands, quoted here) into {@code variable}: 0 when it is missing. */
+    private static String sizeOf(String variable, String file) {
+        return variable + "=$(stat -c %s \"" + file + "\" 2>/dev/null || echo 0); ";
+    }
+
+    /** The header {@code key=1} when {@link #endOf} drops the start of a file of {@code size}. */
+    private static String cutFlag(String key, String size, int bytes) {
+        return "[ $" + size + " -gt " + bytes + " ] && echo " + key + "=1; ";
+    }
+
+    /** The last {@code bytes} of a file that had {@code size} (a shell variable) bytes, exactly as printed. */
+    private static String endOf(String size, int bytes) {
+        return "{ tail -c +$(($" + size + ">" + bytes + "?$" + size + "-" + bytes + "+1:1)) | head -c $(($" + size + ">" + bytes + "?" + bytes + ":$" + size + ")); }";
+    }
+
     /**
      * True if {@code file} (a path the shell expands, quoted here) is a regular file agentuser may
      * read: for a file only checked for, never opened, so unlike {@link #ifFile} it need not be
@@ -347,6 +365,7 @@ final class TaskScripts {
         var d = dir(taskId);
         // Per-call boundary so literal "---stderr" lines in task stdout or stderr cannot split output.
         var stderrMarker = String.format(Locale.ROOT, "---stderr-%016x", ThreadLocalRandom.current().nextLong());
+        var runnerMarker = stderrMarker + "-runner";
         return "D=" + d + "; [ -d \"$D\" ] || { echo state=missing; exit 0; }; id=" + taskId + "; " + RUN_STATE
                 + "k=$(" + readFile("$D/kind") + "); echo run=$n; echo kind=$k; echo state=$s; "
                 // When the run started (it writes current once launched) and last wrote output.
@@ -365,17 +384,21 @@ final class TaskScripts {
                 + Presence.script("presence=") + "; "
                 // Size and last write of the events in one stat: this runs on every status read.
                 + "set -- $(stat -c '%s %Y' \"$D/events-$n.jsonl\" 2>/dev/null); echo events_bytes=${1:-0}; echo activity=$2; "
-                + "echo stderr_marker=" + stderrMarker + "; echo ---; "
+                // The end is counted from the size read here, so whether it was cut is known while it still grows.
+                + sizeOf("ze", "$D/stderr-$n.log") + sizeOf("zr", "$D/runner-$n.log")
+                + cutFlag("stderr_cut", "ze", QUOTED_STDERR) + cutFlag("runner_cut", "zr", QUOTED_STDERR)
+                + "echo runner_marker=" + runnerMarker + "; echo stderr_marker=" + stderrMarker + "; echo ---; "
                 + ifFile("$D/events-$n.jsonl", "tail -c " + tailBytes) + "; echo; "
                 + ifFile("$D/outcome-$n.json", "head -c 16384") + "; echo; echo " + stderrMarker + "; "
-                + ifFile("$D/stderr-$n.log", "tail -c 2000") + "; "
-                + ifFile("$D/runner-$n.log", "tail -c 2000") + "; "
+                + ifFile("$D/stderr-$n.log", endOf("ze", QUOTED_STDERR)) + "; echo; echo " + runnerMarker + "; "
+                + ifFile("$D/runner-$n.log", endOf("zr", QUOTED_STDERR)) + "; "
                 + "else a=; for t in $(stat -c %Y \"$D/stdout\" \"$D/stderr\" 2>/dev/null); do [ \"$t\" -gt \"${a:-0}\" ] && a=$t; done; echo activity=$a; "
-                + "echo stdout_bytes=$(stat -c %s \"$D/stdout\" 2>/dev/null || echo 0); "
-                + "echo stderr_bytes=$(stat -c %s \"$D/stderr\" 2>/dev/null || echo 0); "
+                + sizeOf("zo", "$D/stdout") + sizeOf("ze", "$D/stderr")
+                + "echo stdout_bytes=$zo; echo stderr_bytes=$ze; "
+                + cutFlag("stdout_cut", "zo", tailBytes) + cutFlag("stderr_cut", "ze", tailBytes)
                 + "echo stderr_marker=" + stderrMarker + "; echo ---; "
-                + ifFile("$D/stdout", "tail -c " + tailBytes) + "; echo; echo " + stderrMarker + "; "
-                + ifFile("$D/stderr", "tail -c " + tailBytes) + "; fi; "
+                + ifFile("$D/stdout", endOf("zo", tailBytes)) + "; echo; echo " + stderrMarker + "; "
+                + ifFile("$D/stderr", endOf("ze", tailBytes)) + "; fi; "
                 // A run that just started has no output files yet: that is not a failure.
                 + "exit 0";
     }

@@ -1231,6 +1231,12 @@ final class Tasks {
         var split = needle == null ? -1 : rest.lastIndexOf(needle);
         var output = split >= 0 ? rest.substring(0, split) : rest;
         var stderr = split >= 0 ? rest.substring(split + needle.length()) : "";
+        // An agent's is quoted alone, its CLI's stderr and then its runner's: each may have lost its start
+        var runnerMarker = header.get("runner_marker");
+        var runner = runnerMarker == null ? -1 : stderr.lastIndexOf("\n" + runnerMarker + "\n");
+        var why = runner < 0 ? printed(stderr, header.get("stderr_cut"))
+                : Printed.of((printed(stderr.substring(0, runner), header.get("stderr_cut")) + "\n"
+                        + printed(stderr.substring(runner + runnerMarker.length() + 2), header.get("runner_cut"))).strip());
         Integer exit = parseExit(header.get("exit"));
         // Decided in the guest (TaskScripts.RUN_STATE); anything else says nothing about the task.
         var state = header.getOrDefault("state", "unknown");
@@ -1242,11 +1248,17 @@ final class Tasks {
         long outputBytes = parseLong(header.getOrDefault(agent ? "events_bytes" : "stdout_bytes", "0"));
         return new Status(state, (int) parseLong(header.getOrDefault("run", "0")), exit,
                 outputBytes, parseLong(header.getOrDefault("stderr_bytes", "0")),
-                Printed.of(output.endsWith("\n") ? output.substring(0, output.length() - 1) : output), Printed.of(stderr), attached,
+                printed(output.endsWith("\n") ? output.substring(0, output.length() - 1) : output, header.get("stdout_cut")),
+                why, attached,
                 epochSeconds(header.get("started")), epochSeconds(header.get("activity")),
                 SESSION_ID.matcher(header.getOrDefault("session_id", "")).matches() ? header.get("session_id") : null,
                 "1".equals(header.get("session_gone")),
                 attached != null && who.onTerminal(attached), attached == null ? null : who.lastInput(attached));
+    }
+
+    /** {@code cut} is "1" when the status script dropped the start of the text. */
+    private static Printed printed(String text, String cut) {
+        return "1".equals(cut) ? Printed.endOf(text) : Printed.of(text);
     }
 
     /** A time the guest reported in seconds since the epoch; null if it reported none. */

@@ -668,6 +668,14 @@ So is what a delegated task printed (`Tasks.Status`, `Tasks.run`).
 There the coordinator is the program that asked: the output of an `exec` or a command task's result, an agent's report and its diff reach it as printed, since a marker in a diff or a file it reads would mislead it.
 What isx picks to say why something failed or what an agent is doing is scrubbed: a refusal, `agent_stderr`, the recent activity and the last lines of a command `task_status` shows.
 A line of that activity is scrubbed before it is cut to its length (`StreamJsonEvents.snippet`), since a URL cut inside its password no longer holds the `@` it is known by.
+Some text is cut before isx has it: the instance sends only the end of an agent's stderr or of a command's output, and the start of a runner's error.
+There the line that lost its start, or the word that lost its end, is left out of what is shown (a carriage return ends a line too, since a progress bar may print no line feed), and a note stands in for a line that was all there was.
+**What that gives up:** a single line longer than the limit is not quoted, though its end might have said what failed.
+**Alternative:** send more than is shown and cut after the scrub.
+**Why not:** a longer line is still cut somewhere, so the rule would be needed anyway.
+That line goes only once the whole text is scrubbed: it may hold what a credential on the next lines is known by, such as a private key's `BEGIN` marker or an `Authorization` header, so nothing the scrub would have redacted is shown.
+So the instance sends the end as it is and says whether it was cut (`TaskScripts.status`, `AskScript`), and no script decides what to leave out.
+A key whose marker the cut itself split or dropped is still not recognized, and is shown from the next line on.
 **What that gives up:** a coordinator that reads a file with a credential in it still receives the credential.
 **Alternative:** refuse to join a `Printed` at all.
 **Why not:** Java cannot refuse it, since `+` takes any object, so the join has to be the safe case.

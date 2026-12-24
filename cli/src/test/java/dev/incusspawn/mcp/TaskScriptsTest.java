@@ -774,6 +774,104 @@ class TaskScriptsTest {
         assertEquals("0 lines, 8 bytes", fromStdin.summarised());
     }
 
+    private static final String URL = "https://bob:hunter2secret@git.example/x";
+    /** The end of {@link #URL} a cut inside its password leaves. */
+    private static final String URL_END = "ter2secret@git.example/x";
+
+    /** Built here, so that no secret scanner takes a fixture for a key. */
+    private static final String ARMOUR = "-".repeat(5);
+    private static final String KEY = " key: " + ARMOUR + "BEGIN RSA PRIVATE KEY" + ARMOUR + "\n" + ("k".repeat(64) + "\n").repeat(3)
+            + ARMOUR + "END RSA PRIVATE KEY" + ARMOUR + "\nfatal\n";
+
+    /** {@code bytes} bytes whose first ones are {@link #URL_END}, after a start that a cut to {@code bytes} drops. */
+    private static String cutInsideThePassword(int bytes, String nextLines) {
+        return URL + " " + "x".repeat(bytes - URL_END.length() - 1 - nextLines.length()) + nextLines;
+    }
+
+    @Test
+    void anAgentsStderrCutInsideAPasswordShowsNoneOfIt() throws Exception {
+        var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t40-abc"));
+        Files.writeString(task.resolve("kind"), "agent\n");
+        Files.writeString(task.resolve("current"), "1\n");
+        for (var log : List.of("stderr-1.log", "runner-1.log")) {
+            Files.writeString(task.resolve(log), cutInsideThePassword(2000, "\nfatal: it broke\n"));
+            var stderr = Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr();
+            assertEquals("fatal: it broke", stderr.toString(), log);
+            Files.writeString(task.resolve(log), cutInsideThePassword(2000, "\n"));
+            assertEquals(Printed.LINE_LEFT_OUT, Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString(), log);
+            // A progress bar redraws itself with carriage returns alone; the cut may split a character
+            Files.writeString(task.resolve(log), "é".repeat(1500) + "\r 41%\r 42%");
+            assertEquals("42%", Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString(), log);
+            // The cut line goes only after the scrub, which knows a private key by the header in it
+            Files.writeString(task.resolve(log), cutInsideThePassword(2000, KEY));
+            assertEquals("fatal", Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString(), log);
+            Files.writeString(task.resolve(log), "no line end");
+            assertEquals("no line end", Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString(), log);
+            Files.delete(task.resolve(log));
+        }
+        // Each of the two loses its own cut line
+        for (var log : List.of("stderr-1.log", "runner-1.log")) {
+            Files.writeString(task.resolve(log), cutInsideThePassword(2000, "\n" + log + "\n"));
+        }
+        assertEquals("stderr-1.log\nrunner-1.log", Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString());
+    }
+
+    @Test
+    void aCommandsOutputCutInsideAPasswordIsShownWithoutTheLineAndHandedOnAsPrinted() throws Exception {
+        var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t41-abc"));
+        Files.writeString(task.resolve("kind"), "command\n");
+        Files.writeString(task.resolve("current"), "1\n");
+        for (var file : List.of("stdout", "stderr")) Files.writeString(task.resolve(file), cutInsideThePassword(1000, "\nlast line"));
+        var status = Tasks.parse(sh(TaskScripts.status("t41-abc", 1000), ""));
+        for (var text : List.of(status.output(), status.stderr())) {
+            assertEquals("last line", text.toString());
+            assertEquals(1000, text.forParsing().length());
+            assertTrue(text.forParsing().startsWith(URL_END), "task_result gives what was printed");
+        }
+        var whole = Tasks.parse(sh(TaskScripts.status("t41-abc", 5000), ""));
+        assertTrue(whole.output().toString().startsWith("https://bob:<isx:redacted:url-credentials>@git.example/x"));
+    }
+
+    @Test
+    void whyAnAskFailedCutInsideAPasswordShowsNoneOfIt() throws Exception {
+        Files.writeString(home.resolve("claude-stderr"), cutInsideThePassword(2000, "\nAPI error\n"));
+        stub("claude", "cat \"$HOME/claude-stderr\" >&2; exit 1");
+        assertEquals("(the summary failed, exit 1, its stderr ends: API error)",
+                AskScript.parse(sh(AskScript.build("echo data", false, "q", "haiku"), "")).text());
+        Files.writeString(home.resolve("claude-stderr"), cutInsideThePassword(2000, KEY));
+        assertEquals("(the summary failed, exit 1, its stderr ends: fatal)",
+                AskScript.parse(sh(AskScript.build("echo data", false, "q", "haiku"), "")).text());
+    }
+
+    @Test
+    void aRunnersErrorCutInsideAPasswordShowsNoneOfIt() throws Exception {
+        var message = "x".repeat(1970) + " " + URL + " refused";
+        var shown = "x".repeat(1970) + "... (cut)";
+        codexStub("console.log(JSON.stringify({type:'thread.started', thread_id:'codex-session-123'}));"
+                + "console.log(JSON.stringify({type:'turn.failed',error:{message:'" + message + "'}}));");
+        launchCodex("t42-codex", 1, "fail");
+        assertEquals(shown, CodexEvents.summarize(awaitFinished("t42-codex").output().forParsing(), 0).resultText());
+        codexStub("console.log(JSON.stringify({type:'thread.started', thread_id:'codex-session-123'}));"
+                + "console.log(JSON.stringify({type:'turn.failed',error:{message:'status 400: ' + 'j'.repeat(3000)}}));");
+        launchCodex("t44-codex", 1, "fail");
+        assertEquals("status 400: ... (cut; a long word was left out)",
+                CodexEvents.summarize(awaitFinished("t44-codex").output().forParsing(), 0).resultText());
+        // Pi's stderr goes through its runner, which keeps the start of a line past its limit
+        piStub("console.error('fatal: ' + 'y'.repeat(35) + ' " + URL + " ' + 'z'.repeat(2 * 1024 * 1024));"
+                + "say('', {stopReason: 'error', errorMessage: '" + message + "'}); emit({type: 'agent_settled', aborted: false});");
+        launchPi("t43-pi", 1, "fail");
+        var pi = awaitFinished("t43-pi");
+        assertEquals(shown, PiEvents.summarize(pi.output().forParsing(), 0).resultText());
+        assertEquals("fatal: " + "y".repeat(35) + "... (cut)", pi.stderr().scrubbed().lastFilledLine().text());
+        // The key goes on after the line past the limit, and is known by the header in what is kept of it
+        piStub("console.error('" + ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR + "' + 'k'.repeat(2 * 1024 * 1024) + '\\n' + 'm'.repeat(20) + '\\n"
+                + ARMOUR + "END PRIVATE KEY" + ARMOUR + "');"
+                + "say('', {stopReason: 'error', errorMessage: 'refused'}); emit({type: 'agent_settled', aborted: false});");
+        launchPi("t45-pi", 1, "fail");
+        var key = awaitFinished("t45-pi").stderr().toString();
+        assertFalse(key.contains("mmm"), key);
+    }
+
     @Test
     void askWithoutClaudeSaysSo() throws Exception {
         Files.delete(bin.resolve("claude"));

@@ -95,7 +95,7 @@ try {
     }
     if (e.type === 'error') {
       failed = true;
-      error = String(e.error?.data?.message || e.error?.name || 'opencode reported an error').slice(0, 2000);
+      error = cut(String(e.error?.data?.message || e.error?.name || 'opencode reported an error'));
     }
   }
   // A final message too large to keep is never replaced by an earlier one.
@@ -106,7 +106,7 @@ try {
     try {
       copy(events, data);
       records.write(data);
-    } catch (e) { fail(e.message.slice(0, 2000)); }
+    } catch (e) { fail(cut(e.message)); }
   });
   child.on('error', e => { error = e.message; });
   child.stdin.on('error', () => {}); // A CLI startup failure can close stdin immediately.

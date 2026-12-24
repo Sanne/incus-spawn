@@ -59,8 +59,8 @@ try {
       for (const key of ['input_tokens', 'output_tokens', 'cached_input_tokens'])
         if (Number.isSafeInteger(e.usage?.[key]) && e.usage[key] >= 0) usage[key] = e.usage[key];
     }
-    if (e.type === 'turn.failed') { terminal = 'failed'; error = String(e.error?.message || 'Codex turn failed').slice(0, 2000); }
-    if (e.type === 'error') error = String(e.message || e.error?.message || 'Codex error').slice(0, 2000);
+    if (e.type === 'turn.failed') { terminal = 'failed'; error = cut(String(e.error?.message || 'Codex turn failed')); }
+    if (e.type === 'error') error = cut(String(e.message || e.error?.message || 'Codex error'));
     if (e.type === 'item.completed' && e.item?.type === 'agent_message') lastMessage = String(e.item.text || '');
   }
   const records = lines(event);
@@ -68,7 +68,7 @@ try {
     try {
       copy(events, data);
       records.write(data);
-    } catch (e) { malformed = true; error = e.message.slice(0, 2000); child.kill('SIGTERM'); }
+    } catch (e) { malformed = true; error = cut(e.message); child.kill('SIGTERM'); }
   });
   child.on('error', e => { error = e.message; });
   child.stdin.on('error', () => {}); // A CLI startup failure can close stdin immediately.

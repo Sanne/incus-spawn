@@ -37,7 +37,7 @@ try {
   const child = spawn('pi', argv, {stdio: ['pipe', 'pipe', run === '1' ? 'pipe' : stderr]});
   const diagnostics = run === '1' && lines(line => {
     if (line.replace(/\r$/, '') !== created) copy(stderr, Buffer.from(line + '\n'));
-  }, LIMIT, start => copy(stderr, Buffer.from(start + '... (cut)\n')));
+  }, LIMIT, (start, quoted) => copy(stderr, Buffer.from(quoted + '\n')));
   if (diagnostics) child.stderr.on('data', data => { try { diagnostics.write(data); } catch {} });
   let header = false, settled = false, aborted = false, malformed = false, error = '', stopReason = '';
   let lastMessage = '', lost = false, stopped = false, turns = 0, cost = 0, costed = false;
@@ -70,12 +70,12 @@ try {
     if (e.type === 'message_end' && ['user', 'assistant'].includes(e.message?.role)) persisted = true;
     if (e.type === 'turn_end') turns++;
     if (e.type === 'agent_settled') { settled = true; aborted = e.aborted === true; }
-    if (e.type === 'auto_retry_end' && e.success === false) error = String(e.finalError || 'Pi gave up retrying').slice(0, 2000);
+    if (e.type === 'auto_retry_end' && e.success === false) error = cut(String(e.finalError || 'Pi gave up retrying'));
     if (e.type === 'message_end' && e.message?.role === 'assistant') {
       const m = e.message;
       lost = false;
       stopReason = String(m.stopReason || '');
-      error = m.errorMessage ? String(m.errorMessage).slice(0, 2000) : '';
+      error = m.errorMessage ? cut(String(m.errorMessage)) : '';
       lastMessage = (Array.isArray(m.content) ? m.content : [])
         .filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
       count('input_tokens', m.usage?.input);
@@ -92,7 +92,7 @@ try {
     try {
       copy(events, data);
       records.write(data);
-    } catch (e) { fail(e.message.slice(0, 2000)); }
+    } catch (e) { fail(cut(e.message)); }
   });
   child.on('error', e => { error = e.message; });
   child.stdin.on('error', () => {}); // A CLI startup failure can close stdin immediately.
