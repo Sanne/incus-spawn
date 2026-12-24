@@ -52,6 +52,7 @@ import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmAgentClient;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.vm.VmException;
+import dev.incusspawn.vm.VmLoad;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.SecretRedactor;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -398,13 +399,16 @@ public class DoctorCommand extends BaseCommand {
             // the no-reboot restart clears, that finding must not offer the VM restart first (#1277).
             var forwarderFinding = checkForwarderLeak();
             var incusFinding = incusReachableFinding(reachable, seconds,
-                    () -> incus().checkConnectivity(), forwarderFinding);
+                    () -> incus().checkConnectivity(), forwarderFinding, VmManager::incusNeedsMoreThanTime, VmLoad::read);
             findings.add(incusFinding);
+            boolean overloaded = isOverload(incusFinding);
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
             // One restart applies every reason: a second offer would restart the VM, and stop every instance, twice.
-            findings.add(checkApplianceVersion(offersVmRestart(findings)));
-            findings.add(launcherFinding(VmManager.launcherCheck(), offersVmRestart(findings)));
+            var appliance = checkApplianceVersion(offersVmRestart(findings));
+            findings.add(overloaded ? restartLater(appliance) : appliance);
+            var launcher = launcherFinding(VmManager.launcherCheck(), offersVmRestart(findings));
+            findings.add(overloaded ? restartLater(launcher) : launcher);
             findings.add(checkVmDiskHeadroom());
         }
 
@@ -1718,17 +1722,29 @@ public class DoctorCommand extends BaseCommand {
                 new Remediation("Start the VM", false, VmManager::start));
     }
 
+    /** An answer to {@code GET /1.0} slower than this is a fault of its own. */
+    private static final double SLOW_SECONDS = 5.0;
+
+    /** Said before the restart is offered, when the VM's agent could not say how loaded it is. */
+    static final String OVERLOAD_UNKNOWN = "isx could not read the VM's load. The VM may only be short of memory:"
+            + " then Incus answers again by itself, and a restart would stop the instances for nothing.";
+
+    private static final String OVERLOADED = "The VM is short of memory";
+
     /**
      * The Incus reachability finding on macOS. When {@code forwarder} offers the no-reboot forwarder
      * restart, leaked forwarder connections are the likely cause, so this finding defers to it: no
-     * VM restart of its own, and no detail pointing at the VM (#1277).
+     * VM restart of its own, and no detail pointing at the VM (#1277). Without a leak, {@code load}
+     * tells a VM short of memory, which offers no restart since waiting cures it (#3562), unless
+     * {@code needsMoreThanTime} knows another cause. Both are asked only when Incus is slow or silent.
      */
     static Finding incusReachableFinding(boolean reachable, double seconds, Supplier<String> connectivity,
-                                         Finding forwarder) {
+                                         Finding forwarder, BooleanSupplier needsMoreThanTime,
+                                         Supplier<Optional<VmLoad>> load) {
         if (forwarder.remediation() == MacForwarderFix.RESTART) {
             var cause = "the leaked vsock connections below are the likely cause";
             if (!reachable) return Finding.fail("Incus not reachable", "(the Incus API did not answer; " + cause + ")", null);
-            if (seconds > 5.0) return Finding.warn("Incus reachable but slow", String.format("(%.1fs; %s)", seconds, cause), null);
+            if (seconds > SLOW_SECONDS) return Finding.warn("Incus reachable but slow", String.format("(%.1fs; %s)", seconds, cause), null);
         }
         // A leak in the launcher, or one that cannot be located: the forwarder finding below offers
         // the VM restart, and a second offer here would restart the VM, and stop every instance, twice.
@@ -1738,21 +1754,66 @@ public class DoctorCommand extends BaseCommand {
             return Finding.incusNotReachable(
                     "(" + (detail == null ? "" : detail + "; ") + "the VM restart offered for the leak restores it)", null);
         }
+        var overloadUnknown = "";
+        if ((!reachable || seconds > SLOW_SECONDS) && !restartBelow && !needsMoreThanTime.getAsBoolean()) {
+            var read = load.get();
+            if (read.filter(VmLoad::explainsSlowIncus).isPresent()) return overloadFinding(reachable, seconds, read.get(), load);
+            if (read.isEmpty()) overloadUnknown = OVERLOAD_UNKNOWN;
+        }
         if (!reachable) {
             var detail = connectivity.get();
-            return Finding.incusNotReachable(detail == null ? "" : "(" + detail + ")",
+            var advice = (detail == null ? "" : detail.stripTrailing())
+                    + (detail == null || overloadUnknown.isEmpty() ? "" : "\n") + overloadUnknown;
+            return Finding.incusNotReachable(advice.isEmpty() ? "" : "(" + advice + ")",
                     new Remediation("Restart the VM, which restores the tunnel and stops the running instances", true, RESTART_VM));
         }
-        if (seconds > 5.0 && restartBelow) {
+        if (seconds > SLOW_SECONDS && restartBelow) {
             return Finding.warn("Incus reachable but slow",
                     String.format("(%.1fs; the VM restart offered for the leak clears it)", seconds), null);
         }
-        if (seconds > 5.0) {
+        if (seconds > SLOW_SECONDS) {
             return Finding.warn("Incus reachable but slow",
-                    String.format("(%.1fs; the VM's forwarder may be overloaded)", seconds),
+                    String.format("(%.1fs; the VM's forwarder may be overloaded%s)", seconds,
+                            overloadUnknown.isEmpty() ? "" : ". " + overloadUnknown),
                     new Remediation("Restart the VM, which clears the tunnel and stops the running instances", true, RESTART_VM));
         }
         return Finding.ok("Incus reachable", String.format("(%.1fs)", seconds));
+    }
+
+    /** The VM is short of memory: what it lacks, who uses the most, and what brings Incus back, with no fix to accept. */
+    private static Finding overloadFinding(boolean reachable, double seconds, VmLoad load,
+                                           Supplier<Optional<VmLoad>> again) {
+        var advice = new ArrayList<String>();
+        advice.add("(" + (reachable ? String.format("Incus took %.1fs to answer", seconds) : "Incus is too slow to answer")
+                + "; " + load.summary() + ")");
+        try {
+            Thread.sleep(SWAP_SAMPLE_MILLIS);
+            again.get().flatMap(later -> later.swappingSince(load)).ifPresent(advice::add);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        advice.add("The instances are still running, and Incus answers again when they need less memory.");
+        load.largestInstances().ifPresent(advice::add);
+        advice.add("Wait, or end a build in one of them. 'isx stop <name>' stops a whole instance.");
+        advice.add("Only if this does not clear: 'isx vm restart' stops every running instance.");
+        return new Finding(reachable ? Status.WARN : Status.FAIL, OVERLOADED, String.join("\n", advice), null, true);
+    }
+
+    /** Long enough apart for two readings of the swap counters to give a rate. */
+    private static final long SWAP_SAMPLE_MILLIS = 1000;
+
+    static boolean isOverload(Finding f) {
+        return f.label().equals(OVERLOADED);
+    }
+
+    /**
+     * {@code f} with an offered VM restart turned into advice: while the VM is short of memory its
+     * instances still work, and an update can wait for them.
+     */
+    static Finding restartLater(Finding f) {
+        if (!offersVmRestart(List.of(f))) return f;
+        return new Finding(f.status(), f.label(), f.detail(),
+                new Remediation("Run 'isx vm restart' when you can stop the running instances", false, null), f.laidOut());
     }
 
     private Finding checkForwarderLeak() {

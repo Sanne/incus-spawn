@@ -1329,7 +1329,11 @@ isx vm <subcommand>
 
 When isx cannot reach the VM, run `isx doctor` first.
 It starts a stopped VM, and clears leaked connections in the VM's forwarder without a reboot, so running containers keep running.
-It offers to restart the VM only when neither a stopped VM nor leaked connections are the cause.
+It offers to restart the VM only when it finds neither of these causes, nor a shortage of memory in the VM.
+
+When the instances together need more memory than the VM has, Incus can take too long to answer while they keep running.
+`isx doctor` then says that the VM is short of memory and names the instances that use the most.
+Wait, or end a build in one of them: a restart would stop them all.
 
 A restart, by doctor or with `isx vm restart`, keeps your instances and templates.
 It stops running containers, and applies any pending appliance update.

@@ -158,6 +158,15 @@ public final class VmAgentClient {
     }
 
     /**
+     * The VM's load, memory, swap and largest instances as {@code key=value} lines
+     * ({@link VmLoad#parse}, #3562). An agent that predates the verb answers {@code error: unknown
+     * verb}, which parses as unavailable.
+     */
+    public static Optional<String> load() {
+        return send("load");
+    }
+
+    /**
      * The pool's qgroup accounting status as {@code key=value} lines read from sysfs inside the VM
      * ({@code enabled}, {@code inconsistent}, {@code mode}, {@code drop_subtree_threshold}), for
      * {@code BtrfsUsage.parseStatus}. An agent that predates the verb answers {@code error: unknown

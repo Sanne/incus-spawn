@@ -19,6 +19,8 @@ LOCK_DIR=/run/isx-agent
 # The room rcS keeps on the data disk, so Incus can still start once the rest is full (#2555).
 # Mirrors RESERVE in /etc/init.d/rcS; keep the two in step.
 RESERVE=/var/lib/incus/.isx-reserve
+PROC=/proc
+CGROUPS=/sys/fs/cgroup
 
 # The btrfs filesystem UUID (its /sys/fs/btrfs/<fsid> directory name) backing path $1, or nothing.
 # btrfs st_dev numbers are per-subvolume, so neither stat nor mountinfo's major:minor identify the
@@ -177,6 +179,53 @@ case "$verb" in
         reserve=0
         [ -f "$RESERVE" ] && reserve=$(stat -c %s "$RESERVE" 2>/dev/null || echo 0)
         echo "$(($1 * 1024)) $(($2 * 1024)) $reserve"
+        ;;
+    load)
+        # How loaded the VM is (#3562), as key=value lines for VmLoad.parse: an overloaded VM is too
+        # slow for Incus to answer, while this agent still does. Sizes are in bytes, and swapped_in
+        # and swapped_out count from boot, so two replies and their uptime give a rate. pressure is
+        # the share of the last 10 s in which every task waited for memory, on a kernel that reports
+        # it. serving is 0 when incusd or the forwarder to it is gone, which no wait brings back: each
+        # is there while its socket listens. pgrep would read every process's command line, swapped
+        # out by then, and would take a helper that outlives incusd, such as a forkproxy, for it.
+        # One "instance=<name> <bytes>" line each: what cannot be dropped, in RAM and in swap, so
+        # without the file cache that memory.current counts. A name outside the default project is
+        # "<project>_<name>". One awk, since each fork is slow in the state this is asked in; its
+        # getline skips a file that is missing, such as an instance's that just stopped.
+        # Read-only, no arguments.
+        awk -v proc="$PROC" -v forwarder="$FORWARDER_STATUS" 'BEGIN {
+            f = proc "/net/unix"
+            while ((getline < f) > 0) if ($4 == "00010000") {  # __SO_ACCEPTCON: a listening socket
+                if ($8 ~ /\/incus\/unix\.socket$/) incusd = 1
+                if ($8 == forwarder) forwarding = 1
+            }
+            print "serving=" (incusd && forwarding ? 1 : 0)
+            f = proc "/loadavg"; if ((getline < f) > 0) print "load=" $1
+            f = proc "/uptime"; if ((getline < f) > 0) print "uptime=" $1
+            f = proc "/stat"; while ((getline < f) > 0) if ($1 ~ /^cpu[0-9]/) cpus++
+            print "cpus=" cpus + 0
+            f = proc "/meminfo"; while ((getline < f) > 0) mem[$1] = $2 * 1024
+            printf "mem_total=%.0f\nmem_available=%.0f\n", mem["MemTotal:"], mem["MemAvailable:"]
+            printf "swap_total=%.0f\nswap_used=%.0f\n", mem["SwapTotal:"], mem["SwapTotal:"] - mem["SwapFree:"]
+            page = 4096
+            f = proc "/self/smaps"
+            while ((getline < f) > 0) if ($1 == "KernelPageSize:") { page = $2 * 1024; break }
+            f = proc "/vmstat"; while ((getline < f) > 0) vm[$1] = $2
+            printf "swapped_in=%.0f\nswapped_out=%.0f\n", vm["pswpin"] * page, vm["pswpout"] * page
+            f = proc "/pressure/memory"
+            while ((getline < f) > 0) if ($1 == "full") { sub("avg10=", "", $2); print "pressure=" $2 }
+            for (i = 1; i < ARGC; i++) {
+                bytes = 0
+                f = ARGV[i] "/memory.stat"
+                while ((getline < f) > 0) if ($1 == "anon" || $1 == "shmem") bytes += $2
+                close(f)
+                f = ARGV[i] "/memory.swap.current"
+                if ((getline < f) > 0) bytes += $1
+                close(f)
+                name = ARGV[i]; sub(/.*\/lxc\.payload\./, "", name)
+                if (bytes > 0) printf "instance=%s %.0f\n", name, bytes
+            }
+        }' "$CGROUPS"/lxc.payload.*
         ;;
     btrfs-status)
         # Whether the pool's qgroup accounting can be trusted, straight from the kernel's sysfs

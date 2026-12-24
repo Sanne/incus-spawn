@@ -36,7 +36,7 @@ class VmDiskTest {
                 secs -> { waits.incrementAndGet(); return false; },
                 () -> { restarts.incrementAndGet(); return true; },
                 Optional::empty,
-                () -> Optional.of(new VmDisk(GIB / 4, 60 * GIB, GIB)))));
+                () -> Optional.of(new VmDisk(GIB / 4, 60 * GIB, GIB)), Optional::empty)));
         assertEquals(0, restarts.get(), "a forwarder restart cannot bring Incus back on a full disk");
         assertEquals(1, waits.get(), "only the grace wait: nothing else can clear it");
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
@@ -63,7 +63,7 @@ class VmDiskTest {
         assertTrue(VmManager.recoverReachability(secs -> probes.poll(),
                 () -> { restarts.incrementAndGet(); return true; },
                 Optional::empty,
-                () -> Optional.of(new VmDisk(20 * GIB, 60 * GIB, GIB))));
+                () -> Optional.of(new VmDisk(20 * GIB, 60 * GIB, GIB)), Optional::empty));
         assertEquals(1, restarts.get());
     }
 
