@@ -938,23 +938,44 @@ class SecretRedactorTest {
         // Each sequence a few bytes, each shifting a line of 4000 cells or searching 4000 stops: a
         // shift or a search per cell would take minutes, and the scrub must stay linear (#1919)
         var line = "y".repeat(4000) + "\u001b[1G";
-        var shifts = line + "\u001b[@\u001b[P".repeat(300_000) + "\u001b[4096@x".repeat(200_000) + "\n";
+        assertCostsLikePlainText("shifts", 1,
+                line + "\u001b[@\u001b[P".repeat(150_000) + "\u001b[4096@x".repeat(100_000) + "\n");
         // Shifted into a gap and pushed off the line, cells are freed for the next to take: the
         // screen holds what the row shows, not every shift's leftovers
-        var gaps = "y\u001b[4000Gy\u001b[2G" + "\u009b@\u009b2P".repeat(400_000) + "\n";
-        var stops = "\u001bH\u001b[C".repeat(4000) + "\r" + "\u001b[4096I\u001b[4096Z\u001b[0g\u001bH".repeat(200_000) + "\n";
-        // And 4000 rows, each sequence shifting all of them up or down (#1927)
+        assertCostsLikePlainText("gaps", 1,
+                "y\u001b[4000Gy\u001b[2G" + "\u009b@\u009b2P".repeat(200_000) + "\n");
+        assertCostsLikePlainText("stops", 1,
+                "\u001bH\u001b[C".repeat(4000) + "\r" + "\u001b[4096I\u001b[4096Z\u001b[0g\u001bH".repeat(100_000) + "\n");
+        // And 4000 rows, each sequence shifting all of them up or down (#1927), read with the rows
+        // shifted or left in place, and with or without rows above the first
         var rows = "y\n".repeat(4000) + "\u001b[4000A";
-        var rowShifts = rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(150_000) + "\u001b[4096Lx\u001b[4096Tx".repeat(100_000) + "\n";
-        assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
-            scrubGuest(shifts);
-            scrubGuest(gaps);
-            scrubGuest(stops);
-            scrubGuest(rowShifts);
-            // Every reading at once, sixteen screens: absolute rows, VTE's stops, rows left in place
-            // and a cursor above the first row (#1957)
-            scrubGuest("\u001b[A\u001b[2g\u001b[3;1H" + rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(30_000) + "\n");
-        });
+        assertCostsLikePlainText("row shifts", 4,
+                rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(75_000) + "\u001b[4096Lx\u001b[4096Tx".repeat(50_000) + "\n");
+        // Every reading at once, sixteen screens: absolute rows, VTE's stops, rows left in place
+        // and a cursor above the first row (#1957)
+        assertCostsLikePlainText("every reading", 16,
+                "\u001b[A\u001b[2g\u001b[3;1H" + rows + "\u001b[L\u001b[M\u001b[S\u001b[T".repeat(15_000) + "\n");
+    }
+
+    /**
+     * That scrubbing {@code text}, printed on {@code screens} screens, takes at most ten times the
+     * CPU time per screen of as long a text of colour codes, which no screen is built for. Both are
+     * measured on this thread and this machine, so neither a slow machine nor a busy one fails it
+     * (#3598); it measures at most about three times, idle or busy.
+     */
+    private static void assertCostsLikePlainText(String what, int screens, String text) {
+        var plain = "\u001b[1m".repeat(text.length() / 4) + "\n";
+        scrubCpuNanos(plain); // compiled before it is measured
+        long limit = 10 * screens * scrubCpuNanos(plain);
+        long cost = scrubCpuNanos(text);
+        assertTrue(cost <= limit, what + ": " + cost / 1_000_000 + " ms of CPU time, limit " + limit / 1_000_000);
+    }
+
+    private static long scrubCpuNanos(String text) {
+        var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadCpuTime();
+        scrubGuest(text);
+        return threads.getCurrentThreadCpuTime() - before;
     }
 
     @Test
