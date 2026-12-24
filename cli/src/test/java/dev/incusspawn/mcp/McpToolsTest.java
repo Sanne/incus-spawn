@@ -375,6 +375,14 @@ class McpToolsTest {
     }
 
     @Test
+    void whyAnAskFailedQuotesNoCredential() {
+        var url = "https://bob:hunter2secret@git.example/x";
+        var answer = AskScript.parse("exit=0\nsummarised=1 lines, 9 bytes\n---\nIt clones " + url
+                + "\n(the summary failed, exit 1: proxy " + url + ")\n").text();
+        assertEquals("It clones " + url + "\n(the summary failed, exit 1: proxy https://bob:<isx:redacted:url-credentials>@git.example/x)", answer);
+    }
+
+    @Test
     void aForkCountsAgainstTheInstanceLimit() throws Exception {
         config.setMaxInstances(2);
         var source = createJava();
