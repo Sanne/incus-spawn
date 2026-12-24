@@ -340,8 +340,8 @@ class CredentialSetup {
         var options = new ArrayList<String>();
         options.add("An OpenAI API key\nBilled by use to your OpenAI API account, at platform.openai.com.");
         if (chatGpt) {
-            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nUses your ChatGPT plan's allowance.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
-            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nUses your ChatGPT plan's allowance.\nWith a browser on a phone or another computer.");
+            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nUses your ChatGPT plan's allowance.\nOnly Codex can use this sign-in.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
+            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nUses your ChatGPT plan's allowance.\nOnly Codex can use this sign-in.\nWith a browser on a phone or another computer.");
         }
         options.add("None for now\nAdd one later with 'isx account add openai'.");
         var question = chatGpt ? "How do you want to pay for Codex usage?" : "Which kind of OpenAI account do you have?";
