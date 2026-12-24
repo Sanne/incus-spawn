@@ -17,6 +17,7 @@ import dev.incusspawn.config.ReadyTimeoutsConfig;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
@@ -1136,14 +1137,29 @@ public final class ProxyService {
         }
     }
 
+    private static final int JOURNAL_LINES = 10;
+
     /** The service's last journal lines, none when the journal is empty or cannot be read. */
     private static List<String> journal() {
         var exited = serviceQuery(Subprocess.command(
-                        List.of("journalctl", "--user", "-u", SERVICE_NAME, "--no-pager", "-n", "10"))
-                .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
-        var output = exited == null ? "" : exited.out().stdout().forParsing().strip();
+                        List.of("journalctl", "--user", "-u", SERVICE_NAME, "--no-pager", "--quiet", "-n", String.valueOf(JOURNAL_LINES + 1)))
+                .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT)
+                // Some locales' month names start with a space, as a continued line does (lastEntries)
+                .env("LC_ALL", "C"));
+        var output = exited == null ? "" : lastEntries(exited.out().stdout()).toScrub().strip();
         // journalctl's own words for an empty journal say nothing of why
         return output.isBlank() || output.equals("-- No entries --") ? List.of() : output.lines().toList();
+    }
+
+    /**
+     * The journal's last {@link #JOURNAL_LINES} entries, from those and one before, which says whether the
+     * journal starts earlier, maybe inside a private key. Entries are counted, not lines: an entry's own
+     * line breaks continue it on indented lines, which must not make a whole journal lose its first line.
+     */
+    static Printed lastEntries(Printed journal) {
+        long lines = journal.forParsing().lines().count();
+        long entries = journal.forParsing().lines().filter(l -> !l.isEmpty() && l.charAt(0) != ' ').count();
+        return entries <= JOURNAL_LINES ? journal : journal.asLastLines((int) lines - 1);
     }
 
     /** The installed {@code isx} to point services and clients at, or null if none is found. */

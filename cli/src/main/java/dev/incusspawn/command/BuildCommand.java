@@ -1585,7 +1585,7 @@ public class BuildCommand extends BaseCommand {
                 if (vm) diagnosedVmLog = log == null ? Printed.of("") : log;
                 if (log != null && !log.isBlank()) {
                     // Scrubbed before the cut: the end of a key has no BEGIN header to be known by
-                    var lines = SecretRedactor.scrubGuest(log.forParsing().lines()
+                    var lines = SecretRedactor.scrubGuest(log.toScrub().lines()
                             .filter(l -> !l.contains("No security context received"))
                             .collect(java.util.stream.Collectors.joining("\n"))).lines();
                     if (lines.isEmpty()) {

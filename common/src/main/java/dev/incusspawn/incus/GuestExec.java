@@ -281,9 +281,9 @@ public final class GuestExec {
             };
         }
 
-        private static String text(OutputStream captured) {
+        private static Printed text(OutputStream captured) {
             return captured instanceof CapturedOutput ends ? ends.text()
-                    : ((java.io.ByteArrayOutputStream) captured).toString(StandardCharsets.UTF_8);
+                    : Printed.of(((java.io.ByteArrayOutputStream) captured).toString(StandardCharsets.UTF_8));
         }
 
         /** The script {@link IncusClient#loginCommand} wrapped, for the older entry points that wrap it themselves. */

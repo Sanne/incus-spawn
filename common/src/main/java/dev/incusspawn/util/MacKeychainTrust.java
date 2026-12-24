@@ -322,7 +322,7 @@ public final class MacKeychainTrust {
             }
             return switch (ended) {
                 case Subprocess.Outcome.Exited exited ->
-                        new Run(exited.code(), Printed.of(Files.readString(out, StandardCharsets.UTF_8) + exited.out().stderr().forParsing()));
+                        new Run(exited.code(), Printed.join(Printed.of(Files.readString(out, StandardCharsets.UTF_8)), exited.out().stderr()));
                 case Subprocess.Outcome.TimedOut t ->
                         throw new IOException("security " + name + " timed out after " + TIMEOUT.toSeconds() + "s");
                 case Subprocess.Outcome.Cancelled c -> throw new IOException("security " + name + " was stopped");

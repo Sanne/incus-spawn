@@ -40,7 +40,7 @@ public final class VmAgentFailure {
         if (consoleLog == null) return List.of();
         // Scrubbed whole, before a line is taken from it; a log that names no agent needs none
         if (!consoleLog.contains("incus-agent")) return List.of();
-        return SecretRedactor.scrubGuest(String.join("\n", consoleLog.forParsing().lines().toList())).text().lines()
+        return SecretRedactor.scrubGuest(String.join("\n", consoleLog.toScrub().lines().toList())).text().lines()
                 .filter(l -> l.contains("incus-agent"))
                 .map(l -> OutputFormat.oneLine(l).strip())
                 .filter(VmAgentFailure::isFailure)

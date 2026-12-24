@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -91,15 +92,13 @@ public class Container {
      * output was printed and as it is shown ({@link SecretRedactor#scrubGuest}, #1878).
      */
     public static IncusException failed(Output out, TerminalText title, String message, IncusClient.ExecResult result) {
-        var streams = BuildOutput.guestStreams(result.stdout().forParsing(), result.stderr().forParsing());
+        var streams = BuildOutput.guestStreams(result.stdout(), result.stderr());
         var failure = new IncusException(message);
         if (streams.length == 0) return failure;
-        out.warn(title, TerminalText.lastOf(TerminalText.guestLines(SecretRedactor.scrubGuest(streams))));
+        out.warn(title, TerminalText.lastOf(TerminalText.guestLines(Printed.join(streams).scrubbed())));
         // Under its title, and set apart from the diagnostics the failure report adds after it
-        var printed = new String[streams.length + 1];
-        printed[0] = title.text() + "\n";
-        System.arraycopy(streams, 0, printed, 1, streams.length);
-        return failure.withStepOutput(SecretRedactor.scrubGuest(printed).text() + "\n");
+        var printed = Printed.join(Printed.of(title.text() + "\n"), Printed.join(streams));
+        return failure.withStepOutput(printed.scrubbed().text() + "\n");
     }
 
     public String name() {

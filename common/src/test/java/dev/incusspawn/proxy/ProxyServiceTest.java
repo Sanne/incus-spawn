@@ -888,4 +888,14 @@ class ProxyServiceTest {
         assertTrue(Files.isSymbolicLink(link));
         assertTrue(Files.exists(target));
     }
+
+    /** An entry of several lines makes a whole journal longer than ten lines, and it still starts at its first. */
+    @Test
+    void theJournalsLastEntriesAreCountedAsEntries() {
+        var ten = new StringBuilder("Dec 24 h isx[1]: why it failed\n                 and more\n");
+        for (int i = 2; i <= 10; i++) ten.append("Dec 24 h isx[1]: entry ").append(i).append('\n');
+        assertEquals(ten.toString().strip(), ProxyService.lastEntries(dev.incusspawn.config.Printed.of(ten.toString())).toString());
+        var eleven = ProxyService.lastEntries(dev.incusspawn.config.Printed.of("Dec 24 h isx[1]: older\n" + ten)).toString();
+        assertEquals(ten.toString().strip(), eleven);
+    }
 }

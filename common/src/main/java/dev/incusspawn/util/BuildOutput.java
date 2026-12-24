@@ -1,5 +1,7 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.config.Printed;
+
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.util.Arrays;
@@ -249,19 +251,19 @@ public final class BuildOutput {
     }
 
     /**
-     * The streams that show a line, raw, for a scrub that must see what showing them hides
-     * (#1878), each ending in a line break once shown. A blank one, or one of escapes alone, is
-     * left out.
+     * The streams that show a line, each ending in a line break once shown, for {@link Printed#join} and
+     * one scrub of them all: it must see what showing them hides (#1878), and where each was cut (#3594).
+     * A blank one, or one of escapes alone, is left out.
      */
-    public static String[] guestStreams(String... texts) {
-        var streams = new java.util.ArrayList<String>(texts.length);
-        for (var t : texts) {
-            if (t == null || t.isBlank()) continue;
-            var shown = guestText(t);
+    public static Printed[] guestStreams(Printed... printed) {
+        var streams = new java.util.ArrayList<Printed>(printed.length);
+        for (var p : printed) {
+            if (p.isBlank()) continue;
+            var shown = guestText(p.forParsing());
             if (shown.isEmpty()) continue;
-            streams.add(shown.endsWith("\n") ? t : t + "\n");
+            streams.add(shown.endsWith("\n") ? p : Printed.join(p, Printed.of("\n")));
         }
-        return streams.toArray(String[]::new);
+        return streams.toArray(Printed[]::new);
     }
 
     /** How many lines of a failed command's output a warning shows: the end, where it says why. */

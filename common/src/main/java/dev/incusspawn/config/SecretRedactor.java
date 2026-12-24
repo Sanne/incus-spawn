@@ -425,6 +425,43 @@ public final class SecretRedactor {
 
     private static final String KEY_HEADER = "-----BEGIN [A-Z ]*PRIVATE KEY-----";
 
+    /** A header a scrub knows a private key by; its parts apart, so that a secret scanner takes no literal here for a key. */
+    static final String KEY_BEGIN_LINE = "-".repeat(5) + "BEGIN PRIVATE KEY" + "-".repeat(5) + "\n";
+    private static final Pattern KEY_BEGIN = Pattern.compile(KEY_HEADER);
+    private static final Pattern KEY_END = Pattern.compile("-----END [A-Z ]*PRIVATE KEY-----");
+    /** A full line of a key's body, and its last one, which may be shorter. */
+    private static final Pattern KEY_LINE = Pattern.compile("[A-Za-z0-9+/]{60,76}={0,2}");
+    private static final Pattern KEY_LAST_LINE = Pattern.compile("[A-Za-z0-9+/]{1,76}={0,2}");
+
+    /**
+     * The whole lines that follow a cut, once scrubbed with the line it fell in, without the rest of a private key whose BEGIN line the cut
+     * dropped (#3594): all up to an END line with no BEGIN before it, or, when the END is missing
+     * too, the lines the text starts with that read as a key's body.
+     */
+    static String withoutKeyEnd(String afterCut) {
+        int rest = 0;
+        var end = KEY_END.matcher(afterCut);
+        if (end.find()) {
+            var begin = KEY_BEGIN.matcher(afterCut);
+            if (!begin.find() || begin.start() > end.start()) rest = end.end();
+        }
+        boolean ended = rest > 0;
+        for (int at = 0; !ended && at < afterCut.length(); ) {
+            int lineEnd = at;
+            while (lineEnd < afterCut.length() && afterCut.charAt(lineEnd) != '\n' && afterCut.charAt(lineEnd) != '\r') lineEnd++;
+            var line = afterCut.substring(at, lineEnd).strip();
+            boolean full = KEY_LINE.matcher(line).matches();
+            if (full || rest > 0 && KEY_LAST_LINE.matcher(line).matches()) rest = lineEnd;
+            // Blank ones may come first, since a cut line's own \r\n leaves its \n, and so may an encrypted key's headers
+            ended = !full && !(rest == 0 && (line.isEmpty() || line.startsWith("Proc-Type: ") || line.startsWith("DEK-Info: ")));
+            // All of a line's end, which a second terminal in between makes \r\r\n
+            at = lineEnd;
+            while (at < afterCut.length() && afterCut.charAt(at) == '\r') at++;
+            if (at < afterCut.length() && afterCut.charAt(at) == '\n') at++;
+        }
+        return rest == 0 ? afterCut : marker("private-key") + afterCut.substring(rest);
+    }
+
     /** ASCII-only case-insensitive substring check matching Java regex {@code (?i)} without {@code (?u)}. */
     private static boolean containsAsciiIgnoreCase(String text, String lowerNeedle) {
         int nLen = lowerNeedle.length();

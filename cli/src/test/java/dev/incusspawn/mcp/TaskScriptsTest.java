@@ -816,6 +816,30 @@ class TaskScriptsTest {
         assertEquals("stderr-1.log\nrunner-1.log", Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr().toString());
     }
 
+    /** A key's lines hold no sign of what they are once its BEGIN line is cut off (#3594). */
+    @Test
+    void whatIsQuotedOfAKeyThatLostItsBeginLineIsNoneOfIt() throws Exception {
+        var body = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2";
+        var armour = "-".repeat(5); // apart, so that a secret scanner takes no literal here for a key
+        var key = armour + "BEGIN PRIVATE KEY" + armour + "\n" + (body + "\n").repeat(45) + armour + "END PRIVATE KEY" + armour + "\n";
+        var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t44-abc"));
+        Files.writeString(task.resolve("kind"), "agent\n");
+        Files.writeString(task.resolve("current"), "1\n");
+        Files.writeString(task.resolve("stderr-1.log"), key + "agent said\n");
+        Files.writeString(task.resolve("runner-1.log"), key + "runner said\n");
+        assertEquals("<isx:redacted:private-key>\nagent said\n<isx:redacted:private-key>\nrunner said",
+                Tasks.parse(sh(TaskScripts.status("t44-abc", 1000), "")).stderr().toString());
+
+        Files.writeString(task.resolve("stderr-1.log"), "x".repeat(3000));
+        Files.writeString(task.resolve("runner-1.log"), "runner said");
+        assertEquals(Printed.LINE_LEFT_OUT + "\nrunner said", Tasks.parse(sh(TaskScripts.status("t44-abc", 1000), "")).stderr().toString());
+
+        Files.writeString(home.resolve("claude-stderr"), key + "API error\n");
+        stub("claude", "cat \"$HOME/claude-stderr\" >&2; exit 1");
+        assertEquals("(the summary failed, exit 1, its stderr ends: <isx:redacted:private-key>\nAPI error)",
+                AskScript.parse(sh(AskScript.build("echo data", false, "q", "haiku"), "")).text());
+    }
+
     @Test
     void aCommandsOutputCutInsideAPasswordIsShownWithoutTheLineAndHandedOnAsPrinted() throws Exception {
         var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t41-abc"));

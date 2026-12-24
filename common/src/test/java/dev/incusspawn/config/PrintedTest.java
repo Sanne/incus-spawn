@@ -50,6 +50,118 @@ class PrintedTest {
         assertFalse(key.scrubbed().lastLines(1).text().contains(body), key.scrubbed().lastLines(1).text());
     }
 
+    private static final String KEY_LINE = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2";
+    /** Kept apart from the words it frames, so that a secret scanner takes no literal here for a key. */
+    private static final String ARMOUR = "-".repeat(5);
+    private static final String KEY = ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR + "\n" + (KEY_LINE + "\n").repeat(40)
+            + "AAAAB3Nz==\n" + ARMOUR + "END PRIVATE KEY" + ARMOUR + "\n";
+    private static final String NO_KEY = "<isx:redacted:private-key>";
+
+    /** Wherever a cut falls in a private key, what is left of it is not shown (#3594). */
+    @Test
+    void aKeyThatLostItsBeginLineIsNotShown() {
+        for (int cut : new int[] {5, 40, 60, 1500, KEY.length() - 60}) {
+            assertEquals(NO_KEY + "\nfatal: it broke", Printed.endOf(KEY.substring(cut) + "fatal: it broke\n").toString(), "cut at " + cut);
+        }
+        // Killed while it printed the key, so the END line is missing too
+        assertEquals(NO_KEY, Printed.endOf(KEY.substring(60, KEY.indexOf(ARMOUR + "END"))).toString());
+        // An encrypted one's body comes after headers of its own
+        assertEquals(NO_KEY, Printed.endOf("BEGIN\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A\n\n" + KEY_LINE + "\n" + KEY_LINE + "\n").toString());
+        assertEquals("one\ntwo", Printed.endOf("cut\none\ntwo\n").toString(), "a text with no key is whole");
+        var second = Printed.endOf("cut\none\n" + KEY + "two\n").toString();
+        assertEquals("one\n" + NO_KEY + "\ntwo", second, "a whole key after the cut takes nothing before it");
+    }
+
+    /** A cut line that ends in both leaves the line feed, which must not hide the key's lines after it. */
+    @Test
+    void aKeyWithCarriageReturnsIsNotShownEither() {
+        var body = (KEY_LINE + "\r\n").repeat(4);
+        assertEquals(NO_KEY, Printed.endOf(body.substring(10)).toString());
+        assertEquals(NO_KEY + "\nfatal: it broke", Printed.endOf(body.substring(10) + "AAAAB3Nz==\r\nfatal: it broke\r\n").toString());
+        // As two terminals, one inside the other, print it
+        assertEquals(NO_KEY, Printed.endOf(body.substring(10).replace("\r\n", "\r\r\n")).toString());
+    }
+
+    @Test
+    void aGapKeepsTheLastRedrawOfAProgressBar() {
+        var printed = Printed.endsOf("cloning\r 1%\r 2%\r https://bob:hun", "\n[a gap]\n", "ter2secret@git.example/x\r 98%\r 99%");
+        assertEquals("[a gap]\n 99%", printed.toString(), "the first line shows its last redraw, which was cut");
+    }
+
+    @Test
+    void aGapInsideAKeyShowsNoneOfItAndKeepsTheRest() {
+        var gap = "\n[a gap]\n";
+        var printed = Printed.endsOf("before\n" + KEY.substring(0, 700), gap, KEY.substring(1500) + "after\n");
+        assertEquals("before\n" + gap + NO_KEY + "\nafter", printed.toString());
+        assertTrue(printed.forParsing().contains(KEY_LINE), "handed on as printed");
+    }
+
+    /** A key whose header is kept before the gap runs on after it, whatever its lines look like, as in a text that was not cut. */
+    @Test
+    void aKeyOpenAtAGapHidesWhatFollowsUpToItsEnd() {
+        var gap = "\n[a gap]\n";
+        for (var line : List.of("k".repeat(52), "Dec 24 host isx[1]: " + "k".repeat(64))) {
+            for (var header : List.of(ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR, ARMOUR + "BEGIN \u001b[1mPRIVATE KEY" + ARMOUR)) {
+                var start = "one\n" + header + "\n" + line + "\n" + line.substring(0, 30);
+                var body = "kkkk\n" + line + "\n" + line + "\n";
+                var open = Printed.endsOf(start, gap, body + "last\n");
+                var ended = Printed.endsOf(start, gap, body + ARMOUR + "END PRIVATE KEY" + ARMOUR + "\nlast\n");
+                assertEquals("one\n" + gap + NO_KEY, open.toString());
+                assertEquals("one\n" + gap + NO_KEY + "\nlast", ended.toString());
+                assertEquals("one\n" + gap + NO_KEY, Printed.join(dev.incusspawn.util.BuildOutput.guestStreams(open, Printed.of("err"))).toString());
+            }
+        }
+        var whole = Printed.endsOf(KEY + "one\ntw", gap, "o\nlast\n");
+        assertEquals(NO_KEY + "\none\n" + gap + "last", whole.toString(), "a key that ended before the gap hides nothing after it");
+        var header = Printed.endsOf(ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR + "\nkk", gap, "kk\n" + "k".repeat(52) + "\n" + ARMOUR + "END PRIVATE KEY" + ARMOUR + "\nlast\n"
+                + ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR + "\n");
+        assertFalse(Printed.join(header, Printed.of("k".repeat(52))).toString().contains("kk"), "one stream's key may run on in the next");
+    }
+
+    /** A log's last lines may start inside a key, whose BEGIN line {@code tail -n} left behind. */
+    @Test
+    void aLogsLastLinesShowNoneOfAKeyTheyStartInside() {
+        var last = KEY.substring(KEY.indexOf('\n') + 1) + "after\n"; // 42 lines and one more
+        assertEquals(NO_KEY + "\nafter", Printed.of(last).asLastLines(42).toString());
+        assertEquals(NO_KEY, Printed.of(KEY.substring(0, KEY.indexOf(ARMOUR + "END"))).asLastLines(41).toString(), "said, not an empty log");
+        assertEquals("b\nc", Printed.of("a\nb\nc\n").asLastLines(2).toString());
+        assertEquals("b\nc", Printed.of("50%\ra\nb\nc\n").asLastLines(2).toString(), "a redraw is part of its line");
+        assertEquals("a\nb", Printed.of("a\nb\n").asLastLines(2).toString(), "the whole log");
+    }
+
+    @Test
+    void joinedPartsEachKnowTheirCut() {
+        var joined = Printed.join(Printed.endOf("ter2secret@git.example/x\none\n"), Printed.of("two\n"), Printed.endOf("cret@h/x\nthree\n"));
+        assertEquals("one\ntwo\nthree", joined.toString());
+        var url = Printed.join(Printed.of("https://bob:hunter2"), Printed.of("secret@git.example/x"));
+        assertFalse(url.toString().contains("hunter2"), "nothing was dropped between them: " + url);
+        assertEquals("https://bob:hunter2secret@git.example/x", url.toScrub(), "raw, for one scrub of all of it");
+    }
+
+    @Test
+    void theLastLineIsTakenOffWithoutForgettingTheCut() {
+        assertEquals("bound", Printed.endOf("ter2secret@git.example/x\nbound\n0").withoutLastLine().toString());
+        assertEquals(Printed.LINE_LEFT_OUT, Printed.endOf("ter2secret@git.example/x\n0").withoutLastLine().toString());
+        assertEquals("one\n[a gap]\nbound", Printed.endsOf("one\ntw", "[a gap]\n", "o\nbound\n0").withoutLastLine().toString());
+    }
+
+    /** As {@link #aCutLineIsLeftOutAfterTheScrubSoNothingItHidesIsShown}, wherever else a line is left out, and for a key with no END line. */
+    @Test
+    void nothingAnyLeftOutLineHidesIsShown() {
+        var hidden = "k".repeat(52);
+        for (var line : List.of("parse key: " + ARMOUR + "BEGIN PRIVATE KEY" + ARMOUR, "sending Authorization: Bearer")) {
+            var text = line + "\n" + hidden + "\n";
+            for (var printed : List.of(Printed.endOf(text), Printed.endsOf("one\ntw", "\n[a gap]\n", text), Printed.of(text).asLastLines(1),
+                    Printed.endOf(text).asLastLines(1), Printed.join(Printed.of("one\n"), Printed.endOf(text)),
+                    Printed.endOf(text + "0").withoutLastLine())) {
+                var streams = Printed.join(dev.incusspawn.util.BuildOutput.guestStreams(printed, printed)).toString();
+                for (var shown : List.of(printed.toString(), printed.toScrub(), streams, printed.scrubbedBy(t -> SecretRedactor.scrubText(t, java.util.Map.of()).text()))) {
+                    assertFalse(shown.contains(hidden) || shown.contains("parse") || shown.contains("sending"), shown);
+                }
+            }
+        }
+    }
+
     @Test
     void nothingPrintedIsEmpty() {
         assertEquals("", Printed.of(null).forParsing());

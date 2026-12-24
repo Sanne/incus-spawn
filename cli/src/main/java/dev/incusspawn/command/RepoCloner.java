@@ -1060,7 +1060,7 @@ class RepoCloner {
         // Prime output is not git, so use the last meaningful line for the
         // concise inline label; the full log is preserved and printed on failure.
         var first = combinedOutput(result);
-        if (!GuestProvisioning.untrustedCertificate(first)) {
+        if (!GuestProvisioning.untrustedCertificate(result)) {
             return PrimeRun.failed(command, first, lastNonEmptyLine(first).text(), false).exitedWith(result.exitCode());
         }
         onRetry.run();
@@ -1092,7 +1092,7 @@ class RepoCloner {
         // Both runs: the second may fail for another reason, and the first says why it ran.
         var second = combinedOutput(result);
         var both = first.strip() + leftUnbound + "\n--- isx-trust ran; the prime's second run ---\n" + second;
-        return GuestProvisioning.untrustedCertificate(second)
+        return GuestProvisioning.untrustedCertificate(result)
                 ? new PrimeRun(false, command, both.strip() + "\n--- isx ---\n" + UNTRUSTED_AFTER_BIND, STILL_UNTRUSTED, true, true, false).exitedWith(result.exitCode())
                 // The label is the second run's last line, from the log it ends, scrubbed whole (#1893 review)
                 : PrimeRun.failed(command, both, second.isBlank() ? "" : lastNonEmptyLine(both).text(), true)

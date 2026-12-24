@@ -1,5 +1,7 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.config.Printed;
+
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -62,9 +64,9 @@ final class CapturedOutput extends OutputStream {
         return total;
     }
 
-    /** The output as text: whole when it fit, else both ends around a line saying how much was left out. */
-    synchronized String text() {
-        if (tail == null) return head.toString(StandardCharsets.UTF_8);
+    /** The output: whole when it fit, else both ends around a line saying how much was left out. */
+    synchronized Printed text() {
+        if (tail == null) return Printed.of(head.toString(StandardCharsets.UTF_8));
         long afterHead = total - kept;
         int tailLength = (int) Math.min(afterHead, kept);
         var ordered = new byte[tailLength];
@@ -78,9 +80,9 @@ final class CapturedOutput extends OutputStream {
             var whole = new ByteArrayOutputStream(head.size() + tailLength);
             whole.writeBytes(head.toByteArray());
             whole.writeBytes(ordered);
-            return whole.toString(StandardCharsets.UTF_8);
+            return Printed.of(whole.toString(StandardCharsets.UTF_8));
         }
-        return head.toString(StandardCharsets.UTF_8) + "\n[isx left out " + left + " bytes of this output]\n"
-                + new String(ordered, StandardCharsets.UTF_8);
+        return Printed.endsOf(head.toString(StandardCharsets.UTF_8), "\n[isx left out " + left + " bytes of this output]\n",
+                new String(ordered, StandardCharsets.UTF_8));
     }
 }

@@ -675,10 +675,27 @@ There the line that lost its start, or the word that lost its end, is left out o
 **Why not:** a longer line is still cut somewhere, so the rule would be needed anyway.
 That line goes only once the whole text is scrubbed: it may hold what a credential on the next lines is known by, such as a private key's `BEGIN` marker or an `Authorization` header, so nothing the scrub would have redacted is shown.
 So the instance sends the end as it is and says whether it was cut (`TaskScripts.status`, `AskScript`), and no script decides what to leave out.
-A key whose marker the cut itself split or dropped is still not recognized, and is shown from the next line on.
 **What that gives up:** a coordinator that reads a file with a credential in it still receives the credential.
 **Alternative:** refuse to join a `Printed` at all.
 **Why not:** Java cannot refuse it, since `+` takes any object, so the join has to be the safe case.
+
+**A `Printed` knows where it was cut** (#3594).
+Each place that cut a text was first fixed alone, and the next one showed part of a password again.
+So whatever drops part of an output says so when it makes the `Printed`: `endOf` for a dropped start, `endsOf` for a dropped middle, `asLastLines` for a log's last lines.
+Each kept piece is scrubbed whole first, and only then loses the line the cut fell in, since that line may hold what the next ones are known by.
+A private key whose `BEGIN` marker the cut dropped is not recognized by that scrub.
+So what follows the cut also loses all up to an `END` line with no `BEGIN` before it, or the lines right after the cut that read as a key's body.
+A key that was open where a gap starts runs on after it, up to its `END` line, or through all that follows when there is none, as in an output that was not cut.
+`forParsing()` still gives the output as printed.
+Two streams shown together are joined with `Printed.join` and scrubbed once, since a key may run from one into the next.
+Code that joins an output to other text and scrubs the whole takes `toScrub()`: raw when nothing was dropped, and already scrubbed when something was.
+`PrintedGateTest` refuses a scrub of `forParsing()` or a new `Printed` made of it, since either forgets the cut.
+**What it gives up:** a gap in the middle loses up to a line on each side of the note that says how much was left out, and a first line that only looks like a key's body, such as a bare SHA-256 sum, is redacted.
+A line after a cut that only names a key's `END` marker hides everything from the cut to that marker, since nothing checks that the lines before it read as a key: a stricter check would show more rests of one.
+When a key was open where a gap starts and its `END` line fell in the gap, all that follows is redacted, and with it why the command failed.
+Three rests of a key are still shown when its `BEGIN` line was dropped and no `END` line follows: a last short line right after the line the cut fell in, a body in lines shorter than 60 characters, and a body whose lines carry a log's prefix.
+**Alternative:** a gate on `tail -c` and `head -c` in the guest's scripts.
+**Why not:** nearly all of them bound a value isx reads and never shows, so the gate would be a list of exceptions.
 
 **`guest` takes only scrubbed output** (#3163).
 The saved copies of what a guest printed were scrubbed, while the warning on the screen showed the same output as it came, and each caller kept the order "scrub, then show" by hand.
