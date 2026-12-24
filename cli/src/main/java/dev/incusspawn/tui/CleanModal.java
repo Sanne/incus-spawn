@@ -24,8 +24,9 @@ import static dev.incusspawn.tui.UsageFormat.gibShort;
 
 /**
  * The TUI's pool-cleanup dialog ({@code c}): what a scan of the pool found, a box per category
- * to clean, and then what the clean did. It owns its fields, their keys and its rendering; the
- * {@link Tui} scans the pool to open it, and runs the clean when it hands Enter back.
+ * to clean, that the clean is under way, and then what it did. It owns its fields, their keys and
+ * its rendering; the {@link Tui} scans the pool to open it, and runs the clean off the UI thread
+ * when it hands Enter back.
  */
 final class CleanModal {
 
@@ -168,17 +169,7 @@ final class CleanModal {
         constraints.add(Constraint.length(1)); // blank
         constraints.add(Constraint.length(1)); // the keys, on the last row
 
-        int modalHeight = constraints.size() + 2;
-        var modalArea = ModalRenderer.centerRect(screen, 54, modalHeight);
-        var block = Block.builder()
-                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
-                .title(modal.styledTitle(" Pool cleanup ", modal.border()))
-                .borderStyle(Style.EMPTY.fg(modal.border()))
-                .style(Style.EMPTY.bg(modal.bg()))
-                .padding(dev.tamboui.layout.Padding.horizontal(1))
-                .build();
-        modal.renderBlock(frame, block, modalArea);
-        var inner = block.inner(modalArea);
+        var inner = renderDialog(frame, screen, constraints.size() + 2);
 
         var rows = Layout.vertical().constraints(constraints).split(inner);
         int row = 0;
@@ -244,6 +235,34 @@ final class CleanModal {
         frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(rows.size() - 1));
     }
 
+    /** The empty dialog, {@code height} rows with its border; returns the area inside. */
+    private dev.tamboui.layout.Rect renderDialog(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen,
+                                                 int height) {
+        var modalArea = ModalRenderer.centerRect(screen, 54, height);
+        var block = Block.builder()
+                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
+                .title(modal.styledTitle(" Pool cleanup ", modal.border()))
+                .borderStyle(Style.EMPTY.fg(modal.border()))
+                .style(Style.EMPTY.bg(modal.bg()))
+                .padding(dev.tamboui.layout.Padding.horizontal(1))
+                .build();
+        modal.renderBlock(frame, block, modalArea);
+        return block.inner(modalArea);
+    }
+
+    /** While the clean runs: that it does, and the one key that does anything. */
+    void renderCleaningModal(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen) {
+        var rows = Layout.vertical()
+                .constraints(Constraint.length(1), Constraint.length(1), Constraint.length(1))
+                .split(renderDialog(frame, screen, 5));
+        frame.renderWidget(Paragraph.from(Line.from(
+                Span.styled(modal.spinner() + " ", Style.EMPTY.fg(theme.statusWarning()).bg(modal.bg())),
+                Span.styled("Cleaning the storage pool", Style.EMPTY.fg(modal.fg()).bg(modal.bg())))), rows.get(0));
+        var hintSpans = new ArrayList<Span>();
+        modal.addKey(hintSpans, "Ctrl+C", "Quit isx");
+        frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(2));
+    }
+
     private Line cleanCheckLine(String text) {
         return Line.from(List.of(
                 Span.styled(Glyphs.DONE + " ", Style.EMPTY.fg(theme.statusSuccess()).bg(modal.bg())),
@@ -307,18 +326,7 @@ final class CleanModal {
                     Style.EMPTY.fg(modal.warn()).bg(modal.bg())));
         }
 
-        int width = 54;
-        int modalHeight = lines.size() + 4;
-        var modalArea = ModalRenderer.centerRect(screen, width, modalHeight);
-        var block = Block.builder()
-                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
-                .title(modal.styledTitle(" Pool cleanup ", modal.border()))
-                .borderStyle(Style.EMPTY.fg(modal.border()))
-                .style(Style.EMPTY.bg(modal.bg()))
-                .padding(dev.tamboui.layout.Padding.horizontal(1))
-                .build();
-        modal.renderBlock(frame, block, modalArea);
-        var inner = block.inner(modalArea);
+        var inner = renderDialog(frame, screen, lines.size() + 4);
 
         var rows = Layout.vertical()
                 .constraints(Constraint.fill(), Constraint.length(1), Constraint.length(1))
