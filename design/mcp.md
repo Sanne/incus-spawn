@@ -886,7 +886,15 @@ A record with an id and no target is a machine an older isx added for the name, 
 herdr cannot change a machine's target, so the next start removes that machine and adds the instance again, once; one it cannot remove is kept, warned about once and recorded as reaching the name.
 So later starts check one file and run no command, a copy or a renamed instance gets a record of its own, and an untrusted build is not retried or reported again on every start.
 A failed add (a timeout, a refused connection) is tried once more, on the next start, since the guest's sshd may not have been up; a second failure warns with the command to run and is recorded as not added (Sanne's decision on #1823).
-A destroy removes only the recorded machine: herdr may hold a machine the user added for a real host that shares the instance's name, which a match on the SSH target alone would have removed.
+`retry` is recorded before the add, not after it failed, because the add runs beside the shell and isx may exit before herdr answers, such as when the person closes the terminal (#3458).
+herdr may have saved the machine by then, and a second `machine add` of the same target saves a second machine.
+So a start or destroy that finds `retry` first asks `herdr machine list` for a machine at the start alias, which only isx gives a machine, and records or removes that one.
+A start that cannot list the machines adds nothing and leaves `retry` for the next start.
+hc and Rex record `retry` before their add too, and find the machine or host it left by the instance's name and target.
+A user can have given an entry of their own both, so isx lists hc's machines and Rex's hosts once before the first add, and records `-` when such an entry is already there.
+That is one more local command on an instance's first start, beside the shell, and without it a destroy after a cut-off add could remove the user's entry.
+What this gives up: an add that was cut off counts as the first of the two tries, so a failure on the next start is final and warned.
+A destroy removes only the machine isx added: herdr may hold a machine the user added for a real host that shares the instance's name, which a match on the SSH target alone would have removed.
 The TUI's instance details name the tools that registered the instance, from the same records, read when they open rather than on every frame.
 A stamp on the instance was the first version: a copy carries it, it is gone once the instance is, and writing it cost a request on the start path.
 A host half is built-in Java, never a definition's: a cloned repository's tool must not make isx run host commands, and an instance built from a project-local definition gets none, since such a tool may share a built-in's name.
@@ -903,7 +911,7 @@ So the alias would start every stopped instance again soon after each stop, and 
 What this gives up: hc shows the machine unreachable while the instance is stopped, and a person starts it with isx rather than from the herdr app.
 hc's machine id is the remote core's, which a copy of the instance's home shares, so a machine is isx's only with the recorded id and the instance's name as its target.
 A destroy removes it by the name hc lists now, since `hc machine rm` takes no id and the user may have renamed it.
-A first add that timed out after hc saved the machine answers `name_taken` on the retry; the listed machine of that name and target is then adopted, and any other machine of the name is the user's, recorded `-` and never touched.
+A first add that timed out or was cut off after hc saved the machine answers `name_taken` on the retry; the listed machine of that name and target is then adopted, and any other machine of the name is the user's, recorded `-` and never touched.
 A copy made by `isx branch --from` or `create_instance(from_instance)` carries the core's id in its home, and hc answers its add with `already_added`.
 When the copy's id, read over ssh, is the one isx recorded for another instance's machine, isx stops the copy's core and deletes its `core.json`, as hc's own hint says, and adds it again.
 The core makes itself a new id and keeps its terminals, so the copy is a machine of its own.
@@ -923,7 +931,7 @@ Debian, Ubuntu and CPAN ship an unrelated `rex`, the Perl deployment tool, whose
 So isx runs `rex` only after `rex version` printed Superlogical's `rex <version>` and `api: revision` lines, and runs every `rex` in an empty directory under its records, never the directory isx was started in (`HostCommands.run` with a directory).
 With another `rex` first on the PATH, the instance is recorded `-` with one note, and a destroy keeps a recorded id for a later isx with Rex.
 Rex runs ssh with `BatchMode=yes`, so the add waits, like herdr's, until the instance's Host block, the Include and its pinned host key are in place.
-The record holds the id Rex gave the host (`host:<uuid>`), `-` or `retry`; a destroy removes the host Rex lists under that id, never the label alone, so a host the user added under the instance's name survives.
+The record holds the id Rex gave the host (`host:<uuid>`), `-` or `retry`; a destroy removes the host Rex lists under that id, or for `retry` the one with both the name and isx's endpoint, never the label alone, so a host the user added under the instance's name survives.
 An add Rex refuses because that label is taken is recorded as `-` and never retried.
 In the guest, the tool enables the package's `rex.socket` for every user and lingers agentuser, so the server starts with the user manager at boot and outlives every login.
 `isx-rex-session.service` then starts a session named `main` when the server has none, because a server with no session lists nothing for the host's Rex to attach to; the server keeps its sessions across its own restarts, so the session is made once.

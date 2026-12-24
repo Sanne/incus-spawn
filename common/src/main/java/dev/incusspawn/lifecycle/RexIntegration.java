@@ -43,8 +43,9 @@ import static dev.incusspawn.util.TerminalText.literal;
  *
  * <p>What isx did is recorded on the host, one file per instance name in {@code records}: the id
  * Rex gave the host isx added, or {@link #NOT_ADDED} when it decided not to (an untrusted build, a
- * host of that label the user has) or could not, or {@link #RETRY} after a first failed add, which
- * the next start tries once more. A destroy removes only the recorded id, never a host the user
+ * host of that label the user has) or could not, or {@link #RETRY} from before an add until its
+ * outcome is known, and after a first failed one, which the next start tries once more. A destroy
+ * removes only the recorded id, or for {@link #RETRY} the host an add left, never one the user
  * added under the same label, and a destroy with no record runs nothing. A destroy while Rex is not
  * on the {@code PATH} keeps the id in {@code .orphaned/}, and a later start or destroy with Rex
  * removes it.
@@ -61,7 +62,10 @@ public final class RexIntegration implements HostIntegration {
     static final String TOOL = "rex";
     /** Recorded when isx added no host for the instance, so it neither retries nor removes one. */
     static final String NOT_ADDED = "-";
-    /** Recorded after a first failed add: the next start tries once more, as herdr's does. */
+    /**
+     * Recorded before an add and kept after a first one that failed or never answered (a timeout,
+     * isx exiting, #3458): the next start tries once more, as herdr's does.
+     */
     static final String RETRY = "retry";
     /** {@code rex hosts add} writes only to the home server, which is usually this machine's own. */
     static final Duration QUICK = Duration.ofSeconds(20);
@@ -265,27 +269,33 @@ public final class RexIntegration implements HostIntegration {
             var now = firstLine(name.value());
             if (now != null && !RETRY.equals(now)) return;
             var retrying = RETRY.equals(now);
+            if (!retrying) {
+                // Asked before RETRY is recorded: a host found on a retry is taken as isx's own
+                if (earlierAddOrNull(name.value()) != null) {
+                    notAddedNameTaken(name.value(), shown, out);
+                    return;
+                }
+                // Before the add, so one isx does not live to see the end of is looked for (#3458)
+                record(name.value(), RETRY);
+            }
             var add = new ArrayList<>(List.of("hosts", "add", "--", name.value()));
             add.addAll(wanted);
             var added = rex(add.toArray(String[]::new));
             if (!added.ok()) {
                 if (added.output().contains("already exists")) {
-                    // A first add that timed out after Rex saved the host: isx's own, at its endpoint
-                    var earlier = retrying ? earlierAdd(name.value()) : null;
+                    // A first add that timed out or was cut off after Rex saved the host: isx's own, at its endpoint
+                    var earlier = retrying ? earlierAddOrNull(name.value()) : null;
                     if (earlier != null) {
                         // Saved with the endpoints of its own attempt: the next start brings them in step
                         record(name.value(), earlier.id(), earlier.endpoints());
                         out.step(format("Added %s to Rex.", shown));
                         return;
                     }
-                    // The user's own host of that label, which isx never replaces or removes
-                    out.step(format("Not adding %s to Rex: it already has a host of that name.", shown));
-                    record(name.value(), NOT_ADDED);
+                    notAddedNameTaken(name.value(), shown, out);
                     return;
                 }
                 if (!retrying) {
                     out.step(format("Could not add %s to Rex yet (%s); isx tries again on its next start.", shown, added.lastLine()));
-                    record(name.value(), RETRY);
                     return;
                 }
                 out.warn(format("Could not add %s to Rex: %s", shown, added.lastLine()),
@@ -307,6 +317,12 @@ public final class RexIntegration implements HostIntegration {
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to Rex", shown));
         }
+    }
+
+    /** The user's own host has the label, which isx never replaces or removes. */
+    private void notAddedNameTaken(String name, TerminalText shown, Output out) throws IOException {
+        out.step(format("Not adding %s to Rex: it already has a host of that name.", shown));
+        record(name, NOT_ADDED);
     }
 
     /**
@@ -466,6 +482,11 @@ public final class RexIntegration implements HostIntegration {
         try {
             var id = recordedId(name.value());
             var rex = Boolean.TRUE.equals(superlogical());
+            if (id == null && rex && RETRY.equals(firstLine(name.value()))) {
+                // An add whose answer isx never saw may have saved the host
+                var earlier = earlierAdd(name.value());
+                if (earlier != null) id = earlier.id();
+            }
             if (id != null && !rex) {
                 // Kept so a later isx with Rex removes it, but not under the name: a new instance
                 // of that name must not be taken as already added
@@ -589,19 +610,24 @@ public final class RexIntegration implements HostIntegration {
     private record Listed(String id, List<String> endpoints) {}
 
     /**
-     * The host a first add that timed out saved, or null: labelled {@code name}, reached at
+     * The host an add isx saw no answer of saved, or null: labelled {@code name}, reached at
      * {@code ssh://<name>} first and otherwise at {@code https://} URLs alone, as isx adds it,
      * whatever the bridge served when that add ran.
      */
     private Listed earlierAdd(String name) {
+        return listed().stream()
+                .filter(h -> name.equalsIgnoreCase(h.pathText("label", "")))
+                .map(h -> new Listed(h.pathText("id", ""), h.path("endpoints").asList().stream().map(e -> e.asText("")).toList()))
+                .filter(h -> HOST_ID.matcher(h.id()).matches())
+                .filter(h -> !h.endpoints().isEmpty() && h.endpoints().getFirst().equals(endpoint(name))
+                        && h.endpoints().stream().skip(1).allMatch(e -> e.startsWith("https://")))
+                .findFirst().orElse(null);
+    }
+
+    /** {@link #earlierAdd}, or null when Rex could not list its hosts. */
+    private Listed earlierAddOrNull(String name) {
         try {
-            return listed().stream()
-                    .filter(h -> name.equalsIgnoreCase(h.pathText("label", "")))
-                    .map(h -> new Listed(h.pathText("id", ""), h.path("endpoints").asList().stream().map(e -> e.asText("")).toList()))
-                    .filter(h -> HOST_ID.matcher(h.id()).matches())
-                    .filter(h -> !h.endpoints().isEmpty() && h.endpoints().getFirst().equals(endpoint(name))
-                            && h.endpoints().stream().skip(1).allMatch(e -> e.startsWith("https://")))
-                    .findFirst().orElse(null);
+            return earlierAdd(name);
         } catch (RuntimeException e) {
             return null;
         }

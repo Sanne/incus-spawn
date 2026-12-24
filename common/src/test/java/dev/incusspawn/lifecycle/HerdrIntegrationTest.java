@@ -42,6 +42,8 @@ class HerdrIntegrationTest {
         final Map<String, Result> answers = new HashMap<>();
         /** Run after a remove succeeded, before isx deletes its record. */
         Runnable afterRemove = () -> {};
+        /** Run once herdr saved the machine, before isx gets its answer. */
+        Runnable duringAdd = () -> {};
 
         FakeHost(boolean hasHerdr) {
             this.hasHerdr = hasHerdr;
@@ -60,6 +62,7 @@ class HerdrIntegrationTest {
             var line = String.join(" ", command);
             ran.add(line);
             if (line.startsWith("herdr machine remove")) afterRemove.run();
+            if (line.startsWith("herdr machine add")) duringAdd.run();
             return answers.entrySet().stream().filter(e -> line.startsWith(e.getKey())).map(Map.Entry::getValue)
                     .findFirst().orElse(new Result(127, "not scripted: " + line));
         }
@@ -233,6 +236,61 @@ class HerdrIntegrationTest {
         assertEquals(List.of(), retry.events(RecordingOutput.Kind.WARN));
         assertEquals(List.of("Added ws to herdr."), retry.events(RecordingOutput.Kind.STEP).stream()
                 .map(RecordingOutput.Event::msg).toList());
+    }
+
+    /** The start that ends isx while herdr adds the machine: herdr saves it, and isx records nothing after. */
+    private void startCutOffDuringTheAdd(FakeHost host, FakeIncusDaemon daemon) {
+        host.answers.put("herdr machine list --json", new HostCommands.Result(0,
+                "[{\"id\":\"" + USERS + "\",\"target\":\"ws\"},{\"id\":\"" + ID + "\",\"target\":\"" + TARGET + "\"}]"));
+        host.duringAdd = () -> { throw new Killed(); };
+        assertThrows(Killed.class, () -> started(herdr(host), daemon, "ws"));
+        host.duringAdd = () -> {};
+        host.ran.clear();
+    }
+
+    /** isx exiting in the middle of a host command: nothing after it runs. */
+    static final class Killed extends Error {
+    }
+
+    /** The next start records the machine a cut-off add saved, rather than adding a second (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsFoundByTheNextStart() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        startCutOffDuringTheAdd(host, daemon);
+
+        var next = started(herdr(host), daemon, "ws");
+
+        assertEquals(List.of("herdr machine list --json"), host.ran, "no second add");
+        assertEquals(ID + "\n" + TARGET, recorded("ws"), "the machine at the start alias, not the user's at the name");
+        assertEquals(List.of("Added ws to herdr."), next.events(RecordingOutput.Kind.STEP).stream()
+                .map(RecordingOutput.Event::msg).toList());
+    }
+
+    /** A destroy with no start in between removes the machine a cut-off add saved (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsRemovedByADestroy() {
+        var host = new FakeHost(true);
+        startCutOffDuringTheAdd(host, daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false))));
+
+        assertTrue(herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
+
+        assertEquals("herdr machine remove " + ID, host.ran.getLast());
+        assertFalse(Files.exists(records.resolve("ws")));
+    }
+
+    /** While herdr cannot say whether it saved the machine, adding could make a second: the next start asks again. */
+    @Test
+    void aRetryAddsNothingWhileHerdrCannotListItsMachines() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        Files.writeString(records.resolve("ws"), HerdrIntegration.RETRY + "\n");
+        host.answers.put("herdr machine list --json", new HostCommands.Result(1, "error: locked"));
+
+        started(herdr(host), daemon, "ws");
+
+        assertEquals(List.of("herdr machine list --json"), host.ran);
+        assertEquals(HerdrIntegration.RETRY, recorded("ws"));
     }
 
     /**

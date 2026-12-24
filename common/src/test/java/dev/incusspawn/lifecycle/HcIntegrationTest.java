@@ -57,6 +57,11 @@ class HcIntegrationTest {
         final Map<String, java.util.ArrayDeque<Result>> once = new HashMap<>();
         /** Run after a remove succeeded, before isx deletes its record. */
         Runnable afterRemove = () -> {};
+        /** Whether isx has recorded nothing of the instance yet: hc then lists {@link #usersOwn} alone. */
+        java.util.function.BooleanSupplier beforeFirstAdd = () -> false;
+        String[] usersOwn = {};
+        /** Run once hc saved the machine, before isx gets its answer. */
+        Runnable duringAdd = () -> {};
 
         FakeHost(boolean hasHc) {
             this.hasHc = hasHc;
@@ -75,6 +80,9 @@ class HcIntegrationTest {
             var line = String.join(" ", command);
             ran.add(line);
             if (line.startsWith("hc machine rm")) afterRemove.run();
+            if (line.startsWith("hc machine add")) duringAdd.run();
+            // Nothing is listed before the first add saved it, unless a record says isx added it earlier
+            if (line.equals("hc machine ls --json") && beforeFirstAdd.getAsBoolean()) return listing(usersOwn);
             var next = once.entrySet().stream().filter(e -> line.startsWith(e.getKey()) && !e.getValue().isEmpty())
                     .map(e -> e.getValue().poll()).findFirst();
             if (next.isPresent()) return next.get();
@@ -83,7 +91,14 @@ class HcIntegrationTest {
         }
     }
 
+    /** Whether a destroy without hc left a machine to remove. */
+    private boolean orphans() {
+        var left = records.resolve(".orphaned").toFile().list();
+        return left != null && left.length > 0;
+    }
+
     private HcIntegration herdr(FakeHost host) {
+        host.beforeFirstAdd = () -> !Files.exists(records.resolve("ws")) && !Files.exists(records.resolve("ws-2")) && !orphans();
         return new HcIntegration(host, () -> records, (name, ip) -> true);
     }
 
@@ -121,7 +136,7 @@ class HcIntegrationTest {
         var herdr = herdr(host);
 
         var first = started(herdr, daemon, "ws");
-        assertEquals(List.of(ADD), host.ran, "the instance's own Host block, never the start alias");
+        assertEquals(List.of("hc machine ls --json", ADD), host.ran, "the instance's own Host block, never the start alias");
         assertEquals(ID, recorded("ws"));
         assertEquals(List.of("Added ws to hc."), steps(first));
         assertTrue(herdr.done("ws"));
@@ -193,7 +208,7 @@ class HcIntegrationTest {
         assertEquals(List.of("Not adding ws to hc yet: ssh ws does not reach it through isx's SSH config."), steps(recorded));
 
         started(herdr(host), daemon, "ws");
-        assertEquals(List.of(ADD), host.ran, "added once ssh reaches it");
+        assertEquals(List.of("hc machine ls --json", ADD), host.ran, "added once ssh reaches it");
     }
 
     @Test
@@ -261,6 +276,50 @@ class HcIntegrationTest {
         assertEquals(List.of("Could not add ws to hc yet (hc did not answer in time); isx tries again on its next start."), steps(first));
     }
 
+    /** isx exiting in the middle of a host command: nothing after it runs. */
+    static final class Killed extends Error {
+    }
+
+    /** The start that ends isx while hc adds the machine: hc saves it, and isx records nothing after. */
+    private void startCutOffDuringTheAdd(FakeHost host, FakeIncusDaemon daemon) {
+        host.duringAdd = () -> { throw new Killed(); };
+        assertThrows(Killed.class, () -> started(herdr(host), daemon, "ws"));
+        host.duringAdd = () -> {};
+        host.answers.put("hc machine add", error(1, "name_taken", "a machine named ws exists"));
+        host.ran.clear();
+    }
+
+    /** The next start takes the machine a cut-off add saved as isx's own, not the user's (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsFoundByTheNextStart() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        startCutOffDuringTheAdd(host, daemon);
+        assertEquals(List.of("Added ws to hc."), steps(started(herdr(host), daemon, "ws")));
+        assertEquals(ID, recorded("ws"));
+    }
+
+    /** The user's own machine at the instance's name is known before the add, so an exit cannot make it isx's. */
+    @Test
+    void theUsersOwnMachineIsFoundBeforeTheFirstAdd() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        host.usersOwn = new String[] {machine(USERS, "ws", "ws")};
+        assertEquals(List.of("Not adding ws to hc: it already has a machine of that name."), steps(started(herdr(host), daemon, "ws")));
+        assertEquals(List.of("hc machine ls --json"), host.ran, "never added");
+        assertEquals(HcIntegration.NOT_ADDED, recorded("ws"));
+    }
+
+    /** A destroy with no start in between removes the machine a cut-off add saved (#3458). */
+    @Test
+    void anAddCutOffByIsxExitingIsRemovedByADestroy() {
+        var host = new FakeHost(true);
+        startCutOffDuringTheAdd(host, daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false))));
+        assertTrue(herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound()));
+        assertEquals("hc machine rm ws --json", host.ran.getLast());
+        assertFalse(Files.exists(records.resolve("ws")));
+    }
+
     /** The retry that works records the machine, with no warning. */
     @Test
     void aRetryThatWorksRecordsTheMachine() throws Exception {
@@ -283,7 +342,7 @@ class HcIntegrationTest {
         host.answers.put("hc machine add", error(1, "name_taken", "\\\"ws\\\" is already a machine here"));
         var herdr = herdr(host);
         var recorded = started(herdr, daemon, "ws");
-        assertEquals(List.of(ADD), host.ran, "not even listed: a first add cannot have saved it");
+        assertEquals(List.of("hc machine ls --json", ADD), host.ran, "not listed again: a first add cannot have saved it");
         assertEquals(List.of("Not adding ws to hc: it already has a machine of that name."), steps(recorded));
         assertEquals(HcIntegration.NOT_ADDED, recorded("ws"));
         assertTrue(herdr.done("ws"));
@@ -448,15 +507,16 @@ class HcIntegrationTest {
                 recorded.events(RecordingOutput.Kind.WARN));
     }
 
-    /** A record of no machine is only forgotten. */
+    /** A record of no machine, or of an add that saved none, is only forgotten; the user's own machine stays. */
     @Test
     void aRecordWithoutAMachineIsOnlyForgotten() throws Exception {
         var host = new FakeHost(true);
+        host.answers.put("hc machine ls --json", listing(machine(USERS, "ws2", "real-host")));
         Files.writeString(records.resolve("ws"), HcIntegration.NOT_ADDED + "\n");
         Files.writeString(records.resolve("ws2"), HcIntegration.RETRY + "\n");
         herdr(host).destroyed(InstanceName.of("ws"), BuildOutput.bound());
         herdr(host).destroyed(InstanceName.of("ws2"), BuildOutput.bound());
-        assertEquals(List.of(), host.ran);
+        assertEquals(List.of("hc machine ls --json"), host.ran, "asked only for the add that may have saved one");
         assertFalse(Files.exists(records.resolve("ws")));
         assertFalse(Files.exists(records.resolve("ws2")));
     }
@@ -492,9 +552,9 @@ class HcIntegrationTest {
 
         var recorded = started(herdr(host), daemon, "ws-2");
 
-        assertEquals(List.of(COPY_ADD, READ_CORE, "hc machine ls --json", RESET_CORE, COPY_ADD),
+        assertEquals(List.of("hc machine ls --json", COPY_ADD, READ_CORE, "hc machine ls --json", RESET_CORE, COPY_ADD),
                 host.ran.stream().map(l -> l.startsWith(READ_CORE) ? READ_CORE : l.startsWith(RESET_CORE) ? RESET_CORE : l).toList());
-        var reset = host.ran.get(3);
+        var reset = host.ran.get(4);
         assertTrue(reset.contains("\"" + ID + "\"' \"$f\" || exit 3"), "only while the copy's core still holds that id: " + reset);
         assertTrue(reset.contains("hc server stop"), reset);
         assertEquals(List.of("Giving ws-2 its own id in hc: it is a copy of ws.", "Added ws-2 to hc."), steps(recorded));
@@ -577,7 +637,7 @@ class HcIntegrationTest {
         host.answers.put("hc machine add", new HostCommands.Result(0, machine(next, "ws", "ws")));
         started(herdr(host), daemon, "ws");
 
-        assertEquals(List.of("hc machine ls --json", "hc machine rm ws --json", ADD), host.ran);
+        assertEquals(List.of("hc machine ls --json", "hc machine rm ws --json", "hc machine ls --json", ADD), host.ran);
         assertFalse(Files.exists(records.resolve(".orphaned").resolve(ID + ".ws")), "forgotten once removed");
         assertEquals(next, recorded("ws"), "the new ws has its own machine");
     }
