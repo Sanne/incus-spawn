@@ -50,6 +50,9 @@ A host with both herdr and `hc` gets each instance in both.
 
 [Rex](https://pkgs.superlogical.com/rex/) is a terminal multiplexer whose client lists hosts and reaches their sessions over SSH.
 
+This integration is a preview, and how it works may change.
+On a Mac you still add each instance to the Rex app by hand, as shown below.
+
 1. Install Rex on your host, Linux or macOS.
    isx works only with Superlogical's Rex, and leaves the unrelated Perl tool also named `rex` alone.
    On a Mac the Rex app is enough: isx finds the `rex` the app installed when your `PATH` has none.
