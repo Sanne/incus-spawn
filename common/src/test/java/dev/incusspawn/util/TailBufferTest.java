@@ -32,13 +32,13 @@ class TailBufferTest {
         assertTrue(b.truncated());
         assertEquals("ne 999\n", b.text().forParsing().substring(1));
         assertEquals(8, b.text().forParsing().length());
-        assertEquals("line 999", b.lastLine());
+        assertEquals("", b.lastLine(), "the only line kept lost its start");
         assertTrue(b.total() > 8000);
     }
 
     @Test
     void lastLineSkipsBlankAndUnicodeWhitespaceLinesAndCapsLength() {
-        var b = new TailBuffer(64);
+        var b = new TailBuffer(1024);
         write(b, "  first line  \n");
         write(b, "   \t\r\n");
         write(b, "\u2003\u2003\n"); // em spaces are stripped by String.strip()
@@ -51,5 +51,19 @@ class TailBufferTest {
         // Single-byte writes update lastLine once terminated
         for (byte c : "done\n".getBytes(StandardCharsets.UTF_8)) b.write(c);
         assertEquals("done", b.lastLine());
+    }
+
+    /** No cut, at 200 characters or by the capacity, and no line still being printed shows part of a password. */
+    @Test
+    void lastLineHoldsNoUrlPassword() {
+        var b = new TailBuffer(1024);
+        write(b, "x".repeat(170) + " https://bob:hunter2secret" + "z".repeat(40) + "@git.example/x\n");
+        assertFalse(b.lastLine().contains("hunter2"), b.lastLine());
+        write(b, "cloning\nhttps://bob:hunter2");
+        assertEquals("cloning", b.lastLine());
+
+        var small = new TailBuffer(32);
+        write(small, "https://bob:hunter2secret@git.example/x\n");
+        assertEquals("", small.lastLine());
     }
 }
