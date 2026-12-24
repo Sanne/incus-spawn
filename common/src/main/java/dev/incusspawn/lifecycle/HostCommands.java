@@ -31,6 +31,14 @@ public interface HostCommands {
     boolean onPath(String command);
 
     /**
+     * Whether {@code file} is an executable file on this host; looked at, never run. For a program
+     * whose installer leaves it off the {@code PATH}, as the Rex app for macOS does.
+     */
+    default boolean executable(java.nio.file.Path file) {
+        return false;
+    }
+
+    /**
      * Run {@code command} with no stdin, killed after {@code timeout}, and with
      * {@link dev.incusspawn.ssh.SshKeyManager#NO_START_ENV} set, so no ssh it runs starts an instance.
      */

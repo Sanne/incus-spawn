@@ -20,6 +20,11 @@ class SystemHostCommands implements HostCommands {
     }
 
     @Override
+    public boolean executable(java.nio.file.Path file) {
+        return java.nio.file.Files.isRegularFile(file) && java.nio.file.Files.isExecutable(file);
+    }
+
+    @Override
     public Result run(Duration timeout, List<String> command, java.nio.file.Path directory) {
         var ready = Subprocess.command(command).timeout(timeout).noInput().merged(OUTPUT_LIMIT)
                 .env(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1");

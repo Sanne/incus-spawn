@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
@@ -33,8 +34,8 @@ import static dev.incusspawn.util.TerminalText.literal;
  * The host half of the {@code rex} tool (#2647): an instance whose template installs Rex is added to
  * the host's Rex hosts on its first start, labelled with its name and reached at {@code ssh://<name>},
  * and removed when it is destroyed. So the host's Rex lists the instance and the session the tool
- * starts in it, with no {@code rex hosts add} by hand. Only when the host has {@code rex} on its
- * {@code PATH}, on Linux and macOS alike.
+ * starts in it, with no {@code rex hosts add} by hand. Only when the host has {@code rex}: on its
+ * {@code PATH}, on Linux and macOS alike, or on a Mac inside the Rex app ({@link #appClis}).
  *
  * <p>The endpoint is the instance's own Host block, never its start alias: a stopped instance stays
  * stopped when Rex tries to reach it, and {@code isx start} or {@code isx shell} starts it. Unlike
@@ -87,6 +88,20 @@ public final class RexIntegration implements HostIntegration {
     private static final String NONE = "-";
     /** Recorded in place of the bridge when Rex could not be brought in step with it: no state is ever this. */
     private static final String UNSETTLED = "retry";
+    /** Where the Rex app for macOS keeps its CLI, under the directory the app is in. */
+    static final String APP_CLI = "Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
+
+    /**
+     * Where a Mac may hold the Rex app's CLI, and nothing on any other host. The app's own
+     * installer puts no {@code rex} on the {@code PATH}: only its terminals have one, and only a
+     * Homebrew install links it. So without this an isx started from any other terminal finds no
+     * Rex on a Mac that has it.
+     */
+    static List<Path> appClis() {
+        if (!dev.incusspawn.Platform.isMacOS()) return List.of();
+        return List.of(Path.of("/Applications").resolve(APP_CLI),
+                dev.incusspawn.Environment.home().resolve("Applications").resolve(APP_CLI));
+    }
 
     /**
      * How the proxy's Rex bridge treats an instance, from its config alone: the one rule the
@@ -139,16 +154,21 @@ public final class RexIntegration implements HostIntegration {
         return tailscaleUrl(config, RexBridgeState.read());
     }
 
-    /** {@link #superlogical}, once answered: null until then. */
-    private volatile Boolean superlogical;
+    /** What {@link #superlogical} found of {@code program}, which holds for no other. */
+    private record Verdict(String program, boolean superlogical) {}
+
+    /** {@link #superlogical}'s last answer, null until there is one. */
+    private volatile Verdict verdict;
 
     private final HostCommands host;
     private final Supplier<Path> records;
     private final BiPredicate<String, String> reachable;
     private final Supplier<Path> bridgeState;
+    private final Supplier<List<Path>> appClis;
 
     public RexIntegration(HostCommands host, Supplier<Path> records) {
-        this(host, records, HerdrIntegration.SshAlias.MANAGED::resolves, dev.incusspawn.Environment::rexBridgeStateFile);
+        this(host, records, HerdrIntegration.SshAlias.MANAGED::resolves, dev.incusspawn.Environment::rexBridgeStateFile,
+                RexIntegration::appClis);
     }
 
     /**
@@ -162,10 +182,40 @@ public final class RexIntegration implements HostIntegration {
     /** @param bridgeState where the proxy publishes what its Rex bridge serves ({@link RexBridgeState}) */
     RexIntegration(HostCommands host, Supplier<Path> records, BiPredicate<String, String> reachable,
                    Supplier<Path> bridgeState) {
+        this(host, records, reachable, bridgeState, List::of);
+    }
+
+    /** @param appClis where the Rex app's CLI may be, asked for only when no {@code rex} is on the {@code PATH} */
+    RexIntegration(HostCommands host, Supplier<Path> records, BiPredicate<String, String> reachable,
+                   Supplier<Path> bridgeState, Supplier<List<Path>> appClis) {
+        this.appClis = appClis;
         this.host = host;
         this.records = records;
         this.reachable = reachable;
         this.bridgeState = bridgeState;
+    }
+
+    /**
+     * The {@code rex} to run, or null when the host has none: the one on the {@code PATH}, else
+     * the first of {@link #appClis} that is there. Looked up, never run.
+     */
+    private String program() {
+        if (host.onPath(TOOL)) return TOOL;
+        for (var cli : appClis.get()) {
+            if (host.executable(cli)) return cli.toString();
+        }
+        return null;
+    }
+
+    /** How a message names the {@code rex} isx found. */
+    private TerminalText foundRex() {
+        return literal(host.onPath(TOOL) ? "the rex on the PATH" : "the rex in the Rex app");
+    }
+
+    /** The {@code rex} a person types in a command isx suggests: the app's by its path, since no {@code PATH} has it. */
+    private TerminalText typedRex() {
+        var program = program();
+        return program == null || program.equals(TOOL) ? literal(TOOL) : line(Container.shellQuote(program));
     }
 
     /** The endpoint Rex is given: the instance's Host block in isx's SSH config, which sets its user. */
@@ -223,17 +273,17 @@ public final class RexIntegration implements HostIntegration {
         var wanted = endpoints(name.value(), url);
         withRex(name, instance, url, wanted, out);
         // Settled once no host isx added holds other endpoints than the bridge now serves, or when
-        // the rex on the PATH is not Superlogical's, which isx never asks to edit anything. Not
-        // while rex is off the PATH: a later start with it brings the host in step
+        // the rex isx found is not Superlogical's, which isx never asks to edit anything. Not
+        // while the host has no rex: a later start with it brings the host in step
         var settled = recordedId(name.value()) == null || recordedEndpoints(name.value()).equals(wanted)
-                || host.onPath(TOOL) && Boolean.FALSE.equals(superlogical());
+                || program() != null && Boolean.FALSE.equals(superlogical());
         recordSeen(name, url, settled ? bridgeKey(state) : UNSETTLED, out);
     }
 
     /** Add the instance to the host's Rex, or keep isx's own host there in step with {@code wanted}. */
     private void withRex(InstanceName name, JqValue instance, Optional<String> url, List<String> wanted, Output out) {
         var shown = name.shown();
-        if (!host.onPath(TOOL)) return;
+        if (program() == null) return;
         var first = firstLine(name.value());
         if (first != null && !RETRY.equals(first)) {
             // Added before, or decided against: only a host isx added is kept in step
@@ -259,7 +309,7 @@ public final class RexIntegration implements HostIntegration {
         }
         if (!rex) {
             // Another program of that name, such as the Perl deployment tool: never asked anything again
-            out.step(format("Not adding %s to Rex: the rex on the PATH is not Superlogical's Rex.", shown));
+            out.step(format("Not adding %s to Rex: %s is not Superlogical's Rex.", shown, foundRex()));
             recordQuietly(name.value(), NOT_ADDED, shown, out);
             return;
         }
@@ -299,7 +349,7 @@ public final class RexIntegration implements HostIntegration {
                     return;
                 }
                 out.warn(format("Could not add %s to Rex: %s", shown, added.lastLine()),
-                        format("Add it yourself: rex hosts add -- %s %s", shown, line(String.join(" ", wanted))));
+                        format("Add it yourself: %s hosts add -- %s %s", typedRex(), shown, line(String.join(" ", wanted))));
                 record(name.value(), NOT_ADDED);
                 return;
             }
@@ -308,7 +358,7 @@ public final class RexIntegration implements HostIntegration {
             var id = listedIdOrNull(name.value(), wanted);
             if (id == null) {
                 out.warn(format("Added %s to Rex, but could not read the id Rex gave it.", shown),
-                        format("isx does not remove it when the instance is destroyed: rex hosts remove %s", shown));
+                        format("isx does not remove it when the instance is destroyed: %s hosts remove %s", typedRex(), shown));
                 record(name.value(), NOT_ADDED);
                 return;
             }
@@ -441,7 +491,7 @@ public final class RexIntegration implements HostIntegration {
             var edited = rex(edit.toArray(String[]::new));
             if (!edited.ok()) {
                 out.warn(format("Could not update %s in Rex: %s", shown, edited.lastLine()),
-                        format("isx tries again on its next start, or update it yourself: rex hosts edit %s -- %s",
+                        format("isx tries again on its next start, or update it yourself: %s hosts edit %s -- %s", typedRex(),
                                 line(String.join(" ", wanted.stream().map(e -> "--endpoint " + e).toList())), line(label)));
                 return;
             }
@@ -493,9 +543,9 @@ public final class RexIntegration implements HostIntegration {
                 var orphan = orphans().resolve(id.substring("host:".length()));
                 IntegrationRecord.write(orphan, name + "\n");
                 HostFile.delete(record).under(records.get()).ifPresent();
-                out.warn(format("Could not remove %s from Rex: %s", shown, host.onPath(TOOL)
-                                ? literal("the rex on the PATH did not answer as Superlogical's Rex.") : literal("Superlogical's rex is not on the PATH.")),
-                        format("Remove it yourself: rex hosts remove %s", shown));
+                out.warn(format("Could not remove %s from Rex: %s", shown, program() != null
+                                ? format("%s did not answer as Superlogical's Rex.", foundRex()) : literal("Superlogical's rex is not on the PATH.")),
+                        format("Remove it yourself: %s hosts remove %s", typedRex(), shown));
                 return false;
             }
             if (rex) removeOrphans(out);
@@ -505,7 +555,7 @@ public final class RexIntegration implements HostIntegration {
                     var removed = rex("hosts", "remove", "--", label);
                     if (!removed.ok()) {
                         out.warn(format("Could not remove %s from Rex: %s", shown, removed.lastLine()),
-                                format("Remove it yourself: rex hosts remove %s", line(label)));
+                                format("Remove it yourself: %s hosts remove %s", typedRex(), line(label)));
                         return false;
                     }
                     removedHost = true;
@@ -561,30 +611,34 @@ public final class RexIntegration implements HostIntegration {
         } catch (IOException e) {
             return new HostCommands.Result(-1, "could not create " + dir + ": " + e.getMessage());
         }
+        var program = program();
+        if (program == null) return new HostCommands.Result(-1, "rex is no longer on this computer");
         var command = new java.util.ArrayList<String>();
-        command.add(TOOL);
+        command.add(program);
         command.addAll(List.of(args));
         return host.run(QUICK, command, dir);
     }
 
     /**
-     * Whether the {@code rex} on the PATH is Superlogical's: {@code rex version} prints
+     * Whether the {@code rex} isx found ({@link #program}) is Superlogical's: {@code rex version} prints
      * {@code rex <version>} and an {@code api: revision} line. Debian, Ubuntu and CPAN ship an
      * unrelated {@code rex}, a Perl deployment tool that loads {@code ./Rexfile} as code on every
-     * command, which isx must not run as if it were Rex. Asked once per process, while
-     * {@code rex} is on the PATH; null when {@code rex version} timed out or could not run.
+     * command, which isx must not run as if it were Rex. Asked once per process of each
+     * {@code rex} isx finds, since one can appear on the {@code PATH} after the app's answered;
+     * null when {@code rex version} timed out or could not run.
      */
     private Boolean superlogical() {
-        if (!host.onPath(TOOL)) return false;
-        var known = superlogical;
-        if (known != null) return known;
+        var program = program();
+        if (program == null) return false;
+        var asked = verdict;
+        if (asked != null && asked.program().equals(program)) return asked.superlogical();
         var version = rex("version");
         // Killed for its time or never started: no answer, so not remembered either way
         if (version.exit() < 0) return null;
         var lines = version.output().strip().lines().toList();
-        known = version.ok() && !lines.isEmpty() && REX_VERSION.matcher(lines.getFirst()).matches()
+        var known = version.ok() && !lines.isEmpty() && REX_VERSION.matcher(lines.getFirst()).matches()
                 && lines.stream().anyMatch(line -> REX_API.matcher(line).matches());
-        superlogical = known;
+        verdict = new Verdict(program, known);
         return known;
     }
 

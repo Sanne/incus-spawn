@@ -52,6 +52,7 @@ A host with both herdr and `hc` gets each instance in both.
 
 1. Install Rex on your host, Linux or macOS.
    isx works only with Superlogical's Rex, and leaves the unrelated Perl tool also named `rex` alone.
+   On a Mac the Rex app is enough: isx finds the `rex` inside it, in `/Applications` or `~/Applications`, when your `PATH` has none.
 2. Add the `rex` tool to a template and build it:
 
    ```yaml
