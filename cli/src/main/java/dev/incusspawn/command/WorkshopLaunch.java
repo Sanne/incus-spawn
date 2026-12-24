@@ -1039,6 +1039,12 @@ class WorkshopLaunch {
             sayProjectReplaces("template", def.getName(), template);
             return true;
         }
+        // The chain ends at a parent the person does not have, which a build here would take from the project
+        var missing = chain.getFirst().getParent();
+        if (missing != null && !missing.isBlank() && projectFile(missing) != null) {
+            sayProjectReplaces("template", missing, template);
+            return true;
+        }
         var tools = toolsHere();
         var projectTools = tools.projectToolNames();
         if (projectTools.isEmpty()) return false;

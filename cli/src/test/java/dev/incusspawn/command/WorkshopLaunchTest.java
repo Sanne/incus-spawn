@@ -740,6 +740,21 @@ class WorkshopLaunchTest {
         }
     }
 
+    /** A parent only the project defines would be built from its file as well. */
+    @Test
+    void aTemplateWhoseParentOnlyTheProjectHasIsNeverOfferedAsABuild() throws Exception {
+        writeAgentTemplate();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"),
+                "name: tpl-agent\nparent: tpl-theirs\ntools:\n  - claude\n");
+        built = new LinkedHashMap<>();
+        projectFiles = Map.of("tpl-theirs", tmp.resolve("tpl-theirs.yaml"));
+
+        var run = run("96-project-only-parent", options());
+
+        assertRefused(run);
+        assertTrue(run.text().contains("this project's .incus-spawn/ replaces template 'tpl-theirs'."), run.text());
+    }
+
     /** A project's tool overrides the person's and the built-in one in a build here, one a listed tool requires included. */
     @Test
     void aTemplateWhoseToolTheProjectReplacesIsNeverOfferedAsABuild() throws Exception {
