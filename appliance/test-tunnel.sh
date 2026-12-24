@@ -147,6 +147,15 @@ expect '[ "$s" = running ] || [ "$s" = stopped ]' "sshd-status answered ('$s')"
 d=$(agent disk-free)
 expect 'grep -Eq "^[0-9]+ [1-9][0-9]* [0-9]+$" <<<"$d"' "disk-free answered ('$d')"
 
+# The VM's load, which the host asks for when Incus is slow or does not answer (#3562). Every line it
+# always has must be there: a value the image's awk cannot read would leave the host without a reading.
+l=$(agent load)
+for key in load uptime cpus mem_total mem_available; do
+    expect 'grep -Eq "^$key=[0-9]*[1-9][0-9.]*$|^$key=0\.[0-9]+$" <<<"$l"' "load reported $key ('$(grep "^$key=" <<<"$l")')"
+done
+expect 'grep -Eq "^swapped_out=[0-9]+$" <<<"$l"' "load reported the swap counters"
+expect 'grep -qx "serving=1" <<<"$l"' "load saw incusd and the forwarder running"
+
 # The pool's qgroup lookup must resolve and answer key=value lines. A fresh pool has quotas
 # off (Incus enables them lazily), so "available=0" is a valid answer: what is tested is the
 # lookup and the reply shape, not the flag.

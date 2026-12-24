@@ -212,11 +212,25 @@ That single fault surfaced in two directions and shaped several design choices:
   The forwarder finding is made before the "Incus not reachable" (or "slow") one: when it offers `forwarder-restart`, the Incus finding offers no VM restart and does not point at the VM, so a user answering the prompts in order does not reboot for a fault the no-reboot restart clears (#1277).
   When it offers the VM restart instead (a leak in the launcher, or one it cannot locate while the agent does not answer), the Incus finding offers none either, and the appliance and launcher findings do the same (`offersVmRestart`), each saying which offered restart covers it.
   Whatever pair of findings has it, doctor's fix loop offers the VM restart once, by the first, and tells a later one that accepting it also fixes that one (`DoctorCommand.offered`): accepting a second would stop every instance twice.
-  The recovery decision tree in `recoverReachability()`: 10s grace probe → `detectLeakLayer()` → for a LAUNCHER wedge, fail fast with "run `isx vm restart`" (a forwarder restart cannot fix a host-side problem); for FORWARDER or unknown layer, restart the forwarder via the agent → 15s post-restart probe → 30s backstop.
+  The recovery decision tree in `recoverReachability()`: 10s grace probe → for a VM short of memory with no leak counted, wait without a restart ("An overloaded VM is not a broken tunnel" below) → `detectLeakLayer()` → for a LAUNCHER wedge, fail fast with "run `isx vm restart`" (a forwarder restart cannot fix a host-side problem); for FORWARDER or unknown layer, restart the forwarder via the agent → 15s post-restart probe → 30s backstop.
   `probeTunnelHealth()` provides the same detection as a public API for proactive TUI/build-time checks, returning `HEALTHY`/`LAUNCHER_WEDGED`/`FORWARDER_ISSUE`/`UNKNOWN`.
-  Recovery is provided by a small **allowlisted in-VM control agent** (`isx-agent`) on its own vsock port — verbs `ping`, `version`, `socat-count`, `sshd-status`, `forwarder-restart`, `btrfs-usage`, `btrfs-status`, `btrfs-rescan`, `btrfs-skip-drop-accounting` and `btrfs-settle` (#2061), no arbitrary exec — reached over an independent channel so it works even when the Incus tunnel is wedged.
+  Recovery is provided by a small **allowlisted in-VM control agent** (`isx-agent`) on its own vsock port — verbs `ping`, `version`, `socat-count`, `sshd-status`, `forwarder-restart`, `btrfs-usage`, `btrfs-status`, `btrfs-rescan`, `btrfs-skip-drop-accounting` and `btrfs-settle` (#2061), and `load` (#3562), no arbitrary exec — reached over an independent channel so it works even when the Incus tunnel is wedged.
   `forwarder-restart` drops and relaunches the forwarder **without rebooting the VM or stopping containers**, and verifies the new forwarder answers status queries (4×0.5s) before confirming; stderr goes to `/dev/console` (the virtio-serial feeding `vm.log`) so startup errors are visible.
   See appliance/DESIGN.md for the in-VM side.
+
+- **An overloaded VM is not a broken tunnel** (#3562).
+  Eleven instances once needed more memory than their VM had, and Incus took 16 s to answer `GET /1.0`, which isx's probe gives up on after 3 s.
+  Doctor blamed the tunnel and offered the VM restart, which would have stopped every instance, though Incus answered again minutes later by itself.
+  So when Incus is slow or silent and no leak is counted, doctor asks the agent for the VM's `load` (`VmLoad`), over the port that still answers then.
+  Little available memory, or much time spent with every task waiting for memory on a kernel that reports it, makes the finding "The VM is short of memory".
+  It names the instances that hold the most, read from their cgroups since Incus is too slow to say, and offers no fix.
+  The hints about an outdated appliance or launcher then name `isx vm restart` instead of asking to run it.
+  `recoverReachability()` leaves the forwarder alone in the same state, since restarting it would only cut the connections still being served.
+  It asks for the load before it compares the connection counts, since a guest too slow to accept a connection looks like a launcher that holds it.
+  A shortage is not blamed when waiting cannot help: `incusd` or the forwarder is gone, the launcher's Incus socket was removed, or the disk is full.
+  When the agent cannot report the load, as on an appliance from before the verb, doctor names a shortage as a possible cause and still offers the restart.
+  What it gives up: Incus can be wedged for another reason in a VM that is also short of memory, and isx then says to wait, with the restart named as the last resort.
+  The available memory below which isx decides so (`VmLoad.SHORT_AVAILABLE`) is a judgement from that one stall, not a measured limit.
 
 ## Where the vsock leak comes from
 

@@ -13,6 +13,7 @@ import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.proxy.ToolProxyResolver;
 import dev.incusspawn.util.MacKeychainTrust;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.vm.VmLoad;
 import dev.incusspawn.vm.VmManager;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -289,13 +291,83 @@ class DoctorCommandTest {
     private static final Supplier<String> CONNECTIVITY_NOT_ASKED =
             () -> fail("the VM-pointing connectivity diagnosis must not be asked");
 
+    private static final long GIB = 1024L * 1024 * 1024;
+
+    /** The VM of #3562, with {@code available} bytes of its memory available. */
+    private static VmLoad vmLoad(long available, boolean serving) {
+        return new VmLoad(serving, 271, 1000, 6, 128 * GIB / 10, available, 8 * GIB, 0, 0, -1,
+                List.of(new VmLoad.Instance("maven", 58 * GIB / 10), new VmLoad.Instance("native", 38 * GIB / 10)));
+    }
+
+    /** With a VM that has memory to spare. */
+    private static DoctorCommand.Finding incusFinding(boolean reachable, double seconds, Supplier<String> connectivity,
+                                                      DoctorCommand.Finding forwarder) {
+        return DoctorCommand.incusReachableFinding(reachable, seconds, connectivity, forwarder, () -> false,
+                () -> Optional.of(vmLoad(6 * GIB, true)));
+    }
+
+    // Eleven instances swapped the VM into a crawl, and the offered restart would have stopped them all (#3562)
+    @Test
+    void aVmShortOfMemoryIsTheFindingAndOffersNoRestart() {
+        for (boolean reachable : List.of(false, true)) {
+            var f = DoctorCommand.incusReachableFinding(reachable, 15.8, CONNECTIVITY_NOT_ASKED,
+                    DoctorCommand.forwarderFinding(1), () -> false, () -> Optional.of(vmLoad(GIB / 5, true)));
+            assertEquals(reachable ? DoctorCommand.Status.WARN : DoctorCommand.Status.FAIL, f.status());
+            assertTrue(DoctorCommand.isOverload(f), f.label());
+            assertNull(f.remediation());
+            assertTrue(f.detail().contains("instances are still running"), f.detail());
+            assertTrue(f.detail().contains("maven (5.8 GiB), native (3.8 GiB)"), f.detail());
+        }
+    }
+
+    @Test
+    void aLeakKeepsItsFindingHoweverLoadedTheVmIs() {
+        var forwarder = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(280), AGENT_NOT_ASKED);
+        var launcher = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(5), AGENT_NOT_ASKED);
+        for (var leak : List.of(forwarder, launcher)) {
+            var f = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", leak,
+                    () -> fail("must not be asked"), () -> fail("the load must not be asked"));
+            assertEquals("Incus not reachable", f.label());
+        }
+    }
+
+    // Waiting brings back neither a dead incusd nor an Incus stopped by a full disk
+    @Test
+    void aShortageOfMemoryIsNotBlamedWhenSomethingElseStoppedIncus() {
+        var healthy = DoctorCommand.forwarderFinding(1);
+        var dead = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", healthy, () -> false,
+                () -> Optional.of(vmLoad(GIB / 5, false)));
+        assertSame(DoctorCommand.RESTART_VM, dead.remediation().action());
+        var diskFull = DoctorCommand.incusReachableFinding(false, 3.0, () -> "disk full", healthy, () -> true,
+                () -> fail("the load must not be asked"));
+        assertEquals("(disk full)", diskFull.detail());
+    }
+
+    // An appliance from before the verb, or an agent that does not answer
+    @Test
+    void anUnknownLoadIsNamedAsAPossibleCauseBeforeTheRestart() {
+        for (boolean reachable : List.of(false, true)) {
+            var f = DoctorCommand.incusReachableFinding(reachable, 15.8, () -> "timed out",
+                    DoctorCommand.forwarderFinding(1), () -> false, Optional::empty);
+            assertTrue(f.detail().contains(DoctorCommand.OVERLOAD_UNKNOWN), f.detail());
+            assertSame(DoctorCommand.RESTART_VM, f.remediation().action());
+        }
+    }
+
+    @Test
+    void anOutdatedApplianceAsksForNoRestartWhileTheVmIsShortOfMemory() {
+        var f = DoctorCommand.restartLater(DoctorCommand.applianceFinding("0.6.5", new VmManager.ApplianceSkew("0.6.5", "0.6.6"), false));
+        assertNull(f.remediation().action());
+        assertTrue(f.remediation().description().contains("isx vm restart"));
+    }
+
     // A saturated forwarder stops the Incus API answering: the unreachable finding must not offer
     // the VM restart ahead of the forwarder restart that clears it, nor point at the VM (#1277).
     @Test
     void unreachableIncusDefersToTheForwarderRestart() {
         var forwarder = DoctorCommand.forwarderLeakFinding(108, () -> OptionalInt.of(109), AGENT_NOT_ASKED);
         assertOffersForwarderRestart(forwarder);
-        var f = DoctorCommand.incusReachableFinding(false, 3.0, CONNECTIVITY_NOT_ASKED, forwarder);
+        var f = incusFinding(false, 3.0, CONNECTIVITY_NOT_ASKED, forwarder);
         assertEquals(DoctorCommand.Status.FAIL, f.status());
         assertNull(f.remediation(), "the forwarder finding holds the fix");
         assertFalse(f.detail().contains("VM"), f.detail());
@@ -305,14 +377,14 @@ class DoctorCommandTest {
     @Test
     void unreachableIncusDefersWhenTheLeakCannotBeLocatedButTheAgentAnswers() {
         var forwarder = DoctorCommand.forwarderLeakFinding(300, OptionalInt::empty, AGENT_ANSWERS);
-        var f = DoctorCommand.incusReachableFinding(false, 3.0, CONNECTIVITY_NOT_ASKED, forwarder);
+        var f = incusFinding(false, 3.0, CONNECTIVITY_NOT_ASKED, forwarder);
         assertNull(f.remediation());
     }
 
     @Test
     void slowIncusDefersToTheForwarderRestart() {
         var forwarder = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(280), AGENT_NOT_ASKED);
-        var f = DoctorCommand.incusReachableFinding(true, 6.0, CONNECTIVITY_NOT_ASKED, forwarder);
+        var f = incusFinding(true, 6.0, CONNECTIVITY_NOT_ASKED, forwarder);
         assertEquals(DoctorCommand.Status.WARN, f.status());
         assertNull(f.remediation());
     }
@@ -323,13 +395,13 @@ class DoctorCommandTest {
         for (var forwarder : List.of(
                 DoctorCommand.forwarderLeakFinding(1, GUEST_NOT_ASKED, AGENT_NOT_ASKED),
                 DoctorCommand.forwarderLeakFinding(-1, OptionalInt::empty, AGENT_NOT_ASKED))) {
-            var f = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", forwarder);
+            var f = incusFinding(false, 3.0, () -> "timed out", forwarder);
             assertEquals(DoctorCommand.Status.FAIL, f.status());
             assertEquals("(timed out)", f.detail());
             assertTrue(f.remediation().destructive());
             assertTrue(f.remediation().description().startsWith("Restart the VM"), f.remediation().description());
         }
-        var slow = DoctorCommand.incusReachableFinding(true, 6.0, CONNECTIVITY_NOT_ASKED,
+        var slow = incusFinding(true, 6.0, CONNECTIVITY_NOT_ASKED,
                 DoctorCommand.forwarderLeakFinding(1, GUEST_NOT_ASKED, AGENT_NOT_ASKED));
         assertTrue(slow.remediation().description().startsWith("Restart the VM"));
     }
@@ -342,11 +414,11 @@ class DoctorCommandTest {
     void unreachableIncusDefersToALauncherLeaksVmRestart() {
         var forwarder = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(5), AGENT_NOT_ASKED);
         assertSame(DoctorCommand.RESTART_VM, forwarder.remediation().action(), "the launcher leak's fix is the VM restart");
-        var f = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", forwarder);
+        var f = incusFinding(false, 3.0, () -> "timed out", forwarder);
         assertEquals(DoctorCommand.Status.FAIL, f.status());
         assertNull(f.remediation(), "the forwarder finding holds the restart");
         assertTrue(f.detail().startsWith("(timed out; ") && f.detail().contains("the VM restart offered for the leak"), f.detail());
-        var slow = DoctorCommand.incusReachableFinding(true, 6.0, CONNECTIVITY_NOT_ASKED, forwarder);
+        var slow = incusFinding(true, 6.0, CONNECTIVITY_NOT_ASKED, forwarder);
         assertEquals(DoctorCommand.Status.WARN, slow.status());
         assertNull(slow.remediation());
         assertTrue(DoctorCommand.offersVmRestart(List.of(f, forwarder)), "still offered once");
@@ -359,7 +431,7 @@ class DoctorCommandTest {
     @Test
     void anOutdatedApplianceWithIncusUnreachableIsOfferedOneRestart() {
         var appliance = DoctorCommand.applianceFinding("0.6.0", new VmManager.ApplianceSkew("0.6.0", "0.6.1"), false);
-        var incus = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1));
+        var incus = incusFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1));
         assertSame(DoctorCommand.RESTART_VM, appliance.remediation().action(), "each finding alone offers it");
         assertSame(DoctorCommand.RESTART_VM, incus.remediation().action(), "each finding alone offers it");
         var offers = DoctorCommand.offered(List.of(appliance, incus));
@@ -371,7 +443,7 @@ class DoctorCommandTest {
 
     @Test
     void reachableIncusIsOk() {
-        var f = DoctorCommand.incusReachableFinding(true, 0.2, CONNECTIVITY_NOT_ASKED,
+        var f = incusFinding(true, 0.2, CONNECTIVITY_NOT_ASKED,
                 DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(280), AGENT_NOT_ASKED));
         assertEquals(DoctorCommand.Status.OK, f.status());
         assertNull(f.remediation());
@@ -1621,7 +1693,7 @@ class DoctorCommandTest {
     @Test
     void anUnreachableIncusAndAnOutdatedLauncherOfferOneRestart() {
         var findings = new ArrayList<DoctorCommand.Finding>();
-        findings.add(DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1)));
+        findings.add(incusFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1)));
         assertTrue(DoctorCommand.offersVmRestart(findings), "the Incus finding offers the restart");
         findings.add(DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
                 new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), DoctorCommand.offersVmRestart(findings)));

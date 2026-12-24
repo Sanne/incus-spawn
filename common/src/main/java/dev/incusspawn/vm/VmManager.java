@@ -78,6 +78,14 @@ public final class VmManager {
         return countedLeakLayer();
     }
 
+    /**
+     * Whether something waiting cannot cure is known to keep Incus from answering: the launcher's
+     * Incus socket was removed, or the VM's disk is full. Then a VM short of memory is not the reason.
+     */
+    public static boolean incusNeedsMoreThanTime() {
+        return incusSocketRemoved() || VmDisk.read().filter(VmDisk::isFull).isPresent();
+    }
+
     /** {@link #detectLeakLayer()} from the two counts alone, for a caller that ruled out a restart. */
     private static Optional<LeakLayer> countedLeakLayer() {
         int host = vsockForwarderConnectionCount();
@@ -1095,8 +1103,9 @@ public final class VmManager {
      * backstop reaps them. Rather than block a command for that long, we give a brief transient a
      * chance to clear, then proactively restart the forwarder via the control agent — an
      * independent vsock port that answers even when the Incus tunnel is wedged, so recovery is
-     * ~1 s. Restarting only drops connections that are already stalled (nothing is getting through,
-     * or we would not be here), so it is safe to trigger even for other isx processes.
+     * ~1 s. Restarting drops every isx process's connections. In a wedged tunnel those are already
+     * stalled, but in a VM short of memory they are slow and still served, so the forwarder is left
+     * alone there (#3562).
      *
      * <p>Before attempting a forwarder restart, the recovery path now checks which tunnel layer is
      * wedged (see {@link LeakLayer}). A host-side (launcher) wedge cannot be fixed by restarting the
@@ -1104,12 +1113,15 @@ public final class VmManager {
      */
     private static boolean recoverReachability() {
         return recoverReachability(VmManager::waitUntilReady, VmAgentClient::restartForwarder,
-                VmManager::detectLeakLayer, VmDisk::read);
+                VmManager::detectLeakLayer, VmDisk::read,
+                // Neither a leak nor a removed socket is cured by waiting, however loaded the VM is
+                () -> vsockForwarderConnectionCount() > VSOCK_CONN_WARN_THRESHOLD || incusSocketRemoved()
+                        ? Optional.empty() : VmLoad.read());
     }
 
     static boolean recoverReachability(IntPredicate waitUntilReady, BooleanSupplier restartForwarder,
                                        Supplier<Optional<LeakLayer>> detectLayer) {
-        return recoverReachability(waitUntilReady, restartForwarder, detectLayer, Optional::empty);
+        return recoverReachability(waitUntilReady, restartForwarder, detectLayer, Optional::empty, Optional::empty);
     }
 
     /**
@@ -1119,14 +1131,27 @@ public final class VmManager {
      * is on the host (launcher) or guest (forwarder) side. Split out so the grace / restart / backstop
      * orchestration can be unit-tested without a live VM. {@code disk} is the data disk as the
      * agent reports it: a full one stops Incus, which no forwarder restart can bring back (#2555).
+     * {@code load} is the VM's load, empty when a leak was counted or the launcher's Incus socket is
+     * gone: a VM short of memory makes Incus slow, and restarting the forwarder would only cut the
+     * connections still being served (#3562). It is asked before the layer, since an overloaded guest
+     * accepts connections late, and a few the host alone holds then look like a launcher's leak.
      */
     static boolean recoverReachability(IntPredicate waitUntilReady, BooleanSupplier restartForwarder,
-                                       Supplier<Optional<LeakLayer>> detectLayer, Supplier<Optional<VmDisk>> disk) {
+                                       Supplier<Optional<LeakLayer>> detectLayer, Supplier<Optional<VmDisk>> disk,
+                                       Supplier<Optional<VmLoad>> load) {
         // A momentary blip (e.g. the daemon finishing a burst of work) may clear on its own.
         if (waitUntilReady.test(REACHABILITY_GRACE_SECONDS)) return true;
 
         // Incus cannot run on a full disk: say so and what brings it back, rather than wait on a remedy that cannot
         if (VmDisk.warnIfFull(disk.get())) return false;
+
+        var overloaded = load.get().filter(VmLoad::explainsSlowIncus);
+        if (overloaded.isPresent()) {
+            BuildOutput.warn(format("The VM is short of memory, so Incus is too slow to answer: %s.", lines(overloaded.get().summary())),
+                    "The instances are still running, and Incus answers again when they need less memory.",
+                    "'isx doctor' names the instances that use the most.");
+            return waitUntilReady.test(REACHABILITY_BACKSTOP_SECONDS);
+        }
 
         // Determine which layer is wedged before attempting the wrong remedy.
         var layer = detectLayer.get();
