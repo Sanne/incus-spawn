@@ -226,7 +226,8 @@ That single fault surfaced in two directions and shaped several design choices:
   It names the instances that hold the most, read from their cgroups since Incus is too slow to say, and offers no fix.
   The hints about an outdated appliance or launcher then name `isx vm restart` instead of asking to run it.
   `recoverReachability()` leaves the forwarder alone in the same state, since restarting it would only cut the connections still being served.
-  It asks for the load before it compares the connection counts, since a guest too slow to accept a connection looks like a launcher that holds it.
+  The advice every other command prints when Incus does not answer (`VmManager.unreachableAdvice`) says to wait too, and does not name the restart.
+  Both ask for the load before they compare the connection counts, since a guest too slow to accept a connection looks like a launcher that holds it.
   A shortage is not blamed when waiting cannot help: `incusd` or the forwarder is gone, the launcher's Incus socket was removed, or the disk is full.
   When the agent cannot report the load, as on an appliance from before the verb, doctor names a shortage as a possible cause and still offers the restart.
   What it gives up: Incus can be wedged for another reason in a VM that is also short of memory, and isx then says to wait, with the restart named as the last resort.
@@ -560,7 +561,7 @@ A download that fails stops nothing, and a start whose download fails warns and 
 Both files download beside the current ones and move into place only once both arrived, and the appliance's `version` file is written last, so a partial download is retried in full.
 macOS may ask again for the home folder and the local network, since the program asking is new.
 `isx-vm` is signed ad hoc, so its designated requirement is the binary's hash; whether each release asks again is for the Mac to show.
-When the host side is at fault, an unreachable Incus is answered with `isx vm restart` (`VmManager.unreachableAdvice`), never the Linux remedies of the generic diagnosis.
+When the host side is at fault and the VM is not short of memory, an unreachable Incus is answered with `isx vm restart` (`VmManager.unreachableAdvice`), never the Linux remedies of the generic diagnosis.
 A removed Incus socket goes straight to that advice, since no forwarder restart brings a host socket back.
 A control socket that exists and does not answer is not taken for a dead launcher: the launcher started with that socket is looked for among the user's processes before anything is cleaned up as stale.
 A launcher that answers `stopping` still holds the disks, so it is adopted too, and a stop waits for it rather than signalling it at once; only one whose pid is `vm.pid`'s is asked to stop, never another machine's.

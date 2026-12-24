@@ -354,6 +354,19 @@ class DoctorCommandTest {
         }
     }
 
+    // The diagnosis reads the load again, so it can find the shortage that doctor's own reading missed
+    @Test
+    void aShortageOnlyTheDiagnosisFoundOffersNoRestart() {
+        for (var own : List.of(Optional.<VmLoad>empty(), Optional.of(vmLoad(6 * GIB, true)))) {
+            var f = DoctorCommand.incusReachableFinding(false, 3.0,
+                    () -> VmLoad.SHORT_OF_MEMORY + "Incus is too slow to answer.\nWait.",
+                    DoctorCommand.forwarderFinding(1), () -> false, () -> own);
+            assertTrue(DoctorCommand.isOverload(f), f.label());
+            assertNull(f.remediation());
+            assertEquals("(Incus is too slow to answer.\nWait.)", f.detail());
+        }
+    }
+
     @Test
     void anOutdatedApplianceAsksForNoRestartWhileTheVmIsShortOfMemory() {
         var f = DoctorCommand.restartLater(DoctorCommand.applianceFinding("0.6.5", new VmManager.ApplianceSkew("0.6.5", "0.6.6"), false));

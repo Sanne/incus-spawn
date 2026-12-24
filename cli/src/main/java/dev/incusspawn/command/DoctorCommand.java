@@ -1762,6 +1762,12 @@ public class DoctorCommand extends BaseCommand {
         }
         if (!reachable) {
             var detail = connectivity.get();
+            // The diagnosis reads the load itself, at another moment than this check: when it found
+            // the shortage and this check did not, the finding must not offer the restart beside it.
+            if (detail != null && detail.startsWith(VmLoad.SHORT_OF_MEMORY)) {
+                return new Finding(Status.FAIL, OVERLOADED,
+                        "(" + detail.substring(VmLoad.SHORT_OF_MEMORY.length()).stripTrailing() + ")", null, true);
+            }
             var advice = (detail == null ? "" : detail.stripTrailing())
                     + (detail == null || overloadUnknown.isEmpty() ? "" : "\n") + overloadUnknown;
             return Finding.incusNotReachable(advice.isEmpty() ? "" : "(" + advice + ")",

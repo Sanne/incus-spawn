@@ -105,9 +105,9 @@ public final class VmManager {
     }
 
     /**
-     * What to tell a person on macOS whose Incus does not answer while the VM runs, when the host
-     * side is at fault and only {@code isx vm restart} helps; empty otherwise, for the generic
-     * diagnosis. That one knows Linux's remedies alone ({@code systemctl}, {@code isx init}),
+     * What to tell a person on macOS whose Incus does not answer while the VM runs: to wait, when the
+     * VM is short of memory (#3562), or {@code isx vm restart}, when the host side is at fault and
+     * nothing else helps; empty otherwise, for the generic diagnosis. That one knows Linux's remedies alone ({@code systemctl}, {@code isx init}),
      * which are wrong for a VM (#2031).
      */
     public static Optional<String> unreachableAdvice() {
@@ -117,12 +117,37 @@ public final class VmManager {
                     + " is gone (an isx from before the launcher, still open, removes it)."
                     + " Quit any older isx, then run 'isx vm restart' to restore connectivity.");
         }
-        // Both cases above are told apart already, so only the counts are left.
-        if (countedLeakLayer().filter(l -> l == LeakLayer.LAUNCHER).isPresent()) {
+        // Both cases above are told apart already, so only the load and the counts are left.
+        return unreachableAdvice(VmManager::loadUnlessWedged, VmDisk::read, VmManager::countedLeakLayer);
+    }
+
+    /**
+     * Testable core of {@link #unreachableAdvice()}. {@code load} is asked before the counts, as in
+     * {@link #recoverReachability()}: an overloaded guest accepts connections late, and a few the host
+     * alone holds then look like a launcher's leak. A full {@code disk} is left to the generic
+     * diagnosis, which explains it, since waiting does not bring Incus back then.
+     */
+    static Optional<String> unreachableAdvice(Supplier<Optional<VmLoad>> load, Supplier<Optional<VmDisk>> disk,
+                                              Supplier<Optional<LeakLayer>> countedLayer) {
+        var overloaded = load.get().filter(VmLoad::explainsSlowIncus);
+        if (overloaded.isPresent()) {
+            if (disk.get().filter(VmDisk::isFull).isPresent()) return Optional.empty();
+            return Optional.of(String.join("\n", overloaded.get().explanation()));
+        }
+        if (countedLayer.get().filter(l -> l == LeakLayer.LAUNCHER).isPresent()) {
             return Optional.of("The host-side vsock tunnel is wedged (the VM's launcher is not forwarding "
                     + "connections). Run 'isx vm restart' to restore connectivity.");
         }
         return Optional.empty();
+    }
+
+    /**
+     * The VM's load, or empty when a leak is counted or the launcher's Incus socket is gone: waiting
+     * cures neither, however loaded the VM is.
+     */
+    private static Optional<VmLoad> loadUnlessWedged() {
+        return vsockForwarderConnectionCount() > VSOCK_CONN_WARN_THRESHOLD || incusSocketRemoved()
+                ? Optional.empty() : VmLoad.read();
     }
 
     /** Overall tunnel health, for proactive detection of wedged tunnels. */
@@ -1113,10 +1138,7 @@ public final class VmManager {
      */
     private static boolean recoverReachability() {
         return recoverReachability(VmManager::waitUntilReady, VmAgentClient::restartForwarder,
-                VmManager::detectLeakLayer, VmDisk::read,
-                // Neither a leak nor a removed socket is cured by waiting, however loaded the VM is
-                () -> vsockForwarderConnectionCount() > VSOCK_CONN_WARN_THRESHOLD || incusSocketRemoved()
-                        ? Optional.empty() : VmLoad.read());
+                VmManager::detectLeakLayer, VmDisk::read, VmManager::loadUnlessWedged);
     }
 
     static boolean recoverReachability(IntPredicate waitUntilReady, BooleanSupplier restartForwarder,
@@ -1147,9 +1169,9 @@ public final class VmManager {
 
         var overloaded = load.get().filter(VmLoad::explainsSlowIncus);
         if (overloaded.isPresent()) {
-            BuildOutput.warn(format("The VM is short of memory, so Incus is too slow to answer: %s.", lines(overloaded.get().summary())),
-                    "The instances are still running, and Incus answers again when they need less memory.",
-                    "'isx doctor' names the instances that use the most.");
+            var explained = overloaded.get().explanation();
+            BuildOutput.warn(lines(explained.getFirst()),
+                    explained.stream().skip(1).map(TerminalText::lines).toArray(TerminalText[]::new));
             return waitUntilReady.test(REACHABILITY_BACKSTOP_SECONDS);
         }
 

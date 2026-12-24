@@ -94,6 +94,16 @@ public record VmLoad(boolean serving, double load, double uptime, int cpus, long
                 + String.format(Locale.ROOT, "and its load is %.0f on %d CPUs", load, cpus);
     }
 
+    /** What {@link #explanation} opens with, by which doctor knows it in a connection's diagnosis. */
+    public static final String SHORT_OF_MEMORY = "The VM is short of memory, so ";
+
+    /** Why Incus does not answer, and what brings it back, one sentence a line. */
+    List<String> explanation() {
+        return List.of(SHORT_OF_MEMORY + "Incus is too slow to answer: " + summary() + ".",
+                "The instances are still running, and Incus answers again when they need less memory.",
+                "'isx doctor' names the instances that use the most.");
+    }
+
     /** How fast the VM swapped since {@code earlier}, or empty when it did not. */
     public Optional<String> swappingSince(VmLoad earlier) {
         double seconds = uptime - earlier.uptime();
