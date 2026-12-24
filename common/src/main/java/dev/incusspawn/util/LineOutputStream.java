@@ -24,6 +24,8 @@ public final class LineOutputStream extends OutputStream {
     private final Consumer<String> sink;
     private final boolean keepBlank;
     private ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    /** Whether the line held lost its end to {@link #MAX_LINE_BYTES}. */
+    private boolean cut;
 
     public LineOutputStream(Consumer<String> sink) {
         this(sink, false);
@@ -40,8 +42,8 @@ public final class LineOutputStream extends OutputStream {
         if (b == '\n') {
             if (keepBlank && buf.size() == 0) sink.accept("");
             emit();
-        } else if (b != '\r' && buf.size() < MAX_LINE_BYTES) {
-            buf.write(b);
+        } else if (b != '\r') {
+            appendBounded(new byte[] {(byte) b}, 0, 1);
         }
     }
 
@@ -57,8 +59,11 @@ public final class LineOutputStream extends OutputStream {
             } else if (c == '\n') {
                 int runLen = i - start;
                 if (buf.size() == 0) {
-                    if (runLen > 0) {
-                        sink.accept(new String(b, start, Math.min(runLen, MAX_LINE_BYTES), StandardCharsets.UTF_8));
+                    if (runLen > MAX_LINE_BYTES) {
+                        appendBounded(b, start, runLen);
+                        emit();
+                    } else if (runLen > 0) {
+                        sink.accept(new String(b, start, runLen, StandardCharsets.UTF_8));
                     } else if (keepBlank) {
                         sink.accept("");
                     }
@@ -77,17 +82,27 @@ public final class LineOutputStream extends OutputStream {
     private void appendBounded(byte[] b, int off, int len) {
         int room = MAX_LINE_BYTES - buf.size();
         if (room > 0) buf.write(b, off, Math.min(len, room));
+        cut |= len > room;
     }
 
     private void emit() {
         if (buf.size() == 0) return;
         var emitted = buf.toString(StandardCharsets.UTF_8);
+        if (cut) emitted = withoutLastWord(emitted) + "... (cut)";
+        cut = false;
         if (buf.size() > SHRINK_THRESHOLD) {
             buf = new ByteArrayOutputStream();
         } else {
             buf.reset();
         }
         sink.accept(emitted);
+    }
+
+    /** A credential is not recognized by its start alone, so the word a cut fell in goes whole (#3594). */
+    private static String withoutLastWord(String line) {
+        int end = line.length();
+        while (end > 0 && !Character.isWhitespace(line.charAt(end - 1))) end--;
+        return line.substring(0, end);
     }
 
     /** Flush any buffered partial line (a final line with no trailing newline). */
