@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.ExecScript;
 
 /**
@@ -33,6 +34,9 @@ final class AskScript {
             <data>
             """;
 
+    /** Starts the line that says why there is no whole answer, quoting Claude Code's stderr. */
+    private static final String FAILED = "(the summary failed, exit ";
+
     private AskScript() {}
 
     static String checkQuestion(String question) {
@@ -62,7 +66,7 @@ final class AskScript {
                 + "printf '\\n</data>\\n'; } | " + oneShot(model)
                 + " --output-format text > \"$w/answer\" 2> \"$w/err\"; "
                 + "rc=$?; head -c " + ANSWER_LIMIT + " \"$w/answer\"; "
-                + "[ \"$rc\" = 0 ] || echo \"(the summary failed, exit $rc: $(tail -c 500 \"$w/err\"))\"; exit 0";
+                + "[ \"$rc\" = 0 ] || echo \"" + FAILED + "$rc: $(tail -c 500 \"$w/err\"))\"; exit 0";
     }
 
     /**
@@ -94,6 +98,9 @@ final class AskScript {
             }
         }
         var text = i < lines.length ? String.join("\n", java.util.List.of(lines).subList(i + 1, lines.length)).strip() : "";
+        // The answer is handed on as printed; why it failed is isx's own message, so it is scrubbed
+        var failed = text.lastIndexOf(FAILED);
+        if (failed >= 0) text = text.substring(0, failed) + Printed.of(text.substring(failed));
         return new Answer(exit, summarised, text);
     }
 }
