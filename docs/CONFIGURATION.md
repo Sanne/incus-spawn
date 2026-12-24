@@ -537,6 +537,7 @@ Their defaults are 30s and 2m.
 ## Memory for the VM on macOS
 
 On a Mac all instances run in one VM and share its memory, which is 60% of the Mac's RAM by default.
+The first `isx init` shows that size and lets you type another.
 Give it less when your Mac's own programs run short, or more when many agents build at once:
 
 ```yaml

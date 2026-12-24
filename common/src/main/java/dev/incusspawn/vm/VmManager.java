@@ -190,7 +190,7 @@ public final class VmManager {
     }
 
     /** The least memory the VM is given, whatever {@code vm.memory} in config.yaml asks for. */
-    static final int MIN_MEMORY_MIB = 2048;
+    public static final int MIN_MEMORY_MIB = 2048;
 
     /** The VM's memory when config.yaml sets none (design/macos-and-vms.md "The VM's memory"). */
     static final String DEFAULT_MEMORY = "60%";
@@ -210,7 +210,7 @@ public final class VmManager {
      * of RAM (0 or less when unknown); {@code null} is {@link #DEFAULT_MEMORY}. A setting out of
      * range is moved into it, said through {@code warn}.
      */
-    static int memoryMiB(String setting, long hostBytes, Consumer<TerminalText> warn) {
+    public static int memoryMiB(String setting, long hostBytes, Consumer<TerminalText> warn) {
         long bytes = MemorySize.ofLimit(setting == null ? DEFAULT_MEMORY : setting, hostBytes);
         if (bytes < 0) {
             if (setting != null) {

@@ -38,6 +38,8 @@ class InitFirstRunAccountsTest {
         @Override GitIdentity hostGitIdentity() { return null; }
         @Override boolean continuedInGroup() { return false; }
         @Override void startDownloadsAhead(ToolSetup agent) { }
+        /** So a Mac running the test is not asked for the VM's memory, which no script here answers. */
+        @Override boolean vmRunning() { return true; }
     }
 
     /** The questions for {@code agent}, chosen from the list, then answered with {@code answers} and end of input. */
