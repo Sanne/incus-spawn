@@ -90,6 +90,10 @@ class RexIntegrationTest {
         /** What {@code rex version} prints: Superlogical's Rex unless a test swaps in another. */
         HostCommands.Result version = new HostCommands.Result(0,
                 "rex 0.1.0-preview.25\ncommit: b070aae645f5cbfac65d65d031a8b712b2ebca36\napi: revision 24 (supports 0 to 24)\n");
+        /** What {@code version} prints for one program alone, by the name it is run under. */
+        final Map<String, HostCommands.Result> versions = new LinkedHashMap<>();
+        /** Run after each {@code rex version}. */
+        Runnable afterVersion = () -> {};
         final List<Path> directories = new ArrayList<>();
 
         @Override
@@ -119,7 +123,11 @@ class RexIntegrationTest {
                 hosts.put(label, edited);
                 return new Result(0, "Changed " + label + ".");
             }
-            if (args.equals(List.of("version"))) return version;
+            if (args.equals(List.of("version"))) {
+                var answer = versions.getOrDefault(command.getFirst(), version);
+                afterVersion.run();
+                return answer;
+            }
             ran.add(String.join(" ", command));
             if (args.equals(List.of("hosts", "list", "--json"))) {
                 if (failList != null) return failList;
@@ -285,23 +293,100 @@ class RexIntegrationTest {
                 started(rex, daemon, "ws").events(RecordingOutput.Kind.WARN));
     }
 
+    private static final HostCommands.Result PERL_REX = new HostCommands.Result(1, "No Rexfile found.");
+    private static final Path APP = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
+
+    /** A Mac with the Rex app, whose PATH has the Perl rex when {@code perlOnPath}. */
+    private static FakeRex macWithTheApp(boolean perlOnPath) {
+        var host = new FakeRex();
+        host.onPath = perlOnPath;
+        host.versions.put("rex", PERL_REX);
+        host.executables.add(APP);
+        return host;
+    }
+
+    private RexIntegration rexOnMac(FakeRex host) {
+        return new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(APP), true);
+    }
+
+    private static final List<String> ADDED_BY_THE_APP =
+            List.of(APP + " hosts list --json", APP + " hosts add -- ws ssh://ws", APP + " hosts list --json");
+
+    /** The Perl rex on the PATH says nothing of the Rex app, whose rex adds and removes the instance. */
+    @Test
+    void anotherRexOnThePathIsPassedOverForTheApps() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = macWithTheApp(true);
+        var rex = rexOnMac(host);
+        assertEquals(List.of("Added ws to Rex."), steps(started(rex, daemon, "ws")));
+        assertEquals(ADDED_BY_THE_APP, host.ran);
+
+        host.ran.clear();
+        assertTrue(rex.destroyed(InstanceName.of("ws"), new RecordingOutput()));
+        assertEquals(List.of(APP + " hosts list --json", APP + " hosts remove -- ws"), host.ran);
+    }
+
+    /** A rex on the PATH that did not answer may be the user's Rex: nothing is decided, and the app's is not asked instead. */
+    @Test
+    void aRexOnThePathThatDidNotAnswerIsNotPassedOver() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = macWithTheApp(true);
+        host.versions.put("rex", new HostCommands.Result(-1, "timed out"));
+        started(rexOnMac(host), daemon, "ws");
+        assertEquals(List.of(), host.ran);
+        assertFalse(Files.exists(records.resolve("ws")), "the next start asks again");
+    }
+
+    /** The app's own rex that fails, as in the middle of an update, is not taken for another program. */
+    @Test
+    void theAppsRexThatFailsIsAskedAgainOnTheNextStart() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = macWithTheApp(true);
+        host.versions.put(APP.toString(), new HostCommands.Result(134, "dyld: Library not loaded"));
+        var rex = rexOnMac(host);
+        started(rex, daemon, "ws");
+        assertEquals(List.of(), host.ran);
+        assertFalse(Files.exists(records.resolve("ws")), "nothing is decided");
+
+        host.versions.remove(APP.toString());
+        assertEquals(List.of("Added ws to Rex."), steps(started(rex, daemon, "ws")));
+        assertEquals(ADDED_BY_THE_APP, host.ran);
+    }
+
+    /** The app's server CLI that fails leaves the one inside the app to be used. */
+    @Test
+    void theAppsRexThatFailsIsPassedOverForTheAppsNext() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = macWithTheApp(false);
+        var server = Path.of("/Users/me").resolve(RexIntegration.SERVER_CLI);
+        host.executables.add(server);
+        host.versions.put(server.toString(), new HostCommands.Result(134, "dyld: Library not loaded"));
+        started(new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(server, APP), true), daemon, "ws");
+        assertEquals(ADDED_BY_THE_APP, host.ran);
+    }
+
     /** In one long isx, such as the TUI: the app's answer does not vouch for a rex installed on the PATH since. */
     @Test
-    void anotherRexAppearingOnThePathIsCheckedItself() throws Exception {
+    void anotherRexAppearingOnThePathIsCheckedItself() {
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
-        var host = new FakeRex();
-        host.onPath = false;
-        var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
-        host.executables.add(app);
-        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app), true);
+        var host = macWithTheApp(false);
+        var rex = rexOnMac(host);
         started(rex, daemon, "ws");
         host.ran.clear();
 
         host.onPath = true;
-        host.version = new HostCommands.Result(1, "No Rexfile found.");
-        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
-        assertEquals(List.of(), host.ran, "only rex version ran");
-        assertFalse(Files.exists(records.resolve("ws")));
+        assertTrue(rex.destroyed(InstanceName.of("ws"), new RecordingOutput()));
+        assertEquals(List.of(APP + " hosts list --json", APP + " hosts remove -- ws"), host.ran, "the PATH's was asked its version alone");
+    }
+
+    /** Within one start, the rex that was checked is the one every command runs, whatever the PATH gains meanwhile. */
+    @Test
+    void aRexInstalledDuringAStartIsNotRunUnchecked() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = macWithTheApp(false);
+        host.afterVersion = () -> host.onPath = true;
+        started(rexOnMac(host), daemon, "ws");
+        assertEquals(ADDED_BY_THE_APP, host.ran);
     }
 
     /** A rex on the PATH is the one the user chose: the app's is not looked for. */
