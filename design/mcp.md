@@ -927,8 +927,9 @@ A destroy while hc is not on the PATH keeps `.orphaned/<id>.<name>`, one file pe
 Rex's client keeps a list of hosts and reaches each one's server over SSH, so the `rex` tool takes the same seam (#2647).
 `RexIntegration` runs `rex hosts add <name> ssh://<name>` on the first start and `rex hosts remove` on destroy, when the host has `rex`, on Linux and macOS alike.
 The Rex app for macOS keeps its `rex` inside the app, on the `PATH` only of the terminals it opens itself, and only a Homebrew install links it into a `PATH` directory.
-So on a Mac with no `rex` on the `PATH`, isx runs the one of the server the app installed under the user's `Library/Application Support`, which is the one those terminals run, else the one in `Rex.app` under `/Applications` or the user's `Applications` (`RexIntegration.appClis`), after the same `rex version` check.
-A `rex` on the `PATH` comes first, since it is the one the user chose.
+So on a Mac whose `PATH` has no Superlogical `rex`, isx runs the one of the server the app installed under the user's `Library/Application Support`, which is the one those terminals run, else the one in `Rex.app` under `/Applications` or the user's `Applications` (`RexIntegration.appClis`), after the same `rex version` check.
+A Superlogical `rex` on the `PATH` comes first, since it is the one the user chose.
+The unrelated Perl `rex` there is no such choice, so isx passes it over for the app's, which costs one more `rex version`.
 `rex hosts add` fills the hosts of the CLI alone: the Rex app (1.0.2) lists its own, and its `client.host.add` action takes no address and needs the app's Remote Control setting, which is off by default.
 So on a Mac the add also says what to enter in the app's Add Remote Host, and isx does not touch the app's list.
 What this gives up: isx runs a program from a path it names itself, which whoever can write the user's `Library` or `Applications` directory can replace, as they could a `PATH` directory.
@@ -939,7 +940,7 @@ Rex has nothing like herdr's `machine disable`, so with the alias any Rex client
 What this gives up: `rex -S <name>` fails on a stopped instance until `isx start` or `isx shell` starts it.
 Debian, Ubuntu and CPAN ship an unrelated `rex`, the Perl deployment tool, whose every command loads `./Rexfile` as Perl code.
 So isx runs `rex` only after `rex version` printed Superlogical's `rex <version>` and `api: revision` lines, and runs every `rex` in an empty directory under its records, never the directory isx was started in (`HostCommands.run` with a directory).
-With another `rex` first on the PATH, the instance is recorded `-` with one note, and a destroy keeps a recorded id for a later isx with Rex.
+When the `rex` on the `PATH` is another program and isx finds no Superlogical `rex` in the Rex app either, the instance is recorded `-` with one note, and a destroy keeps a recorded id for a later isx with Rex.
 Rex runs ssh with `BatchMode=yes`, so the add waits, like herdr's, until the instance's Host block, the Include and its pinned host key are in place.
 The record holds the id Rex gave the host (`host:<uuid>`), `-` or `retry`; a destroy removes the host Rex lists under that id, or for `retry` the one with both the name and isx's endpoint, never the label alone, so a host the user added under the instance's name survives.
 An add Rex refuses because that label is taken is recorded as `-` and never retried.

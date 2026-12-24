@@ -19,7 +19,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -47,8 +49,8 @@ import static dev.incusspawn.util.TerminalText.literal;
  * host of that label the user has) or could not, or {@link #RETRY} from before an add until its
  * outcome is known, and after a first failed one, which the next start tries once more. A destroy
  * removes only the recorded id, or for {@link #RETRY} the host an add left, never one the user
- * added under the same label, and a destroy with no record runs nothing. A destroy while Rex is not
- * on the {@code PATH} keeps the id in {@code .orphaned/}, and a later start or destroy with Rex
+ * added under the same label, and a destroy with no record runs nothing. A destroy without a
+ * {@code rex} isx finds keeps the id in {@code .orphaned/}, and a later start or destroy with one
  * removes it.
  *
  * <p>When the proxy's Rex bridge serves the instance at the host's Tailscale address (#3394), the
@@ -162,11 +164,25 @@ public final class RexIntegration implements HostIntegration {
         return tailscaleUrl(config, RexBridgeState.read());
     }
 
-    /** What {@link #superlogical} found of {@code program}, which holds for no other. */
-    private record Verdict(String program, boolean superlogical) {}
+    /**
+     * The {@code rex} an operation runs, looked up once by {@link #find} and passed to every command
+     * after it: one installed on the {@code PATH} in between must not run without its own check.
+     *
+     * @param superlogical {@link #superlogical}'s answer for {@code program}: null when it gave none
+     */
+    private record Found(String program, Boolean superlogical) {
+        boolean usable() {
+            return Boolean.TRUE.equals(superlogical);
+        }
 
-    /** {@link #superlogical}'s last answer, null until there is one. */
-    private volatile Verdict verdict;
+        /** Another program of that name, never asked anything but its version. */
+        boolean another() {
+            return Boolean.FALSE.equals(superlogical);
+        }
+    }
+
+    /** {@link #superlogical}'s answers, by program: each holds for no other. */
+    private final Map<String, Boolean> verdicts = new ConcurrentHashMap<>();
 
     private final HostCommands host;
     private final Supplier<Path> records;
@@ -196,7 +212,7 @@ public final class RexIntegration implements HostIntegration {
     }
 
     /**
-     * @param appClis where the Rex app's CLI may be, asked for only when no {@code rex} is on the {@code PATH}
+     * @param appClis where the Rex app's CLI may be, asked for only when the {@code PATH} has no {@code rex} of Superlogical's
      * @param mac     whether the host is a Mac, where an add also says how to add the instance to the Rex app
      */
     RexIntegration(HostCommands host, Supplier<Path> records, BiPredicate<String, String> reachable,
@@ -209,27 +225,43 @@ public final class RexIntegration implements HostIntegration {
         this.bridgeState = bridgeState;
     }
 
+    /** Whether the host has any {@code rex}, Superlogical's or not: looked up, never run. */
+    private boolean installed() {
+        return host.onPath(TOOL) || appClis.get().stream().anyMatch(host::executable);
+    }
+
     /**
-     * The {@code rex} to run, or null when the host has none: the one on the {@code PATH}, else
-     * the first of {@link #appClis} that is there. Looked up, never run.
+     * The {@code rex} to run, or null when the host has none: the one on the {@code PATH}, else the
+     * first of {@link #appClis} that is there. One that is another program is passed over, since a
+     * Mac may have both the Perl {@code rex} and the Rex app; it is the answer only when every one
+     * is. One on the {@code PATH} whose {@code rex version} did not answer is not passed over, since
+     * it may be the one the user chose; one of the app's is, for the app's next, and with none left
+     * nothing is known yet.
      */
-    private String program() {
-        if (host.onPath(TOOL)) return TOOL;
-        for (var cli : appClis.get()) {
-            if (host.executable(cli)) return cli.toString();
+    private Found find() {
+        Found other = null;
+        if (host.onPath(TOOL)) {
+            other = new Found(TOOL, superlogical(TOOL));
+            if (!other.another()) return other;
         }
-        return null;
+        for (var cli : appClis.get()) {
+            if (!host.executable(cli)) continue;
+            var found = new Found(cli.toString(), superlogical(cli.toString()));
+            if (found.usable()) return found;
+            // No answer from one of the app's outweighs another program: a later start asks it again
+            if (other == null || other.another() && !found.another()) other = found;
+        }
+        return other;
     }
 
     /** How a message names the {@code rex} isx found. */
-    private TerminalText foundRex() {
-        return literal(host.onPath(TOOL) ? "the rex on the PATH" : "the rex in the Rex app");
+    private static TerminalText shownRex(Found rex) {
+        return literal(rex.program().equals(TOOL) ? "the rex on the PATH" : "the rex in the Rex app");
     }
 
-    /** The {@code rex} a person types in a command isx suggests: the app's by its path, since no {@code PATH} has it. */
-    private TerminalText typedRex() {
-        var program = program();
-        return program == null || program.equals(TOOL) ? literal(TOOL) : line(Container.shellQuote(program));
+    /** The {@code rex} a person types in a command isx suggests: the app's by its path, since a bare {@code rex} is not it. */
+    private static TerminalText typedRex(Found rex) {
+        return rex == null || rex.program().equals(TOOL) ? literal(TOOL) : line(Container.shellQuote(rex.program()));
     }
 
     /** The endpoint Rex is given: the instance's Host block in isx's SSH config, which sets its user. */
@@ -289,15 +321,20 @@ public final class RexIntegration implements HostIntegration {
         // Settled once no host isx added holds other endpoints than the bridge now serves, or when
         // the rex isx found is not Superlogical's, which isx never asks to edit anything. Not
         // while the host has no rex: a later start with it brings the host in step
-        var settled = recordedId(name.value()) == null || recordedEndpoints(name.value()).equals(wanted)
-                || program() != null && Boolean.FALSE.equals(superlogical());
+        var settled = recordedId(name.value()) == null || recordedEndpoints(name.value()).equals(wanted) || onlyAnotherRex();
         recordSeen(name, url, settled ? bridgeKey(state) : UNSETTLED, out);
+    }
+
+    /** Whether the host has a {@code rex}, and none is Superlogical's. */
+    private boolean onlyAnotherRex() {
+        var rex = find();
+        return rex != null && rex.another();
     }
 
     /** Add the instance to the host's Rex, or keep isx's own host there in step with {@code wanted}. */
     private void withRex(InstanceName name, JqValue instance, Optional<String> url, List<String> wanted, Output out) {
         var shown = name.shown();
-        if (program() == null) return;
+        if (!installed()) return;
         var first = firstLine(name.value());
         if (first != null && !RETRY.equals(first)) {
             // Added before, or decided against: only a host isx added is kept in step
@@ -315,19 +352,20 @@ public final class RexIntegration implements HostIntegration {
             out.step(format("Not adding %s to Rex yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
             return;
         }
-        var rex = superlogical();
-        if (rex == null) {
+        var rex = find();
+        if (rex == null) return;
+        if (rex.superlogical() == null) {
             // rex version timed out or could not run: nothing is decided, so the next start asks again
             out.step(format("Not adding %s to Rex yet: rex version did not answer; isx tries again on its next start.", shown));
             return;
         }
-        if (!rex) {
+        if (rex.another()) {
             // Another program of that name, such as the Perl deployment tool: never asked anything again
-            out.step(format("Not adding %s to Rex: %s is not Superlogical's Rex.", shown, foundRex()));
+            out.step(format("Not adding %s to Rex: %s is not Superlogical's Rex.", shown, shownRex(rex)));
             recordQuietly(name.value(), NOT_ADDED, shown, out);
             return;
         }
-        removeOrphans(out);
+        removeOrphans(rex, out);
         // One first start at a time: a branch and an orchestrator's start must not both add it
         try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to Rex", waiting -> out.step(line(waiting)))) {
             var now = firstLine(name.value());
@@ -335,7 +373,7 @@ public final class RexIntegration implements HostIntegration {
             var retrying = RETRY.equals(now);
             if (!retrying) {
                 // Asked before RETRY is recorded: a host found on a retry is taken as isx's own
-                if (earlierAddOrNull(name.value()) != null) {
+                if (earlierAddOrNull(rex, name.value()) != null) {
                     notAddedNameTaken(name.value(), shown, out);
                     return;
                 }
@@ -344,11 +382,11 @@ public final class RexIntegration implements HostIntegration {
             }
             var add = new ArrayList<>(List.of("hosts", "add", "--", name.value()));
             add.addAll(wanted);
-            var added = rex(add.toArray(String[]::new));
+            var added = run(rex, add.toArray(String[]::new));
             if (!added.ok()) {
                 if (added.output().contains("already exists")) {
                     // A first add that timed out or was cut off after Rex saved the host: isx's own, at its endpoint
-                    var earlier = retrying ? earlierAddOrNull(name.value()) : null;
+                    var earlier = retrying ? earlierAddOrNull(rex, name.value()) : null;
                     if (earlier != null) {
                         // Saved with the endpoints of its own attempt: the next start brings them in step
                         record(name.value(), earlier.id(), earlier.endpoints());
@@ -363,16 +401,16 @@ public final class RexIntegration implements HostIntegration {
                     return;
                 }
                 out.warn(format("Could not add %s to Rex: %s", shown, added.lastLine()),
-                        format("Add it yourself: %s hosts add -- %s %s", typedRex(), shown, line(String.join(" ", wanted))));
+                        format("Add it yourself: %s hosts add -- %s %s", typedRex(rex), shown, line(String.join(" ", wanted))));
                 record(name.value(), NOT_ADDED);
                 return;
             }
             // Rex added it: a list that fails now must not leave it unrecorded, or the next
             // start's add would find the label taken and take isx's own host for the user's
-            var id = listedIdOrNull(name.value(), wanted);
+            var id = listedIdOrNull(rex, name.value(), wanted);
             if (id == null) {
                 out.warn(format("Added %s to Rex, but could not read the id Rex gave it.", shown),
-                        format("isx does not remove it when the instance is destroyed: %s hosts remove %s", typedRex(), shown));
+                        format("isx does not remove it when the instance is destroyed: %s hosts remove %s", typedRex(rex), shown));
                 record(name.value(), NOT_ADDED);
                 return;
             }
@@ -492,12 +530,12 @@ public final class RexIntegration implements HostIntegration {
     private void reconcile(InstanceName name, String id, List<String> wanted, Output out) {
         if (recordedEndpoints(name.value()).equals(wanted)) return;
         var shown = name.shown();
-        var rex = superlogical();
+        var rex = find();
         // No answer: the next start tries again. Another rex: never asked anything
-        if (!Boolean.TRUE.equals(rex)) return;
+        if (rex == null || !rex.usable()) return;
         try (var lock = HostLock.acquire(records.get().resolve(".lock"), "updating " + shown + " in Rex", waiting -> out.step(line(waiting)))) {
             if (!id.equals(firstLine(name.value())) || recordedEndpoints(name.value()).equals(wanted)) return;
-            var hosts = listed();
+            var hosts = listed(rex);
             var labelled = hosts.stream().filter(h -> name.value().equalsIgnoreCase(h.pathText("label", ""))).findFirst();
             if (labelled.isEmpty() || !id.equals(labelled.get().pathText("id", ""))) {
                 out.step(format("Not updating %s in Rex: the host of that name there is not the one isx added.", shown));
@@ -513,10 +551,10 @@ public final class RexIntegration implements HostIntegration {
             }
             edit.add("--");
             edit.add(label);
-            var edited = rex(edit.toArray(String[]::new));
+            var edited = run(rex, edit.toArray(String[]::new));
             if (!edited.ok()) {
                 out.warn(format("Could not update %s in Rex: %s", shown, edited.lastLine()),
-                        format("isx tries again on its next start, or update it yourself: %s hosts edit %s -- %s", typedRex(),
+                        format("isx tries again on its next start, or update it yourself: %s hosts edit %s -- %s", typedRex(rex),
                                 line(String.join(" ", wanted.stream().map(e -> "--endpoint " + e).toList())), line(label)));
                 return;
             }
@@ -556,31 +594,32 @@ public final class RexIntegration implements HostIntegration {
         var removedHost = false;
         try {
             var id = recordedId(name.value());
-            var rex = Boolean.TRUE.equals(superlogical());
-            if (id == null && rex && RETRY.equals(firstLine(name.value()))) {
+            var rex = find();
+            var usable = rex != null && rex.usable();
+            if (id == null && usable && RETRY.equals(firstLine(name.value()))) {
                 // An add whose answer isx never saw may have saved the host
-                var earlier = earlierAdd(name.value());
+                var earlier = earlierAdd(rex, name.value());
                 if (earlier != null) id = earlier.id();
             }
-            if (id != null && !rex) {
+            if (id != null && !usable) {
                 // Kept so a later isx with Rex removes it, but not under the name: a new instance
                 // of that name must not be taken as already added
                 var orphan = orphans().resolve(id.substring("host:".length()));
                 IntegrationRecord.write(orphan, name + "\n");
                 HostFile.delete(record).under(records.get()).ifPresent();
-                out.warn(format("Could not remove %s from Rex: %s", shown, program() != null
-                                ? format("%s did not answer as Superlogical's Rex.", foundRex()) : literal("Superlogical's rex is not on the PATH.")),
-                        format("Remove it yourself: %s hosts remove %s", typedRex(), shown));
+                out.warn(format("Could not remove %s from Rex: %s", shown, rex != null
+                                ? format("%s did not answer as Superlogical's Rex.", shownRex(rex)) : literal("Superlogical's rex is not on the PATH.")),
+                        format("Remove it yourself: %s hosts remove %s", typedRex(rex), shown));
                 return false;
             }
-            if (rex) removeOrphans(out);
+            if (usable) removeOrphans(rex, out);
             if (id != null) {
-                var label = listedLabel(id);
+                var label = listedLabel(rex, id);
                 if (label != null) {
-                    var removed = rex("hosts", "remove", "--", label);
+                    var removed = run(rex, "hosts", "remove", "--", label);
                     if (!removed.ok()) {
                         out.warn(format("Could not remove %s from Rex: %s", shown, removed.lastLine()),
-                                format("Remove it yourself: %s hosts remove %s", typedRex(), line(label)));
+                                format("Remove it yourself: %s hosts remove %s", typedRex(rex), line(label)));
                         return false;
                     }
                     removedHost = true;
@@ -601,22 +640,22 @@ public final class RexIntegration implements HostIntegration {
         }
     }
 
-    /** Hosts isx added for instances destroyed while Rex was not on the PATH, one file per host id. */
+    /** Hosts isx added for instances destroyed without a {@code rex} isx finds, one file per host id. */
     private Path orphans() {
         return records.get().resolve(".orphaned");
     }
 
     /** Remove from Rex the hosts {@link #orphans} holds, and forget them; one still failing stays. */
-    private void removeOrphans(Output out) {
+    private void removeOrphans(Found rex, Output out) {
         var dir = orphans();
         if (!Files.isDirectory(dir)) return;
         try (var files = Files.list(dir)) {
             var orphaned = files.filter(f -> ORPHAN.matcher(f.getFileName().toString()).matches()).toList();
             if (orphaned.isEmpty()) return;
-            var hosts = listed();
+            var hosts = listed(rex);
             for (var orphan : orphaned) {
                 var label = labelOf(hosts, "host:" + orphan.getFileName());
-                if (label != null && !rex("hosts", "remove", "--", label).ok()) continue;
+                if (label != null && !run(rex, "hosts", "remove", "--", label).ok()) continue;
                 HostFile.delete(orphan).under(records.get()).ifPresent();
             }
         } catch (IOException | RuntimeException e) {
@@ -625,10 +664,14 @@ public final class RexIntegration implements HostIntegration {
     }
 
     /**
-     * Run {@code rex} with {@code args} in the records directory, which isx owns: never in the
-     * directory isx was started in, which may be a cloned repository's.
+     * Run the {@code rex} {@link #find} found with {@code args} in the records directory, which isx
+     * owns: never in the directory isx was started in, which may be a cloned repository's.
      */
-    private HostCommands.Result rex(String... args) {
+    private HostCommands.Result run(Found rex, String... args) {
+        return run(rex.program(), args);
+    }
+
+    private HostCommands.Result run(String program, String... args) {
         // A dot name of its own, which no record is: a record of an instance named Rexfile is never in it
         var dir = records.get().resolve(WORKING_DIRECTORY);
         try {
@@ -636,8 +679,6 @@ public final class RexIntegration implements HostIntegration {
         } catch (IOException e) {
             return new HostCommands.Result(-1, "could not create " + dir + ": " + e.getMessage());
         }
-        var program = program();
-        if (program == null) return new HostCommands.Result(-1, "rex is no longer on this computer");
         var command = new java.util.ArrayList<String>();
         command.add(program);
         command.addAll(List.of(args));
@@ -645,39 +686,38 @@ public final class RexIntegration implements HostIntegration {
     }
 
     /**
-     * Whether the {@code rex} isx found ({@link #program}) is Superlogical's: {@code rex version} prints
+     * Whether {@code program} is Superlogical's Rex: {@code rex version} prints
      * {@code rex <version>} and an {@code api: revision} line. Debian, Ubuntu and CPAN ship an
      * unrelated {@code rex}, a Perl deployment tool that loads {@code ./Rexfile} as code on every
      * command, which isx must not run as if it were Rex. Asked once per process of each
-     * {@code rex} isx finds, since one can appear on the {@code PATH} after the app's answered;
-     * null when {@code rex version} timed out or could not run.
+     * program, since one can appear on the {@code PATH} after the app's answered;
+     * null when {@code rex version} timed out or could not run, or when the Rex app's own failed, as
+     * one half replaced by an update does: at the app's path that does not mean another program.
      */
-    private Boolean superlogical() {
-        var program = program();
-        if (program == null) return false;
-        var asked = verdict;
-        if (asked != null && asked.program().equals(program)) return asked.superlogical();
-        var version = rex("version");
+    private Boolean superlogical(String program) {
+        var asked = verdicts.get(program);
+        if (asked != null) return asked;
+        var version = run(program, "version");
         // Killed for its time or never started: no answer, so not remembered either way
-        if (version.exit() < 0) return null;
+        if (version.exit() < 0 || !version.ok() && !program.equals(TOOL)) return null;
         var lines = version.output().strip().lines().toList();
         var known = version.ok() && !lines.isEmpty() && REX_VERSION.matcher(lines.getFirst()).matches()
                 && lines.stream().anyMatch(line -> REX_API.matcher(line).matches());
-        verdict = new Verdict(program, known);
+        verdicts.put(program, known);
         return known;
     }
 
     /** The hosts {@code rex hosts list --json} lists, each a {@code {host, from, held}} object. */
-    private List<JqValue> listed() {
-        var listed = rex("hosts", "list", "--json");
+    private List<JqValue> listed(Found rex) {
+        var listed = run(rex, "hosts", "list", "--json");
         if (!listed.ok()) throw new IllegalStateException("rex hosts list: " + listed.lastLine());
         return Jjq.parseForeign(listed.output(), "rex hosts list --json").path("hosts").asList().stream()
                 .map(entry -> entry.path("host")).toList();
     }
 
     /** The id of the host labelled {@code name} that is reached at {@code endpoints} alone, in order, or null. */
-    private String listedId(String name, List<String> endpoints) {
-        return listed().stream()
+    private String listedId(Found rex, String name, List<String> endpoints) {
+        return listed(rex).stream()
                 .filter(h -> name.equalsIgnoreCase(h.pathText("label", "")))
                 .filter(h -> h.path("endpoints").asList().stream().map(e -> e.asText("")).toList().equals(endpoints))
                 .map(h -> h.pathText("id", ""))
@@ -693,8 +733,8 @@ public final class RexIntegration implements HostIntegration {
      * {@code ssh://<name>} first and otherwise at {@code https://} URLs alone, as isx adds it,
      * whatever the bridge served when that add ran.
      */
-    private Listed earlierAdd(String name) {
-        return listed().stream()
+    private Listed earlierAdd(Found rex, String name) {
+        return listed(rex).stream()
                 .filter(h -> name.equalsIgnoreCase(h.pathText("label", "")))
                 .map(h -> new Listed(h.pathText("id", ""), h.path("endpoints").asList().stream().map(e -> e.asText("")).toList()))
                 .filter(h -> HOST_ID.matcher(h.id()).matches())
@@ -704,26 +744,26 @@ public final class RexIntegration implements HostIntegration {
     }
 
     /** {@link #earlierAdd}, or null when Rex could not list its hosts. */
-    private Listed earlierAddOrNull(String name) {
+    private Listed earlierAddOrNull(Found rex, String name) {
         try {
-            return earlierAdd(name);
+            return earlierAdd(rex, name);
         } catch (RuntimeException e) {
             return null;
         }
     }
 
     /** {@link #listedId}, or null when Rex could not list its hosts. */
-    private String listedIdOrNull(String name, List<String> endpoints) {
+    private String listedIdOrNull(Found rex, String name, List<String> endpoints) {
         try {
-            return listedId(name, endpoints);
+            return listedId(rex, name, endpoints);
         } catch (RuntimeException e) {
             return null;
         }
     }
 
     /** The label of the host Rex lists with {@code id}, or null when it lists none: the user may have removed it. */
-    private String listedLabel(String id) {
-        return labelOf(listed(), id);
+    private String listedLabel(Found rex, String id) {
+        return labelOf(listed(rex), id);
     }
 
     /** The label of the host in {@code hosts} with {@code id}, or null. */

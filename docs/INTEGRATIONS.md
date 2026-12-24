@@ -55,7 +55,7 @@ On a Mac you still add each instance to the Rex app by hand, as shown below.
 
 1. Install Rex on your host, Linux or macOS.
    isx works only with Superlogical's Rex, and leaves the unrelated Perl tool also named `rex` alone.
-   On a Mac the Rex app is enough: isx finds the `rex` the app installed when your `PATH` has none.
+   On a Mac the Rex app is enough: isx finds the `rex` the app installed when your `PATH` does not have Superlogical's.
 2. Add the `rex` tool to a template and build it:
 
    ```yaml
