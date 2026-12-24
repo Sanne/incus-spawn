@@ -222,12 +222,21 @@ class ChatGptAuthFlowTest {
         run(new FakeInit(), new SpawnConfig(), prompts);
 
         var conversation = prompts.conversation();
-        var question = conversation.indexOf("Which kind of OpenAI account do you have?");
+        var question = conversation.indexOf("How do you want to pay for Codex usage?");
         assertTrue(question >= 0, "the question comes before its options, so they read as alternatives: " + conversation);
         for (var option : List.of("  1. An OpenAI API key",
                 "  2. ChatGPT, signed in with a browser on " + dev.incusspawn.Platform.thisComputer(),
                 "  3. ChatGPT, signed in with a code on another device", "  4. None for now")) {
             assertTrue(conversation.indexOf(option) > question, option + " follows the question: " + conversation);
+        }
+        // Which account pays is what the options differ in (#3349)
+        assertEquals("     Billed by use to your OpenAI API account, at platform.openai.com.",
+                conversation.get(conversation.indexOf("  1. An OpenAI API key") + 1));
+        for (var option : List.of("  2. ChatGPT, signed in with a browser on " + dev.incusspawn.Platform.thisComputer(),
+                "  3. ChatGPT, signed in with a code on another device")) {
+            var at = conversation.indexOf(option);
+            assertEquals(List.of("     Experimental.", "     Uses your ChatGPT plan's allowance."),
+                    conversation.subList(at + 1, at + 3), option);
         }
         assertEquals(List.of("Choice: ", "Choice: "), prompts.questions(),
                 "None for now is an option, never what Enter does");

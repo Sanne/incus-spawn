@@ -1177,6 +1177,7 @@ Passing these tests does not establish that OpenAI supports the integration; fee
 **Sign-in:** `isx init`'s OpenAI step (and `isx account add openai`) offers signing in with ChatGPT beside pasting an API key, for a user who cannot mint one.
 isx drives the two flows Codex's own login drives (`ChatGptSignIn`, built from codex-rs `login/src`): the browser flow, which the step offers before the code, and the device-code flow for a host whose browser is elsewhere.
 The step lists the API key first and the two ChatGPT kinds after it, each marked experimental, and either kind is chosen only past a notice (#2651).
+It asks how the person wants to pay for Codex usage, not which account they have, since someone with both a ChatGPT plan and an API key chooses by which one pays (#3349).
 The notice says that the sign-in is experimental and may break when Codex or OpenAI changes, that isx signs in as Codex's own client, which OpenAI has not endorsed, that the session and its renewal stay on the host, and what was tested against the real service.
 It ends in `Sign in with ChatGPT? (y/N)`, where Enter and end of input decline, so neither a person pressing Enter nor `isx init </dev/null` ends up with a ChatGPT account.
 The first run's step for Codex already signed in with ChatGPT on the host shows the same notice before its question, whose Enter asks again; signing an existing ChatGPT account in again shows none, since that account was already chosen.
