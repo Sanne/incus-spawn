@@ -80,11 +80,41 @@ public final class ChatGptStart {
         if (session == null) return "";
         var account = session.account();
         var proofs = ChatGptProof.derive(secret, account, session.sessionId());
-        updates.put(Metadata.CHATGPT_SESSION, account + ":" + session.sessionId());
+        updates.put(Metadata.CHATGPT_SESSION, stamp(session));
         updates.put(Metadata.CHATGPT_ACCESS_PROOF_SHA256, ChatGptProof.verifier(proofs.access()));
         updates.put(Metadata.CHATGPT_REFRESH_PROOF_SHA256, ChatGptProof.verifier(proofs.refresh()));
         updates.put(Metadata.CHATGPT_PROOF_SECRET_SHA256, InstanceSecret.sha256(secret));
         return ChatGptPlaceholders.codexAuth(session.tokens(), proofs);
+    }
+
+    /** {@link Metadata#CHATGPT_SESSION} for {@code session}. */
+    private static String stamp(SessionStore.Session<ChatGptSessionStore.Tokens> session) {
+        return session.account() + ":" + session.sessionId();
+    }
+
+    /**
+     * Whether {@code stamped}, an instance's {@link Metadata#CHATGPT_SESSION}, is the session
+     * {@code account} holds now, so a start would deliver the same one again. False when the
+     * account's session is gone, unreadable or was replaced by a later sign-in.
+     */
+    public static boolean isDelivered(String stamped, String account, ChatGptSessionStore store) {
+        if (stamped.isEmpty()) return false;
+        var session = readOrNull(account, store);
+        return session != null && stamp(session).equals(stamped);
+    }
+
+    /** Whether {@code account} has a session a start can deliver: false when it is not signed in or unreadable. */
+    public static boolean isSignedIn(String account, ChatGptSessionStore store) {
+        return readOrNull(account, store) != null;
+    }
+
+    private static SessionStore.Session<ChatGptSessionStore.Tokens> readOrNull(String account,
+                                                                               ChatGptSessionStore store) {
+        try {
+            return store.read(account);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     /**

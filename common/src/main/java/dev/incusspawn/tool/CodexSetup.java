@@ -4,15 +4,19 @@ import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountShape;
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.AgentContextGenerator;
+import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.ChatGptAccounts;
 import dev.incusspawn.proxy.ChatGptPlaceholders;
 import dev.incusspawn.proxy.ChatGptSessionStore;
+import dev.incusspawn.proxy.ChatGptStart;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
+import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -88,6 +92,42 @@ public class CodexSetup implements ToolSetup {
                 + " Other tools that call api.openai.com need an API key account: 'isx account set " + instance
                 + " openai=<an API key account>'. That also moves this instance's Codex off ChatGPT and onto the key,"
                 + " which OpenAI bills.";
+    }
+
+    /**
+     * A move to, from or between ChatGPT accounts: only a start delivers or removes the session
+     * ({@link ChatGptStart}). One API key account for another is the proxy's to swap, so it is not
+     * mentioned, nor is a move back to the session the running instance still holds.
+     */
+    @Override
+    public String takesEffectAtStart(SpawnConfig config, JqValue instanceConfig, String instance, String account,
+                                     boolean stopped) {
+        if (account.isEmpty()) return null;
+        var delivered = instanceConfig.pathText(Metadata.CHATGPT_SESSION, "");
+        var chatGpt = ChatGptAccounts.isChatGpt(config.tree().path(ChatGptAccounts.NAMESPACE)
+                .path(AccountResolver.ACCOUNTS_KEY).path(account));
+        if (!chatGpt && delivered.isEmpty()) return null;
+        if (!stopped && chatGpt && ChatGptStart.isDelivered(delivered, account, new ChatGptSessionStore())) return null;
+        // Without Codex the session is not used. Its build's list, since BuildSource.installs knows
+        // only YAML tools; with no readable record Codex may be there, so it is said.
+        var build = BuildSource.fromJson(instanceConfig.pathText(Metadata.BUILD_SOURCE, ""));
+        if (build != null && !build.listedTools().contains(name())) return null;
+
+        // A start delivers nothing for an account with no session, so it alone would not help.
+        // The command comes first: the TUI cuts a stopped instance's note at the terminal's width
+        if (chatGpt && !ChatGptStart.isSignedIn(account, new ChatGptSessionStore())) {
+            return "Run 'isx account add openai' to sign in the openai account '" + account + "'"
+                    + (stopped ? " before you start " + instance
+                            : ", then 'isx stop " + instance + "' and 'isx start " + instance + "'")
+                    + ": Codex in " + instance + " cannot use it until then.";
+        }
+        if (stopped) {
+            return "Codex in " + instance + " will use the openai account '" + account + "' when " + instance
+                    + " next starts.";
+        }
+        return "Codex in " + instance + " will use the openai account '" + account + "' only after you stop and start "
+                + instance + ": run 'isx stop " + instance + "', then 'isx start " + instance + "'."
+                + " Then start a new Codex session in it and enter /status to check the account.";
     }
 
     private static final ToolDef.ProxyDef PROXY = buildProxy();
