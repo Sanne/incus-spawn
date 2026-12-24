@@ -1030,7 +1030,9 @@ class WorkshopLaunch {
      */
     private boolean refusedByProject(String template, Map<String, ImageDef> definitions) {
         var names = new java.util.LinkedHashSet<>(List.of(template));
-        for (var def : ImageDef.chain(definitions.get(template), definitions)) names.add(def.getName());
+        // One not written yet builds on tpl-agent
+        var start = definitions.getOrDefault(template, definitions.get(DEFAULT_SOURCE));
+        for (var def : ImageDef.chain(start, definitions)) names.add(def.getName());
         for (var name : names) {
             var project = projectFile(name);
             if (project == null || isOwnFile(project, definitions.get(name))) continue;
@@ -1207,6 +1209,7 @@ class WorkshopLaunch {
                 return Offer.REFUSED;
             }
         }
+        if (refusedByProject(name, definitions)) return Offer.REFUSED;
         BuildOutput.step(format("--verify-builds needs a built VM template with %s.", line(WorkshopNested.TOOL)));
         if (!defined) {
             BuildOutput.step(format("isx can write %s: %s with %s, as a VM.", line(name), line(DEFAULT_SOURCE), line(WorkshopNested.TOOL)));
