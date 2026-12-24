@@ -93,7 +93,7 @@ try {
       lost = false;
       success = r.status === 'SUCCESS';
       report = typeof r.response === 'string' ? r.response : '';
-      if (!success) error = String(r.error || 'agy reported ' + (r.status || 'no status')).slice(0, 2000);
+      if (!success) error = cut(String(r.error || 'agy reported ' + (r.status || 'no status')));
     }
   }
   // A result too large to keep is never replaced by nothing: the report is then lost, and the run failed.
@@ -104,7 +104,7 @@ try {
     try {
       copy(events, data);
       records.write(data);
-    } catch (e) { fail(e.message.slice(0, 2000)); }
+    } catch (e) { fail(cut(e.message)); }
   });
   child.on('error', e => { error = e.message; });
   child.stdin.on('error', () => {}); // A CLI startup failure can close stdin immediately.
