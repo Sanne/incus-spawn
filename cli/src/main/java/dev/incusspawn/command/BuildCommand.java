@@ -3341,8 +3341,7 @@ public class BuildCommand extends BaseCommand {
     private void warnUnbranchable(Collection<String> templates, Map<String, ImageDef> defs) {
         if (!warnMissingAccounts) return;
         warnMissing(templates, defs);
-        // Not again for a classic token the GitHub step just saved and warned of itself
-        if (!warnedOfClassicToken) warnOfAccounts(templates, defs);
+        warnOfAccounts(templates, defs);
     }
 
     /** {@link #warnUnbranchable}'s accounts that are missing, after asking for them. */
@@ -3375,6 +3374,10 @@ public class BuildCommand extends BaseCommand {
             // Only advice, as the missing-credential check
             ClientLog.warn("Account warning check skipped: " + e);
             return;
+        }
+        // Not again for a classic token the GitHub step just saved and warned of itself
+        if (warnedOfClassicToken) {
+            warnings.keySet().removeIf(w -> dev.incusspawn.tool.GhSetup.NAMESPACE.equals(w.namespace()));
         }
         warnAccounts(warnings);
     }

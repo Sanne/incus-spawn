@@ -146,6 +146,8 @@ Its default provider is `anthropic`, so it uses your Claude account: an API key,
 A template with Pi alone needs a Claude account unless it sets Pi's `provider` parameter, described below.
 `isx init` asks a Pi user which provider to use, and writes it into the first template.
 
+A Claude subscription may not work with Pi: see [Using a Claude subscription](#using-a-claude-subscription).
+
 Add it to any template with `tools: [pi]`:
 
 ```yaml
@@ -240,7 +242,7 @@ A provider isx holds no account for, such as a local model, needs no entry here:
 [opencode](https://opencode.ai) is a provider-agnostic CLI coding agent.
 Like Pi, its default provider is `anthropic`, so it uses your Claude account: an API key, Claude Pro/Max OAuth or Vertex AI.
 As for Pi, `isx init` asks which provider opencode should use.
-Anthropic bills a Claude Pro or Max subscription used from opencode as extra usage, since opencode is not Claude Code.
+With a Claude subscription, read [the section below](#using-a-claude-subscription) first.
 
 Add it to any template with `tools: [opencode]`:
 
@@ -255,6 +257,25 @@ default-action: opencode
 The default action opens opencode in the directory of your most recent session, and continues that session.
 The credential stays on the host, and the proxy adds it to opencode's requests as they leave the instance.
 opencode reads a proof from `OPENCODE_ANTHROPIC_API_KEY`, which its settings name, so Claude Code's own sign-in is left alone.
+
+### Using a Claude subscription
+
+A Claude Pro, Max or Team subscription is meant for Claude Code, and Pi and opencode are other programs.
+Anthropic bills their use of it as extra usage, or refuses the request.
+A refusal can be an HTTP 429 whose whole message is `Error`, which opencode shows as `Error: Error`.
+
+isx warns about this when you choose the account in `isx init`, build a template, branch from it or change an instance's account.
+It does not refuse the account, because it works for some subscribers.
+
+To use an API key instead, add the account with `isx account add claude` and name it in the template:
+
+```yaml
+accounts:
+  claude: my-api-key
+```
+
+Then run `isx build` on the template and branch from it.
+An instance built for a subscription cannot change to an API key account.
 
 ### What the build sets up
 

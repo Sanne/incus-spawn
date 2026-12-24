@@ -97,6 +97,41 @@ class InitFirstRunAccountsTest {
         }
     }
 
+    /** Pi or opencode on a Claude subscription is warned of once, before anything is built; an API key is not. */
+    @Test
+    void aClaudeSubscriptionForPiOrOpencodeIsWarnedOfAmongTheQuestions() {
+        for (var agent : List.of("pi", "opencode")) {
+            for (var type : List.of("oauth", "api-key")) {
+                IsolatedHome.configFile().toFile().delete();
+                var init = new Init();
+                init.credentials = new Host() {
+                    @Override AuthResult verifyOauthToken(String token) { return new AuthResult(true, ""); }
+                    @Override AuthResult verifyAnthropicApiKey(String key) { return new AuthResult(true, ""); }
+                };
+                var subscription = type.equals("oauth");
+                var lines = askWith(agent, new ScriptedPrompts().line("1", subscription ? "2" : "1")
+                        .secret(subscription ? "sk-ant-oat01-" + "a".repeat(95) : "sk-ant-api03-" + "a".repeat(95)), init);
+
+                assertTrue(count(lines, "verified and saved") >= 1, String.join("\n", lines));
+                assertEquals(subscription ? 1 : 0, count(lines, "may not work with Claude account"), String.join("\n", lines));
+                if (subscription) {
+                    assertTrue(at(lines, "may not work with Claude account") < at(lines, "GitHub Account"), String.join("\n", lines));
+                }
+            }
+        }
+    }
+
+    /** One saved before is warned of too, though its step is not run. */
+    @Test
+    void aClaudeSubscriptionSavedBeforeIsWarnedOf() throws Exception {
+        IsolatedHome.seed("claude: { oauthToken: \"sk-ant-oat01-x\" }\n");
+
+        var lines = ask("opencode", ScriptedPrompts.lines("1"), new Init());
+
+        assertEquals(1, count(lines, "account is set up already"), String.join("\n", lines));
+        assertEquals(1, count(lines, "may not work with Claude account"), String.join("\n", lines));
+    }
+
     /** Choosing OpenAI sets up an OpenAI account, never a Claude one, and the template names the provider (#2536). */
     @Test
     void aProviderChosenDecidesTheAccountSetUp() throws Exception {

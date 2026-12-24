@@ -539,7 +539,7 @@ public class AccountCommand extends BaseCommand {
     private static int warningOfMoves(java.util.function.IntSupplier change) {
         var before = SpawnConfig.load();
         var exit = change.getAsInt();
-        InitCommand.warnOfChangedAccounts(before);
+        InitCommand.warnOfChangedAccounts(before, false);
         return exit;
     }
 

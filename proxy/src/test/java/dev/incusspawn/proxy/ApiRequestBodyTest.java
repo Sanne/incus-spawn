@@ -113,8 +113,8 @@ class ApiRequestBodyTest {
         auth.setUsername("x-access-token");
         auth.setPassword("${token}");
         var github = new ResolvedToolProxy("gh", "github.com", auth, Map.of("token", REAL_GITHUB), java.util.Set.of("github"));
-        proxy = startProxy(new ProxyCredentials(REAL_ANTHROPIC, "", false, "", "", List.of(github)));
-        oauthProxy = startProxy(new ProxyCredentials("", REAL_OAUTH, false, "", "", List.of()));
+        proxy = startProxy(collectingWarnings(new ProxyCredentials(REAL_ANTHROPIC, "", false, "", "", List.of(github))));
+        oauthProxy = startProxy(collectingWarnings(new ProxyCredentials("", REAL_OAUTH, false, "", "", List.of())));
         vertexProxy = startProxy(new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1",
                 new ProxyCredentials("", "", true, "us-east5", "proj", List.of())) {
             @Override
@@ -163,6 +163,18 @@ class ApiRequestBodyTest {
                 .setSsl(true).setTrustAll(true).setHostnameVerificationAlgorithm(""));
     }
 
+    /** What a proxy said of a 429 on a Claude subscription. */
+    static final List<String> subscriptionWarnings = new CopyOnWriteArrayList<>();
+
+    static MitmProxy collectingWarnings(ProxyCredentials credentials) {
+        return new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", credentials) {
+            @Override
+            void warnOfSubscriptionRefusal(String message) {
+                subscriptionWarnings.add(message);
+            }
+        };
+    }
+
     static MitmProxy startProxy(ProxyCredentials credentials) throws Exception {
         return startProxy(new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", credentials));
     }
@@ -190,6 +202,10 @@ class ApiRequestBodyTest {
                 refusedBodies.put(req.path(), refused.getBytes());
                 req.response().setStatusCode(401).end("stale token");
             });
+            return;
+        }
+        if (req.path().contains("rate-limited")) {
+            req.response().setStatusCode(429).putHeader("Connection", "close").end("{\"error\":\"Error\"}");
             return;
         }
         if (req.path().contains("no-answer")) {
@@ -298,6 +314,22 @@ class ApiRequestBodyTest {
         var got = received.get(host).get(5, TimeUnit.SECONDS);
         assertEquals("Bearer " + REAL_OAUTH, got.header("Authorization"));
         assertNull(got.header("x-api-key"), "the placeholder key reached upstream");
+    }
+
+    /** A 429 on a Claude subscription is relayed as it came, and the log says what it may mean; on an API key it does not. */
+    @Test
+    void a429OnASubscriptionIsExplainedInTheLogAndRelayedUnchanged() throws Exception {
+        var host = "api.anthropic.com";
+        var request = head("POST", host, "/v1/rate-limited", "Content-Length: 2") + "{}";
+        assertTrue(exchange(proxy, host, request).startsWith("HTTP/1.1 429"));
+        assertEquals(List.of(), subscriptionWarnings, "an API key's 429 is a rate limit");
+        for (int i = 0; i < 2; i++) {
+            var reply = exchange(oauthProxy, host, request);
+            assertTrue(reply.startsWith("HTTP/1.1 429"), reply);
+            assertTrue(reply.endsWith("{\"error\":\"Error\"}"), reply);
+        }
+        assertEquals(1, subscriptionWarnings.size(), "said once a window: " + subscriptionWarnings);
+        assertTrue(subscriptionWarnings.getFirst().contains("Claude subscription"), subscriptionWarnings.getFirst());
     }
 
     /**

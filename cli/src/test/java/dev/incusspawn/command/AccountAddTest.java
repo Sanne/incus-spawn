@@ -204,4 +204,24 @@ class AccountAddTest {
         assertTrue(run.err().contains("tpl-copilot"), run.err());
         assertFalse(run.err().contains("tpl-old-copilot"), "a deprecated template is not named: " + run.err());
     }
+
+    /** The GitHub step's own warning hides GitHub's alone: a Claude account changed beside it is still warned about. */
+    @Test
+    void theGitHubStepsWarningDoesNotHideOneOfAClaudeSubscription() throws Exception {
+        seed("""
+                github: { token: "ghp_classic" }
+                claude:
+                  accounts:
+                    max: { type: oauth, oauthToken: "sk-ant-oat01-x" }
+                  default: max
+                """);
+        var images = Files.createDirectories(Environment.configDir().resolve("images"));
+        Files.writeString(images.resolve("tpl-both.yaml"), "name: tpl-both\ntools: [copilot, opencode]\n");
+        var before = dev.incusspawn.config.Jjq.spawnConfig("{}\n");
+
+        var err = stripAnsi(InitStepOutputTest.capture(() -> InitCommand.warnOfChangedAccounts(before, true)).err());
+
+        assertTrue(err.contains("Claude account 'max'"), err);
+        assertFalse(err.contains("Copilot CLI does not take"), err);
+    }
 }

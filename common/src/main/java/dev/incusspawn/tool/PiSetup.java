@@ -321,6 +321,14 @@ public class PiSetup implements ToolSetup {
         return credentials.contains(Credential.GEMINI) ? ApiKeyAccounts.geminiKeyRemedy(config, selection) : null;
     }
 
+    @Override
+    public CredentialWarning credentialWarning(SpawnConfig config, java.util.Map<String, String> resolvedParams,
+                                               java.util.Map<String, String> selection) {
+        // Not beside a Vertex provider, which needs a Vertex AI account: an API key would not do either
+        return claudeCredential(resolvedParams) == Credential.ANTHROPIC
+                ? ClaudeSubscription.warning("Pi", config, selection) : null;
+    }
+
     /**
      * The first provider that needs a Claude account, which decides what is asked of it: Gemini
      * on Vertex needs a Vertex AI one, where {@code anthropic} takes any. Else the default's.

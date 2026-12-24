@@ -689,6 +689,11 @@ class BuildCommandBatchTest {
      * with a classic token by a stand-in for the GitHub step, which says whether it warned of it.
      */
     private void copilotTemplateGivenAClassicToken(boolean stepWarned) throws Exception {
+        copilotTemplateGivenAClassicToken(stepWarned, "");
+    }
+
+    /** As above, with {@code alsoSaved} in config.yaml beside the token. */
+    private void copilotTemplateGivenAClassicToken(boolean stepWarned, String alsoSaved) throws Exception {
         allToolSetups = builtInTools();
         extraDefs.put("tpl-cop", ImageDef.parseYaml("name: tpl-cop\nparent: tpl-base\ntools: [gh, copilot]\n"));
         builtAt(Map.of("tpl-base", "2026-10-01T09:00:00"));
@@ -700,7 +705,7 @@ class BuildCommandBatchTest {
 
             @Override
             boolean askForMissing(Map<dev.incusspawn.config.CredentialCheck.Missing, List<String>> missing) throws Exception {
-                IsolatedHome.seed("github:\n  token: \"ghp_classic\"\n");
+                IsolatedHome.seed(alsoSaved + "github:\n  token: \"ghp_classic\"\n");
                 credentials.warnedOfClassicToken = stepWarned;
                 return true;
             }
@@ -719,6 +724,19 @@ class BuildCommandBatchTest {
         assertEquals(0, build("tpl-cop"));
 
         assertEquals(List.of("tpl-cop"), built);
+        assertTrue(warnings.stream().noneMatch(w -> w.contains("Copilot CLI")), warnings::toString);
+    }
+
+    /** The GitHub step's warning hides GitHub's alone: a Claude subscription is still warned of. */
+    @Test
+    void theGitHubStepsWarningDoesNotHideOneOfAClaudeSubscription() throws Exception {
+        copilotTemplateGivenAClassicToken(true, "claude: { oauthToken: \"sk-ant-oat01-x\" }\n");
+        extraDefs.put("tpl-cop", ImageDef.parseYaml("name: tpl-cop\nparent: tpl-base\ntools: [gh, copilot, opencode]\n"));
+
+        assertEquals(0, build("tpl-cop"));
+
+        assertEquals(1, warnings.stream().filter(w -> w.contains("opencode may not work with Claude account 'default'")).count(),
+                warnings::toString);
         assertTrue(warnings.stream().noneMatch(w -> w.contains("Copilot CLI")), warnings::toString);
     }
 

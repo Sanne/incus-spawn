@@ -316,6 +316,16 @@ public final class CredentialCheck {
     }
 
     /**
+     * The tool's parameters, folded and resolved as the build resolves them (#2934): defaults
+     * applied. An invalid value is the build's to report, so what did resolve is used.
+     */
+    private static Map<String, String> resolvedParams(ImageDef template, Map<String, ImageDef> allDefs, ToolSetup tool,
+                                                      Map<String, ToolSetup> allTools) {
+        return dev.incusspawn.tool.ParameterResolver.resolve(tool.parameters(),
+                dev.incusspawn.tool.ChainParameters.chosen(template, allDefs, tool, allTools::get)).resolvedValues();
+    }
+
+    /**
      * What the template's tools say of the accounts {@code selection} resolves to, though nothing
      * refuses them ({@link ToolSetup#credentialWarning}), each once; empty when nothing.
      */
@@ -327,7 +337,7 @@ public final class CredentialCheck {
         for (var name : chainTools(template, allDefs, allTools)) {
             var tool = allTools.get(name);
             if (tool == null) continue;
-            var warning = tool.credentialWarning(config, selection);
+            var warning = tool.credentialWarning(config, resolvedParams(template, allDefs, tool, allTools), selection);
             if (warning != null) warnings.add(warning);
         }
         return List.copyOf(warnings);
@@ -373,10 +383,7 @@ public final class CredentialCheck {
         for (var name : tools) {
             var tool = allTools.get(name);
             if (tool == null) continue;
-            // Folded and resolved as the build resolves them (#2934): defaults applied.
-            // An invalid value is the build's to report, so what did resolve is used.
-            var params = dev.incusspawn.tool.ParameterResolver.resolve(tool.parameters(),
-                    dev.incusspawn.tool.ChainParameters.chosen(template, allDefs, tool, allTools::get)).resolvedValues();
+            var params = resolvedParams(template, allDefs, tool, allTools);
             var namespaces = tool.credentialNamespaces(params);
             var own = "";
             for (var namespace : namespaces) {

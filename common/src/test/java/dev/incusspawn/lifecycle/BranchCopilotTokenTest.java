@@ -45,9 +45,14 @@ class BranchCopilotTokenTest {
 
     private static List<String> copilotWarnings(List<String> accountOverrides,
                                                 BranchFlow.MissingAccounts missingAccounts) throws Exception {
+        return warnings("[copilot]", accountOverrides, missingAccounts).stream().filter(m -> m.contains("Copilot CLI")).toList();
+    }
+
+    private static List<String> warnings(String tools, List<String> accountOverrides,
+                                         BranchFlow.MissingAccounts missingAccounts) throws Exception {
         var daemon = new FakeIncusDaemon().container("tpl-cop",
                 Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PROFILE, "tpl-cop"));
-        var defs = Map.of("tpl-cop", ImageDef.parseYaml("name: tpl-cop\ntools: [copilot]\n"));
+        var defs = Map.of("tpl-cop", ImageDef.parseYaml("name: tpl-cop\ntools: " + tools + "\n"));
         var request = new BranchFlow.Request("tpl-cop", "cop-1", false, false, NetworkMode.FULL,
                 null, null, null, null, accountOverrides, false, Map.of());
         var out = new RecordingOutput();
@@ -59,7 +64,7 @@ class BranchCopilotTokenTest {
             BranchFlow.proxyHealthCheck = original;
         }
         return out.events(RecordingOutput.Kind.WARN).stream()
-                .map(RecordingOutput.Event::msg).filter(m -> m.contains("Copilot CLI")).toList();
+                .map(RecordingOutput.Event::msg).filter(m -> m.contains(" account '")).toList();
     }
 
     @Test
@@ -100,7 +105,7 @@ class BranchCopilotTokenTest {
             }
 
             @Override
-            public boolean warnedOfAccounts() {
+            public boolean warnedOfClassicToken() {
                 return stepWarned;
             }
         };
@@ -111,6 +116,33 @@ class BranchCopilotTokenTest {
     void aClassicTokenTheAskingWarnedOfIsNotWarnedOfAgain() throws Exception {
         Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "{}\n");
         assertEquals(List.of(), copilotWarnings(List.of(), givingAClassicToken(true)));
+    }
+
+    /** That step's warning is of GitHub alone: one of another account is still said. */
+    @Test
+    void theAskingsWarningDoesNotHideOneOfAClaudeSubscription() throws Exception {
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"),
+                "claude:\n  accounts:\n    max: { type: oauth, oauthToken: \"sk-ant-oat01-x\" }\n  default: max\n");
+        var asking = new BranchFlow.MissingAccounts() {
+            @Override
+            public boolean ask(String template, List<dev.incusspawn.config.CredentialCheck.Missing> missing) {
+                try {
+                    Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n",
+                            java.nio.file.StandardOpenOption.APPEND);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean warnedOfClassicToken() {
+                return true;
+            }
+        };
+        var warnings = warnings("[copilot, opencode]", List.of(), asking);
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("Claude account 'max'"), warnings.getFirst());
     }
 
     @Test
