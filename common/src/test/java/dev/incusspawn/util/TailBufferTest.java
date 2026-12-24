@@ -66,4 +66,24 @@ class TailBufferTest {
         write(small, "https://bob:hunter2secret@git.example/x\n");
         assertEquals("", small.lastLine());
     }
+
+    @Test
+    void aKeyWhoseHeaderIsInTheCutLineIsStillKnown() {
+        // Built here, so that no secret scanner takes a fixture for a key
+        var armour = "-".repeat(5);
+        var body = "k".repeat(52);
+        var kept = "parse key: " + armour + "BEGIN PRIVATE KEY" + armour + "\n" + body + "\n" + body + "\n";
+        var b = new TailBuffer(kept.length());
+        write(b, "cannot " + kept);
+        assertEquals(dev.incusspawn.config.Printed.LINE_LEFT_OUT, b.text().toString());
+        assertEquals("", b.lastLine());
+    }
+
+    @Test
+    void textShowsNoLineWhoseStartWasDropped() {
+        var b = new TailBuffer(40);
+        write(b, "https://bob:hunter2secret@git.example/x\nfatal: refused\n");
+        assertTrue(b.text().forParsing().contains("secret@git"), "handed on as printed");
+        assertEquals("fatal: refused", b.text().toString());
+    }
 }

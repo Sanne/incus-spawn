@@ -55,15 +55,14 @@ public final class TailBuffer extends OutputStream {
      * start was dropped: a URL cut inside its password is not recognized.
      */
     public String lastLine() {
-        // Not synchronized, so a scrub never holds up the command writing here; a cut that happens
-        // between the two reads only drops one line more
-        var kept = text().forParsing();
-        int start = truncated() ? kept.indexOf('\n') + 1 : 0;
-        var line = Printed.of(kept.substring(start, kept.lastIndexOf('\n') + 1)).scrubbed().lastFilledLine().text();
+        // Not synchronized, so a scrub never holds up the command writing here
+        var shown = text().scrubbed().text();
+        var line = shown.substring(0, shown.lastIndexOf('\n') + 1).lines().map(String::strip)
+                .filter(l -> !l.isEmpty()).reduce("", (before, last) -> last);
         return line.length() <= MAX_LINE ? line : line.substring(0, MAX_LINE);
     }
 
-    /** What was printed, as far as it was kept: the retained tail, decoded as UTF-8 (a character cut at the start is replaced). */
+    /** What was printed, as far as it was kept: the retained tail, decoded as UTF-8 (a character cut at the start is replaced); shown without a line whose start was dropped. */
     public synchronized Printed text() {
         int size = (int) Math.min(total, ring.length);
         var out = new byte[size];
@@ -71,6 +70,7 @@ public final class TailBuffer extends OutputStream {
         int first = Math.min(size, ring.length - start);
         System.arraycopy(ring, start, out, 0, first);
         System.arraycopy(ring, 0, out, first, size - first);
-        return Printed.of(new String(out, StandardCharsets.UTF_8));
+        var kept = new String(out, StandardCharsets.UTF_8);
+        return truncated() ? Printed.endOf(kept) : Printed.of(kept);
     }
 }
