@@ -511,6 +511,46 @@ class TuiBackgroundRefreshTest {
         assertTrue(screen.contains("was built for claude 'oauth'"), screen);
     }
 
+    /** The TUI says what 'isx account set' says of a ChatGPT account: a start delivers it (#3348). */
+    @Test
+    void aMoveToChatGptSaysWhenCodexUsesIt() throws Exception {
+        var stopped = moveToChatGpt("Stopped");
+        assertTrue(stopped.warningLog.entries().isEmpty(), stopped.warningLog.entries().toString());
+        var screen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, stopped::render));
+        assertTrue(screen.contains("Codex in ws will use the openai account 'oss-pro' when ws next starts."), screen);
+
+        var running = moveToChatGpt("Running");
+        assertTrue(running.warningLog.entries().stream().anyMatch(e -> e.message().contains("run 'isx stop ws'")),
+                running.warningLog.entries().toString());
+        screen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, running::render));
+        assertTrue(screen.contains("ws: openai=oss-pro (a warning says what to restart)"), screen);
+    }
+
+    private Tui moveToChatGpt(String status) throws Exception {
+        var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");
+        java.nio.file.Files.createDirectories(config.getParent());
+        java.nio.file.Files.writeString(config, """
+                openai:
+                  accounts:
+                    key: { apiKey: "sk-one" }
+                    oss-pro: { type: chatgpt }
+                  default: key
+                """);
+        new dev.incusspawn.proxy.ChatGptSessionStore().create("oss-pro",
+                new dev.incusspawn.proxy.ChatGptSessionStore.Tokens("id", "access", "refresh", "acct"));
+        var daemon = new FakeIncusDaemon().instance("ws", "container", status, Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofChar('a'), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode());
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        tui.handleEvent(TickEvent.of(1), runner);
+        return tui;
+    }
+
     /** An instance built on the OAuth account, and a config.yaml that also holds an API key account. */
     private static FakeIncusDaemon oauthBuiltInstanceWithAnApiKeyAccount() throws java.io.IOException {
         var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");

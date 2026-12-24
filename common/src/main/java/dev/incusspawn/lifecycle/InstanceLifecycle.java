@@ -538,10 +538,18 @@ public final class InstanceLifecycle {
         changes.forEach((ns, account) -> {
             if (account == null) origins.remove(ns); else origins.put(ns, dev.incusspawn.config.AccountOrigin.EXPLICIT);
         });
-        if (merged.equals(current) && origins.equals(currentOrigins)) return new AccountChange(merged, List.of());
+        // A move whose start is still owed is said again when it is asked for again
+        var wasStopped = "Stopped".equalsIgnoreCase(instanceMeta.path("status").asText(""));
+        if (merged.equals(current) && origins.equals(currentOrigins)) {
+            return new AccountChange(merged, List.of(),
+                    atStart(instance, instanceConfig, config, setups, changes.keySet(), merged, wasStopped), wasStopped);
+        }
         AccountSelection.stamp(incus, instance.value(), merged, origins, current);
         // Only who chose it changed: nothing to re-derive
-        if (merged.equals(current)) return new AccountChange(merged, List.of());
+        if (merged.equals(current)) {
+            return new AccountChange(merged, List.of(),
+                    atStart(instance, instanceConfig, config, setups, changes.keySet(), merged, wasStopped), wasStopped);
+        }
         dev.incusspawn.proxy.ProxyService.signalAccountRefresh();
         warnOfAccounts(instanceMeta, instance.value(), config, merged, movedNamespaces(config, changes.keySet(), current, merged), out);
 
@@ -551,10 +559,25 @@ public final class InstanceLifecycle {
         // A stopped one is reconciled by its next start, before anything in it runs again
         // Asked after the stamp, not taken from the read before it: a start in between read the
         // old pins, so the instance is reconciled whenever it may be running now
-        if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(instance.value()))) {
-            return new AccountChange(merged, reconcileAccountIdentities(incus, instance, config, setups, out));
+        var stopped = "Stopped".equalsIgnoreCase(incus.getInstanceStatus(instance.value()));
+        var atStart = atStart(instance, instanceConfig, config, setups, changes.keySet(), merged, stopped);
+        List<String> restarts = stopped ? List.of() : reconcileAccountIdentities(incus, instance, config, setups, out);
+        return new AccountChange(merged, restarts, atStart, stopped);
+    }
+
+    /** {@link AccountChange#atStart} of the {@code changed} namespaces, from what the change already read. */
+    private static Map<String, String> atStart(InstanceName instance, JqValue instanceConfig, SpawnConfig config,
+                                               Map<String, dev.incusspawn.tool.ToolSetup> setups, Set<String> changed,
+                                               Map<String, String> pins, boolean stopped) {
+        var notes = new LinkedHashMap<String, String>();
+        for (var namespace : changed) {
+            var setup = setups.get(namespace);
+            if (setup == null) continue;
+            var account = dev.incusspawn.config.AccountResolver.effectiveAccountOrNone(config, namespace, pins.get(namespace));
+            var note = setup.takesEffectAtStart(config, instanceConfig, instance.value(), account, stopped);
+            if (note != null) notes.put(namespace, note);
         }
-        return new AccountChange(merged, List.of());
+        return notes;
     }
 
     /**
@@ -605,8 +628,15 @@ public final class InstanceLifecycle {
      * What {@link #changeAccounts} did: the instance's pins afterwards, and what a person has to
      * restart inside it for the change to reach a program already running there, as each tool
      * that re-derived said it ({@link dev.incusspawn.tool.ToolSetup#rebakeForAccount}).
+     *
+     * @param atStart what to tell the person of each changed namespace whose account a tool takes
+     *                up only at the instance's next start
+     *                ({@link dev.incusspawn.tool.ToolSetup#takesEffectAtStart}); a changed namespace
+     *                not in it takes effect on the next request
+     * @param stopped whether the instance was stopped, so {@code atStart} asks nothing of the person
      */
-    public record AccountChange(Map<String, String> pins, List<String> restarts) {}
+    public record AccountChange(Map<String, String> pins, List<String> restarts, Map<String, String> atStart,
+                                boolean stopped) {}
 
     /**
      * Make {@code name} answer exec before a shell or command runs in it: start it if stopped,

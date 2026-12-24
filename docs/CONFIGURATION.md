@@ -154,6 +154,8 @@ If you switch Codex to, from or between ChatGPT accounts, stop and start the ins
 The start delivers the new session or removes the old one.
 Until then, the proxy refuses Codex's API key requests on a ChatGPT account, and its ChatGPT requests on any account but the one it started with.
 
+`isx account set` and the TUI say what to do when you make such a change.
+
 See [using a ChatGPT subscription for Codex](FAQ.md#how-do-i-use-my-chatgpt-subscription-for-codex-without-paying-api-charges) for the commands.
 
 Moving `agy` between an API key account and a Google account rewrites its settings in place.

@@ -305,4 +305,102 @@ class ChangeAccountsTest {
         assertEquals(List.of("GET " + instance, "PATCH " + instance, "GET " + instance),
                 daemon.requests().stream().filter(r -> r.endsWith(" " + instance)).toList());
     }
+
+    private static final String OPENAI = """
+            openai:
+              accounts:
+                key: { apiKey: "sk-one" }
+                key2: { apiKey: "sk-two" }
+                oss-pro: { type: chatgpt }
+                sso: { type: chatgpt }
+              default: key
+            """;
+
+    /** What moving {@link #NAME} to the openai {@code account} says of its next start, or null. */
+    private static String openaiNote(String status, Map<String, String> instanceConfig, String account) throws Exception {
+        var config = Jjq.spawnConfig(OPENAI);
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", status, instanceConfig);
+        var change = InstanceLifecycle.changeAccounts(daemon.client(), InstanceName.of(NAME), config,
+                AccountSelection.namespaceSetups(config), Map.of("openai", account), RecordingOutput.QUIET);
+        assertEquals("Stopped".equals(status), change.stopped());
+        return change.atStart().get("openai");
+    }
+
+    /** The {@code chatgpt-session} stamp a start leaves for {@code account}, signed in here. */
+    private static String deliveredSession(String account) {
+        var session = new dev.incusspawn.proxy.ChatGptSessionStore().create(account,
+                new dev.incusspawn.proxy.ChatGptSessionStore.Tokens("id", "access", "refresh", "acct"));
+        return account + ":" + session.sessionId();
+    }
+
+    /** A start delivers the ChatGPT session, so a running instance's Codex has it only after one (#3348). */
+    @Test
+    void aRunningInstanceMovedToChatGptIsToldToStopAndStart() throws Exception {
+        deliveredSession("oss-pro");
+        assertEquals("Codex in review-1 will use the openai account 'oss-pro' only after you stop and start review-1:"
+                + " run 'isx stop review-1', then 'isx start review-1'."
+                + " Then start a new Codex session in it and enter /status to check the account.",
+                openaiNote("Running", Map.of(), "oss-pro"));
+    }
+
+    @Test
+    void aStoppedInstanceMovedToChatGptUsesItWhenItNextStarts() throws Exception {
+        deliveredSession("oss-pro");
+        assertEquals("Codex in review-1 will use the openai account 'oss-pro' when review-1 next starts.",
+                openaiNote("Stopped", Map.of(), "oss-pro"));
+    }
+
+    /** A start delivers nothing for an account with no session, so a restart alone is not promised to help. */
+    @Test
+    void anAccountNotSignedInIsToldToSignInFirst() throws Exception {
+        var signIn = "Run 'isx account add openai' to sign in the openai account 'oss-pro'";
+        var until = ": Codex in review-1 cannot use it until then.";
+        assertEquals(signIn + ", then 'isx stop review-1' and 'isx start review-1'" + until,
+                openaiNote("Running", Map.of(), "oss-pro"));
+        assertEquals(signIn + " before you start review-1" + until, openaiNote("Stopped", Map.of(), "oss-pro"));
+    }
+
+    @Test
+    void leavingADeliveredChatGptSessionNeedsAStartToo() throws Exception {
+        var delivered = Map.of(Metadata.CHATGPT_SESSION, deliveredSession("sso"));
+        assertNotNull(openaiNote("Running", delivered, "key"));
+        assertNotNull(openaiNote("Running", delivered, "oss-pro"));
+    }
+
+    /** Asked again before the restart, the pin is unchanged and the start is still owed. */
+    @Test
+    void repeatingAMoveWhoseStartIsOwedSaysItAgain() throws Exception {
+        assertNotNull(openaiNote("Running", Map.of(Metadata.accountKey("openai"), "oss-pro",
+                Metadata.accountOriginKey("openai"), "explicit"), "oss-pro"));
+    }
+
+    /** A later sign-in made a new session, which the running instance does not hold. */
+    @Test
+    void movingBackToTheDeliveredSessionNeedsAStartOnlyOnceItWasReplaced() throws Exception {
+        var delivered = Map.of(Metadata.CHATGPT_SESSION, deliveredSession("sso"));
+        assertNull(openaiNote("Running", delivered, "sso"));
+        deliveredSession("sso");
+        assertNotNull(openaiNote("Running", delivered, "sso"));
+    }
+
+    @Test
+    void oneApiKeyForAnotherTakesEffectOnTheNextRequest() throws Exception {
+        assertNull(openaiNote("Running", Map.of(), "key2"));
+        assertNull(openaiNote("Stopped", Map.of(), "key2"));
+    }
+
+    /** The build records Codex as a tool its template lists, not among the YAML tools it holds whole. */
+    @Test
+    void onlyAnInstanceBuiltWithCodexIsToldAboutIt() throws Exception {
+        assertNotNull(openaiNote("Running", Map.of(Metadata.BUILD_SOURCE, buildListing("codex")), "oss-pro"));
+        assertNull(openaiNote("Running", Map.of(Metadata.BUILD_SOURCE, buildListing("pi")), "oss-pro"));
+    }
+
+    private static String buildListing(String tool) throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-agent.yaml"), "name: tpl-agent\ntools: [" + tool + "]\n");
+        var def = dev.incusspawn.config.ImageDef.loadAll(warning -> { }).get("tpl-agent");
+        return new dev.incusspawn.config.BuildSource(Map.of("tpl-agent", def), Map.of(), Map.of(), Map.of()).toJson();
+    }
 }

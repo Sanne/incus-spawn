@@ -5,7 +5,7 @@
 
 
   ╭ Credential accounts of 'review-1' ───────────────────────────────────────╮
-  │ Takes effect on the next request; a warning names what to restart.       │
+  │ Usually takes effect on the next request; isx says when it does not.     │
   │                                                                          │
   │  ▸ claude < global default (personal) >                                  │
   │           Claude Pro/Max OAuth token                                     │

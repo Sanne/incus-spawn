@@ -551,6 +551,11 @@ Git reads its config for every commit, so GitHub returns `null`; Antigravity CLI
 `isx account set` and `unset` warn with what came back, and say that nothing needs restarting only when nothing did; the TUI warns the same.
 `InstanceLifecycle.reconcileAccountIdentities` does this, and only stamps back on success.
 
+A credential that isx delivers when the instance starts, today Codex's ChatGPT session, does not follow a re-point live.
+`ToolSetup.takesEffectAtStart` words that for the person, and `changeAccounts` hands it back per namespace (`AccountChange.atStart`), so `isx account set`, `unset` and the TUI say the same (#3348).
+`CodexSetup` compares the account with the session the last start stamped, not with the previous pin: repeating a change whose start is still owed says so again, and moving back to the delivered session asks for nothing.
+Delivering the session to a running instance instead would need the per-start secret its proofs are keyed with, which the host keeps only as a hash.
+
 GitHub's stamp is the account name plus a fingerprint of its token, configured email and, when set, configured name (`<account>#<12 hex of SHA-256>`), not the name alone.
 The configured name is included only when non-blank, so an account with no name keeps the fingerprint it had before the field was added.
 The name alone missed the most ordinary change of all (#281).

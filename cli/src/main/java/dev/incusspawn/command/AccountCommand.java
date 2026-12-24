@@ -866,10 +866,10 @@ public class AccountCommand extends BaseCommand {
 
             var config = SpawnConfig.load();
             Map<String, String> requested;
-            List<String> restarts;
+            InstanceLifecycle.AccountChange change;
             try {
                 requested = AccountSelection.parse(args.subList(1, args.size()));
-                restarts = change(incus, box, config, requested);
+                change = change(incus, box, config, requested);
             } catch (AccountSelection.InvalidSelectionException
                      | AccountResolver.UnknownAccountException e) {
                 BuildOutput.error(TerminalText.lines(failure(e)));
@@ -887,7 +887,7 @@ public class AccountCommand extends BaseCommand {
                             line(account), line(namespace), box, line(namespace)));
                 }
             });
-            whenItTakesEffect(restarts);
+            whenItTakesEffect(requested.keySet(), change);
             return CommandResult.SUCCESS;
         }
     }
@@ -944,9 +944,9 @@ public class AccountCommand extends BaseCommand {
             if (changes.isEmpty()) return CommandResult.SUCCESS;
 
             var config = SpawnConfig.load();
-            List<String> restarts;
+            InstanceLifecycle.AccountChange change;
             try {
-                restarts = change(incus, box, config, changes);
+                change = change(incus, box, config, changes);
             } catch (AccountSelection.InvalidSelectionException
                      | AccountResolver.UnknownAccountException e) {
                 BuildOutput.error(TerminalText.lines(failure(e)));
@@ -959,30 +959,39 @@ public class AccountCommand extends BaseCommand {
                         ? format("%s now follows the %s default (none is configured).", box, line(ns))
                         : format("%s now follows the %s default (currently '%s').", box, line(ns), line(account)));
             }
-            whenItTakesEffect(restarts);
+            whenItTakesEffect(changes.keySet(), change);
             return CommandResult.SUCCESS;
         }
     }
 
-    /** @return what a person has to restart inside the instance, as the tools that re-derived said it */
-    private static List<String> change(IncusClient incus, InstanceName instance, SpawnConfig config,
-                                       Map<String, String> changes) {
+    private static InstanceLifecycle.AccountChange change(IncusClient incus, InstanceName instance, SpawnConfig config,
+                                                          Map<String, String> changes) {
         return InstanceLifecycle.changeAccounts(incus, instance, config,
-                AccountSelection.namespaceSetups(config), changes, dev.incusspawn.util.BuildOutput.bound()).restarts();
+                AccountSelection.namespaceSetups(config), changes, dev.incusspawn.util.BuildOutput.bound());
     }
 
     /**
-     * The proxy swaps the credentials on the next request, but a program already running in the
-     * instance keeps what a re-derived tool rewrote (Antigravity CLI's mode), so that is said
-     * rather than promising nothing needs restarting.
+     * The proxy swaps most credentials on the next request, but a program already running in the
+     * instance keeps what a re-derived tool rewrote (Antigravity CLI's mode), and Codex takes a
+     * ChatGPT session up only at a start. Each is said rather than promising nothing needs
+     * restarting.
+     *
+     * @param changed the namespaces the person changed
      */
-    private static void whenItTakesEffect(List<String> restarts) {
-        if (restarts.isEmpty()) {
+    static void whenItTakesEffect(java.util.Set<String> changed, InstanceLifecycle.AccountChange change) {
+        var atStart = change.atStart();
+        if (atStart.isEmpty() && change.restarts().isEmpty()) {
             BuildOutput.step("Takes effect on the instance's next request;"
                     + " nothing inside it needs restarting.");
-            return;
+        } else if (atStart.isEmpty()) {
+            BuildOutput.step("The credentials take effect on the instance's next request.");
+        } else if (!atStart.keySet().containsAll(changed)) {
+            BuildOutput.step("The other accounts take effect on the instance's next request.");
         }
-        BuildOutput.step("The credentials take effect on the instance's next request.");
-        restarts.forEach(restart -> BuildOutput.warn(TerminalText.lines(restart)));
+        change.restarts().forEach(restart -> BuildOutput.warn(TerminalText.lines(restart)));
+        for (var note : atStart.values()) {
+            if (change.stopped()) BuildOutput.step(TerminalText.lines(note));
+            else BuildOutput.warn(TerminalText.lines(note));
+        }
     }
 }

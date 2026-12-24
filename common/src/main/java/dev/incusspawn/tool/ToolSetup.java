@@ -362,6 +362,23 @@ public interface ToolSetup {
     }
 
     /**
+     * What to tell a person who just moved an instance to {@code account}, when this tool takes
+     * it up only at the instance's next start because isx delivers the credential there (Codex's
+     * ChatGPT session); {@code null} when the proxy's next request is enough, as for every
+     * credential it injects.
+     *
+     * @param instanceConfig the instance's {@code user.*} keys as read before the move, for what
+     *                       its last start delivered and which tools its build installed
+     * @param account        the account the instance now resolves to; {@code ""} for none
+     * @param stopped        whether the instance is stopped, so that its next start comes anyway
+     */
+    default String takesEffectAtStart(dev.incusspawn.config.SpawnConfig config,
+                                      io.hyperfoil.tools.jjq.value.JqValue instanceConfig,
+                                      String instance, String account, boolean stopped) {
+        return null;
+    }
+
+    /**
      * Whether this tool is in the instance but what {@link #bakedAccountIdentity} describes is
      * not -- gh installed with no git identity. Asks the guest, so it is only called where a
      * guest exec is affordable: once per build, and once on the first use of an instance whose

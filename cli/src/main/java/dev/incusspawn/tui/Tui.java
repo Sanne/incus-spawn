@@ -82,6 +82,7 @@ import dev.incusspawn.RuntimeServices;
 
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -3545,7 +3546,6 @@ public class Tui {
             statusMessage = busy(instance);
             return;
         }
-        var described = describeAccountChanges(changes);
         backgroundTasks.submit("Switching accounts of " + instance, "Switched accounts of " + instance,
                 instance, () -> {
                     try {
@@ -3553,7 +3553,9 @@ public class Tui {
                                 drawing);
                         // A program already running inside keeps what a re-derive rewrote (agy's mode)
                         change.restarts().forEach(restart -> drawing.warn(lines(restart)));
-                        setStatusMessage(instance + ": " + described);
+                        // Codex takes a ChatGPT session up only at a start (#3348)
+                        if (!change.stopped()) change.atStart().values().forEach(note -> drawing.warn(lines(note)));
+                        setStatusMessage(accountChangeStatus(instance, changes, change));
                     } catch (RuntimeException e) {
                         setStatusMessage("Failed to change the accounts of " + instance + ": " + e.getMessage());
                         throw e;
@@ -3572,6 +3574,23 @@ public class Tui {
             if (selected != null) readDetailFiles(selected);
         }
         accountsModal = null;
+    }
+
+    /**
+     * The status line of a change that went through. One row, cut at the terminal's width, so a
+     * stopped instance's note comes first, and a running one's is left to the warnings.
+     */
+    static String accountChangeStatus(String instance, Map<String, String> changes,
+                                      InstanceLifecycle.AccountChange change) {
+        if (change.stopped() && !change.atStart().isEmpty()) {
+            var rest = new LinkedHashMap<>(changes);
+            rest.keySet().removeAll(change.atStart().keySet());
+            var notes = String.join(" ", change.atStart().values());
+            return rest.isEmpty() ? notes : notes + " Also changed: " + describeAccountChanges(rest);
+        }
+        var described = instance + ": " + describeAccountChanges(changes);
+        return change.restarts().isEmpty() && change.atStart().isEmpty() ? described
+                : described + " (a warning says what to restart)";
     }
 
     static String describeAccountChanges(Map<String, String> changes) {
