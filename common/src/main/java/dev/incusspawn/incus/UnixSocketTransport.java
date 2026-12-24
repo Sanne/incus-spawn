@@ -53,7 +53,7 @@ class UnixSocketTransport implements IncusTransport {
     // build time.
 
     static final String INCUS_TIMEOUT_HINT =
-            "the Incus daemon may be unreachable. On macOS, try: isx vm restart";
+            "the Incus daemon may be unreachable; 'isx doctor' looks for the cause";
 
     private final String socketPath;
     private final UnixDomainSocketAddress socketAddress;
