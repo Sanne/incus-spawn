@@ -79,6 +79,14 @@ class RexIntegrationTest {
             return onPath && command.equals("rex");
         }
 
+        /** The files that are there and executable, as the Rex app's CLI is on a Mac. */
+        final List<Path> executables = new ArrayList<>();
+
+        @Override
+        public boolean executable(Path file) {
+            return executables.contains(file);
+        }
+
         /** What {@code rex version} prints: Superlogical's Rex unless a test swaps in another. */
         HostCommands.Result version = new HostCommands.Result(0,
                 "rex 0.1.0-preview.25\ncommit: b070aae645f5cbfac65d65d031a8b712b2ebca36\napi: revision 24 (supports 0 to 24)\n");
@@ -233,6 +241,74 @@ class RexIntegrationTest {
         assertEquals(List.of(), host.ran);
         assertEquals(List.of(), recorded.events());
         assertFalse(Files.exists(records.resolve("ws")), "a later start with Rex adds it");
+    }
+
+    /** The Rex app's own installer puts no rex on the PATH: isx runs the one inside the app. */
+    @Test
+    void theRexAppsCliIsRunWhenNoRexIsOnThePath() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        host.onPath = false;
+        var system = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
+        var users = Path.of("/Users/me/Applications").resolve(RexIntegration.APP_CLI);
+        host.executables.add(users);
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(system, users));
+        var recorded = started(rex, daemon, "ws");
+        assertEquals(List.of("Added ws to Rex."), steps(recorded));
+        assertEquals(List.of(users + " hosts list --json", users + " hosts add -- ws ssh://ws", users + " hosts list --json"), host.ran);
+        assertTrue(rex.registered("ws"));
+
+        // A destroy from the same terminal finds it again and removes the host
+        host.ran.clear();
+        assertTrue(rex.destroyed(InstanceName.of("ws"), new RecordingOutput()));
+        assertEquals(List.of(users + " hosts list --json", users + " hosts remove -- ws"), host.ran);
+    }
+
+    /** No PATH has the app's rex, so a suggested command names it by its path, quoted for its space. */
+    @Test
+    void aSuggestedCommandNamesTheAppsRexByItsPath() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        host.onPath = false;
+        var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
+        host.executables.add(app);
+        host.failAdd = new HostCommands.Result(1, "Error: connecting to home: timed out");
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app));
+        started(rex, daemon, "ws");
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
+                "Could not add ws to Rex: Error: connecting to home: timed out",
+                "Add it yourself: '" + app + "' hosts add -- ws ssh://ws")),
+                started(rex, daemon, "ws").events(RecordingOutput.Kind.WARN));
+    }
+
+    /** In one long isx, such as the TUI: the app's answer does not vouch for a rex installed on the PATH since. */
+    @Test
+    void anotherRexAppearingOnThePathIsCheckedItself() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        host.onPath = false;
+        var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
+        host.executables.add(app);
+        var rex = new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app));
+        started(rex, daemon, "ws");
+        host.ran.clear();
+
+        host.onPath = true;
+        host.version = new HostCommands.Result(1, "No Rexfile found.");
+        RecordingOutput.during(() -> rex.destroyed(InstanceName.of("ws"), BuildOutput.bound()));
+        assertEquals(List.of(), host.ran, "only rex version ran");
+        assertFalse(Files.exists(records.resolve("ws")));
+    }
+
+    /** A rex on the PATH is the one the user chose: the app's is not looked for. */
+    @Test
+    void aRexOnThePathComesBeforeTheApps() {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("rex", false)));
+        var host = new FakeRex();
+        var app = Path.of("/Applications").resolve(RexIntegration.APP_CLI);
+        host.executables.add(app);
+        started(new RexIntegration(host, () -> records, (name, ip) -> true, () -> bridgeState, () -> List.of(app)), daemon, "ws");
+        assertEquals(List.of("rex hosts list --json", "rex hosts add -- ws ssh://ws", "rex hosts list --json"), host.ran);
     }
 
     @Test

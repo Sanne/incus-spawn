@@ -257,6 +257,7 @@ Rex's (`RexIntegration`, #2647, records in `Environment.rexHostsDir()`) runs `re
 Its endpoint is the instance's own Host block, never the start alias, since Rex cannot be told to leave a stopped instance alone, so it has no `stopping`.
 It runs `rex` only once `rex version` names Superlogical's Rex (`rex <version>` and an `api: revision` line), since Debian's and CPAN's `rex` is a Perl tool that loads `./Rexfile` as code, and always in `.cwd` under the records directory (`HostCommands.run(timeout, command, directory)`), never isx's own working directory.
 A label the user already has is recorded `-` and never touched, a destroy removes the host listed under the recorded id by its label, and a destroy without rex on the PATH keeps the id in `.orphaned/<uuid>` as herdr's does.
+Find `rex` through `RexIntegration.program`, never `onPath` alone: on a Mac it is often only inside the Rex app (design/mcp.md "Rex: the same host half, with no start on connect").
 `registered(name)` reads the same host state, never a command or Incus, and the TUI's instance details (F3) list the tools that answer yes (`HostIntegration.registeredWith`), read once when they open.
 Host programs go through `HostCommands` (`HostPath.isOnPath`, and a run bounded in time, its output read included, so a daemon it leaves holding the pipe cannot hold isx), which tests replace.
 A run past its time reports the last line the command printed before the kill, never what the kill made it print, such as macOS sh's `Killed: 9` (#2070).
