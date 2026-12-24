@@ -328,9 +328,10 @@ final class TaskScripts {
             sb.append(writeAside("identity", "echo '1 " + agent.id + "'")).append(orExit);
         }
         // A system unit, so the task survives this exec and any session; su - gives the same
-        // login environment exec has.
+        // login environment exec has. OOMPolicy: systemd's default stops the whole unit when the kernel
+        // kills one process in it for memory, so an agent would end with the build it ran (#3565).
         sb.append("sudo -n systemd-run --quiet --collect --unit=").append(unit(taskId, String.valueOf(run)))
-                .append(" --property=KillMode=control-group -- su - agentuser -c \"bash $D/run-")
+                .append(" --property=KillMode=control-group --property=OOMPolicy=continue -- su - agentuser -c \"bash $D/run-")
                 .append(run).append(".sh\"; ");
         // Only once the unit started (set -e): a run that never started must not become the
         // current one, hiding the previous run's result behind a run with no exit and no unit.
