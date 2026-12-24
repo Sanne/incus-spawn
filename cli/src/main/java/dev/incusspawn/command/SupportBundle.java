@@ -8,6 +8,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.McpConfig;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SecretRegistry;
 import dev.incusspawn.config.SpawnConfig;
@@ -49,7 +50,7 @@ final class SupportBundle {
 
     static final int LOG_TAIL_LINES = 1000;
     /** The most of a log's tail kept, for lines far longer than usual. */
-    private static final int LOG_TAIL_BYTES = 4 * 1024 * 1024;
+    static final int LOG_TAIL_BYTES = 4 * 1024 * 1024;
     /** How long tail may take: it reads the end of one local file. */
     private static final Duration TAIL_TIME = Duration.ofSeconds(30);
     /** How long tar may take to pack the bundle: a few megabytes of local files. */
@@ -115,7 +116,7 @@ final class SupportBundle {
      */
     void addClientLog() {
         var current = logTail(Environment.clientLogFile());
-        int missing = LOG_TAIL_LINES - (int) current.lines().count();
+        int missing = LOG_TAIL_LINES - (int) current.forParsing().lines().count();
         var previous = RollingLog.older(Environment.clientLogFile(), 1);
         // The older lines first: --explain sends the files in this order, so the model reads them in time
         if (missing > 0 && Files.exists(previous)) {
@@ -151,6 +152,12 @@ final class SupportBundle {
         var scrubbed = SecretRedactor.scrubText(content, secretValues);
         scrubbed.hits().forEach((label, count) -> scrubHits.merge(label, count, Integer::sum));
         files.put(name, scrubbed.text());
+    }
+
+    /** {@link #add} for a log's tail: the line its cut fell in goes once all of it is scrubbed. */
+    private void add(String name, Printed log) {
+        add(name, log.forParsing());
+        if (log.startCut()) files.computeIfPresent(name, (n, scrubbed) -> Printed.withoutFirstLine(scrubbed));
     }
 
     /** Every file as {@link #add} scrubbed it, by name, in the order they were added. */
@@ -311,29 +318,29 @@ final class SupportBundle {
      * for the user most likely to be filing a bundle. {@code tail} seeks instead, and the
      * archive already depends on {@code tar}; the in-process read stays as the fallback.
      */
-    private static String logTail(Path src) {
+    private static Printed logTail(Path src) {
         return logTail(src, LOG_TAIL_LINES);
     }
 
     /** The last {@code lines} lines of a log. */
-    private static String logTail(Path src, int lines) {
+    private static Printed logTail(Path src, int lines) {
         try {
             if (!Files.exists(src)) {
-                return "(file not found: " + src + ")\n";
+                return Printed.of("(file not found: " + src + ")\n");
             }
             var tailed = runTail(src, lines);
-            return tailed != null ? tailed : readTail(src, lines);
+            return tailed != null ? tailed : Printed.of(readTail(src, lines));
         } catch (Exception e) {
-            return "(could not read: " + e.getMessage() + ")\n";
+            return Printed.of("(could not read: " + e.getMessage() + ")\n");
         }
     }
 
     /** Null when {@code tail} is unavailable or fails, so the caller can fall back. */
-    private static String runTail(Path src, int lines) {
+    private static Printed runTail(Path src, int lines) {
         // Past the limit the end of the log is kept, which is the part a bundle is for
         var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(lines), src.toString()))
                 .timeout(TAIL_TIME).noInput().capture(LOG_TAIL_BYTES, 0).run();
-        return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout().forParsing() : null;
+        return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
     }
 
     private static String readTail(Path src, int lines) throws IOException {
