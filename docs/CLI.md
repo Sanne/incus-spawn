@@ -241,7 +241,7 @@ The log is written as each command ends, so `tail -f` follows a build, and a fai
 
 When a package install, a tool's command, or a repository's clone or `prime` fails, isx also prints the command that starts a [workshop](#isx-workshop) to fix the template.
 
-The command is for a template of your own, on a host with a built template that has an agent the workshop runs.
+The command is for a template of your own, on a host whose built `tpl-agent` has an agent the workshop runs.
 isx leaves it out when the failure looks like the host's, such as a full disk or a server that does not answer.
 
 isx builds a template as `<name>-rebuilding` and swaps it in once built, and it keeps a failed build as `<name>-failed-build`.
@@ -938,6 +938,10 @@ Without `--repo`, in a Git checkout, isx offers its remote, which the instance c
 The copy holds commits only: uncommitted changes, untracked files and ignored files stay on the host.
 isx never mounts the checkout, and offers a shallow clone only as its remote.
 
+Without `--from`, the workshop starts from `tpl-agent`, the template `isx init` writes for your agent.
+If `tpl-agent` is not built, isx offers to build it.
+If you have no `tpl-agent`, or it has no agent the workshop runs, isx stops and does not pick another template: name one with `--from`.
+
 The agent can also propose a tool, a file of install steps that templates name under `tools:`.
 A tool can tell the proxy to add your credentials to requests for its domains.
 isx writes such a tool only after you confirm those domains and accounts on their own, even when you apply everything.
@@ -949,8 +953,9 @@ With `--verify-builds`, the instance is a VM with an isx of its own, from the [`
 The agent builds the template with that isx and tries it, then proposes the file it built.
 That isx uses the workshop's accounts, and does not reach your host's templates or Incus.
 
-The mode needs a Linux host with KVM and a built VM template with `nested-isx`.
-Without one, isx offers to write such a template, `tpl-workshop-vm`, and build it.
+The mode needs a Linux host with KVM.
+It starts from the template `tpl-workshop-vm`, which isx offers to write and build when you do not have it.
+To use another VM template that has `nested-isx` and an agent, name it with `--from`.
 
 With `--with-failure-report`, isx names the report and asks whether to show it to you, give it to the agent or start without it.
 isx replaced what looks like a credential in it, but can miss one, so look for anything private first.

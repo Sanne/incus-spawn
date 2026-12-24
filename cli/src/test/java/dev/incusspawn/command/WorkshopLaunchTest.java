@@ -631,15 +631,141 @@ class WorkshopLaunchTest {
 
     // ── the source ───────────────────────────────────────────────────────────
 
+    /** No other template stands in for a tpl-agent the person does not have, and none is listed (#3520). */
     @Test
-    void withoutATemplateWithAnAgentNothingIsMade() throws Exception {
-        built = new LinkedHashMap<>(Map.of("tpl-minimal", Set.of()));
+    void withoutTplAgentNoOtherTemplateIsTakenOrListed() throws Exception {
+        built = new LinkedHashMap<>();
+        built.put("tpl-java", Set.of("codex"));
+        built.put("tpl-pi", Set.of("pi"));
 
-        var run = run("10-no-agent-template", options());
+        var run = run("10-no-tpl-agent", options());
 
-        assertEquals(1, run.exit());
-        assertTrue(run.text().contains("needs a built template with a coding agent"), run.text());
-        assertTrue(branched.isEmpty());
+        assertRefused(run);
+        assertTrue(run.text().contains("'isx init' writes tpl-agent with your agent."), run.text());
+        assertTrue(run.text().contains("--from"), run.text());
+        assertFalse(run.text().contains("tpl-java") || run.text().contains("tpl-pi"), run.text());
+    }
+
+    @Test
+    void aTplAgentOfThePersonsWithoutAnAgentIsRefusedNeverBuilt() throws Exception {
+        writeTemplate("tpl-agent", "tools:\n  - maven-3\n");
+        built = new LinkedHashMap<>();
+
+        var run = run("11-tpl-agent-without-agent", options());
+
+        assertRefused(run);
+        assertTrue(run.text().contains("template 'tpl-agent' has no coding agent"), run.text());
+        assertTrue(run.text().contains("isx init"), run.text());
+        assertTrue(run.text().contains("--from"), run.text());
+    }
+
+    @Test
+    void aTplAgentWithAnotherAgentThanThePreferredIsTakenAndSaid() throws Exception {
+        prefer("pi");
+        built.put("tpl-pi", Set.of("pi"));
+
+        var run = run("12-tpl-agent-other-agent", options(), "3");
+
+        assertTrue(branched.getFirst().startsWith("tpl-agent -> "), branched.toString());
+        assertTrue(run.text().contains("tpl-agent has Claude Code, not Pi; --from names another."), run.text());
+    }
+
+    /** A preferred agent the workshop never runs is not a reason to look for another template. */
+    @Test
+    void aPreferredAgentTheWorkshopDoesNotRunIsSaid() throws Exception {
+        prefer("copilot");
+
+        var run = run("13-preferred-agent-not-run", options(), "3");
+
+        assertTrue(run.text().contains("The workshop runs Claude Code; it cannot run GitHub Copilot CLI."), run.text());
+        assertFalse(run.text().contains("--from"), run.text());
+    }
+
+    @Test
+    void aTplAgentThatIsNotBuiltIsBuiltOnAYes() throws Exception {
+        writeAgentTemplate();
+        built = new LinkedHashMap<>(Map.of("tpl-java", Set.of("claude")));
+
+        var run = run("14-tpl-agent-offer", options(), "y", "", "3");
+
+        assertEquals(0, run.exit());
+        assertEquals(List.of("tpl-agent"), builtByLaunch);
+        assertTrue(branched.getFirst().startsWith("tpl-agent -> "), branched.toString());
+    }
+
+    @Test
+    void enterAndEndOfInputDeclineTheBuildOfTplAgent() throws Exception {
+        writeAgentTemplate();
+        built = new LinkedHashMap<>();
+
+        for (var run : List.of(run("15-tpl-agent-declined", options(), ""), run("16-tpl-agent-end-of-input", options(), (String) null))) {
+            assertRefused(run);
+            assertTrue(run.text().contains("Build tpl-agent now?"), run.text());
+            assertTrue(run.text().contains("'isx build tpl-agent' builds it."), run.text());
+        }
+    }
+
+    /** Its file is there, so init would not write one, and a build would refuse. */
+    @Test
+    void aTplAgentWhoseFileDoesNotLoadIsSaidToBeBroken() throws Exception {
+        Files.createDirectories(ImageDef.userImagesDir());
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\npackages: [\n");
+        built = new LinkedHashMap<>();
+
+        var run = run("90-tpl-agent-broken", options());
+
+        assertRefused(run);
+        assertTrue(run.text().contains("the file of template 'tpl-agent' could not be loaded."), run.text());
+        assertFalse(run.text().contains("isx init"), run.text());
+    }
+
+    /** A build here would take the project's untrusted file, the template's own or one it builds on. */
+    @Test
+    void aTemplateTheProjectReplacesIsNeverOfferedAsABuild() throws Exception {
+        writeAgentTemplate();
+        built = new LinkedHashMap<>();
+
+        for (var replaced : List.of("tpl-agent", "tpl-minimal")) {
+            projectFiles = Map.of(replaced, tmp.resolve(replaced + ".yaml"));
+            var run = run("91-project-" + replaced, options());
+            assertRefused(run);
+            assertTrue(run.text().contains("this project's .incus-spawn/ has a '" + replaced + "' of its own."), run.text());
+        }
+    }
+
+    /** A template whose definition gained its agent since its last build is to be rebuilt, named or not. */
+    @Test
+    void aBuildOlderThanTheDefinitionsAgentNamesTheRebuild() throws Exception {
+        writeAgentTemplate();
+        writeTemplate("tpl-mine", "tools:\n  - codex\n");
+        built = new LinkedHashMap<>(Map.of("tpl-agent", Set.of("gh"), "tpl-mine", Set.of("gh")));
+
+        var named = run("17-from-old-build", new WorkshopLaunch.Options(null, null, "tpl-mine", "builtin"));
+        assertRefused(named);
+        assertTrue(named.text().contains("'isx build tpl-mine' rebuilds it."), named.text());
+        assertFalse(named.text().contains("has no coding agent the workshop can run"), named.text());
+
+        var unnamed = run("18-tpl-agent-old-build", options());
+        assertRefused(unnamed);
+        assertTrue(unnamed.text().contains("'isx build tpl-agent' rebuilds it."), unnamed.text());
+    }
+
+    /** Refused with nothing built, no session and no instance. */
+    private void assertRefused(Run run) throws IOException {
+        assertEquals(1, run.exit(), run.text());
+        assertTrue(builtByLaunch.isEmpty(), builtByLaunch.toString());
+        assertTrue(branched.isEmpty(), branched.toString());
+        assertTrue(store.listSessions().isEmpty(), "no session is made");
+    }
+
+    private void prefer(String agent) throws IOException {
+        Files.createDirectories(dev.incusspawn.Environment.configDir());
+        Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "preferred-agent: " + agent + "\n");
+        config = SpawnConfig.load();
+    }
+
+    private static void writeTemplate(String name, String rest) throws IOException {
+        Files.writeString(ImageDef.userImagesDir().resolve(name + ".yaml"), "name: " + name + "\nparent: tpl-minimal\n" + rest);
     }
 
     /** A --from template without an agent is refused before whether it is built, naming those that qualify (#3490). */
@@ -666,18 +792,6 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("run isx workshop inside it"), run.text());
         assertTrue(WorkshopLaunch.looksLikeLocalPath("../shop"));
         assertFalse(WorkshopLaunch.looksLikeLocalPath("http://example.com/a.git"));
-    }
-
-    @Test
-    void theFirstBuiltTemplateWithThePreferredAgentStandsInForTplAgent() throws Exception {
-        built = new LinkedHashMap<>();
-        built.put("tpl-java", Set.of("codex"));
-        built.put("tpl-pi", Set.of("pi"));
-
-        run("11-fallback-template", options(), "3");
-
-        assertTrue(branched.getFirst().startsWith("tpl-java -> "), branched.toString());
-        assertTrue(attached.getFirst().startsWith("cd ~ && codex '"), attached.getFirst());
     }
 
     // ── after the agent ──────────────────────────────────────────────────────
@@ -1440,7 +1554,7 @@ class WorkshopLaunchTest {
 
     @Test
     void anAgentThatTakesNoFirstMessageIsPointedAtTheBrief() throws Exception {
-        built = new LinkedHashMap<>(Map.of("tpl-agy", Set.of("antigravity")));
+        built = new LinkedHashMap<>(Map.of("tpl-agent", Set.of("antigravity")));
 
         var run = run("15-no-first-message", options(), "3");
 
@@ -1695,20 +1809,22 @@ class WorkshopLaunchTest {
         assertTrue(branched.isEmpty());
     }
 
+    /** Another template that fits is neither taken nor suggested: --verify-builds starts from its own alone (#3520). */
     @Test
-    void aFromRefusalNamesTheFittingTemplateTheWorkshopWouldTakeWithoutFrom() throws Exception {
-        // Both fit; Pi is the preferred agent, so the second is the one a plain --verify-builds takes
+    void verifyBuildsNeitherTakesNorNamesAnotherTemplateThatFits() throws Exception {
         built.put("tpl-codex-vm", Set.of("codex", WorkshopNested.TOOL));
-        built.put("tpl-pi-vm", Set.of("pi", WorkshopNested.TOOL));
-        vms = Set.of("tpl-codex-vm", "tpl-pi-vm");
-        Files.createDirectories(dev.incusspawn.Environment.configDir());
-        Files.writeString(dev.incusspawn.Environment.configDir().resolve("config.yaml"), "preferred-agent: pi\n");
-        config = SpawnConfig.load();
+        vms = Set.of("tpl-codex-vm");
+        writeAgentTemplate();
 
-        var run = run("41-verify-builds-from-names-preferred", verifying("tpl-agent"));
+        var plain = run("48-verify-builds-other-fits", verifying(null), "n");
+        assertRefused(plain);
+        assertTrue(plain.text().contains("isx can write tpl-workshop-vm"), plain.text());
+        assertFalse(plain.text().contains("tpl-codex-vm"), plain.text());
 
-        assertEquals(1, run.exit());
-        assertTrue(run.text().contains("Template 'tpl-pi-vm' fits: pass --from tpl-pi-vm."), run.text());
+        var refused = run("41-verify-builds-from-other-fits", verifying("tpl-agent"));
+        assertRefused(refused);
+        assertTrue(refused.text().contains("Save this as tpl-workshop-vm.yaml in"), refused.text());
+        assertFalse(refused.text().contains("tpl-codex-vm"), refused.text());
     }
 
     @Test

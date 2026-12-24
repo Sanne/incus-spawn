@@ -465,6 +465,17 @@ class InitFirstRunTest {
         for (var line : plain(message.box())) assertTrue(line.length() <= InitCommand.BOX_WIDTH, "too wide: '" + line + "'");
     }
 
+    /** The workshop starts from tpl-agent alone, so after another first template its command names that one (#3520). */
+    @Test
+    void theWorkshopCommandNamesAFirstTemplateOfThePersonsOwn() {
+        for (var template : List.of("tpl-agent", "tpl-mine")) {
+            var later = String.join("\n", plain(InitCommand.firstRunNextSteps(new InitCommand.Closing(InitCommand.Services.INSTALLED,
+                    template, true, false, "Claude Code", List.of(), List.of(), List.of(), false, "my-first", true)).later()));
+            assertTrue(later.contains("isx workshop"), later);
+            assertEquals(template.equals("tpl-mine"), later.contains("isx workshop --from tpl-mine"), later);
+        }
+    }
+
     /** No line is wider than the box, on any path: a wider one breaks its right border. */
     @Test
     void noLineOfTheClosingMessageIsWiderThanItsBox() {
