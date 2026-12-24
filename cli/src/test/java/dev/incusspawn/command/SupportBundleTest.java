@@ -68,6 +68,30 @@ class SupportBundleTest {
         assertFalse(bundle.files().containsKey("client.log.1"), "a full tail needs no older file");
     }
 
+    @Test
+    @ExtendWith(IsolatedHome.class)
+    void aLogCutInsideAPasswordIsBundledWithoutTheLine() throws Exception {
+        var log = Environment.clientLogFile();
+        Files.createDirectories(log.getParent());
+        // The bytes kept start inside the password
+        var kept = "ter2secret@git.example/x ";
+        var end = "\nlast line\n";
+        Files.writeString(log, "https://bob:hun" + kept
+                + "x".repeat(SupportBundle.LOG_TAIL_BYTES - kept.length() - end.length()) + end);
+        var bundle = new SupportBundle(Map.of());
+        bundle.addClientLog();
+        assertEquals("last line\n", bundle.files().get("client.log"));
+
+        // The cut line goes only after the scrub, which knows a private key by the header in it
+        var armour = "-".repeat(5); // built here, so that no secret scanner takes a fixture for a key
+        end = " key: " + armour + "BEGIN PRIVATE KEY" + armour + "\n" + "k".repeat(64) + "\n" + armour + "END PRIVATE KEY" + armour + "\nlast line\n";
+        Files.writeString(log, "https://bob:hun" + kept
+                + "x".repeat(SupportBundle.LOG_TAIL_BYTES - kept.length() - end.length()) + end);
+        bundle = new SupportBundle(Map.of());
+        bundle.addClientLog();
+        assertEquals("last line\n", bundle.files().get("client.log"));
+    }
+
     private static String lines(String word, int count) {
         var text = new StringBuilder();
         for (int i = 1; i <= count; i++) text.append(word).append(' ').append(i).append('\n');
