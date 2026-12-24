@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.ScrubbedText;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.CommandLog;
 import dev.incusspawn.incus.IncusClient;
@@ -145,14 +146,12 @@ final class BuildLog implements CommandLog, AutoCloseable {
     private static ScrubbedText printed(String step, String command, IncusClient.ExecResult result) {
         var header = "─── " + OutputFormat.oneLine(step) + " ───\n"
                 + RepoCloner.prompted(RepoCloner.commandSource(command)) + "\n";
-        var printed = new ArrayList<String>();
-        printed.add(header);
-        printed.addAll(List.of(BuildOutput.guestStreams(result.stdout().forParsing(), result.stderr().forParsing())));
+        var streams = Printed.join(BuildOutput.guestStreams(result.stdout(), result.stderr()));
         // Scrubbed raw as well as shown, the command included: showing it can hide a secret's
         // shape (#1878, #1886). The footer is isx's own, after the scrub: a key header the command
         // printed with no end after it is redacted to the end of what it printed, never through
         // how the command ended
-        return SecretRedactor.scrubGuest(printed.toArray(String[]::new));
+        return Printed.join(Printed.of(header), streams).scrubbed();
     }
 
     private static String footer(IncusClient.ExecResult result, Duration took) {

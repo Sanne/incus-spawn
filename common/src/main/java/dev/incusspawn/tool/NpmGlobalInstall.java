@@ -291,7 +291,7 @@ public final class NpmGlobalInstall {
      * of a key's body alone has no BEGIN header to be known by.
      */
     static List<ScrubbedText> skipReasons(IncusClient.ExecResult npm) {
-        return SecretRedactor.scrubGuest(npm.stdout().forParsing() + "\n" + npm.stderr().forParsing()).lines().stream()
+        return Printed.join(npm.stdout(), Printed.of("\n"), npm.stderr()).scrubbed().lines().stream()
                 .filter(l -> {
                     var lower = l.text().toLowerCase();
                     return lower.contains("fail") || lower.contains("error");

@@ -25,10 +25,11 @@ class SystemHostCommands implements HostCommands {
                 .env(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1");
         if (directory != null) ready = ready.directory(directory);
         return switch (ready.run()) {
-            // Only the tail of a longer output is kept, which no caller can parse as a listing; a failure keeps its code and tail
+            // Only the tail of a longer output is kept, which no caller can parse as a listing; a failure keeps its code and tail,
+            // without what the cut fell in, since Result.lastLine() scrubs it
             case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().truncated() ->
                     new Result(-1, "printed more than " + OUTPUT_LIMIT + " bytes, more than isx reads");
-            case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout().forParsing());
+            case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout().toScrub());
             // What it said before it hung says why, often: its last line, read before the stop began
             case Subprocess.Outcome.TimedOut t -> {
                 // Taken from the scrubbed whole: the last line of a key alone has no shape left to redact

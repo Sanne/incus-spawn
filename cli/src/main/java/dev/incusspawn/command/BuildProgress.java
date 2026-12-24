@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.config.ScrubbedText;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -461,13 +462,13 @@ final class BuildProgress {
         return word.length() >= 8 ? word : word + " ".repeat(8 - word.length());
     }
 
-    /** Full captured output (stdout + stderr) of an exec, for surfacing on failure. */
+    /** Full captured output (stdout + stderr) of an exec, for a scrub before it is surfaced on failure. */
     static String combinedOutput(IncusClient.ExecResult result) {
-        var out = result.stdout().forParsing().strip();
-        var err = result.stderr().forParsing().strip();
-        if (out.isEmpty()) return err;
-        if (err.isEmpty()) return out;
-        return out + "\n" + err;
+        var out = result.stdout().strip();
+        var err = result.stderr().strip();
+        if (out.isBlank()) return err.toScrub().strip();
+        if (err.isBlank()) return out.toScrub().strip();
+        return Printed.join(out, Printed.of("\n"), err).toScrub().strip();
     }
 
     /**

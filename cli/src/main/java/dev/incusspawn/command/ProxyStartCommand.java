@@ -248,7 +248,7 @@ public class ProxyStartCommand extends BaseCommand {
     }
 
     private static List<TerminalText> runTail(Path logFile) {
-        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), logFile.toString()))
+        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES + 1), logFile.toString()))
                 .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
         if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 && !exited.out().stdout().isBlank()) {
             // Kept from its end: Printed leaves out a first line that the cut fell in
@@ -260,23 +260,24 @@ public class ProxyStartCommand extends BaseCommand {
     /** More than {@link #LOG_TAIL_LINES} lines of the log take, kept from their end. */
     private static final int LOG_TAIL_BYTES = 64 * 1024;
 
-    /** A tail of the log, scrubbed whole before it is cut into lines. */
+    /** The log's last {@link #LOG_TAIL_LINES} lines, from those and the one before, scrubbed whole before they are cut into lines. */
     private static List<TerminalText> shown(Printed tail) {
-        return tail.scrubbed().lines().stream().map(TerminalText::guest).toList();
+        return tail.asLastLines(LOG_TAIL_LINES).scrubbed().lines().stream().map(TerminalText::guest).toList();
     }
 
     private static List<TerminalText> readTailFallback(Path logFile) {
-        var tail = new ArrayDeque<String>(LOG_TAIL_LINES);
+        var tail = new ArrayDeque<String>(LOG_TAIL_LINES + 1);
         try (var reader = Files.newBufferedReader(logFile)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (tail.size() == LOG_TAIL_LINES) tail.removeFirst();
+                if (tail.size() == LOG_TAIL_LINES + 1) tail.removeFirst();
                 tail.addLast(line);
             }
         } catch (IOException e) {
             return List.of(format("(could not read log file: %s)", line(e.getMessage())));
         }
-        return shown(Printed.of(String.join("\n", tail)));
+        // Each line ended, so that a blank last one counts as a line
+        return shown(Printed.of(tail.isEmpty() ? "" : String.join("\n", tail) + "\n"));
     }
 
     private boolean hasNonDefaultOptions() {

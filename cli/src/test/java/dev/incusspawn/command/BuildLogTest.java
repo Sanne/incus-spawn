@@ -199,4 +199,33 @@ class BuildLogTest {
         log.record("repo 'app' prime", "./slow", new IncusClient.ExecResult(0, "", ""), Duration.ZERO);
         assertEquals("", log.reportLine(), "it no longer holds every command");
     }
+
+    /** A key that a cut stdout ends inside hides what stderr shows of it, as it does when nothing was cut (#3594). */
+    @Test
+    void aKeyOpenInACutStdoutHidesItsBodyOnStderr() {
+        var armour = "-".repeat(5); // built here, so that no secret scanner takes a fixture for a key
+        var body = "k".repeat(52);
+        var cut = dev.incusspawn.config.Printed.endsOf("one\ntw", "\n[a gap]\n", "o\nlast\n" + armour + "BEGIN PRIVATE KEY" + armour + "\n");
+        var result = new IncusClient.ExecResult(1, cut, dev.incusspawn.config.Printed.of(body + "\n"), null);
+        var recorded = new dev.incusspawn.util.RecordingOutput();
+        var failure = dev.incusspawn.incus.Container.failed(recorded, dev.incusspawn.util.TerminalText.literal("It printed:"), "failed", result);
+        for (var shown : java.util.List.of(BuildLog.entry("run", "clone", result, java.time.Duration.ZERO), failure.stepOutput(),
+                recorded.lines().toString(), BuildProgress.combinedOutput(result))) {
+            assertTrue(shown.contains("last") && !shown.contains(body), shown);
+        }
+    }
+
+    /** What a build's log and its failure warning show of an output whose middle was left out (#3594). */
+    @Test
+    void anOutputCutInsideAPasswordIsSavedWithoutIt() {
+        var cut = dev.incusspawn.config.Printed.endsOf("cloning\nhttps://bob:hun", "\n[a gap]\n", "ter2secret@git.example/x\nfatal: refused\n");
+        var result = new IncusClient.ExecResult(1, cut, dev.incusspawn.config.Printed.of(""), null);
+        var recorded = new dev.incusspawn.util.RecordingOutput();
+        var failure = dev.incusspawn.incus.Container.failed(recorded, dev.incusspawn.util.TerminalText.literal("It printed:"), "failed", result);
+        for (var shown : java.util.List.of(BuildLog.entry("run", "clone", result, java.time.Duration.ZERO), failure.stepOutput(),
+                recorded.lines().toString(), BuildProgress.combinedOutput(result))) {
+            assertTrue(shown.contains("cloning") && shown.contains("[a gap]") && shown.contains("fatal: refused"), shown);
+            assertFalse(shown.contains("bob:hun") || shown.contains("ter2secret"), shown);
+        }
+    }
 }

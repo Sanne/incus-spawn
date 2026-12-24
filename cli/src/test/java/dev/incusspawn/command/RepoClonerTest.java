@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -870,6 +871,26 @@ class RepoClonerTest {
         assertTrue(between.contains("'/home/agentuser/.local/share/mise/installs/java'"), between);
         // The build installed the helper before the primes; another prime may be running it.
         assertFalse(between.contains("cat > '/usr/local/bin/isx-trust'"), between);
+    }
+
+    /** Why the prime failed is read from what it printed: what is shown of a cut output may leave it out (#3594). */
+    @Test
+    void aPrimeWhoseCutOutputHidesTheCertificateErrorStillRunsAgain() {
+        var armour = "-".repeat(5); // built here, so that no secret scanner takes a fixture for a key
+        var gap = "\n[a gap]\n";
+        for (var cut : List.of(Printed.endsOf(armour + "BEGIN PRIVATE KEY" + armour + "\nMII", gap, "MII\n" + PKIX + "\n"),
+                Printed.endsOf("downloading\n", gap, PKIX + "\nBUILD FAILED\n"))) {
+            assertFalse(cut.toString().contains("PKIX"), cut.toString());
+            var incus = guest();
+            var calls = primeAnswers(incus, new IncusClient.ExecResult(1, Printed.of(""), cut, null), OK);
+            var imageDef = new ImageDef();
+            imageDef.setName("isx-jbang");
+            imageDef.setRepos(List.of(repo("https://github.com/jbangdev/jbang", "~/jbang", "./gradlew dependencies")));
+
+            cloner(incus).cloneRepos(Container.forBuildSteps(incus, "test"), imageDef, java.util.Map.of(), MachineType.CONTAINER);
+
+            assertEquals(2, calls.stream().filter(c -> c.endsWith("&& ./gradlew dependencies")).count(), String.join("\n", calls));
+        }
     }
 
     @Test

@@ -11,6 +11,7 @@ import dev.incusspawn.command.BuildTools.ToolResolution;
 import dev.incusspawn.config.AgentContextGenerator;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.EnvResolver;
+import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
@@ -682,8 +683,8 @@ public class GuestProvisioning {
             var exec = container.sh(String.join("\n", script)).assertSuccess(failure);
             helperInstalled = true;
             // Only a run whose frame says it failed: the exec succeeded, so the script ran through
-            warnIfFailed(framed(exec.stdout().forParsing()), "as root on " + String.join(", ", TRUST_SYSTEM_DIRS));
-            warnIfFailed(framed(exec.stderr().forParsing()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
+            warnIfFailed(framed(exec.stdout()), "as root on " + String.join(", ", TRUST_SYSTEM_DIRS));
+            warnIfFailed(framed(exec.stderr()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
         }
 
         private void warnIfFailed(IncusClient.ExecResult run, String where) {
@@ -706,9 +707,12 @@ public class GuestProvisioning {
     static final List<String> UNTRUSTED_CERTIFICATE = List.of(
             "certificate_unknown", "PKIX path building failed", "CERTIFICATE_VERIFY_FAILED");
 
-    /** Whether {@code output} shows a TLS call that failed for want of a trusted root. */
-    static boolean untrustedCertificate(String output) {
-        return output != null && UNTRUSTED_CERTIFICATE.stream().anyMatch(output::contains);
+    /**
+     * Whether {@code result} shows a TLS call that failed for want of a trusted root: read from what was
+     * printed, since what is shown of an output that was cut may leave the reason out (#3594).
+     */
+    static boolean untrustedCertificate(IncusClient.ExecResult result) {
+        return UNTRUSTED_CERTIFICATE.stream().anyMatch(why -> result.stdout().contains(why) || result.stderr().contains(why));
     }
 
     /**
@@ -740,19 +744,20 @@ public class GuestProvisioning {
      * result alone, as a failure, when it did not run the script to its end.
      */
     static List<IncusClient.ExecResult> trustHelperResults(IncusClient.ExecResult exec) {
-        var root = framed(exec.stdout().forParsing());
-        var home = framed(exec.stderr().forParsing());
+        var root = framed(exec.stdout());
+        var home = framed(exec.stderr());
         if (!exec.success() || root == null || home == null) {
             return List.of(new IncusClient.ExecResult(exec.success() ? 1 : exec.exitCode(), exec.stdout(), exec.stderr(), exec.noExit()));
         }
         return List.of(root, home);
     }
 
-    private static IncusClient.ExecResult framed(String output) {
+    private static IncusClient.ExecResult framed(Printed printed) {
+        var output = printed.forParsing();
         var end = output.lastIndexOf('\n');
         if (end < 0) return null;
         try {
-            return new IncusClient.ExecResult(Integer.parseInt(output.substring(end + 1)), output.substring(0, end), "");
+            return new IncusClient.ExecResult(Integer.parseInt(output.substring(end + 1)), printed.withoutLastLine(), Printed.of(""), null);
         } catch (NumberFormatException e) {
             return null;
         }

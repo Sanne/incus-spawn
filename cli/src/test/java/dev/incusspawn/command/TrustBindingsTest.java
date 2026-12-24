@@ -409,6 +409,12 @@ class TrustBindingsTest {
         var broken = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(-1, "", "websocket closed"));
         assertEquals(List.of(new IncusClient.ExecResult(-1, "", "websocket closed")), broken);
 
+        // One whose output lost its middle still says how the run ended, and still shows nothing the cut fell in (#3594)
+        var cut = dev.incusspawn.config.Printed.endsOf("bound\nhttps://bob:hun", "\n[a gap]\n", "ter2secret@git.example/x\nit failed\n1");
+        var ends = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, cut, dev.incusspawn.config.Printed.of("bound\n0"), null));
+        assertEquals(List.of(1, 0), ends.stream().map(IncusClient.ExecResult::exitCode).toList());
+        assertEquals("bound\n\n[a gap]\nit failed", ends.getFirst().stdout().toString());
+
         // And the script itself prints that framing, run here in a real shell
         // Here as this user: no agentuser to switch to
         var script = GuestProvisioning.RUN_TRUST_HELPER.replace("/usr/local/bin/isx-trust", tmp.resolve("isx-trust").toString())

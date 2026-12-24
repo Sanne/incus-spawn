@@ -731,15 +731,19 @@ class BuildOutputTest {
         assertEquals(raw.length() - 1, shown.text().length());
     }
 
+    private static String[] guestStreams(String... streams) {
+        var printed = java.util.Arrays.stream(streams).map(dev.incusspawn.config.Printed::of).toArray(dev.incusspawn.config.Printed[]::new);
+        return java.util.Arrays.stream(BuildOutput.guestStreams(printed)).map(s -> s.forParsing()).toArray(String[]::new);
+    }
+
     @Test
     void theStreamsAGuestPrintedEndInALineBreakOnceShown() {
-        assertArrayEquals(new String[] {"out\n", "err\r\n", "x\n\r"},
-                BuildOutput.guestStreams("out", " \n", null, "err\r", "x\n\r"));
+        assertArrayEquals(new String[] {"out\n", "err\r\n", "x\n\r"}, guestStreams("out", " \n", null, "err\r", "x\n\r"));
         // A stream of escapes alone shows no line, so it adds none (#1882 review)
-        assertArrayEquals(new String[] {"out\n"}, BuildOutput.guestStreams("\033[0m", "out"));
+        assertArrayEquals(new String[] {"out\n"}, guestStreams("\033[0m", "out"));
         for (var streams : List.of(new String[] {"\033[0m", "a"}, new String[] {"  \033[0m", "\033[0m\n"}, new String[] {"x\n\r", "\r\r"})) {
             var shown = new StringBuilder();
-            for (var stream : BuildOutput.guestStreams(streams)) shown.append(BuildOutput.guestText(stream));
+            for (var stream : guestStreams(streams)) shown.append(BuildOutput.guestText(stream));
             var lines = java.util.Arrays.stream(streams).filter(s -> !s.isBlank())
                     .flatMap(s -> BuildOutput.guestText(s).lines()).toArray(String[]::new);
             assertEquals(lines.length == 0 ? "" : String.join("\n", lines) + "\n", shown.toString(), List.of(streams).toString());

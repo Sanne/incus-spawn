@@ -92,6 +92,24 @@ class SupportBundleTest {
         assertEquals("last line\n", bundle.files().get("client.log"));
     }
 
+    /** The log's last lines start inside a private key: its header is the one line more isx reads. */
+    @Test
+    @ExtendWith(IsolatedHome.class)
+    void aLogWhoseLastLinesStartInsideAKeyIsBundledWithoutIt() throws Exception {
+        var log = Environment.clientLogFile();
+        Files.createDirectories(log.getParent());
+        var armour = "-".repeat(5); // built here, so that no secret scanner takes a fixture for a key
+        for (var header : List.of("key: " + armour + "BEGIN PRIVATE KEY" + armour, "k".repeat(64))) {
+            var body = "k".repeat(64) + "\n" + "k".repeat(64) + "\n" + armour + "END PRIVATE KEY" + armour + "\n";
+            Files.writeString(log, "older\n" + header + "\n" + body + lines("new", SupportBundle.LOG_TAIL_LINES - 3));
+            var bundle = new SupportBundle(Map.of());
+            bundle.addClientLog();
+            var shown = bundle.files().get("client.log");
+            assertFalse(shown.contains("kkk") || shown.contains("END"), shown.substring(0, 200));
+            assertTrue(shown.endsWith("new " + (SupportBundle.LOG_TAIL_LINES - 3) + "\n") && shown.contains("new 1\n"), shown.substring(0, 200));
+        }
+    }
+
     private static String lines(String word, int count) {
         var text = new StringBuilder();
         for (int i = 1; i <= count; i++) text.append(word).append(' ').append(i).append('\n');

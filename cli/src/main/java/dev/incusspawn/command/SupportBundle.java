@@ -149,15 +149,18 @@ final class SupportBundle {
 
     /** The only way into the bundle: scrub, tally, keep. */
     void add(String name, String content) {
-        var scrubbed = SecretRedactor.scrubText(content, secretValues);
-        scrubbed.hits().forEach((label, count) -> scrubHits.merge(label, count, Integer::sum));
-        files.put(name, scrubbed.text());
+        files.put(name, scrub(content));
     }
 
-    /** {@link #add} for a log's tail: the line its cut fell in goes once all of it is scrubbed. */
-    private void add(String name, Printed log) {
-        add(name, log.forParsing());
-        if (log.startCut()) files.computeIfPresent(name, (n, scrubbed) -> Printed.withoutFirstLine(scrubbed));
+    /** {@link #add} for a log's tail: what its cut fell in goes once all of it is scrubbed. */
+    void add(String name, Printed log) {
+        files.put(name, log.scrubbedBy(this::scrub));
+    }
+
+    private String scrub(String content) {
+        var scrubbed = SecretRedactor.scrubText(content, secretValues);
+        scrubbed.hits().forEach((label, count) -> scrubHits.merge(label, count, Integer::sum));
+        return scrubbed.text();
     }
 
     /** Every file as {@link #add} scrubbed it, by name, in the order they were added. */
@@ -322,14 +325,14 @@ final class SupportBundle {
         return logTail(src, LOG_TAIL_LINES);
     }
 
-    /** The last {@code lines} lines of a log. */
+    /** The last {@code lines} lines of a log, read with one more, which says whether it is longer. */
     private static Printed logTail(Path src, int lines) {
         try {
             if (!Files.exists(src)) {
                 return Printed.of("(file not found: " + src + ")\n");
             }
-            var tailed = runTail(src, lines);
-            return tailed != null ? tailed : Printed.of(readTail(src, lines));
+            var tailed = runTail(src, lines + 1);
+            return (tailed != null ? tailed : Printed.of(readTail(src, lines + 1))).asLastLines(lines);
         } catch (Exception e) {
             return Printed.of("(could not read: " + e.getMessage() + ")\n");
         }
