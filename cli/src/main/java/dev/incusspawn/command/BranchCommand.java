@@ -430,7 +430,7 @@ public class BranchCommand extends BaseCommand {
                 }
 
                 @Override
-                public boolean warnedOfAccounts() {
+                public boolean warnedOfClassicToken() {
                     return warnedOfClassicToken;
                 }
             } : null, sourceInstance, null, settings);

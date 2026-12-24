@@ -710,6 +710,15 @@ An account change reads the instance's pins after it, not the template's `accoun
 It warns only when the instance's account moved, so `isx account add` keeping instances on the old default says nothing of them.
 The token's kind is read from its prefix, as the GitHub step of `isx init` reads it, so a fine-grained token without "Copilot Requests" is not warned about here.
 
+Pi and opencode say the same of a Claude subscription when one of their providers is `anthropic` (`ClaudeSubscription`).
+Anthropic bills a program other than Claude Code as extra usage, or refuses it with the opaque 429 that "The help assistant" below describes, so a person sees `Error: Error` and no cause (#2211).
+It is a warning because the account works where extra usage is enabled, and a refusal would take that away.
+An inherited account is not warned about, since its type is known only to the parent instance's host.
+The first run of `isx init` says it among its questions (`InitCommand.warnOfFirstTemplateAccounts`), since its own build does not print account warnings and a later one would cost a second build.
+There it links to the docs for the remedy, which edits and builds a template, words that run has not explained yet.
+The proxy relays the 429 unchanged and cannot tell it from a real rate limit, so its log names third-party use only as a possible cause, once per instance in a `WarningWindow`.
+It does not read the client's `User-Agent` to decide, since a program can send Claude Code's.
+
 ## The help assistant (`isx ask`)
 
 **AI help credentials (`isx ask` / `?` in the TUI):** `AiHelpClient.targets()` lists the accounts satisfying `ClaudeAccount::servesDirectApi` (the default account first), then every `openai` and `gemini` account holding an `apiKey`, each namespace's default first; the first is the one used when no account is named or recorded.

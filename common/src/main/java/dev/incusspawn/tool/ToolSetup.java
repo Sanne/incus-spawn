@@ -263,9 +263,11 @@ public interface ToolSetup {
      * What this tool cannot do with the account {@code selection} resolves its credential to,
      * when other tools can and so nothing refuses it; {@code null} when nothing. Copilot CLI does
      * not take a classic GitHub token, which Git and gh do (#3211). Said at build, branch and
-     * account change, never a refusal: the account stays in use.
+     * account change, never a refusal: the account stays in use. {@code resolvedParams} are the
+     * template's, for a tool whose parameters decide which credential it spends.
      */
     default CredentialWarning credentialWarning(dev.incusspawn.config.SpawnConfig config,
+                                                java.util.Map<String, String> resolvedParams,
                                                 java.util.Map<String, String> selection) {
         return null;
     }

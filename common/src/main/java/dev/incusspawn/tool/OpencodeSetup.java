@@ -232,6 +232,13 @@ public class OpencodeSetup implements ToolSetup {
     }
 
     @Override
+    public CredentialWarning credentialWarning(SpawnConfig config, Map<String, String> resolvedParams,
+                                               Map<String, String> selection) {
+        return credentials(resolvedParams).contains(Credential.ANTHROPIC)
+                ? ClaudeSubscription.warning("opencode", config, selection) : null;
+    }
+
+    @Override
     public List<String> credentialNote(Map<String, String> resolvedParams) {
         if (!credentials(resolvedParams).contains(Credential.ANTHROPIC)) return List.of();
         if (!DEFAULT_PROVIDER.equals(provider(resolvedParams))) {

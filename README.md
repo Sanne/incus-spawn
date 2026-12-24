@@ -145,7 +145,7 @@ What the proxy can sign in as:
 | Credential | Who uses it in the instance | What you give `isx init` |
 |------------|-----------------------------|--------------------------|
 | Anthropic API key | Claude Code (`claude`), Pi (`pi`), opencode (`opencode`) | the key |
-| Claude Pro or Max | Claude Code (`claude`), Pi (`pi`), opencode (`opencode`) | the token from `claude setup-token`; the proxy adds the OAuth bearer token |
+| Claude Pro or Max | Claude Code (`claude`), Pi (`pi`), opencode (`opencode`) | the token from `claude setup-token`; the proxy adds the OAuth bearer token. For Pi and opencode an API key is the safer choice: [Anthropic may refuse a subscription there](docs/AGENTS.md#using-a-claude-subscription) |
 | Vertex AI | Claude Code (`claude`), Pi (`pi`), opencode (`opencode`) | your project and region; the proxy translates each request and signs it with the host's GCP credentials, which never enter the instance |
 | OpenAI API key | Codex CLI (`codex`), Pi (`pi`), opencode (`opencode`) | the key |
 | Gemini API key, or a Google account for Antigravity CLI | Gemini CLI (`gemini-cli`), Antigravity CLI (`antigravity`), Pi (`pi`), opencode (`opencode`) | the key, or the session of a sign-in made from an instance |

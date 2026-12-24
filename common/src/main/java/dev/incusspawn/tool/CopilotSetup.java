@@ -85,7 +85,8 @@ public class CopilotSetup implements ToolSetup {
      * not visible from here.
      */
     @Override
-    public CredentialWarning credentialWarning(SpawnConfig config, Map<String, String> selection) {
+    public CredentialWarning credentialWarning(SpawnConfig config, Map<String, String> resolvedParams,
+                                               Map<String, String> selection) {
         // A pin that no longer resolves is the selection's own check to refuse
         var account = AccountResolver.effectiveAccountOrNone(config, GhSetup.NAMESPACE, selection.get(GhSetup.NAMESPACE));
         if (account.isEmpty()) return null;

@@ -515,11 +515,10 @@ public final class BranchFlow {
         boolean ask(String template, List<CredentialCheck.Missing> missing);
 
         /**
-         * Whether asking already warned that a tool cannot use the credential it set up, as the
-         * GitHub step does for a classic token with Copilot CLI as the agent: the branch then
-         * does not say it again (#3211).
+         * Whether asking already warned of the classic token the GitHub step saved, with Copilot
+         * CLI as the agent: the branch then does not warn of its GitHub account again (#3211).
          */
-        default boolean warnedOfAccounts() {
+        default boolean warnedOfClassicToken() {
             return false;
         }
     }
@@ -678,8 +677,9 @@ public final class BranchFlow {
         }
         // Once nothing else refuses the branch, and with what was just set up: an airgapped one
         // reaches no account, so it is not checked
-        if (req.networkMode() != NetworkMode.AIRGAP && (missingAccounts == null || !missingAccounts.warnedOfAccounts())) {
-            warnOfAccounts(config, accounts, defs, loader.allToolSetups());
+        if (req.networkMode() != NetworkMode.AIRGAP) {
+            warnOfAccounts(config, accounts, defs, loader.allToolSetups(),
+                    missingAccounts != null && missingAccounts.warnedOfClassicToken());
         }
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
@@ -1070,10 +1070,11 @@ public final class BranchFlow {
 
     /**
      * Says what a tool of the branch cannot do with an account it is given, though nothing
-     * refuses it (#3211): Copilot CLI on a GitHub account holding a classic token.
+     * refuses it (#3211): Copilot CLI on a GitHub account holding a classic token, which is left
+     * out when {@code warnedOfClassicToken}.
      */
     private static void warnOfAccounts(SpawnConfig config, ResolvedAccounts accounts, Map<String, ImageDef> defs,
-                                       Map<String, ToolSetup> allTools) {
+                                       Map<String, ToolSetup> allTools, boolean warnedOfClassicToken) {
         var inherited = accounts.inherited();
         // The selection the branch is stamped with: --account on top of what it inherits
         var branch = new Inherited(inherited.template(), accounts.accounts(), accounts.origins(), inherited.builtFrom());
@@ -1086,6 +1087,7 @@ public final class BranchFlow {
             return;
         }
         for (var warning : warnings) {
+            if (warnedOfClassicToken && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(warning.namespace())) continue;
             BuildOutput.warn(lines(warning.message()),
                     warning.details().stream().map(TerminalText::lines).toArray(TerminalText[]::new));
         }

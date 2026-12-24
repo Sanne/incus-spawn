@@ -1994,6 +1994,7 @@ public class InitCommand extends BaseCommand {
         var noCredential = false;
         recap.clear();
         credentials.savedUnchecked.clear();
+        accountWarningsSaid.clear();
         try {
             begin(agentStep());
             // With the answer to the agent's own question, such as Pi's provider (#2536)
@@ -2056,6 +2057,7 @@ public class InitCommand extends BaseCommand {
                     recap.add(line);
                 }
             }
+            warnOfFirstTemplateAccounts();
             var noGitHub = false;
             var noIdentity = false;
             // Read again: the agent's own account may be GitHub's (Copilot), set up just now
@@ -2116,6 +2118,8 @@ public class InitCommand extends BaseCommand {
                 recap.add(buildLater ? new Answered("Template", "left for later", Mark.LATER)
                         : new Answered("Template", chosenAgent == null && ownTemplate == null ? "tpl-minimal" : firstTemplateName(), Mark.DONE));
             }
+            // Again for what the later steps changed: an account of the full walk, or a template of the person's own
+            warnOfFirstTemplateAccounts();
             answers = new FirstRunAnswers(chosenAgent == null, noCredential, noGitHub, noIdentity, agentParams, walkWords());
         } finally {
             // The recap is the questions' own: a header the setup shows later has none. The
@@ -2737,10 +2741,8 @@ public class InitCommand extends BaseCommand {
     private Map<CredentialCheck.Missing, List<String>> templateGaps(boolean gitHub) {
         try {
             var config = SpawnConfig.load();
-            // Trusted only, as the first template is: a project's tpl-agent never asks for an account here
             var trusted = trustedTemplates();
-            var defs = new LinkedHashMap<>(trusted);
-            if (ownTemplate == null) defs.putIfAbsent(ExampleTemplate.NAME, firstTemplate(defs, chosenAgent, agentParams, moreAgents, config));
+            var defs = withFirstTemplate(trusted, config);
             var loader = ToolDefLoader.withoutProjectTools(config.getSearchPaths());
             var gaps = new LinkedHashMap<>(CredentialCheck.missingByCredential(config, List.of(firstTemplateName()), defs, loader));
             // GitHub's account is the GitHub step's, with a header of its own, unless it is the only
@@ -2756,6 +2758,56 @@ public class InitCommand extends BaseCommand {
             return gaps;
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * {@code trusted} with the first template among them, as init will write it when it is not there yet.
+     * Trusted only, as the first template is: a project's tpl-agent never decides an account here.
+     */
+    private Map<String, ImageDef> withFirstTemplate(Map<String, ImageDef> trusted, SpawnConfig config) throws IOException {
+        var defs = new LinkedHashMap<>(trusted);
+        if (ownTemplate == null) defs.putIfAbsent(ExampleTemplate.NAME, firstTemplate(defs, chosenAgent, agentParams, moreAgents, config));
+        return defs;
+    }
+
+    private static final String CLAUDE_SUBSCRIPTION_GUIDE =
+            "https://isx.run/docs/agents#using-a-claude-subscription";
+
+    /** The warnings {@link #warnOfFirstTemplateAccounts} gave in this run, so that each is given once. */
+    private final Set<ToolSetup.CredentialWarning> accountWarningsSaid = new java.util.HashSet<>();
+
+    /**
+     * Says, among the questions, what a tool of the first template cannot do with an account it
+     * is given: Pi or opencode on a Claude subscription. The build inside init does not say it,
+     * and the branch says it only once the template is built for that kind of account. Only
+     * advice, so a failure to tell is logged.
+     */
+    private void warnOfFirstTemplateAccounts() {
+        if (chosenAgent == null && ownTemplate == null) return;
+        try {
+            var config = SpawnConfig.load();
+            var warnings = CredentialCheck.warningsByTemplate(config, List.of(firstTemplateName()),
+                    withFirstTemplate(trustedTemplates(), config), trustedToolLoader().allToolSetups());
+            // The GitHub step warned of the classic token it saved itself
+            warnings.keySet().removeIf(w -> credentials.warnedOfClassicToken
+                    && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(w.namespace()) || !accountWarningsSaid.add(w));
+            for (var warning : warnings.keySet()) {
+                if (!SpawnConfig.ClaudeConfig.NAMESPACE.equals(warning.namespace())) {
+                    Lines.warnWrapped(warning.message(), warning.details().toArray(String[]::new));
+                    continue;
+                }
+                // Its other details change and build a template, which this run has not explained yet
+                var details = new ArrayList<TerminalText>();
+                var wrapped = Lines.wrap(warning.message(), Lines.WIDTH - 2);
+                for (var line : wrapped.subList(1, wrapped.size())) details.add(line(line));
+                for (var line : Lines.wrap(warning.details().getFirst(), Lines.WIDTH - 2)) details.add(line(line));
+                details.add(literal("To use an API key instead, see:"));
+                details.add(line(CLAUDE_SUBSCRIPTION_GUIDE));
+                BuildOutput.warn(line(wrapped.getFirst()), details.toArray(TerminalText[]::new));
+            }
+        } catch (IOException | RuntimeException e) {
+            ClientLog.warn("Account warning check skipped: " + e);
         }
     }
 
@@ -3460,8 +3512,7 @@ public class InitCommand extends BaseCommand {
         } finally {
             credentials.closeHttpClient();
         }
-        // Not again for a classic token the GitHub step saved and warned of itself
-        if (!credentials.warnedOfClassicToken) warnOfChangedAccounts(before);
+        warnOfChangedAccounts(before, credentials.warnedOfClassicToken);
         return 0;
     }
 
@@ -3470,9 +3521,10 @@ public class InitCommand extends BaseCommand {
      * refuses it (#3211): Copilot CLI on a GitHub account now holding a classic token. A template
      * is named only when the account it resolves to, or that account's entry, differs from
      * {@code before}: adding another account beside an unchanged default is not this command's
-     * to warn about. Only advice, so a failure to tell is logged.
+     * to warn about. With {@code warnedOfClassicToken}, the GitHub step warned of the token it
+     * saved, so its account is not warned of again. Only advice, so a failure to tell is logged.
      */
-    static void warnOfChangedAccounts(SpawnConfig before) {
+    static void warnOfChangedAccounts(SpawnConfig before, boolean warnedOfClassicToken) {
         try {
             var config = SpawnConfig.load();
             var defs = ImageDef.loadAll(warning -> { });
@@ -3484,6 +3536,7 @@ public class InitCommand extends BaseCommand {
                 if (template.isDeprecated()) continue;
                 var selection = ImageDef.resolveAccounts(template, defs);
                 for (var warning : CredentialCheck.warnings(config, template, defs, selection, tools)) {
+                    if (warnedOfClassicToken && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(warning.namespace())) continue;
                     if (accountChanged(before, config, warning.namespace(), selection.get(warning.namespace()))) {
                         byWarning.computeIfAbsent(warning, w -> new ArrayList<>()).add(name);
                     }

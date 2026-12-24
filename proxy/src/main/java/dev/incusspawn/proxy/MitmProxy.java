@@ -2620,6 +2620,7 @@ public class MitmProxy {
     private void onApiResponse(RequestContext ctx, HttpClientResponse upResp, ApiActivity.Exchange exchange,
                                DebugExchange debug) {
         noteAuthStatus(ctx, upResp);
+        noteSubscriptionRefusal(ctx, upResp);
         if (exchange != null) {
             exchange.respond(upResp.statusCode(), upResp.getHeader("Content-Type"), upResp.getHeader("Content-Encoding"));
         }
@@ -3004,6 +3005,29 @@ public class MitmProxy {
                 clearAuthError();
             }
         }
+    }
+
+    /**
+     * Says in the log what a 429 on a Claude subscription may mean: Anthropic answers one, whose
+     * message is only "Error", to a program other than Claude Code. The answer itself is relayed
+     * as it came, since the proxy cannot tell that from a real rate limit.
+     */
+    private void noteSubscriptionRefusal(RequestContext ctx, HttpClientResponse upResp) {
+        if (upResp.statusCode() != 429 || !ctx.authorized() || ctx.creds().useVertex()
+                || ctx.creds().oauthToken().isBlank() || !ANTHROPIC_DOMAINS.contains(ctx.domain())) return;
+        var caller = ctx.caller() == null ? "an unknown caller" : "instance '" + ctx.caller().accounts().instanceName() + "'";
+        if (subscriptionRefusalWarnings.shouldLog(caller, System.nanoTime())) {
+            warnOfSubscriptionRefusal("Anthropic answered 429 to " + caller + ", which uses a Claude subscription."
+                    + " If the request came from a program other than Claude Code, such as opencode or Pi, Anthropic may have"
+                    + " refused it for that reason: use an API key account for that program");
+        }
+    }
+
+    private final WarningWindow subscriptionRefusalWarnings = new WarningWindow();
+
+    /** Logs {@code message}; overridden by tests, which collect it. */
+    void warnOfSubscriptionRefusal(String message) {
+        ProxyLog.warn(message);
     }
 
     // --- Debug log (--debug) ---

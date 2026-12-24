@@ -760,6 +760,63 @@ class CredentialCheckTest {
         assertEquals(List.of(), warnings(template("[gh]"), Map.of()));
     }
 
+    // --- Pi and opencode on a Claude subscription: warned, never refused
+
+    private static final String CLAUDE_SUBSCRIPTION_AND_KEY = """
+            claude:
+              accounts:
+                max: { type: oauth, oauthToken: "sk-ant-oat01-x" }
+                key: { type: api-key, apiKey: "sk-ant-api03-x" }
+                cloud: { type: vertex, cloudMlRegion: "us-east5", vertexProjectId: "proj" }
+              default: max
+            """;
+
+    private static List<ToolSetup.CredentialWarning> claudeWarnings(String templateYaml, Map<String, String> selection)
+            throws Exception {
+        return CredentialCheck.warnings(Jjq.spawnConfig(CLAUDE_SUBSCRIPTION_AND_KEY), ImageDef.parseYaml(templateYaml),
+                Map.of(), selection, tools());
+    }
+
+    @Test
+    void piAndOpencodeOnAClaudeSubscriptionAreWarnedAboutNamingTheAccount() throws Exception {
+        for (var agent : List.of("pi", "opencode")) {
+            var warnings = claudeWarnings(template("[" + agent + "]"), Map.of());
+            assertEquals(1, warnings.size(), warnings.toString());
+            assertEquals("claude", warnings.getFirst().namespace());
+            assertTrue(warnings.getFirst().message().contains("'max'"), warnings.getFirst().message());
+            assertEquals("", check(CLAUDE_SUBSCRIPTION_AND_KEY, template("[" + agent + "]")), "nothing refuses it");
+        }
+    }
+
+    @Test
+    void anotherClaudeAccountTypeOrAnInheritedOneIsNotWarnedAbout() throws Exception {
+        for (var account : List.of("key", "cloud", "inherit", "gone")) {
+            assertEquals(List.of(), claudeWarnings(template("[pi, opencode]"), Map.of("claude", account)), account);
+        }
+    }
+
+    @Test
+    void claudeCodeOnASubscriptionIsNotWarnedAbout() throws Exception {
+        assertEquals(List.of(), claudeWarnings(template("[claude]"), Map.of()));
+    }
+
+    @Test
+    void theProvidersDecideWhetherASubscriptionIsWarnedAbout() throws Exception {
+        for (var agent : List.of("pi", "opencode")) {
+            var openai = "name: tpl-p\ntools:\n  - " + agent + ": {provider: openai}\n";
+            assertEquals(List.of(), claudeWarnings(openai, Map.of()), agent);
+            var listed = "name: tpl-p\ntools:\n  - " + agent + ": {provider: openai, providers: anthropic}\n";
+            assertEquals(1, claudeWarnings(listed, Map.of()).size(), agent);
+        }
+    }
+
+    /** Vertex needs a Vertex AI account, so advice to use an API key would contradict Pi's own check. */
+    @Test
+    void piWithAVertexProviderIsNotToldToUseAnApiKey() throws Exception {
+        var both = "name: tpl-p\ntools:\n  - pi: {provider: google-vertex, providers: anthropic}\n";
+        assertEquals(List.of(), claudeWarnings(both, Map.of()));
+    }
+
     @Test
     void warningsByTemplateNamesEachTemplateItIsSaidFor() throws Exception {
         var config = Jjq.spawnConfig(GITHUB_CLASSIC_AND_FINE);

@@ -472,6 +472,9 @@ class InitTranscriptsTest {
         b.add(new Branch("16-opencode", "opencode chosen; Claude as its provider; a Claude API key",
                 i -> { }, h -> { },
                 new ScriptedPrompts().line(String.valueOf(probe.number("opencode")), "1", "1").secret(API_KEY).line("2", "")));
+        b.add(new Branch("16-opencode-subscription", "opencode chosen; Claude as its provider; a Claude subscription, which is warned of",
+                i -> { }, h -> { },
+                new ScriptedPrompts().line(String.valueOf(probe.number("opencode")), "1", "2").secret(OAUTH_TOKEN).line("2", "")));
         b.add(new Branch("17-copilot", "GitHub Copilot CLI chosen; its account is GitHub's; the agent's own",
                 i -> i.login = "jdoe", h -> { },
                 new ScriptedPrompts().line(String.valueOf(probe.number("copilot")), "1").secret(GITHUB_TOKEN).line("")));
