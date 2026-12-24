@@ -727,9 +727,10 @@ class WorkshopLaunchTest {
 
         for (var replaced : List.of("tpl-agent", "tpl-minimal")) {
             projectFiles = Map.of(replaced, tmp.resolve(replaced + ".yaml"));
-            var run = run("91-project-" + replaced, options());
-            assertRefused(run);
-            assertTrue(run.text().contains("this project's .incus-spawn/ has a '" + replaced + "' of its own."), run.text());
+            for (var run : List.of(run("91-project-" + replaced, options()), run("92-project-vm-" + replaced, verifying(null)))) {
+                assertRefused(run);
+                assertTrue(run.text().contains("this project's .incus-spawn/ has a '" + replaced + "' of its own."), run.text());
+            }
         }
     }
 
