@@ -112,20 +112,28 @@ public final class VmAgentClient {
 
     /**
      * The appliance version reported by the running VM agent ({@code /etc/isx-version}).
-     * Cached for the process lifetime (both positive and negative results) — the running
-     * appliance doesn't change until a VM restart. Returns empty if the agent is unreachable
-     * or predates the {@code version} verb.
+     * A version, and an {@code error:} reply (such as {@code error: unknown verb} from an older
+     * appliance), are cached until {@link #clearVersionCache()}. No answer is not cached, so a
+     * long-lived process reads the version once the agent answers. A blank reply is no answer:
+     * while the VM boots, the launcher's relay accepts the connection and closes it, because the
+     * agent does not listen yet.
      */
     public static Optional<String> applianceVersion() {
+        return applianceVersion(Environment.vmAgentSocket());
+    }
+
+    static Optional<String> applianceVersion(Path socket) {
         var cached = cachedApplianceVersion;
         if (cached != null) return cached.isEmpty() ? Optional.empty() : Optional.of(cached);
-        var resp = send("version");
-        if (resp.isEmpty() || resp.get().isBlank() || resp.get().startsWith("error:")) {
+        var resp = send(socket, "version");
+        if (resp.isEmpty() || resp.get().isBlank()) return Optional.empty();
+        var value = resp.get();
+        if (value.startsWith("error:")) {
             cachedApplianceVersion = VERSION_UNAVAILABLE;
             return Optional.empty();
         }
-        cachedApplianceVersion = resp.get();
-        return Optional.of(resp.get());
+        cachedApplianceVersion = value;
+        return Optional.of(value);
     }
 
     /** Clear cached appliance version (called on VM restart to pick up the new version). */

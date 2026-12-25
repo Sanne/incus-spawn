@@ -29,6 +29,8 @@ class VmAgentClientTest {
     private ServerSocketChannel server;
     private Thread serverThread;
     private final AtomicReference<String> lastVerb = new AtomicReference<>();
+    /** What {@code version} answers; null closes the connection without an answer. */
+    private volatile String versionReply = "0.3.6";
 
     @BeforeEach
     void startFakeAgent() throws IOException {
@@ -56,7 +58,7 @@ class VmAgentClientTest {
                 var resp = switch (verb) {
                     case "ping" -> "ok";
                     case "socat-count" -> "5";
-                    case "version" -> "0.3.6";
+                    case "version" -> versionReply;
                     case "forwarder-restart" -> "restarted";
                     case "btrfs-status cow" -> "enabled=1\ninconsistent=1\nmode=qgroup\ndrop_subtree_threshold=3";
                     case "btrfs-rescan cow" -> "started";
@@ -64,6 +66,7 @@ class VmAgentClientTest {
                     case "btrfs-orphan-delete cow containers still-referenced" -> "error: still referenced by an instance";
                     default -> "error: unknown verb";
                 };
+                if (resp == null) continue;
                 conn.write(java.nio.ByteBuffer.wrap((resp + "\n").getBytes(StandardCharsets.UTF_8)));
             } catch (IOException e) {
                 return; // server closed
@@ -220,6 +223,54 @@ class VmAgentClientTest {
         var resp = VmAgentClient.send(sock, "version");
         assertTrue(resp.isPresent());
         assertEquals("0.3.6", resp.get());
+    }
+
+    @Test
+    @Timeout(10)
+    void unreachableAgentDoesNotPoisonApplianceVersionCache() {
+        VmAgentClient.clearVersionCache();
+        try {
+            // While the VM is stopped or booting, the socket is absent: must not cache unavailable.
+            assertTrue(VmAgentClient.applianceVersion(dir.resolve("not-yet.sock")).isEmpty());
+            assertNull(getCachedVersion(), "transient unreachability must not poison the version cache");
+
+            // Once the agent socket is reachable, the real version is read and cached.
+            assertEquals("0.3.6", VmAgentClient.applianceVersion(sock).orElse(null));
+            assertEquals("0.3.6", getCachedVersion());
+        } finally {
+            VmAgentClient.clearVersionCache();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void aConnectionClosedWithoutAnAnswerDoesNotPoisonApplianceVersionCache() {
+        VmAgentClient.clearVersionCache();
+        try {
+            // While the VM boots, the launcher's relay accepts and closes: the agent does not listen yet.
+            versionReply = null;
+            assertTrue(VmAgentClient.applianceVersion(sock).isEmpty());
+            assertEquals("version", lastVerb.get());
+            assertNull(getCachedVersion(), "a connection closed unanswered must not poison the version cache");
+
+            versionReply = "0.3.6";
+            assertEquals("0.3.6", VmAgentClient.applianceVersion(sock).orElse(null));
+        } finally {
+            VmAgentClient.clearVersionCache();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void anErrorReplyIsCachedAsUnavailable() {
+        VmAgentClient.clearVersionCache();
+        try {
+            versionReply = "error: unknown verb";
+            assertTrue(VmAgentClient.applianceVersion(sock).isEmpty());
+            assertEquals("", getCachedVersion());
+        } finally {
+            VmAgentClient.clearVersionCache();
+        }
     }
 
     @Test
