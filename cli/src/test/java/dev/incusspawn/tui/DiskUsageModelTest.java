@@ -148,7 +148,7 @@ class DiskUsageModelTest {
     private static final String BUILT = "2026-08-29T10:00:00Z";   // any non-"not built" status
     private static final String NOT_BUILT = "not built";
 
-    // --- hasSuspiciousStamps / restampFromLive: healing stamps recorded from frozen accounting ---
+    // --- hasSuspiciousStamps: noticing stamps recorded from frozen accounting ---
 
     @Test
     void equalParentAndChildStampsArePoisoned() {
@@ -179,28 +179,6 @@ class DiskUsageModelTest {
                 tpl("tpl-java", "tpl-minimal", BUILT, -1),
                 tpl("other-root", "", BUILT, 1_000L));
         assertFalse(DiskUsageModel.hasSuspiciousStamps(rows));
-    }
-
-    @Test
-    void restampOverwritesDifferingStampsOnly() {
-        var rows = java.util.List.of(
-                tpl("tpl-minimal", "", BUILT, 119_005_184L),
-                tpl("tpl-dev", "tpl-minimal", BUILT, 119_005_184L),
-                tpl("tpl-new", "tpl-dev", NOT_BUILT, -1));
-        var live = java.util.Map.of("tpl-minimal", 119_005_184L, "tpl-dev", 1_900_000_000L, "tpl-new", 5L);
-        var out = DiskUsageModel.restampFromLive(rows, live);
-        assertEquals(119_005_184L, out.get(0).referencedBytes());        // unchanged: live agrees
-        assertEquals(1_900_000_000L, out.get(1).referencedBytes());      // corrected from the live read
-        assertEquals(-1, out.get(2).referencedBytes());                  // not built: never stamped
-        assertEquals(rows.get(0), out.get(0));                           // untouched rows are the same objects' values
-    }
-
-    @Test
-    void restampSkipsMissingAndNonPositiveLiveValues() {
-        var rows = java.util.List.of(tpl("tpl-minimal", "", BUILT, 1_000L), tpl("tpl-dev", "tpl-minimal", BUILT, 1_000L));
-        var out = DiskUsageModel.restampFromLive(rows, java.util.Map.of("tpl-dev", 0L));
-        assertEquals(1_000L, out.get(0).referencedBytes());              // absent from live: kept
-        assertEquals(1_000L, out.get(1).referencedBytes());              // zero is not a valid rfer: kept
     }
 
     @Test

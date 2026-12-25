@@ -71,8 +71,7 @@ final class DiskUsageModel {
      * not a normal state, so it's safe to act on.
      */
     static boolean hasSuspiciousStamps(java.util.List<TemplateInfo> templates) {
-        var rferOf = new java.util.HashMap<String, Long>();
-        for (var t : templates) if (t.isBuilt() && t.referencedBytes() >= 0) rferOf.put(t.name(), t.referencedBytes());
+        var rferOf = stampedSizes(templates);
         for (var t : templates) {
             if (!t.isBuilt() || t.isRoot() || t.referencedBytes() < 0) continue;
             var parentRfer = rferOf.get(t.parent());
@@ -81,22 +80,11 @@ final class DiskUsageModel {
         return false;
     }
 
-    /**
-     * Return {@code templates} with every built row's referenced size replaced by {@code live}'s
-     * (a name→rfer map) where it differs and the live value is positive. Unlike
-     * {@link #fillMissingReferenced}, this overwrites existing stamps — it's only ever called when
-     * they're suspect. Rows absent from {@code live} and not-built rows are left untouched.
-     */
-    static java.util.List<TemplateInfo> restampFromLive(java.util.List<TemplateInfo> templates,
-                                                        java.util.Map<String, Long> live) {
-        var out = new ArrayList<>(templates);
-        for (int i = 0; i < out.size(); i++) {
-            var t = out.get(i);
-            if (!t.isBuilt()) continue;
-            var r = live.get(t.name());
-            if (r != null && r > 0 && r != t.referencedBytes()) out.set(i, t.withReferencedBytes(r));
-        }
-        return out;
+    /** The referenced size each built template is stamped with, by name; unstamped ones are left out. */
+    static Map<String, Long> stampedSizes(java.util.List<TemplateInfo> templates) {
+        var sizes = new java.util.LinkedHashMap<String, Long>();
+        for (var t : templates) if (t.isBuilt() && t.referencedBytes() >= 0) sizes.put(t.name(), t.referencedBytes());
+        return sizes;
     }
 
     /** The built templates that lack a stamped referenced size — the trigger for a live backfill. */
