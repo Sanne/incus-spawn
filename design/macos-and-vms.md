@@ -37,7 +37,6 @@ The MITM proxy is unaffected because its traffic flows in the opposite direction
 The earlier HTTPS-over-TCP path (mutual TLS to the VM's DHCP IP) has been removed.
 It reintroduced exactly the problems vsock exists to avoid (macOS Local Network permission prompts and VPN socket-filter blocking, described above).
 Maintaining two transports made field issues hard to diagnose because it was unknowable which path a given user was actually on.
-(`HttpsTransport` still exists in the tree but is no longer wired into connection selection.)
 
 **An operation is done when it says so, not when its wait returns.**
 State changes (start, copy, create, image import) answer 202 with an operation, and `IncusApi.waitForOperation` long-polls its `/wait?timeout=120`.
@@ -145,7 +144,8 @@ That single fault surfaced in two directions and shaped several design choices:
   Each frame and each socket read costs the same however small it is.
   So stdin goes in frames of up to `IncusApi.STDIN_CHUNK` (a read returns what is there, so a typed key still goes at once).
   Its size is the fewest frames among those measured equally fast on a Mac (docs/dev/PERFORMANCE-NOTES.md "Frame and buffer sizes on a Mac").
-  What this gives up: an upload goes in twice as many frames as at 64 KiB, which Linux has not been measured to absorb.
+  What this gives up: an upload goes in twice as many frames as at 64 KiB.
+  Linux uploaded faster with them all the same (the same section).
   Each client frame is masked a word at a time and written in one write (`UnixSocketTransport.wsSendMasked`).
   Received frames are parsed from a read-ahead (`SocketInput`), not a read per header byte.
   It starts at 4 KiB and grows to 64 KiB once a read fills it or a frame wants more, so a socket that reads only its handshake and control messages never zeroes 64 KiB.
@@ -1044,7 +1044,6 @@ Keeping each direction's pending buffer for the connection's life, and edge-trig
 - `splice` saves about 52 ms of the forwarder's CPU per GiB.
 - On a short connection it costs about 2.5 µs more for the two pipes it makes, which is nothing beside an Incus API call of milliseconds.
   The ranges overlap for connections one at a time, but not for 32 at a time.
-- What it saves in wall time through the real tunnel was not measured: the harness has Unix sockets on both sides, so vsock was not exercised.
 
 Measured through the real vsock path on a Mac (#3173), `splice` saved none of the forwarder's CPU on a GiB either way, and still cost a short connection about 20% more (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
 So a hybrid that moves a connection to `splice` only after it has carried some data, which was not built, has nothing to keep.

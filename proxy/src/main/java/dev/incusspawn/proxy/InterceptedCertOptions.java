@@ -51,11 +51,11 @@ final class InterceptedCertOptions implements KeyCertOptions {
     static final int MAX_ON_DEMAND_CERTS = 512;
 
     /**
-     * Upper bound on distinct SNI names answered per server configuration. Vert.x caches an
-     * SSL context for every name the mapper answers and never evicts one, so without this a
-     * container could grow the proxy's heap one {@code rN.githubusercontent.com} at a time,
-     * all served by a single pre-minted wildcard. A reload starts a fresh Vert.x cache, and
-     * with it a fresh count.
+     * Upper bound on distinct SNI names answered per server configuration. {@link #served}
+     * keeps every name answered, so without this a container could grow the proxy's heap one
+     * {@code rN.githubusercontent.com} at a time, all served by a single pre-minted wildcard.
+     * Vert.x's own cache of an SSL context per name evicts, so it needs no bound from here
+     * (docs/dev/QUARKUS-4.md D-5). A reload starts a fresh count.
      */
     static final int MAX_SERVED_NAMES = 4096;
 

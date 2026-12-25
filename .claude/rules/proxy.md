@@ -38,7 +38,7 @@ Key design:
   `CertificateAuthority.BACKDATE_MS` backdates `notBefore` as a skew margin for the rare fresh-mint moments.
 - **Certs are chosen per SNI name** by `InterceptedCertOptions` (Vert.x `keyManagerFactoryMapper`, run on a worker thread: `MitmProxy.mitmServerOptions()` sets the SSL engine's `useWorkerThread`, which Vert.x 5 needs for that), not by a fixed keystore.
   dnsmasq sends names at *any* depth under an intercepted domain, but a wildcard SAN covers one label, so `certNameFor()` gives the exact domain or a wildcard for the name's own parent, minted on demand through `CertStore`.
-  Two bounds, because the container picks the names: `MAX_ON_DEMAND_CERTS` counts on-demand certs **on disk** (so reloads/restarts don't reset it), and `MAX_SERVED_NAMES` counts distinct SNI names answered, since Vert.x caches an `SslContext` per answered name forever.
+  Two bounds, because the container picks the names: `MAX_ON_DEMAND_CERTS` counts on-demand certs **on disk** (so reloads/restarts don't reset it), and `MAX_SERVED_NAMES` counts distinct SNI names answered, since isx remembers each one (Vert.x's own cache per name evicts).
   With the old `<domain>`/`*.<domain>` JKS, a deeper name matched no alias and Vert.x served an arbitrary entry: `*.api.openai.com` for a GitHub host (#783).
   Anything else (off-domain, no SNI, over the cap) is refused: the mapper returns `null` and the default key manager holds **no** cert, so the handshake fails at once.
   Never refuse by throwing from the mapper -- Netty then hangs the connection until the handshake timeout.

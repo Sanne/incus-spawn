@@ -315,7 +315,7 @@ VMs also get virtio-balloon free page reporting, set through `raw.qemu.conf` (`[
 Without it QEMU keeps every page the guest ever touched until the VM stops, unless a balloon target takes it.
 With it, pages the guest frees are returned to the host, so memory freed after a build is given back instead of lingering until shutdown.
 Page cache still counts as used, so this complements the smaller default rather than replacing it.
-`InstanceLifecycle.enableFreePageReporting()` applies it at VM build and at derive (whose parent may predate it).
+`InstanceLifecycle.prepareVmBuild()` applies it at VM build and at derive (whose parent may predate it).
 At branch (whose template may predate it) `configureBranch()` adds it to its one write, at no extra request.
 A `raw.qemu.conf` someone else set is left alone, because a merge that breaks the QEMU config leaves a VM that won't start.
 QEMU rejects unknown device properties, so this needs QEMU 5.1 or later.
@@ -605,7 +605,7 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
    A pair whose `.pub` is there counts as present even when isx cannot read the private key, so instances still accept it and `ssh` fails with `Permission denied`.
    `isx init`, `isx doctor`, and each branch or start that gives an instance its Host block, then warn (#3075).
    Those warnings and #3053's error advise a `chown -R` of the whole SSH directory, since the `sudo isx` that left the key root's may have left the Host block config and the host-key pins root's too.
-2. **`isx branch`** (via `RuntimeSetup.injectSshKeyIfAvailable`): injects the managed public key and the user's first default key (`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` or `id_rsa.pub`) into the container's `authorized_keys`.
+2. **`isx branch`** (`RuntimeSetup.acceptedKeys`): injects the managed public key and the user's first default key (`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` or `id_rsa.pub`) into the container's `authorized_keys`.
    The setup script writes that file whole as agentuser through `runuser` (`RuntimeSetup.WRITE_KEYS`), never as root (#1698).
    A branch of an instance copies the `~/.ssh` agentuser owns, so a symlink planted there must not steer a root write in the copy.
    It runs after the home's chown and under `env -i`, since agentuser can read the environment of its own processes.

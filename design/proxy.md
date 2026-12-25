@@ -590,9 +590,10 @@ The `<domain>`/`*.<domain>` certs are still pre-minted at start.
 Because the container picks the names, two bounds apply.
 `MAX_ON_DEMAND_CERTS` limits on-demand certs *stored on the host*: it is counted from the cert directory at construction, so neither a reload nor a restart grants a fresh batch.
 `CertStore` never deletes, and a name already on disk is always served.
-`MAX_SERVED_NAMES` limits distinct SNI names answered per server configuration, because Vert.x caches an `SslContext` per answered name and never evicts.
-Without it, `r1…rN.githubusercontent.com`, all served by one pre-minted wildcard, would grow the heap without minting anything.
-A reload replaces Vert.x's cache, so that count is per instance.
+`MAX_SERVED_NAMES` limits distinct SNI names answered per server configuration, because isx remembers each name it answered.
+Without it, `r1…rN.githubusercontent.com`, all served by one pre-minted wildcard, would grow that set without minting anything.
+Vert.x's own cache of an `SslContext` per name needs no such bound, since it evicts; whether the cap is still worth having is open (docs/dev/QUARKUS-4.md D-5).
+A reload starts a new set, so that count is per instance.
 
 Anything the proxy cannot serve correctly -- a name outside every intercepted domain, a client sending no SNI, a name past the cap -- is refused, never answered with an unrelated certificate.
 The refusal is expressed by the mapper returning `null` and the **default** key manager holding no certificate, so the handshake ends at once with `handshake_failure`.
@@ -1131,8 +1132,8 @@ Nothing but `bench/run.sh` sets it, and the proxy refuses to start when it names
 Accepted residual risk: an artifact corrupted on disk while its sidecar is intact is served until the client's own checksum check fails.
 Caches written before this (`~/.cache/incus-spawn/maven`, `gradle`) were stored unverified; the roots moved to `maven-verified`/`gradle-verified` and the proxy deletes the old ones on start.
 
-**Buffered I/O**: The proxy uses 64KB `BufferedInputStream`/`BufferedOutputStream` on both client and upstream connections for throughput.
-SSE and chunked streaming responses are flushed after each line/chunk to avoid buffering delays.
+**Streamed responses**: each chunk of a relayed response is written to the client as it arrives, so SSE is not delayed by a buffer.
+While the client's write queue is full, the upstream response is held back (`Upstream.pipeResponse`).
 
 **OAuth token support:** Users with a Claude Pro/Max subscription (no API key) can authenticate via `claude setup-token`, which generates a long-lived (~1 year) OAuth token.
 The proxy injects `Authorization: Bearer <token>` into requests to `api.anthropic.com` and strips the container's placeholder `x-api-key` header.

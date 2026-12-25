@@ -383,9 +383,6 @@ It is a source scan rather than forbiddenapis, which reads Java 25 class files a
 A styled string is never a `static final`: it would be decided when the native image is built.
 `BuildOutputTest` and `StatusCommandOutputTest` pin these.
 
-**Not yet covered**: the other query commands (`templates`, `tools`, `account`, `proxy status`, `doctor`, `vm status`, `update-base --list`) have no `--format` yet.
-Each adopts the same helper and contract when it gains one.
-
 ## Shell completion asks the running binary
 
 `isx completion <shell>` prints a script that answers every TAB by running `isx --aesh-complete -- <words>`, for bash, zsh and fish (#1842) as for PowerShell (#1744).
@@ -968,7 +965,7 @@ A cell says `…` only while nothing was read for it yet: a refresh, on `r`, on 
 What that gives up: for a moment a row shows the previous reading beside newer ones, and only the title says the refresh is still under way.
 Only the latest read changes the table, so a read that ends after a later one started is dropped.
 `isx list` never reads it, since completion runs it on every TAB.
-A one-shot read parses every line of up to 80 MiB, which was not measured on a full log.
+A one-shot read parses every line of up to 80 MiB, which took about 0.4 s on the JVM (docs/dev/PERFORMANCE-NOTES.md "Reading the event log with task runs booked"); reading a line has become cheaper since ("Reading the event log" there).
 The TUI keeps its read for the session (`EventLogReader.Incremental`) and parses only the lines the current file gained since.
 That holds while the older files and the sums are the same files, unchanged, and the current file is the same file, grown; a rollover, a fold, a truncation or a file system without file keys reads the whole log again.
 A file made again can get a deleted one's inode, and so its file key, so the last line read must also still end where the next read starts.
