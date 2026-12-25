@@ -289,6 +289,32 @@ git -C "$REPO" checkout -q -- upstream/manifest.yaml
 releases_json "$((NOW - 3 * 86400))" "$((NOW - 86400))" > "$WORK/releases.json"; serve https://www.kernel.org/releases.json "$WORK/releases.json"
 echo "plan cooling: ok"
 
+# A releases.json that cannot be read says nothing of the series' end of life, so it is an issue of its
+# own, never a green run (#3634). It holds back no bump, the kernel's included, and closes no EOL issue.
+unreadable_eol() { # <plan name> <what is wrong with releases.json>
+    P="$(plan "$1")"
+    [ "$(jq -r .title "$P/issues/kernel-source-failed.json" 2> /dev/null)" = "[upstream] kernel: the watch cannot read its source" ] \
+        || fail "$2 did not open an issue: $(ls "$P/issues")"
+    for i in kernel base-image idea-backend; do [ "$(action "$P" "$i")" = pr ] || fail "$2 held back $i: $(cat "$P/plan.tsv")"; done
+    [ -f "$P/issues/kernel-7.3.json" ] || fail "$2 lost the 7.3 series issue"
+    ! ls "$P/issues/"*.close > /dev/null 2>&1 || fail "$2 closes an issue: $(ls "$P/issues")"
+}
+serve_text https://www.kernel.org/releases.json '{"versions": []}'
+unreadable_eol eol-format "a releases.json of another format"
+rm -f "$FIX/http/$(http https://www.kernel.org/releases.json)"
+unreadable_eol eol-down "a releases.json that cannot be fetched"
+serve https://www.kernel.org/releases.json "$WORK/releases.json"
+# Read again: that issue is done, and an ended series is reported.
+P="$(plan eol-live)"
+[ ! -f "$P/issues/kernel-source-failed.json" ] && [ ! -f "$P/issues/kernel-extra.json" ] || fail "a live series opened an issue: $(ls "$P/issues")"
+jq -en --arg t "[upstream] kernel: the watch cannot read its source" --arg p "$(jq -r .pattern "$P/issues/kernel-source-failed.close")" '$t | test($p)' > /dev/null \
+    || fail "a releases.json read again does not close the issue"
+jq '.releases[1].iseol = true' "$WORK/releases.json" > "$WORK/ended.json"; serve https://www.kernel.org/releases.json "$WORK/ended.json"
+P="$(plan eol-ended)"
+[ "$(jq -r .title "$P/issues/kernel-extra.json")" = "[upstream] kernel: series 7.2 is EOL" ] || fail "an ended series did not open its issue: $(ls "$P/issues")"
+serve https://www.kernel.org/releases.json "$WORK/releases.json"
+echo "plan end of life: ok"
+
 # Release tags in their line's order (#1994): sort -V ranked fedora-45-v1 above fedora-45-20261111,
 # so a built-in on v1 never moved; a channel's release is not listed at all.
 [ "$("$E" releases base-image | tr '\n' ' ')" = "fedora-45-v1 fedora-45-20261111 fedora-46-20270101 " ] \
