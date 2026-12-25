@@ -702,6 +702,48 @@ class RexTailscaleBridgeTest {
         assertEquals(List.of("socat", "-", "UNIX-CONNECT:/run/user/1000/rex/server.sock"), RexTailscaleBridge.GUEST_COMMAND);
     }
 
+    /**
+     * Closing a removed listener must not hold the bridge monitor: unrelated active listeners take
+     * that monitor in {@code currentServed()} for every incoming TLS connection.
+     */
+    @Test
+    void closingARemovedListenerDoesNotBlockConnectionsOnOtherListeners() throws Exception {
+        var guest = new EchoGuest();
+        var range = freeBase();
+        var bridge = bridge(guest, RexConfig.Tailscale.ON, range);
+        var a = new InstanceRegistry.RexTarget("a", "10.1.2.5", true);
+        var b = new InstanceRegistry.RexTarget("b", "10.1.2.6", true);
+        targets.add(a);
+        targets.add(b);
+        bridge.reconcileNow();
+        assertEquals(2, bridge.listening().size());
+
+        var closingEntered = new CountDownLatch(1);
+        var releaseClose = new CountDownLatch(1);
+        var heldLockDuringClose = new java.util.concurrent.atomic.AtomicBoolean();
+        bridge.beforeCloseAll = () -> {
+            heldLockDuringClose.set(Thread.holdsLock(bridge));
+            closingEntered.countDown();
+            try { releaseClose.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        };
+
+        targets.remove(b);
+        var reconciling = Thread.ofVirtual().start(bridge::reconcileNow);
+        try {
+            assertTrue(closingEntered.await(5, TimeUnit.SECONDS));
+            assertFalse(heldLockDuringClose.get(), "closeAll must not run while holding the bridge monitor");
+            try (var tls = connect(range.first() + 5)) {
+                tls.setSoTimeout(3_000);
+                tls.getOutputStream().write("hello\n".getBytes(StandardCharsets.UTF_8));
+                tls.getOutputStream().flush();
+                assertEquals("HELLO\n", readLine(tls.getInputStream()));
+            }
+        } finally {
+            releaseClose.countDown();
+            reconciling.join(5_000);
+        }
+    }
+
     // ---- helpers ----
 
     /** A guest relay written as a lambda, whose command exits 0. */

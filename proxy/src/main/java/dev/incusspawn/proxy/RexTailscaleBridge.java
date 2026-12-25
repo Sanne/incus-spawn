@@ -378,20 +378,24 @@ final class RexTailscaleBridge {
     /** Close every listener, connection and subscription; nothing listens again after it. */
     void stop() {
         Thread running;
+        List<Listener> closing;
         synchronized (this) {
             if (stopped) return;
             stopped = true;
             running = worker;
             stopWatching();
-            closeAll(new ArrayList<>(listeners.values()));
+            closing = new ArrayList<>(listeners.values());
             listeners.clear();
             unbound.clear();
             served = null;
         }
+        closeAll(closing);
         // The file stays: a restart serves the same again, and deleting it would make every start
         // in between edit Rex's hosts down to ssh:// and back (design/proxy.md)
         wake.release();
         if (running != null) {
+            // A listener the worker detached just before is still closed, but this cuts short the
+            // wait for its acceptor: the proxy exits after stop(), which frees the port anyway
             running.interrupt();
             try {
                 running.join(java.time.Duration.ofSeconds(5));
@@ -488,23 +492,27 @@ final class RexTailscaleBridge {
             lookAgain = false;
         }
         if (rex.tailscale() == RexConfig.Tailscale.OFF) {
+            List<Listener> closing;
             synchronized (this) {
                 tailscaleUp = false;
                 served = null;
                 stopWatching();
-                closeEverything();
+                closing = detachEverything();
             }
+            closeAll(closing);
             publish(null);
             return;
         }
         if (look) lookAtTailscale(rex, nowMillis);
+        List<Listener> downClosing = List.of();
         synchronized (this) {
             if (stopped) return;
             if (!tailscaleUp) {
                 stopWatching();
-                closeEverything();
+                downClosing = detachEverything();
             }
         }
+        closeAll(downClosing);
         TailscaleStatus status;
         synchronized (this) {
             status = tailscaleUp ? lastStatus : null;
@@ -518,9 +526,7 @@ final class RexTailscaleBridge {
         if (relayed.isEmpty()) {
             // Nothing to serve: Tailscale is not asked for its certificate, so no name is published.
             // What a first instance would be served at is, so its first start can show its URL
-            synchronized (this) {
-                closeEverything();
-            }
+            closeEverything();
             // Not after the certificate was refused: the first instance would be shown a URL that
             // closes once it runs, and Rex edited each time it stops and starts
             boolean refused;
@@ -546,9 +552,7 @@ final class RexTailscaleBridge {
         }
         if (ask) current = prepare(rex, nowMillis);
         if (current == null) {
-            synchronized (this) {
-                closeEverything();
-            }
+            closeEverything();
             publish(null);
             return;
         }
@@ -571,9 +575,7 @@ final class RexTailscaleBridge {
         }
         if (cidr == null) {
             // No port can be computed, so none the listeners hold may still be the right one
-            synchronized (this) {
-                closeEverything();
-            }
+            closeEverything();
             publish(null);
             return;
         }
@@ -792,46 +794,70 @@ final class RexTailscaleBridge {
 
     // ---- listeners ----
 
+    /** Hook invoked just before detached listeners are closed; tests use it to pause teardown. */
+    volatile Runnable beforeCloseAll = () -> {};
+
     /** Listen on exactly {@code wanted}: close the others with their connections, bind the new ones. */
-    private synchronized void listen(Set<Key> wanted) {
-        if (stopped) return;
-        var removed = new ArrayList<Listener>();
-        for (var it = listeners.entrySet().iterator(); it.hasNext(); ) {
-            var entry = it.next();
-            if (wanted.contains(entry.getKey())) continue;
-            removed.add(entry.getValue());
-            it.remove();
-            ProxyLog.info("Rex bridge: no longer serving " + entry.getKey());
+    private void listen(Set<Key> wanted) {
+        List<Listener> removed;
+        synchronized (this) {
+            if (stopped) return;
+            removed = new ArrayList<>();
+            for (var it = listeners.entrySet().iterator(); it.hasNext(); ) {
+                var entry = it.next();
+                if (wanted.contains(entry.getKey())) continue;
+                removed.add(entry.getValue());
+                it.remove();
+                ProxyLog.info("Rex bridge: no longer serving " + entry.getKey());
+            }
+            unbound.keySet().retainAll(wanted);
         }
+        // Outside the monitor: closeAll waits up to 5 s in all for the acceptors, and active
+        // listeners take this monitor in currentServed() for every incoming TLS connection.
         closeAll(removed);
-        unbound.keySet().retainAll(wanted);
-        for (var key : wanted) {
-            if (listeners.containsKey(key)) continue;
-            try {
-                listeners.put(key, bind(key));
-                unbound.remove(key);
-                ProxyLog.info("Rex bridge: serving " + key);
-            } catch (IOException | RuntimeException e) {
-                var why = String.valueOf(e.getMessage());
-                if (unbound.put(key, why) == null) {
-                    ProxyLog.warn("Rex bridge: could not serve " + key.instance() + "'s Rex on port " + key.port()
-                            + " of " + key.address().getHostAddress() + ": " + why,
-                            "Another program may hold that port; the other instances are unaffected.");
+        synchronized (this) {
+            if (stopped) return;
+            for (var key : wanted) {
+                if (listeners.containsKey(key)) continue;
+                try {
+                    listeners.put(key, bind(key));
+                    unbound.remove(key);
+                    ProxyLog.info("Rex bridge: serving " + key);
+                } catch (IOException | RuntimeException e) {
+                    var why = String.valueOf(e.getMessage());
+                    if (unbound.put(key, why) == null) {
+                        ProxyLog.warn("Rex bridge: could not serve " + key.instance() + "'s Rex on port " + key.port()
+                                + " of " + key.address().getHostAddress() + ": " + why,
+                                "Another program may hold that port; the other instances are unaffected.");
+                    }
                 }
             }
         }
     }
 
-    /** Close every listener, keeping what is said; called under the lock. */
-    private void closeEverything() {
-        if (listeners.isEmpty() && unbound.isEmpty()) return;
+    /** Detach every listener, keeping what is said; called under the lock, closed outside it. */
+    private List<Listener> detachEverything() {
+        if (listeners.isEmpty() && unbound.isEmpty()) return List.of();
         listeners.keySet().forEach(key -> ProxyLog.info("Rex bridge: no longer serving " + key));
-        closeAll(new ArrayList<>(listeners.values()));
+        var closing = new ArrayList<>(listeners.values());
         listeners.clear();
         unbound.clear();
+        return closing;
     }
 
-    private static void closeAll(List<Listener> closing) {
+    /** Detach every listener under the lock and close them outside it; never called holding the lock. */
+    private void closeEverything() {
+        List<Listener> closing;
+        synchronized (this) {
+            closing = detachEverything();
+        }
+        closeAll(closing);
+    }
+
+    /** Close {@code closing}, waiting up to 5 s for all of them together; never called holding the lock. */
+    private void closeAll(List<Listener> closing) {
+        if (closing.isEmpty()) return;
+        beforeCloseAll.run();
         closing.forEach(Listener::beginClose);
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         closing.forEach(listener -> listener.awaitClosed(deadline));
