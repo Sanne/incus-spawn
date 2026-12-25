@@ -25,8 +25,8 @@ final class GuestNetwork {
     private static final int NO_ADDRESS = 3;
     private static final int NO_MIRROR = 4;
 
-    private static final String MIRROR_LOOP = "for i in $(seq 1 10); do "
-            + "curl -4 -s -o /dev/null --max-time 30 -w '%{http_code}' " + MIRROR + " | grep -q 302 && exit 0; "
+    static final String MIRROR_LOOP = "for i in $(seq 1 10); do "
+            + "curl -4 -s -o /dev/null --max-time 30 -w '%{http_code}' " + MIRROR + " | grep -qE '^[23][0-9]{2}$' && exit 0; "
             + "sleep 2; done; exit " + NO_MIRROR;
 
     private GuestNetwork() {
