@@ -1367,4 +1367,23 @@ class McpToolsTest {
                 "wait_any's default of " + McpTools.MAX_WAIT_SECONDS + " s leaves no margin before Codex's "
                         + codexDefaultDeadlineSeconds + " s deadline");
     }
+
+    @Test
+    void utf8PrefixLengthNeverSplitsMultiByteCharacters() {
+        var text = "aé✓😀b";
+        var bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8); // 1 + 2 + 3 + 4 + 1 = 11 bytes
+        for (int limit = 0; limit <= bytes.length; limit++) {
+            int end = McpTools.utf8PrefixLength(bytes, limit);
+            assertTrue(end <= limit, "limit=" + limit + " end=" + end);
+            var prefix = new String(bytes, 0, end, java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(prefix.contains("\uFFFD"), "limit=" + limit + " produced replacement char: " + prefix);
+            assertTrue(text.startsWith(prefix), "limit=" + limit + " prefix=" + prefix);
+        }
+        assertEquals("a", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 2), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("aé", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 3), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("aé", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 5), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("aé✓", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 6), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("aé✓", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 9), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("aé✓😀", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 10), java.nio.charset.StandardCharsets.UTF_8));
+    }
 }
