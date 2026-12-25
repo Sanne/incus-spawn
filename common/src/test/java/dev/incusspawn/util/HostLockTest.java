@@ -519,4 +519,50 @@ class HostLockTest {
             assertEquals("busy", probe(), "the refused attempt released the exclusive lock");
         }
     }
+
+    @Test
+    void inProcessMapEvictsLockEntriesWhenReleased(@TempDir Path dir) {
+        int baseline = HostLock.inProcessEntries();
+        for (int i = 0; i < 20; i++) {
+            var file = dir.resolve("lock-" + i + ".lock");
+            try (var lock = HostLock.acquire(file, "testing", msg -> {})) {
+                assertEquals(baseline + 1, HostLock.inProcessEntries());
+            }
+            assertEquals(baseline, HostLock.inProcessEntries(), "exclusive lock entry should be evicted on close");
+            try (var shared1 = HostLock.acquireShared(file, "testing", msg -> {}, msg -> {});
+                 var shared2 = HostLock.acquireShared(file, "testing", msg -> {}, msg -> {})) {
+                assertEquals(baseline + 1, HostLock.inProcessEntries());
+            }
+            assertEquals(baseline, HostLock.inProcessEntries(), "shared lock entry should be evicted when last holder closes");
+        }
+    }
+
+    @Test
+    void aSharedHolderLettingGoKeepsTheLockForTheOther() throws Exception {
+        // Evicting the entry too early gives the next thread a lock of its own for the same file
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var first = acquireShared(new ArrayList<>());
+            try (var second = acquireShared(new ArrayList<>())) {
+                first.close();
+                pool.submit(() -> assertThrows(HostLock.HostLockException.class,
+                        () -> HostLock.acquire(lockFile(), "testing", msg -> {}, Duration.ZERO)))
+                        .get(10, TimeUnit.SECONDS);
+            }
+            pool.submit(() -> HostLock.acquire(lockFile(), "testing", msg -> {}, Duration.ZERO).close())
+                    .get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void warnedUnusableSetIsBounded(@TempDir Path dir) throws Exception {
+        var blocker = Files.writeString(dir.resolve("not-a-dir"), "x");
+        for (int i = 0; i < HostLock.MAX_WARNED_UNUSABLE + 40; i++) {
+            var impossible = blocker.resolve("lock-" + i + ".lock");
+            try (var ignored = HostLock.acquireOrDegrade(impossible, "testing", msg -> {}, msg -> {})) {
+                // degraded lock acquired and released
+            }
+        }
+        assertTrue(HostLock.warnedUnusableCount() <= HostLock.MAX_WARNED_UNUSABLE,
+                "WARNED_UNUSABLE grew to " + HostLock.warnedUnusableCount());
+    }
 }
