@@ -111,19 +111,28 @@ final class PreparationCache {
     private final java.util.concurrent.atomic.AtomicBoolean pruned = new java.util.concurrent.atomic.AtomicBoolean();
 
     Lease lease() throws IOException {
+        return lease(null);
+    }
+
+    /**
+     * Leases a work directory, and when {@code key} is non-null records the currently published
+     * snapshot's generation name under the same catalogue lock.
+     */
+    Lease lease(String key) throws IOException {
         try (var ignored = catalogue()) {
             Files.createDirectories(root.resolve(WORK));
             if (pruned.compareAndSet(false, true)) {
                 prune();
             }
             reap();
+            var generation = key == null ? null : currentGeneration(key);
             var path = Files.createDirectory(root.resolve(WORK).resolve(UUID.randomUUID().toString()));
             Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
             var channel = FileChannel.open(path.resolve("lease"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             try {
                 var lock = channel.tryLock();
                 if (lock == null) throw new IOException("Cannot lease Git preparation directory");
-                var lease = new Lease(path, channel, lock);
+                var lease = new Lease(path, channel, lock, generation);
                 synchronized (ACTIVE) { ACTIVE.put(path, lease); }
                 return lease;
             } catch (IOException | RuntimeException e) {
@@ -134,15 +143,25 @@ final class PreparationCache {
         }
     }
 
+    private String currentGeneration(String key) throws IOException {
+        for (var path : children(root.resolve("snapshots"))) {
+            var name = path.getFileName().toString();
+            if (name.startsWith(key + "-")) return name;
+        }
+        return null;
+    }
+
     final class Lease implements AutoCloseable {
         final Path path;
+        final String snapshotGeneration;
         private final FileChannel channel;
         private final FileLock lock;
         private boolean closed;
         private boolean handleReleased;
 
-        private Lease(Path path, FileChannel channel, FileLock lock) {
+        private Lease(Path path, FileChannel channel, FileLock lock, String snapshotGeneration) {
             this.path = path;
+            this.snapshotGeneration = snapshotGeneration;
             this.channel = channel;
             this.lock = lock;
         }
@@ -184,15 +203,24 @@ final class PreparationCache {
 
     /** Pin a snapshot while catalogue eviction is excluded. Its repository contains only selected objects. */
     boolean snapshot(String key, Path destination) throws IOException {
+        return pinSnapshot(key, destination) != null;
+    }
+
+    /**
+     * Pin a snapshot while catalogue eviction is excluded, returning its unique generation name, or
+     * null when no snapshot for {@code key} is cached.
+     */
+    String pinSnapshot(String key, Path destination) throws IOException {
         try (var ignored = catalogue()) {
             for (var path : children(root.resolve("snapshots"))) {
-                if (path.getFileName().toString().startsWith(key + "-")) {
+                var name = path.getFileName().toString();
+                if (name.startsWith(key + "-")) {
                     copyTree(path, destination, true);
                     touch(path);
-                    return true;
+                    return name;
                 }
             }
-            return false;
+            return null;
         }
     }
 

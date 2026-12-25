@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -196,7 +197,7 @@ public final class GitPreparation {
     /** Always authenticate/contact the remote, even on a hit: never serve a stale offline snapshot. */
     public RemoteRefs readRemote(String url, String branch, Phases phase) throws IOException {
         if (!isRemoteUrl(url)) throw new IOException("Git preparation requires an HTTPS, SSH or Git remote");
-        var lease = cache.lease();
+        var lease = cache.lease(key(url, branch));
         boolean success = false;
         try {
             long start = System.nanoTime();
@@ -239,9 +240,11 @@ public final class GitPreparation {
             long start = System.nanoTime();
             phase.accept("Checking Git snapshot");
             var previous = lease.path.resolve("previous");
+            String pinnedGeneration = null;
             Map<String, String> manifest = null;
             try {
-                if (cache.snapshot(key, previous)) manifest = readSnapshot(previous, key);
+                pinnedGeneration = cache.pinSnapshot(key, previous);
+                if (pinnedGeneration != null) manifest = readSnapshot(previous, key);
             } catch (IOException invalid) {
                 // Damaged cache bytes or metadata are rebuildable; never use them as a reference.
             }
@@ -249,9 +252,14 @@ public final class GitPreparation {
             var previousSelection = manifest != null ? selection(previousRepo) : null;
             boolean hit = previousSelection != null && advertised != null && advertised.equals(previousSelection);
             elapsed(timings, "check", start);
-            if (manifest != null && !hit) {
-                // The early read may predate the access barrier, the limiter wait and this writer lock, and a
-                // concurrent build may have published exactly what the remote shows now: read again first.
+            boolean readAgain = manifest != null && !hit
+                    && (advertised == null || !Objects.equals(pinnedGeneration, lease.snapshotGeneration));
+            if (readAgain) {
+                // Another build published a snapshot after the early read, perhaps of exactly what the remote
+                // shows now, or the early read named no ref to fetch: read again first. Otherwise a push since
+                // the early read needs no second reading, as the refresh fetches the ref by name. A default
+                // branch switched since then is not seen: the branch the early read named is prepared, and the
+                // guest, which reads the new one, clones instead.
                 start = System.nanoTime();
                 reading = advertisement(lease.path, request.url(), request.branch(), phase);
                 advertised = reading.selection();
@@ -265,10 +273,7 @@ public final class GitPreparation {
                         request.branch(), hostTags);
             }
 
-            if (advertised == null) {
-                throw new IOException(request.branch() == null || request.branch().isBlank()
-                        ? "Remote HEAD names no branch to prepare" : "Remote has no requested branch or tag");
-            }
+            if (advertised == null) throw noSelection(request);
             start = System.nanoTime();
             phase.accept("Selecting Git reference");
             Reference reference = manifest == null ? null : new Reference(previousRepo, null);
@@ -303,6 +308,15 @@ public final class GitPreparation {
                 } catch (IOException failedRefresh) {
                     // A stalled remote stalls a full clone too: fail now and let the build clone in the guest.
                     if (Thread.currentThread().isInterrupted() || failedRefresh instanceof TransferStopped) throw failedRefresh;
+                    if (!readAgain) {
+                        // The ref the early read named may be gone, as after the default branch was renamed.
+                        start = System.nanoTime();
+                        reading = advertisement(lease.path, request.url(), request.branch(), phase);
+                        advertised = reading.selection();
+                        hostTags = reading.tags();
+                        elapsed(timings, "remote", start);
+                        if (advertised == null) throw noSelection(request);
+                    }
                     phase.accept("Incremental Git refresh failed; rebuilding snapshot");
                 }
             }
@@ -605,9 +619,18 @@ public final class GitPreparation {
         return ref.substring(0, ref.indexOf(' '));
     }
 
+    private static IOException noSelection(Request request) {
+        return new IOException(pin(request.branch()).isEmpty()
+                ? "Remote HEAD names no branch to prepare" : "Remote has no requested branch or tag");
+    }
+
     /** One cache entry per URL and requested branch or tag; none requested is the remote's default branch. */
     private static String key(Request request) {
-        return hash(POLICY + "\n" + request.url() + "\n" + pin(request.branch()));
+        return key(request.url(), request.branch());
+    }
+
+    private static String key(String url, String branch) {
+        return hash(POLICY + "\n" + url + "\n" + pin(branch));
     }
 
     /** What every pin of one URL shares: a new pin borrows objects from another's snapshot (#2050). */
