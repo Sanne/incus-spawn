@@ -696,7 +696,7 @@ final class WorkshopTools {
                     continue;
                 }
                 // Its built-in, as isx ships it: the user's file stays unseen
-                var builtin = builtinYaml ? builtinToolDescription(name)
+                var builtin = builtinYaml ? ToolDefLoader.builtinDescription(name)
                         : ToolDefLoader.CDI_TOOLS.stream().filter(t -> t.name().equals(name)).findFirst()
                                 .map(t -> t.description()).orElse("");
                 node.put("layer", "built-in").put("description", Objects.requireNonNullElse(builtin, ""))
@@ -1741,17 +1741,6 @@ final class WorkshopTools {
         if (kind == DefinitionKind.TEMPLATE) return builtinResource(ImageDef.RESOURCE_DIR + ImageDef.builtinFilenameFor(name));
         var file = ToolDefLoader.builtinToolFilename(name);
         return file == null ? "" : builtinResource(ToolDefLoader.RESOURCE_DIR + file);
-    }
-
-    /** The description of the YAML built-in tool {@code name} as isx ships it, or "" when it has none. */
-    private static String builtinToolDescription(String name) {
-        var yaml = builtinResource(ToolDefLoader.RESOURCE_DIR + ToolDefLoader.builtinToolFilename(name));
-        try {
-            var def = ToolDef.loadFromStream(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
-            return def == null ? "" : Objects.requireNonNullElse(def.getDescription(), "");
-        } catch (IOException | RuntimeException e) {
-            return "";
-        }
     }
 
     private static String builtinResource(String path) {

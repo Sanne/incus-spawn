@@ -11,7 +11,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * A session that started before {@code isx init}'s root script added the user to
  * {@code incus-admin} is refused by the socket until it logs in again, which an agent cannot do:
- * every isx command but init, which continues by itself, runs again under {@code sg} (#2167).
+ * every isx command that may reach Incus runs again under {@code sg} (#2167), but init, which
+ * continues by itself.
  */
 class GroupContinuationTest {
 
@@ -66,6 +67,30 @@ class GroupContinuationTest {
         assertEquals(-1, host.continueIfNeeded(new String[]{"list"}));
         assertEquals(0, host.probes);
         assertTrue(host.ran.isEmpty());
+    }
+
+    @Test
+    void localCommandsDoNotProbeTheSocketOrContinue() {
+        for (var first : List.of("completion", "tools", "validate")) {
+            var host = new FakeHost() {
+                @Override
+                boolean socketDenied() {
+                    throw new AssertionError("local command " + first + " must not probe the Incus socket");
+                }
+            };
+            assertEquals(-1, host.continueIfNeeded(new String[]{first}));
+            assertTrue(host.ran.isEmpty());
+        }
+    }
+
+    /** It prints the Incus server's version, which the socket must let it ask for. */
+    @Test
+    void theVersionFlagContinues() {
+        for (var flag : List.of("--version", "-V")) {
+            var host = new FakeHost();
+            assertEquals(0, host.continueIfNeeded(new String[]{flag}));
+            assertEquals(1, host.ran.size(), flag);
+        }
     }
 
     @Test

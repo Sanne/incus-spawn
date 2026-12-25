@@ -1078,4 +1078,20 @@ class ToolDefLoaderTest {
             }
         }
     }
+
+    @Test
+    void builtinDescriptionAndFilenameMatchParsedBuiltins() throws Exception {
+        for (var name : ToolDefLoader.builtinToolNames()) {
+            var file = ToolDefLoader.builtinToolFilename(name);
+            assertNotNull(file, name);
+            try (var is = getClass().getClassLoader().getResourceAsStream("tools/" + file)) {
+                var def = ToolDef.loadFromStream(is);
+                assertEquals(name, def.getName(), file);
+                assertEquals(java.util.Objects.requireNonNullElse(def.getDescription(), ""),
+                        ToolDefLoader.builtinDescription(name), file);
+            }
+        }
+        assertEquals("", ToolDefLoader.builtinDescription("no-such-tool"));
+        assertFalse(ToolDefLoader.builtinDescription("podman").isEmpty());
+    }
 }
