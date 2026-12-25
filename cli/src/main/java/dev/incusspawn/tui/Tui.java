@@ -113,6 +113,8 @@ public class Tui {
     IncusClient incus;
 
     ToolDefLoader toolDefLoader;
+    /** config.yaml as the last full reload read it, for the rows; null before the first. */
+    dev.incusspawn.config.SpawnConfig definitionsConfig;
     java.util.List<ToolSetup> cdiTools;
 
     BackgroundTaskManager backgroundTasks;
@@ -5448,7 +5450,8 @@ public class Tui {
                         MachineType.fromIncus(t.runtime())))
                 .toList();
         var staleness = TemplateStaleness.assess(built, imageDefs, storedSourceTemplates,
-                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader),
+                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader,
+                        definitionsConfig != null ? definitionsConfig : dev.incusspawn.config.SpawnConfig.load()),
                 currentVersion());
 
         for (var t : every) {
