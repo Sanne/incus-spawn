@@ -146,6 +146,50 @@ class BuildTranscriptsTest {
                 "the one Verifying group covers every layer's tools that declare a check");
     }
 
+    /** The removal before the upgrade comes too early for a package that a parent's layer installs. */
+    @Test
+    void aChildSettingUpTheWholeChainRemovesAPackageItsParentInstalled() {
+        var base = template("tpl-base", null, "vm");
+        base.setImage("images:fedora/44");
+        base.setPackages(List.of("nano"));
+        var child = template("tpl-child", "tpl-base", "container");
+        child.setRemovePackages(List.of("nano"));
+
+        transcript(child, Map.of("tpl-base", base, "tpl-child", child));
+
+        var commands = daemon.execs().stream().map(e -> String.join(" ", e.command())).toList();
+        var installed = lastIndex(commands, "dnf.* install .*\\bnano\\b.*");
+        var removed = lastIndex(commands, "dnf remove .*\\bnano\\b.*");
+        assertTrue(installed >= 0, () -> "the parent's layer installs nano: " + commands);
+        assertTrue(removed > installed, () -> "nano is removed after it was installed: " + commands);
+    }
+
+    /** Masking a unit does not stop it, and fails, unseen, once a tool has written the unit's file. */
+    @Test
+    void aStockBaseImageHasItsUnitsMaskedBeforeItsPackagesAreInstalled() {
+        var base = template("tpl-base", null, null);
+        base.setImage("images:fedora/44");
+        base.setPackages(List.of("nano"));
+        base.setMaskServices(List.of("tmp.mount"));
+
+        transcript(base, Map.of("tpl-base", base));
+
+        var commands = daemon.execs().stream().map(e -> String.join(" ", e.command())).toList();
+        var installed = lastIndex(commands, "dnf.* install .*\\bnano\\b.*");
+        assertTrue(installed >= 0, () -> "the layer installs nano: " + commands);
+        assertTrue(lastIndex(commands.subList(0, installed), "systemctl mask -- 'tmp\\.mount'") >= 0,
+                () -> "tmp.mount is masked before nano is installed: " + commands);
+    }
+
+    private static int lastIndex(List<String> commands, String regex) {
+        // regex at run time: each call looks for another command
+        var pattern = Pattern.compile(regex, Pattern.DOTALL);
+        for (int i = commands.size() - 1; i >= 0; i--) {
+            if (pattern.matcher(commands.get(i)).find()) return i;
+        }
+        return -1;
+    }
+
     // --- the rules every transcript keeps ---
 
     /** A Tools line: the tool as a tool, and why it is there when the template does not list it. */

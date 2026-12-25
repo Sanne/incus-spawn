@@ -2471,6 +2471,8 @@ public class BuildCommand extends BaseCommand {
                     .assertSuccess("Failed to finalize DNS configuration");
             BuildOutput.stepDone();
 
+            // Before a package can start one of these units, or a tool write its unit file, which
+            // systemctl mask then refuses to replace. The layers mask theirs again after their tools.
             maskServices(container, imageDef);
         }
 
@@ -2521,6 +2523,8 @@ public class BuildCommand extends BaseCommand {
         var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
             try (var layerGroup = layerGroup(chain, layer)) {
+                // Not a repeat of the removal before the upgrade: the upgrade, the base packages
+                // and the parents' layers have installed packages since.
                 removePackages(container, layer);
                 var toolResolution = collectEffectiveTools(layer, defs);
                 enablePackageRepos(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
