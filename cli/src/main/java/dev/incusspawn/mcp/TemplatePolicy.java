@@ -60,7 +60,12 @@ final class TemplatePolicy {
 
     /** {@link #approved()} under a config the caller already read. */
     List<InstanceBackend.TemplateInfo> approved(McpConfig current) {
-        var listed = scope(current).templates();
+        return approved(scope(current));
+    }
+
+    /** {@link #approved()} under a scope the caller already computed. */
+    List<InstanceBackend.TemplateInfo> approved(McpScope current) {
+        var listed = current.templates();
         if (listed.isEmpty()) return List.of();
         return backend.templates(java.util.Set.copyOf(listed)).values().stream()
                 .filter(t -> !t.projectLocal())

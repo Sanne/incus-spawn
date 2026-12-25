@@ -459,7 +459,8 @@ final class McpTools {
 
     private ToolResult listTemplates() {
         var config = session.config();
-        var approved = policy.approved(config);
+        var scope = policy.scope(config);
+        var approved = policy.approved(scope);
         var list = JqArray.arrayBuilder();
         for (var t : approved) {
             var tools = JqArray.arrayBuilder();
@@ -479,7 +480,6 @@ final class McpTools {
                 .put("max_concurrent_tasks", (long) config.maxConcurrentTasks())
                 .put("orphan_grace_hours", (long) config.orphanGraceHours());
         if (approved.isEmpty()) {
-            var scope = policy.scope(config);
             if (scope.isCoordinator() && !scope.mismatches().isEmpty()) {
                 var note = String.join(" ", scope.mismatches());
                 result.put("scope_note", note);
@@ -1016,7 +1016,7 @@ final class McpTools {
                 .put("instance", adopted.name())
                 .put("template", adopted.template());
         if (adopted.purpose() != null) node.put("purpose", adopted.purpose());
-        if (!adoption.airgapped()) backend.template(adopted.template()).ifPresent(t -> describeAgents(node, t));
+        if (!adoption.airgapped()) adoption.template().get().ifPresent(t -> describeAgents(node, t));
         node.put("supports_delegate", adopted.supportsDelegate() && !adoption.airgapped());
         node.put("tasks", ids.build());
         if (warning != null) node.put("warning", warning);
@@ -1554,6 +1554,22 @@ final class McpTools {
         var timeout = args.integer("timeout_seconds");
         var seconds = timeout == null ? MAX_WAIT_SECONDS : Math.clamp(timeout, 0, MAX_WAIT_SECONDS);
         var states = tasks.awaitAny(watched, seconds, ctx);
+        var finishedByInstance = new java.util.LinkedHashMap<String, List<Tasks.Task>>();
+        for (var t : watched) {
+            if ("done".equals(states.get(t.id()))) {
+                finishedByInstance.computeIfAbsent(t.instance(), k -> new ArrayList<>()).add(t);
+            }
+        }
+        var statuses = new java.util.concurrent.ConcurrentHashMap<String, Object>();
+        Tasks.forEachInstance(finishedByInstance, (instance, listForInstance) -> {
+            for (var t : listForInstance) {
+                try {
+                    statuses.put(t.id(), tasks.status(t, 0));
+                } catch (RuntimeException e) {
+                    statuses.put(t.id(), e);
+                }
+            }
+        });
         var sb = new StringBuilder();
         var finished = new ArrayList<String>();
         var node = JqObject.builder();
@@ -1564,17 +1580,18 @@ final class McpTools {
             sb.append(t.id()).append(" (").append(t.kind()).append(" in ").append(t.instance()).append("): ");
             if ("done".equals(state)) {
                 finished.add(t.id());
-                try {
-                    var status = tasks.status(t, 0);
+                var outcome = statuses.get(t.id());
+                if (outcome instanceof Tasks.Status status) {
                     sb.append(status.state());
                     entry.put("state", status.state());
                     if (status.exit() != null) {
                         sb.append(", exit ").append(status.exit());
                         entry.put("exit_code", status.exit());
                     }
-                } catch (RuntimeException e) {
+                } else {
+                    var message = outcome instanceof RuntimeException e ? e.getMessage() : "unknown";
                     // Over, but finished or lost cannot be told without its status: never guess.
-                    sb.append("no longer running; its status could not be read (").append(e.getMessage()).append(")");
+                    sb.append("no longer running; its status could not be read (").append(message).append(")");
                     entry.put("state", "unknown");
                 }
             } else {
