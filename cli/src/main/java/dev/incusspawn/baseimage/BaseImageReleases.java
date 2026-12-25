@@ -2,6 +2,7 @@ package dev.incusspawn.baseimage;
 
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.Environment;
+import dev.incusspawn.util.BoundedRead;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -10,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -62,8 +64,9 @@ public final class BaseImageReleases {
         }
     }
 
-    private BaseImageReleases(String ownerRepo) {
-        this.releasesApi = "https://api.github.com/repos/" + ownerRepo + "/releases";
+    /** {@code releasesApi} is the URL that lists the releases; a test gives its own server's. */
+    BaseImageReleases(String releasesApi) {
+        this.releasesApi = releasesApi;
     }
 
     /**
@@ -75,7 +78,7 @@ public final class BaseImageReleases {
         if (imageUrl == null) return null;
         var m = GITHUB_RELEASE_URL.matcher(imageUrl);
         if (!m.find()) return null;
-        return new BaseImageReleases(m.group(1) + "/" + m.group(2));
+        return new BaseImageReleases("https://api.github.com/repos/" + m.group(1) + "/" + m.group(2) + "/releases");
     }
 
     /** The architectures base images are published for. */
@@ -96,14 +99,19 @@ public final class BaseImageReleases {
      */
     public record Checksums(Map<String, String> container, Map<String, String> vm) {}
 
+    static final int MAX_RELEASES_BYTES = 4 * 1024 * 1024;
+    static final int MAX_MANIFEST_BYTES = 256 * 1024;
+
     public List<Release> fetchReleases() throws IOException {
         var response = send(githubRequest(releasesApi)
                 .timeout(Duration.ofSeconds(15))
-                .build(), HttpResponse.BodyHandlers.ofByteArray());
-        if (response.statusCode() != 200) {
-            throw new IOException("GitHub API returned " + response.statusCode());
+                .build(), HttpResponse.BodyHandlers.ofInputStream());
+        try (var body = response.body()) {
+            if (response.statusCode() != 200) {
+                throw new IOException("GitHub API returned " + response.statusCode());
+            }
+            return parseReleases(BoundedRead.readAll(body, MAX_RELEASES_BYTES, "GitHub's release list"));
         }
-        return parseReleases(response.body());
     }
 
     /**
@@ -143,21 +151,23 @@ public final class BaseImageReleases {
      */
     public Checksums fetchChecksums(Release release, String imageUrl, String vmImageUrl) throws IOException {
         // A v2 that cannot be downloaded (an error status or a failed request) leaves SHA256SUMS,
-        // which still lists the older assets; one that downloads but does not parse is a broken
-        // release, and is not read around.
-        String body = null;
-        if (release.sha256sumsV2Url() != null) {
-            try {
-                body = fetchText(release.sha256sumsV2Url());
-            } catch (IOException e) {
-                body = null;
-            }
-        }
-        if (body == null && release.sha256sumsUrl() != null) body = fetchText(release.sha256sumsUrl());
-        if (body == null) return null;
+        // which still lists the older assets; one that downloads but is too long or
+        // does not parse is a broken release, and is not read around.
         try {
+            String body = null;
+            if (release.sha256sumsV2Url() != null) {
+                try {
+                    body = fetchText(release.sha256sumsV2Url());
+                } catch (BoundedRead.TooLargeException e) {
+                    throw e;
+                } catch (IOException e) {
+                    body = null;
+                }
+            }
+            if (body == null && release.sha256sumsUrl() != null) body = fetchText(release.sha256sumsUrl());
+            if (body == null) return null;
             return checksumsFor(parseManifest(body), release.tag(), imageUrl, vmImageUrl);
-        } catch (IllegalArgumentException e) {
+        } catch (BoundedRead.TooLargeException | IllegalArgumentException e) {
             throw new IOException("unreadable checksum manifest in " + release.tag() + ": " + e.getMessage(), e);
         }
     }
@@ -171,8 +181,11 @@ public final class BaseImageReleases {
         }
         var response = send(HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(15))
-                .GET().build(), HttpResponse.BodyHandlers.ofString());
-        return response.statusCode() == 200 ? response.body() : null;
+                .GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+        try (var body = response.body()) {
+            if (response.statusCode() != 200) return null;
+            return new String(BoundedRead.readAll(body, MAX_MANIFEST_BYTES, "it"), StandardCharsets.UTF_8);
+        }
     }
 
     /**

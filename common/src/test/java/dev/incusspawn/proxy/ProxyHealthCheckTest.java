@@ -686,4 +686,24 @@ class ProxyHealthCheckTest {
         assertEquals(List.of("The proxy service restarted, but it does not answer."),
                 out.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
     }
+
+    @Test
+    void getRefusesResponseBodyExceedingLimit() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/health", exchange -> {
+            var payload = "x".repeat(256).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, payload.length);
+            try (var os = exchange.getResponseBody()) {
+                os.write(payload);
+            }
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            assertEquals(256, ProxyHealthCheck.get("127.0.0.1", port, "/health", 2000, 256).body().length());
+            assertThrows(IOException.class, () -> ProxyHealthCheck.get("127.0.0.1", port, "/health", 2000, 128));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

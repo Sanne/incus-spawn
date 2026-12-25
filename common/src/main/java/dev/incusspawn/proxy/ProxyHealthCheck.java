@@ -478,15 +478,25 @@ public final class ProxyHealthCheck {
     /** What the health port answered a GET; the body only for a 200. */
     record Answer(int status, String body) {}
 
+    /** Maximum bytes read from a proxy health-port response. */
+    static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+
     static Answer get(String address, int port, String path, int timeoutMs) throws java.io.IOException {
+        return get(address, port, path, timeoutMs, MAX_RESPONSE_BYTES);
+    }
+
+    static Answer get(String address, int port, String path, int timeoutMs, int maxBytes) throws java.io.IOException {
         var conn = (HttpURLConnection) URI.create("http://" + address + ":" + port + path).toURL().openConnection();
         conn.setConnectTimeout(timeoutMs);
         conn.setReadTimeout(timeoutMs);
         conn.setRequestMethod("GET");
         try {
             var status = conn.getResponseCode();
-            return new Answer(status, status == 200
-                    ? new String(conn.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8) : "");
+            if (status != 200) return new Answer(status, "");
+            try (var in = conn.getInputStream()) {
+                var bytes = dev.incusspawn.util.BoundedRead.readAll(in, maxBytes, "the proxy's answer to " + path);
+                return new Answer(status, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            }
         } finally {
             conn.disconnect();
         }
