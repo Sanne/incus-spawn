@@ -219,9 +219,10 @@ public class IncusClient {
         return cached;
     }
 
-    private static JqValue metadataOf(IncusApi api) {
+    // Package-private for testing
+    static JqValue metadataOf(IncusApi api) {
         try {
-            var resp = api.serverInfo();
+            var resp = api.lastServerInfo();
             if (resp.isSuccess()) return resp.body().path("metadata");
         } catch (Exception ignored) {}
         return null;

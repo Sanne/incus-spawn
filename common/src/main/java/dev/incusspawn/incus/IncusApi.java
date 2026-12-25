@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -61,25 +62,24 @@ class IncusApi {
     private final IncusTransport transport;
     private final long pingIntervalMs;
     private final DrainClock drainClock;
-    /** Raw {@code /1.0} response captured by {@link #tryConnect} so callers need not re-fetch or eagerly parse it. */
-    private volatile IncusTransport.RawResponse initialServerInfo;
-    /** Parsed {@code /1.0} response, cached lazily on first {@link #serverInfo()} call. */
-    private volatile ApiResponse cachedServerInfo;
-    /** When {@link #cachedServerInfo} was read, by {@link System#nanoTime()}. */
-    private volatile long cachedServerInfoAt;
+    /** Monotonic nanoseconds, which date {@link #keptServerInfo}. */
+    private final LongSupplier clock;
+    /** The last successful {@code /1.0} answer, {@link #tryConnect}'s included; null before any. */
+    private volatile KeptServerInfo keptServerInfo;
     /**
      * How long {@link #serverInfo()} trusts its copy: a command's own calls share one read, while
      * a long-lived TUI or {@code isx mcp} sees a daemon upgraded or reconfigured since.
      */
-    private static final long SERVER_INFO_MAX_AGE_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+    static final long SERVER_INFO_MAX_AGE_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
 
     IncusApi(IncusTransport transport) {
         this(transport, WS_PING_INTERVAL_MS);
     }
 
-    private IncusApi(IncusTransport transport, IncusTransport.RawResponse initialServerInfo) {
-        this(transport, WS_PING_INTERVAL_MS, DrainClock.SYSTEM);
-        this.initialServerInfo = initialServerInfo;
+    /** A connection whose probe just read {@code serverInfo}, a successful {@code /1.0} answer; a test sets the clock. */
+    IncusApi(IncusTransport transport, IncusTransport.RawResponse serverInfo, LongSupplier clock) {
+        this(transport, WS_PING_INTERVAL_MS, DrainClock.SYSTEM, clock);
+        this.keptServerInfo = new KeptServerInfo(serverInfo, clock.getAsLong());
     }
 
     /** Test seam: a shorter keepalive interval, so exec ping coverage runs in milliseconds. */
@@ -89,41 +89,71 @@ class IncusApi {
 
     /** Test seam: the exec drain's clock, so a test can time a fake's output by the drain's polls. */
     IncusApi(IncusTransport transport, long pingIntervalMs, DrainClock drainClock) {
+        this(transport, pingIntervalMs, drainClock, System::nanoTime);
+    }
+
+    private IncusApi(IncusTransport transport, long pingIntervalMs, DrainClock drainClock, LongSupplier clock) {
         // A test's TUI fails a request its UI thread makes; the shipped binaries pass it through (#3359)
         this.transport = UiThreadCheckedTransport.around(transport);
         this.pingIntervalMs = pingIntervalMs;
         this.drainClock = drainClock;
+        this.clock = clock;
     }
 
     /**
-     * {@code GET /1.0}, reusing the unparsed bytes {@link #tryConnect} already read when present
-     * and caching a successful response for {@link #SERVER_INFO_MAX_AGE_NANOS}.
+     * A {@code /1.0} answer and when it was read. One from connecting stays unparsed until a
+     * caller asks, so a command that never does pays no parse.
      */
-    ApiResponse serverInfo() {
-        var cached = cachedServerInfo;
-        if (cached != null && System.nanoTime() - cachedServerInfoAt < SERVER_INFO_MAX_AGE_NANOS) return cached;
-        var initial = initialServerInfo;
-        if (initial != null) {
-            initialServerInfo = null;
-            var parsed = toApiResponse(initial);
-            if (parsed.isSuccess()) cacheServerInfo(parsed);
+    private static final class KeptServerInfo {
+        final long readAt;
+        private IncusTransport.RawResponse raw;
+        private ApiResponse parsed;
+
+        KeptServerInfo(IncusTransport.RawResponse raw, long readAt) {
+            this.raw = raw;
+            this.readAt = readAt;
+        }
+
+        KeptServerInfo(ApiResponse parsed, long readAt) {
+            this.parsed = parsed;
+            this.readAt = readAt;
+        }
+
+        synchronized ApiResponse response() {
+            if (parsed == null) {
+                parsed = toApiResponse(raw);
+                raw = null;
+            }
             return parsed;
         }
+    }
+
+    /**
+     * {@code GET /1.0}, reusing the last answer, {@link #tryConnect}'s included, for
+     * {@link #SERVER_INFO_MAX_AGE_NANOS} after it was read.
+     */
+    ApiResponse serverInfo() {
+        var kept = keptServerInfo;
+        if (kept != null && clock.getAsLong() - kept.readAt < SERVER_INFO_MAX_AGE_NANOS) return kept.response();
         return serverInfoFresh();
     }
 
-    private void cacheServerInfo(ApiResponse resp) {
-        cachedServerInfoAt = System.nanoTime();
-        cachedServerInfo = resp;
+    /**
+     * The last {@code /1.0} answer whatever its age, asked for only when there is none: for the
+     * version shown in the TUI's About dialog, which reads it on the UI thread and may not wait.
+     */
+    ApiResponse lastServerInfo() {
+        var kept = keptServerInfo;
+        return kept != null ? kept.response() : serverInfoFresh();
     }
 
     /**
      * {@code GET /1.0} asked now, for a caller that must see a daemon reconfigured or upgraded
-     * since this process connected (a long-lived TUI or {@code isx mcp}); it refreshes the cache.
+     * since this process connected (a long-lived TUI or {@code isx mcp}); it replaces the kept answer.
      */
     ApiResponse serverInfoFresh() {
         var resp = get("/1.0");
-        if (resp.isSuccess()) cacheServerInfo(resp);
+        if (resp.isSuccess()) keptServerInfo = new KeptServerInfo(resp, clock.getAsLong());
         return resp;
     }
 
@@ -174,7 +204,7 @@ class IncusApi {
                 // Pooled, so the first real request reuses the socket the probe opened
                 var raw = transport.requestPooled("GET", "/1.0", null, Map.of(), new byte[0], timeoutSeconds);
                 if (raw.isSuccess()) {
-                    return new IncusApi(transport, raw);
+                    return new IncusApi(transport, raw, System::nanoTime);
                 }
             } catch (IOException | IncusException ignored) {}
         }
