@@ -17,6 +17,9 @@ The TUI tests fail when the UI thread reaches one, even when the handler caught 
 A call that must stay says why with `UiThread.allowBlocking("why", ...)`.
 A new executor a test swaps for one that runs in place wraps its task in `UiThread.leaving`, and a new seam that blocks checks `UiThread.check` once, where every caller passes through it.
 
+**Background work that runs one at a time keeps its flag in an `InFlight`** (#3663), never in a boolean of its own, so an `Error` cannot leave the flag set until a restart.
+Work that hands its result back once, to a dialog or a set of busy names, catches `Error` beside `RuntimeException` and hands that back too (design/terminal.md "Background work always settles").
+
 **No `System.out`/`System.err` while the TUI renders** (see CLAUDE.md): anything a TUI action calls reports through a sink the TUI routes to its warning log.
 Code running after the runner has closed (the `pendingAction` switch, e.g. `ShellLaunch.shellInto`) prints through `BuildOutput`, which the TUI binds to a copying terminal there; the shell's auth-error title goes through `BuildOutput.windowTitle` (#1703).
 

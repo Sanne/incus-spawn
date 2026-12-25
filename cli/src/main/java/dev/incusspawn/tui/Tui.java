@@ -147,7 +147,7 @@ public class Tui {
     static final long WORKSHOP_POLL_MS = 2_000;
     /** When the last poll started; a test sets it back to poll again at once. */
     long workshopPolledAt = Long.MIN_VALUE / 2;
-    private final AtomicBoolean workshopPolling = new AtomicBoolean();
+    private final InFlight workshopPoll = new InFlight();
     /** The workshop dialog; made on its first opening, for the store a test may have set. */
     private WorkshopModal workshopModal;
     /** Set when the workshop dialog's save asked for a build: the next tick lends the terminal to it. */
@@ -236,12 +236,12 @@ public class Tui {
     // TUI re-entry, and async listing refreshes for the TUI's own background tasks.
     boolean liveRefreshEnabled;
     final AtomicBoolean liveRefreshRequested = new AtomicBoolean(false);
-    private final AtomicBoolean liveRefreshInFlight = new AtomicBoolean(false);
+    private final InFlight liveRefresh = new InFlight();
     private final AtomicReference<LiveSnapshot> pendingLiveSnapshot = new AtomicReference<>();
     // A refresh failed, so what it was asked to show is on screen only after the next listing
     volatile boolean listingMissedRefresh;
     // The full reload of `r`, Ctrl+L or a clean: read off the UI thread, applied by the tick
-    private final AtomicBoolean fullReloadInFlight = new AtomicBoolean(false);
+    private final InFlight fullReload = new InFlight();
     private final AtomicReference<FullReload> pendingFullReload = new AtomicReference<>();
     /** Runs a full reload's reads off the UI thread; tests swap this to reload synchronously. */
     java.util.function.Consumer<Runnable> fullReloadRunner =
@@ -1307,7 +1307,7 @@ public class Tui {
             if (workshopBuildRequested) return lendToWorkshopBuild(tui);
             // Not over the workshop dialog, whose question after a build would be lost: it waits for the close.
             // Nor beside a clean, which may delete the image the build starts from
-            if (deferredBuildForBranch && !proxyRestartInProgress && mode != Mode.WORKSHOP && mode != Mode.CLEANING) {
+            if (deferredBuildForBranch && !proxyRestart.running() && mode != Mode.WORKSHOP && mode != Mode.CLEANING) {
                 var status = proxyRestartStatus;
                 if (status != null) {
                     deferredBuildForBranch = false;
@@ -1320,19 +1320,15 @@ public class Tui {
                         return true;
                     }
                     setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
-                } else if (!deferredBuildCheckInFlight) {
-                    deferredBuildCheckInFlight = true;
+                } else {
                     var client = incus;
-                    Thread.ofVirtual().name("tui-proxy-check").start(() -> {
+                    deferredBuildCheck.start(r -> Thread.ofVirtual().name("tui-proxy-check").start(r), () -> {
                         try {
                             proxyRestartStatus = ProxyHealthCheck.check(client);
                         } catch (RuntimeException e) {
                             proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
-                        } finally {
-                            deferredBuildCheckInFlight = false;
-                            needsRepaint.set(true);
                         }
-                    });
+                    }, () -> needsRepaint.set(true));
                 }
             }
             pollWorkshop();
@@ -2799,7 +2795,7 @@ public class Tui {
             actWhenRead(() -> proxyStatus(BridgeRead.of(incus), null), status -> {
                 if (proxyBlocks(status)) {
                     if (mode == Mode.ERROR) return;
-                    if (proxyRestartInProgress) deferredBuildForBranch = true;
+                    if (proxyRestart.running()) deferredBuildForBranch = true;
                     mode = Mode.BROWSE;
                     return;
                 }
@@ -4840,28 +4836,23 @@ public class Tui {
      */
     void pollWorkshop() {
         long now = System.currentTimeMillis();
-        if (now - workshopPolledAt < WORKSHOP_POLL_MS || !workshopPolling.compareAndSet(false, true)) return;
+        if (now - workshopPolledAt < WORKSHOP_POLL_MS || workshopPoll.running()) return;
         workshopPolledAt = now;
         var store = workshopStore;
         // From the last listing, so the poll asks Incus nothing
         var instances = (allEntries != null ? allEntries : entries).stream()
                 .filter(e -> e.workshopSession() != null).map(InstanceInfo::metadata).toList();
-        workshopWorker.execute(UiThread.leaving(() -> {
-            try {
-                var summary = WorkshopDesk.waiting(store, instances);
-                onUiThread.add(() -> {
-                    summary.unreadable().forEach(why -> Warnings.warn(drawing, lines(why)));
-                    if (!summary.equals(workshopSummary)) {
-                        workshopSummary = summary;
-                        needsRepaint.set(true);
-                    }
-                    if (mode == Mode.WORKSHOP) workshopModal.update(summary);
-                });
-            } finally {
-                workshopPolling.set(false);
-                needsRepaint.set(true);
-            }
-        }));
+        workshopPoll.start(workshopWorker::execute, () -> {
+            var summary = WorkshopDesk.waiting(store, instances);
+            onUiThread.add(() -> {
+                summary.unreadable().forEach(why -> Warnings.warn(drawing, lines(why)));
+                if (!summary.equals(workshopSummary)) {
+                    workshopSummary = summary;
+                    needsRepaint.set(true);
+                }
+                if (mode == Mode.WORKSHOP) workshopModal.update(summary);
+            });
+        }, () -> needsRepaint.set(true));
     }
 
     /** The {@code v} dialog, over what the last poll found; the next tick polls again at once. */
@@ -5030,7 +5021,7 @@ public class Tui {
      * runs is served by it.
      */
     private void refreshData(TableState tableState) {
-        if (fullReloadInFlight.get()) return;
+        if (fullReload.running()) return;
         startFullReload(tableState);
     }
 
@@ -5039,7 +5030,7 @@ public class Tui {
      * before it, so another follows it.
      */
     private void refreshDataAfterChange(TableState tableState) {
-        if (fullReloadInFlight.get()) {
+        if (fullReload.running()) {
             fullReloadAgain = true;
             return;
         }
@@ -5052,21 +5043,18 @@ public class Tui {
     private void startFullReload(TableState tableState) {
         fullReloadAgain = false;
         var request = loader.beginReload();
-        fullReloadInFlight.set(true);
-        fullReloadRunner.accept(UiThread.leaving(() -> {
+        fullReload.start(fullReloadRunner, () -> {
             FullReload done = null;
             try {
                 done = new FullReload(request.generation(), loader.readReload(request), null);
             } catch (RuntimeException e) {
                 done = new FullReload(request.generation(), null, e);
             } finally {
-                // Even an Error ends the reload, or every later `r` and light refresh would wait for it forever
+                // An Error leaves nothing to apply
                 if (done != null) pendingFullReload.set(done);
                 else listingMissedRefresh = true;
-                fullReloadInFlight.set(false);
-                needsRepaint.set(true);
             }
-        }));
+        }, () -> needsRepaint.set(true));
         // A runner that ran it already, as the tests' does, is applied now
         applyFullReload(tableState);
     }
@@ -5227,7 +5215,7 @@ public class Tui {
         // is disabled, so `render()` never blocks the UI thread on Incus I/O.
         boolean wanted = (liveRefreshEnabled && liveRefreshRequested.get()) || needsRefresh.get();
         // A full reload in flight reads the listing too, and is newer: requests wait for it
-        if (wanted && !liveRefreshInFlight.get() && !fullReloadInFlight.get() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
+        if (wanted && !liveRefresh.running() && !fullReload.running() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
             liveRefreshRequested.set(false);
             // A task's own refresh also re-checks the proxy and the appliance, as its full
             // reload did: nothing else does between presses of `r`.
@@ -5237,7 +5225,7 @@ public class Tui {
         }
 
         if (applyFullReload(tableState)) repaint = true;
-        if (fullReloadAgain && !fullReloadInFlight.get()) startFullReload(tableState);
+        if (fullReloadAgain && !fullReload.running()) startFullReload(tableState);
         var snapshot = pendingLiveSnapshot.getAndSet(null);
         if (snapshot != null) {
             applyLiveSnapshot(snapshot, tableState);
@@ -5248,10 +5236,9 @@ public class Tui {
 
     /** Fetch the instance listing and pool usage off the UI thread; the tick applies the result. */
     private void startLiveRefresh() {
-        liveRefreshInFlight.set(true);
         long generation = dataGeneration;
         var pool = loader.usagePoolName;
-        liveRefreshRunner.accept(UiThread.leaving(() -> {
+        liveRefresh.start(liveRefreshRunner, () -> {
             LiveSnapshot snapshot = null;
             try {
                 var instances = loader.clearStalePendingOps(loader.collectEntries());
@@ -5263,13 +5250,11 @@ public class Tui {
             } catch (RuntimeException e) {
                 snapshot = new LiveSnapshot(generation, null, null, e);
             } finally {
-                // Even an Error ends the refresh, or every later one would wait for it forever
+                // An Error leaves nothing to apply
                 if (snapshot != null) pendingLiveSnapshot.set(snapshot);
                 else listingMissedRefresh = true;
-                liveRefreshInFlight.set(false);
-                needsRepaint.set(true);
             }
-        }));
+        }, () -> needsRepaint.set(true));
     }
 
     private void applyLiveSnapshot(LiveSnapshot snapshot, TableState tableState) {
@@ -5329,8 +5314,8 @@ public class Tui {
         return eventWatcher != null && eventWatcher.isConnected()
                 && !listingMissedRefresh
                 && !liveRefreshRequested.get() && !needsRefresh.get()
-                && !liveRefreshInFlight.get()
-                && !fullReloadInFlight.get() && pendingFullReload.get() == null
+                && !liveRefresh.running()
+                && !fullReload.running() && pendingFullReload.get() == null
                 && pendingLiveSnapshot.get() == null;
     }
 
@@ -5673,9 +5658,9 @@ public class Tui {
         return dev.tamboui.widgets.table.Cell.from(dev.tamboui.text.Span.styled(text == null ? "" : text, style));
     }
 
-    private volatile boolean proxyRestartInProgress;
+    private final InFlight proxyRestart = new InFlight();
     volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
-    private volatile boolean deferredBuildCheckInFlight;
+    private final InFlight deferredBuildCheck = new InFlight();
     /** Whether the bridge's DNS overrides were checked this session; package-private for a test that starts after it. */
     volatile boolean dnsVerified;
 
@@ -5742,39 +5727,31 @@ public class Tui {
             setStatusMessage("Proxy running, waiting to set up DNS");
             return true;
         }
-        if (proxyRestartInProgress) {
+        if (proxyRestart.running()) {
             setStatusMessage("Restarting the proxy");
             return true;
         }
         if (ProxyHealthCheck.serviceRestartCanHelp(proxyStatus)) {
             proxyRestartStatus = null;
-            proxyRestartInProgress = true;
             setStatusMessage(proxyStatus == ProxyHealthCheck.ProxyStatus.STALE_GATEWAY
                     ? "Proxy on an old bridge address: restarting its service"
                     : "Proxy not running: restarting its service");
-            var thread = new Thread(() -> {
-                try {
-                    // Why a restart failed to the log; the status line says that it did
-                    if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
-                        setStatusMessage("Proxy answers, waiting to set up DNS");
-                    } else if (!Environment.hasBeenInitialized()) {
-                        // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
-                        setStatusMessage("Proxy not restarted: run 'isx init' first.");
-                    } else {
-                        setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
-                    }
-                    try {
-                        proxyRestartStatus = ProxyHealthCheck.check(incus);
-                    } catch (RuntimeException e) {
-                        proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
-                    }
-                } finally {
-                    proxyRestartInProgress = false;
-                    needsRepaint.set(true);
+            proxyRestart.start(r -> Thread.ofPlatform().daemon().name("proxy-auto-restart").start(r), () -> {
+                // Why a restart failed to the log; the status line says that it did
+                if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
+                    setStatusMessage("Proxy answers, waiting to set up DNS");
+                } else if (!Environment.hasBeenInitialized()) {
+                    // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
+                    setStatusMessage("Proxy not restarted: run 'isx init' first.");
+                } else {
+                    setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
                 }
-            }, "proxy-auto-restart");
-            thread.setDaemon(true);
-            thread.start();
+                try {
+                    proxyRestartStatus = ProxyHealthCheck.check(incus);
+                } catch (RuntimeException e) {
+                    proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
+                }
+            }, () -> needsRepaint.set(true));
             return true;
         }
         // The same words as the refusal of a command, which the dialog wraps to its width

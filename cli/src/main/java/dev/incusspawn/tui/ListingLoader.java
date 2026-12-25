@@ -507,10 +507,8 @@ final class ListingLoader {
         }
     }
 
-    private final java.util.concurrent.atomic.AtomicBoolean proxyAuthInFlight =
-            new java.util.concurrent.atomic.AtomicBoolean();
-    private final java.util.concurrent.atomic.AtomicBoolean vmRestartInFlight =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private final InFlight proxyAuthRead = new InFlight();
+    private final InFlight vmRestartRead = new InFlight();
 
     /**
      * The proxy's health and what a restart of the macOS VM would update (its appliance or
@@ -524,10 +522,10 @@ final class ListingLoader {
     private void refreshProxyAuthError() {
         long now = System.currentTimeMillis();
         if (now - proxyAuthCheckMs < Tui.PROXY_AUTH_CHECK_INTERVAL_MS) return;
-        if (!proxyAuthInFlight.compareAndSet(false, true)) return;
+        if (proxyAuthRead.running()) return;
         proxyAuthCheckMs = now;
         var client = tui.incus;
-        Thread.ofVirtual().name("tui-proxy-health").start(() -> {
+        proxyAuthRead.start(r -> Thread.ofVirtual().name("tui-proxy-health").start(r), () -> {
             try {
                 var prev = tui.proxyInfo;
                 var info = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(client), 500);
@@ -542,8 +540,6 @@ final class ListingLoader {
                     tui.proxyInfo = null;
                     tui.needsRepaint.set(true);
                 }
-            } finally {
-                proxyAuthInFlight.set(false);
             }
         });
     }
@@ -551,8 +547,7 @@ final class ListingLoader {
     private void refreshVmRestartReasons() {
         if (!Platform.isMacOS()) { tui.vmRestartMessage = null; return; }
         if (vmRestartFirstLoad) { vmRestartFirstLoad = false; return; }
-        if (!vmRestartInFlight.compareAndSet(false, true)) return;
-        Thread.ofVirtual().name("tui-vm-restart").start(() -> {
+        vmRestartRead.start(r -> Thread.ofVirtual().name("tui-vm-restart").start(r), () -> {
             try {
                 var prev = tui.vmRestartMessage;
                 var next = VmManager.restartBanner(VmManager.restartReasons());
@@ -563,8 +558,6 @@ final class ListingLoader {
                     tui.vmRestartMessage = null;
                     tui.needsRepaint.set(true);
                 }
-            } finally {
-                vmRestartInFlight.set(false);
             }
         });
     }

@@ -512,6 +512,17 @@ What this gives up: it finds only what a test presses, so an untested key that r
 Plain file reads are not checked, since the tick reads small local files that cost well under a millisecond.
 A production watchdog that logs a slow tick's stack would catch what no test reaches, and was left for later.
 
+**Background work always settles** (#3663).
+Work off the UI thread that ends in an `Error`, such as running out of memory, passes a `catch` of `RuntimeException`.
+The state that says it runs then stays set: the list stopped refreshing until a restart (#3626), and a repository's step stayed `Priming` (#2380).
+So `InFlight` owns the flag of the TUI's work that runs at most once at a time, and clears it however the work ends.
+It replaced a flag for each piece of work, each with a `finally` of its own to remember, and costs one small object each.
+Work that runs once and hands its result to the UI thread has no flag to own.
+It catches `Error` where it already catches `RuntimeException`, and hands over the failure.
+No gate test looks for a flag cleared outside a `finally`.
+Such a flag has no shape a source scan can tell from any other boolean, and the bugs of this kind that had no flag, such as a dialog's busy line, would pass it.
+What this gives up: a contributor can still write a boolean by hand, and review has to notice it.
+
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.
 While the subscription is up and every received event has been applied, the listing itself answers -- asking Incus on each keypress would let a wedged daemon freeze the UI -- and only otherwise does the check cost one `GET /1.0/instances/<name>`.
