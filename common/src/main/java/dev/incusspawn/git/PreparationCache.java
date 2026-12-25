@@ -16,6 +16,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -27,6 +28,9 @@ import static dev.incusspawn.git.PreparationGit.*;
  * remove their inodes. User checkout files are never hardlinked into this cache.
  */
 final class PreparationCache {
+    private static final String LOCKS = "locks";
+    private static final String CATALOGUE = "catalogue.lock";
+    private static final String WORK = "work";
     // Keep the lease itself alive if a failed detach leaves the source mounted after its caller returns.
     private static final Map<Path, Lease> ACTIVE = new HashMap<>();
     private final Path root;
@@ -60,24 +64,60 @@ final class PreparationCache {
     HostLock writer(String key) {
         // A stable inode per URL: unrelated preparations never compete for a stripe. Do not unlink
         // a lock another process may have open. Allow for Git's 15-minute commands and retry/fsck.
-        return HostLock.acquire(root.resolve("locks/" + key + ".lock"), "preparing this Git repository",
+        return HostLock.acquire(root.resolve(LOCKS).resolve(key + ".lock"), "preparing this Git repository",
                 s -> {}, writerTimeout);
     }
 
     private HostLock catalogue() {
-        return HostLock.acquire(root.resolve("catalogue.lock"), "updating the Git cache", s -> {});
+        return catalogue(root);
+    }
+
+    private static HostLock catalogue(Path root) {
+        return HostLock.acquire(root.resolve(CATALOGUE), "updating the Git cache", s -> {});
+    }
+
+    /** Where the lock files of the cache at {@code root} are; whatever else empties it leaves them. */
+    static List<Path> lockFiles(Path root) {
+        return List.of(root.resolve(LOCKS), root.resolve(CATALOGUE));
+    }
+
+    /** Whether a live process holds a lease in the cache at {@code root}. */
+    static boolean leased(Path root) throws IOException {
+        // Asked without making the cache, or its catalogue lock, where there is none
+        if (!Files.isDirectory(root.resolve(WORK))) return false;
+        var real = root.toRealPath();
+        // A lease is made and locked under it, so none is probed between the two
+        try (var ignored = catalogue(real)) {
+            for (var path : children(real.resolve(WORK))) {
+                if (isLeased(path)) return true;
+            }
+            return false;
+        }
+    }
+
+    /** Whether {@code work} is a live process's; never opens another channel on a live in-process lease. */
+    private static boolean isLeased(Path work) throws IOException {
+        synchronized (ACTIVE) { if (ACTIVE.containsKey(work)) return true; }
+        var lease = work.resolve("lease");
+        if (!Files.isRegularFile(lease)) return false;
+        try (var channel = FileChannel.open(lease, StandardOpenOption.WRITE); var lock = channel.tryLock()) {
+            return lock == null;
+        } catch (OverlappingFileLockException e) {
+            // An active lease through another spelling of the cache root
+            return true;
+        }
     }
 
     private final java.util.concurrent.atomic.AtomicBoolean pruned = new java.util.concurrent.atomic.AtomicBoolean();
 
     Lease lease() throws IOException {
         try (var ignored = catalogue()) {
-            Files.createDirectories(root.resolve("work"));
+            Files.createDirectories(root.resolve(WORK));
             if (pruned.compareAndSet(false, true)) {
                 prune();
             }
             reap();
-            var path = Files.createDirectory(root.resolve("work/" + UUID.randomUUID()));
+            var path = Files.createDirectory(root.resolve(WORK).resolve(UUID.randomUUID().toString()));
             Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
             var channel = FileChannel.open(path.resolve("lease"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             try {
@@ -261,19 +301,10 @@ final class PreparationCache {
         return evicted;
     }
 
-    /** Reclaim work left by a dead process. Never open another channel on a live in-process lease. */
+    /** Reclaim work left by a dead process. */
     private void reap() throws IOException {
-        for (var path : children(root.resolve("work"))) {
-            synchronized (ACTIVE) { if (ACTIVE.containsKey(path)) continue; }
-            var lease = path.resolve("lease");
-            if (!Files.isRegularFile(lease)) { evict(path); continue; }
-            try (var channel = FileChannel.open(lease, StandardOpenOption.WRITE)) {
-                try (var lock = channel.tryLock()) {
-                    if (lock != null) evict(path);
-                }
-            } catch (OverlappingFileLockException e) {
-                // An active lease through another spelling of the cache root: leave it alone.
-            }
+        for (var path : children(root.resolve(WORK))) {
+            if (!isLeased(path)) evict(path);
         }
     }
 

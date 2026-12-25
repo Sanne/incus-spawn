@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
@@ -54,6 +55,10 @@ public final class TemplateLock {
         return Environment.lockDir().resolve("templates").resolve(template + ".lock");
     }
 
+    private static Path buildLocks() {
+        return Environment.lockDir().resolve("template-builds");
+    }
+
     /**
      * Held for as long as one isx process builds or updates {@code template} under its temporary
      * build name (#1760), so that no two use that name at once: each deletes what it finds there
@@ -65,7 +70,7 @@ public final class TemplateLock {
     public static Optional<Held> building(String template) {
         // As for reading: no instance has such a name, so no other build can be under way on it
         if (!InstanceName.isValid(template)) return Optional.of(() -> {});
-        var file = Environment.lockDir().resolve("template-builds").resolve(template + ".lock");
+        var file = buildLocks().resolve(template + ".lock");
         try {
             Held held = HostLock.acquireOrDegrade(file, "building or updating template '" + template + "'",
                     message -> {}, degraded -> Warnings.warn(lines(degraded)), Duration.ZERO)::close;
@@ -85,6 +90,11 @@ public final class TemplateLock {
         var held = building(template);
         held.ifPresent(Held::close);
         return held.isEmpty();
+    }
+
+    /** Every template {@link #buildInProgress} holds for, sorted. */
+    public static List<String> buildsInProgress() throws IOException {
+        return HostLock.heldIn(buildLocks());
     }
 
     /**

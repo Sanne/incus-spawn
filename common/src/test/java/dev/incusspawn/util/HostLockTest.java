@@ -199,6 +199,22 @@ class HostLockTest {
     }
 
     @Test
+    void heldInNamesTheLocksThatOtherProcessesHold() throws Exception {
+        acquire(new ArrayList<>()).close();
+        var directory = lockFile().getParent();
+        Files.createFile(directory.resolve("free.lock"));
+        assertEquals(List.of(), HostLock.heldIn(directory));
+        assertEquals(List.of(), HostLock.heldIn(directory.resolve("none")));
+        var child = otherProcess("hold", "exclusive");
+        try (var out = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
+            assertEquals("locked", out.readLine());
+            assertEquals(List.of(lockFile().getFileName().toString().replace(".lock", "")), HostLock.heldIn(directory));
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
     void aWaitForAnotherProcessEndsAtItsDeadlineOnAnyThread() throws Exception {
         // The wait blocks in the kernel, so the deadline has to end it from outside
         var child = otherProcess("hold", "exclusive");

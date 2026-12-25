@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.RuntimeConstants;
@@ -666,6 +667,11 @@ public class DownloadCache {
     /** Deletes an entry of the cache; a failure is another process's sweep, or a file tried again next time. */
     private void deleteQuietly(Path file) {
         HostFile.delete(file).under(cacheDir).quietly();
+    }
+
+    /** Where the host's download cache keeps its lock files, one held for each download under way. */
+    public static Path lockDir() {
+        return Environment.downloadCacheDir().resolve(LOCK_DIR);
     }
 
     private Path lockFile(String filename) {
