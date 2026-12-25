@@ -139,6 +139,8 @@ That single fault surfaced in two directions and shaped several design choices:
   WebSocket frames follow the same rule (EOF inside a frame is an error; EOF between frames is end-of-stream).
   The WebSocket connect + handshake is bounded by the transport timeout like any request, since a wedged tunnel accepts the connection and then never answers.
   Only the handshake is bounded -- an open exec or shell socket legitimately stays quiet, and its liveness comes from the keepalive pings.
+  A file's upload is bounded by inactivity instead: each chunk that goes out renews the timeout, and the last leaves it whole for the answer, so a slow host finishes and a stalled daemon is still given up on (#3623).
+  The cost is that a daemon taking a trickle is waited for as long as it trickles.
 
 - **A bulk exec stream is framed large and read ahead (#1643).**
   `isx ssh-proxy` relays scp and every other ssh byte through an exec's fds, and git's pack exchange does the same.

@@ -45,6 +45,8 @@ final class LossyIncusServer implements AutoCloseable {
         SILENT_ON_ACCEPT,
         /** Read the request, then never answer -- a tunnel that stalls mid-exchange. */
         STALL_AFTER_REQUEST,
+        /** Read the head and one {@link #BODY_PIECE} of the body, then nothing more. */
+        STALL_IN_BODY,
         /** Answer, then drop the connection without announcing it -- an idle connection reaped. */
         DROP_AFTER_RESPONSE,
         /** Announce a body, send part of it, then drop the connection. */
@@ -71,6 +73,9 @@ final class LossyIncusServer implements AutoCloseable {
 
     volatile Fault fault = Fault.NONE;
     volatile Framing framing = Framing.LENGTH;
+    static final int BODY_PIECE = 1024 * 1024;
+    /** How long to wait before each {@link #BODY_PIECE} of a request's body is read: a slow disk or tunnel. */
+    volatile long bodyPauseMillis = 0;
 
     // --- exec behaviour ---
     /** false reproduces vfkit's tunnel: no close frame ever arrives, and the fds are never closed. */
@@ -179,6 +184,8 @@ final class LossyIncusServer implements AutoCloseable {
     /** Counted down when the client hangs up the stdout fd (closes it, with or without a close frame). */
     final CountDownLatch stdoutHungUp = new CountDownLatch(1);
 
+    /** Counted down when this server closes. */
+    private final CountDownLatch closed = new CountDownLatch(1);
     private final Map<String, WsPeer> execFds = new ConcurrentHashMap<>();
     private volatile CountDownLatch operationDone = new CountDownLatch(1);
     /** Claimed by whichever fd thread first sees every fd connected, so the command runs once. */
@@ -208,6 +215,7 @@ final class LossyIncusServer implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
+        closed.countDown();
         // Close the parked pooled connections, so they neither leak into the next test's
         // connection accounting nor linger against a deleted path.
         ConnectionPool.global().closeIdle();
@@ -243,6 +251,7 @@ final class LossyIncusServer implements AutoCloseable {
             while (true) {
                 var req = Request.read(in);
                 if (req == null) break; // client closed
+                readBody(in, req.contentLength());
                 if (req.upgrade()) {
                     serveWebSocket(conn, in, out, req);
                     return; // the fd owns the connection from here on
@@ -252,6 +261,20 @@ final class LossyIncusServer implements AutoCloseable {
             conn.close();
         } catch (IOException ignored) {
             try { conn.close(); } catch (IOException e) { /* already gone */ }
+        }
+    }
+
+    private void readBody(InputStream in, int length) throws IOException {
+        for (int left = length; left > 0; left -= BODY_PIECE) {
+            try {
+                if (bodyPauseMillis > 0) Thread.sleep(bodyPauseMillis); // pause is the test: a slow reader
+                if (in.readNBytes(Math.min(left, BODY_PIECE)).length == 0) return; // client closed
+                // Not parkUntilClosed, whose reads would keep the upload moving.
+                if (fault == Fault.STALL_IN_BODY) closed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 
@@ -709,7 +732,7 @@ final class LossyIncusServer implements AutoCloseable {
         }
     }
 
-    private record Request(String method, String path, boolean close, boolean upgrade) {
+    private record Request(String method, String path, boolean close, boolean upgrade, int contentLength) {
         static Request read(InputStream in) throws IOException {
             var line = readLine(in);
             if (line == null) return null;
@@ -723,8 +746,7 @@ final class LossyIncusServer implements AutoCloseable {
                 if (lower.startsWith("connection:") && lower.contains("close")) close = true;
                 if (lower.startsWith("upgrade:") && lower.contains("websocket")) upgrade = true;
             }
-            if (contentLength > 0) in.readNBytes(contentLength);
-            return new Request(parts[0], parts[1], close, upgrade);
+            return new Request(parts[0], parts[1], close, upgrade, contentLength);
         }
 
         private static String readLine(InputStream in) throws IOException {

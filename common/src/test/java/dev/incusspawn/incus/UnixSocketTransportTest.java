@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -164,6 +165,41 @@ class UnixSocketTransportTest {
                 () -> transport.request("GET", "/x", null, Map.of(), NO_BODY));
         assertTrue(e.getMessage().contains("timed out"), e.getMessage());
         assertEquals(1, server.requestCount("GET /x"), "the request reached the server before it stalled");
+    }
+
+    /** Sparse, so its size costs no disk; far larger than what a socket buffers. */
+    private static java.nio.file.Path bodyFile(java.nio.file.Path dir, int pieces) throws IOException {
+        var file = dir.resolve("body");
+        try (var f = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+            f.setLength((long) pieces * LossyIncusServer.BODY_PIECE);
+        }
+        return file;
+    }
+
+    @Test
+    @Timeout(30)
+    void anUploadThatKeepsMovingOutlivesTheTimeout(@TempDir java.nio.file.Path dir) throws IOException {
+        // 3 s in all against a 2 s timeout, with 250 ms between pieces.
+        server.bodyPauseMillis = 250;
+        var file = bodyFile(dir, 12);
+        var slow = new UnixSocketTransport(server.socketPath(), 2);
+        long start = System.nanoTime();
+        var resp = slow.request("POST", "/upload", "application/octet-stream", Map.of(), file);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(200, resp.statusCode());
+        assertTrue(elapsedMs > 2000, "the upload must outlast the timeout to prove anything: " + elapsedMs + "ms");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = LossyIncusServer.Fault.class, names = {"STALL_IN_BODY", "STALL_AFTER_REQUEST"})
+    @Timeout(10)
+    void anUploadThatStopsMovingTimesOut(LossyIncusServer.Fault fault, @TempDir java.nio.file.Path dir)
+            throws IOException {
+        server.fault = fault;
+        var file = bodyFile(dir, 12);
+        var e = assertThrows(IOException.class,
+                () -> transport.request("POST", "/upload", "application/octet-stream", Map.of(), file));
+        assertTrue(e.getMessage().contains("timed out"), e.getMessage());
     }
 
     @Test
