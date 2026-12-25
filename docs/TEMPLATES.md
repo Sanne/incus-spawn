@@ -475,6 +475,8 @@ The `~/.gitconfig` entry mounts your git configuration read-only, the default mo
 `readonly` and `overlay` resources cannot be mounted at `/` or into a system directory: `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp`, `/usr` or `/var`.
 Use `/home/agentuser`, `/opt`, `/srv` or `/mnt` instead, or `mode: copy`.
 
+No resource's path in the instance may contain a line break or a NUL character, and an `overlay` path may not contain `|`, `,` or `:` either.
+
 ### Entry fields
 
 | Field | What it does | Default |

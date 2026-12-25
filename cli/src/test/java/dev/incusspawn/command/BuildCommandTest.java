@@ -3515,6 +3515,25 @@ class BuildCommandTest {
     }
 
     @Test
+    void aLineBreakInAMountTargetIsRefusedInOneSafeLinePerLine(@TempDir Path tmp) throws Exception {
+        var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
+        Files.createDirectories(project.resolve("data"));
+        var out = refusal(hostileProjectTemplate(project,
+                new ImageDef.HostResource("data", "/opt/x" + HOSTILE, "overlay")));
+        assertTrue(out.contains("a line break or a NUL character"), out);
+        assertSafe(out);
+    }
+
+    /** Java refuses such a source itself, quoting it raw. */
+    @Test
+    void aNulInASourceIsRefusedInOneSafeLine(@TempDir Path tmp) throws Exception {
+        var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
+        var out = refusal(hostileProjectTemplate(project,
+                new ImageDef.HostResource("data\0" + HOSTILE, "/opt/x", "readonly")));
+        assertSafe(out);
+    }
+
+    @Test
     void aBaseImageOutsideTheProjectIsRefusedInOneSafeLinePerLine(@TempDir Path tmp) throws Exception {
         var project = Files.createDirectories(tmp.resolve("project")).toRealPath();
         var outside = Files.writeString(tmp.resolve("backup" + HOSTILE + ".tar.xz"), "private");
