@@ -222,6 +222,36 @@ class TuiBackgroundRefreshTest {
         }
     }
 
+    /** A refresh Incus failed leaves the rows as they were, so the listing cannot answer for what it missed. */
+    @Test
+    void theListingIsNotCurrentAfterARefreshIncusFailed() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        tui.fullReloadRunner = Runnable::run;
+        var working = tui.incus;
+        var failing = new FakeIncusDaemon().failInstanceListing().client();
+        try (var watcher = connectedFeed()) {
+            tui.eventWatcher = watcher;
+            tui.incus = failing;
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(1), runner);
+            fetches.removeFirst().run();
+            tui.handleEvent(TickEvent.of(2), runner);
+            assertFalse(tui.listIsCurrent(), "after a light refresh that failed");
+
+            tui.incus = working;
+            tui.handleEvent(KeyEvent.ofChar('r'), runner);
+            assertTrue(tui.listIsCurrent(), "a full reload read the listing again");
+
+            tui.incus = failing;
+            tui.handleEvent(KeyEvent.ofChar('r'), runner);
+            assertFalse(tui.listIsCurrent(), "after a full reload that failed");
+        }
+    }
+
     /** `r` reads Incus off the UI thread, keeps the screen live meanwhile, and the tick shows what it read (#3273). */
     @Test
     void aFullReloadReadsIncusOffTheUiThread() throws Exception {

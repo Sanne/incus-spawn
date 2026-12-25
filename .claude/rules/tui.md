@@ -120,7 +120,7 @@ Vanished targets are handled at two points.
 After any reload, `closeDialogIfTargetVanished()` closes a dialog whose instance (`dialogTarget()`: delete confirm, rename, branch source, F3 details via `detailInstanceName`, F9 actions) is no longer in `liveInstanceNames`, saying "`<name>` no longer exists".
 The detail/actions dialogs follow the table selection, so without this they would silently switch to another row.
 And right before acting, `whenPresent(name, act)` checks (instance action keys via `isInstanceActionKey`, template branch/delete, the confirm/rename/branch/actions dialogs' Enter), and runs `act` only when the instance exists.
-While `listIsCurrent()` -- subscribed, and no refresh requested, in flight, waiting to be applied or lost to an `Error` -- it answers from `liveInstanceNames` with no Incus call, so a wedged daemon can't freeze the UI on a keypress.
+While `listIsCurrent()` -- subscribed, and no refresh requested, in flight, waiting to be applied or failed since the last listing -- it answers from `liveInstanceNames` with no Incus call, so a wedged daemon can't freeze the UI on a keypress.
 Otherwise it does one `incus.exists()` off the UI thread, and `whenAllPresent()` checks several marked instances with one `incus.instanceNames()`.
 `ShellLaunch.shellInto()` re-checks the status itself, covering an event still in transit.
 A failed existence check lets the action proceed rather than blocking the UI.
