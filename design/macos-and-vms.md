@@ -136,7 +136,8 @@ That single fault surfaced in two directions and shaped several design choices:
   A pooled connection keeps the read-ahead it opened with for its whole life, since what it read past one response belongs to the next.
   Every early EOF is an `EOFException` (EOF before the first byte is `NoResponseException`), and malformed numbers are `IOException`s rather than runtime exceptions that escape callers' handlers.
   A connection that closed with no answer does not show that the request did not run: Incus may have run it and restarted, or the tunnel dropped the answer.
-  So the keep-alive path sends a request once more only when its write failed, since Incus then never received the whole of it, or when it is a read.
+  So the keep-alive path sends a request once more only when its write failed, since Incus then never received the whole of it, or when running it twice does no harm.
+  That is a read, the forced stop before a delete, or an exec: Incus starts its command only once the client connects its sockets, which takes the secrets in the lost answer.
   A change whose answer was lost fails instead, and the person sees an error for something that may have happened, which is better than doing it twice unseen.
   A reused connection is no exception: before a change goes out on one, isx asks the socket, without waiting, whether the peer closed it while it was idle, and takes another if so.
   This gives up the retry for a connection that closes between that check and Incus reading the request.
@@ -602,7 +603,7 @@ The build script reads the entitlements back from the signature and fails unless
 An open `isx shell` therefore survives a sleep, and so does the agent in it: Incus kills a command whose control connection ends, so ending the connections on a wake killed every agent in a shell.
 That is what the launcher did from #2031 until #2851, on the reasoning that a connection may have died on either side while the host slept.
 No measurement showed a benefit: the API answered as fast after a wake under vfkit, which ended nothing, as under the launcher that ended every connection (docs/dev/PERFORMANCE-NOTES.md "The launcher's machine after a sleep, with the agent fixed, on a Mac").
-A connection that did die is found by isx as before: shells and event streams are cut after `EXEC_SILENCE_LIMIT_MS` and `EVENTS_SILENCE_LIMIT_MS` without even a pong, requests have watchdogs, and a pooled connection that closed is replaced, a request sent whole being sent again only when it is a read.
+A connection that did die is found by isx as before: shells and event streams are cut after `EXEC_SILENCE_LIMIT_MS` and `EVENTS_SILENCE_LIMIT_MS` without even a pong, requests have watchdogs, and a pooled connection that closed is replaced, a request sent whole being sent again only when running it twice does no harm.
 What this gives up: a connection left half-open by a sleep is noticed only after that silence limit, where it was cut at once; the shell then reconnects, and its agent survives only inside zmx or tmux.
 An `isx ssh-proxy` stream has no silence limit of its own, so a half-open one lasts until the person ends `ssh`, as it did under vfkit.
 Whether every connection survives a long sleep under `isx-vm` is what `bench/vm-launcher-compare.sh --sleep` measures (`wake_streams_delivered`, `wake_shell_survived`): on a Mac all 20 streams and an open shell survived 60 s and 600 s of sleep, as under vfkit (docs/dev/PERFORMANCE-NOTES.md "The launcher's machine keeps its connections across a sleep, on a Mac").

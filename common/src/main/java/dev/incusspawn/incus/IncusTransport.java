@@ -56,6 +56,16 @@ interface IncusTransport {
     }
 
     /**
+     * {@link #requestPooled(String, String, String, Map, byte[])} for a request that does no harm
+     * when it runs twice, whatever its method: one whose answer was lost is sent once more.
+     */
+    default RawResponse requestReplayable(String method, String path,
+                                          String contentType, Map<String, String> extraHeaders,
+                                          byte[] body) throws IOException {
+        return requestPooled(method, path, contentType, extraHeaders, body);
+    }
+
+    /**
      * Execute an HTTP request with body streamed from a file.
      * Implementations must stream the content to avoid loading it entirely into memory.
      */

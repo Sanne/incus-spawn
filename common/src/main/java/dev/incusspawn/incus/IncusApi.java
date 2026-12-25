@@ -641,7 +641,18 @@ class IncusApi {
 
     private ApiResponse requestAndWait(String method, String apiPath, Object body,
                                        Map<String, String> headers) {
-        var resp = request(method, apiPath, body, headers);
+        return awaited(request(method, apiPath, body, headers));
+    }
+
+    /**
+     * {@link #requestAndWait(String, String, Object)} for a request that does no harm when it runs
+     * twice: one whose answer was lost is sent once more.
+     */
+    ApiResponse requestReplayableAndWait(String method, String apiPath, Object body) {
+        return awaited(requestReplayable(method, apiPath, body));
+    }
+
+    private ApiResponse awaited(ApiResponse resp) {
         if (!resp.isAsync()) return resp;
         var opPath = resp.operationPath();
         if (opPath.isEmpty()) throw new IncusException("Async response missing operation path");
@@ -1029,6 +1040,16 @@ class IncusApi {
             byte[] bodyBytes = bodyObj != null ? serializeBody(bodyObj) : new byte[0];
             var raw = transport.requestPooled(method, path, "application/json", headers, bodyBytes);
             return toApiResponse(raw);
+        } catch (IOException e) {
+            throw new IncusException("Incus REST request failed: " + method + " " + path, e);
+        }
+    }
+
+    /** A request that does no harm when it runs twice: one whose answer was lost is sent once more. */
+    private ApiResponse requestReplayable(String method, String path, Object bodyObj) {
+        try {
+            return toApiResponse(transport.requestReplayable(method, path, "application/json", Map.of(),
+                    serializeBody(bodyObj)));
         } catch (IOException e) {
             throw new IncusException("Incus REST request failed: " + method + " " + path, e);
         }
@@ -1834,7 +1855,9 @@ class IncusApi {
         withoutGnuTar.remove(instance);
         long postedAt = System.nanoTime();
         long permitWaitAtPost = UnixSocketTransport.permitWaitNanos();
-        var postResp = post("/1.0/instances/" + instance + "/exec",
+        // Sent once more if the answer was lost: with wait-for-websocket Incus starts the command only
+        // when its sockets connect, and without the answer nobody has their secrets.
+        var postResp = requestReplayable("POST", "/1.0/instances/" + instance + "/exec",
                 buildExecBody(command, uid, gid, cwd, env, interactive, width, height));
         if (!postResp.isAsync()) throw new IncusException(
                 "exec POST failed (" + postResp.statusCode() + "): " +
