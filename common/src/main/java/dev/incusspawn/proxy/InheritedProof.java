@@ -45,22 +45,49 @@ public final class InheritedProof {
         return Files.exists(secretFile());
     }
 
+    /**
+     * One off-loop read of {@link #secretFile()}: the parsed secret when valid, plus whether the
+     * file existed and which path was checked, so the proxy's event loop can build
+     * {@link #notNestedMessage(String, boolean, Path)} without calling {@link Files#exists}.
+     */
+    public record ParentSecret(String secret, boolean filePresent, Path file) {
+        public static ParentSecret absent(Path file) {
+            return new ParentSecret(null, false, file);
+        }
+
+        /** Never the secret: it is the parent's credential seed. */
+        @Override public String toString() {
+            return "InheritedProof.ParentSecret[redacted, filePresent=" + filePresent + ", file=" + file + "]";
+        }
+    }
+
     /** The parent instance's current secret, or null when there is none, or none this can read. */
     public static String parentSecret() {
+        return readParentSecret().secret();
+    }
+
+    /** Blocking off-loop read of {@link #secretFile()} capturing presence and validity together. */
+    public static ParentSecret readParentSecret() {
+        var file = secretFile();
         // Outside an instance, every second: no exception for the watcher to throw away
-        if (!nested()) return null;
+        if (!Files.exists(file)) return ParentSecret.absent(file);
         try {
-            var secret = Files.readString(secretFile(), StandardCharsets.US_ASCII).strip();
-            return InstanceSecret.isWellFormed(secret) ? secret : null;
+            var secret = Files.readString(file, StandardCharsets.US_ASCII).strip();
+            return new ParentSecret(InstanceSecret.isWellFormed(secret) ? secret : null, true, file);
         } catch (IOException | RuntimeException e) {
-            return null;
+            return new ParentSecret(null, true, file);
         }
     }
 
     /** Why a request to inherit cannot be served here; refused with it. */
     public static String notNestedMessage(String namespace) {
         var file = secretFile();
-        var why = Files.exists(file)
+        return notNestedMessage(namespace, Files.exists(file), file);
+    }
+
+    /** {@link #notNestedMessage(String)} from a prior off-loop read, doing no filesystem I/O. */
+    public static String notNestedMessage(String namespace, boolean filePresent, Path file) {
+        var why = filePresent
                 ? "the instance secret at " + file + " cannot be read by this isx, or is not one isx wrote"
                 : "there is no instance secret at " + file + ": this isx is not running in an isx instance,"
                         + " or that instance has not been started by isx";
