@@ -2,6 +2,7 @@ package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.lifecycle.TemplateLock;
 
 import java.io.InputStream;
@@ -253,4 +254,11 @@ interface InstanceBackend {
      * caller can do without.
      */
     int probe(String name, String script, OutputStream stdout, Duration limit);
+
+    /**
+     * Run the script that ends a cancelled exec, as agentuser without a login shell and bounded
+     * by {@code limit} as {@link #probe} is, but never waiting behind other probes for its turn.
+     * Its output is dropped.
+     */
+    IncusClient.ExecResult endRun(String name, String script, Duration limit);
 }

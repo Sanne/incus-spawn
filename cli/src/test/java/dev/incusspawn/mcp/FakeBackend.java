@@ -345,6 +345,15 @@ class FakeBackend implements InstanceBackend {
         return exec(name, script, null, stdout, null);
     }
 
+    /** The limit each {@link #endRun} was given, in order. */
+    final List<java.time.Duration> endRunLimits = new CopyOnWriteArrayList<>();
+
+    @Override
+    public dev.incusspawn.incus.IncusClient.ExecResult endRun(String name, String script, java.time.Duration limit) {
+        endRunLimits.add(limit);
+        return new dev.incusspawn.incus.IncusClient.ExecResult(exec(name, script, null, null, null), "", "");
+    }
+
     /** Each {@link #giveSecretIfMissing} call, as {@code <instance>@<execs before it>}: which call came first. */
     final List<String> secretChecks = new CopyOnWriteArrayList<>();
 

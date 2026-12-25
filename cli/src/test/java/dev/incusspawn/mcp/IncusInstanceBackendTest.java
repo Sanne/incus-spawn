@@ -424,6 +424,20 @@ class IncusInstanceBackendTest {
     }
 
     @Test
+    void endingARunNeedsNoLoginShellAndIsTriedAgainWhenItCouldNotAttach() {
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("dev", "container", "Running", java.util.Map.of())
+                .execOutput("end it", "")
+                .execAttachFails("end it", 1, "Timed out attaching to the instance");
+        var ended = new IncusInstanceBackend(daemon.client(), mock(InstanceLockManager.class))
+                .endRun("dev", "end it", McpTools.CANCEL_LIMIT);
+        assertEquals(0, ended.exitCode(), ended::toString);
+        var commands = daemon.execs().stream().map(e -> e.command()).toList();
+        var kill = java.util.List.of("sh", "-c", "end it");
+        assertEquals(java.util.List.of(kill, kill), commands);
+    }
+
+    @Test
     void theMcpListingCarriesEachInstancesStatus() {
         // The per-user task count asks only running instances, from this same listing.
         when(incus.listJsonConfig()).thenReturn(JqValues.parse("""

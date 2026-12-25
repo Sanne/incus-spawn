@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  */
 public final class ExecScript {
 
-    static final String RUN_DIR = "$HOME/.isx-mcp/run";
+    private static final String RUN_DIR = runDir("$HOME");
     private static final Pattern ENV_KEY = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Pattern ID = Pattern.compile("[a-z0-9-]+");
 
@@ -34,17 +34,33 @@ public final class ExecScript {
     }
 
     /**
+     * The directory runs keep their pid files in, under {@code home}. A run and its kill must be
+     * given the same one: a login profile may change {@code HOME}, so where only one of the two
+     * runs in a login shell, both take it from an absolute home.
+     */
+    public static String runDir(String home) {
+        return home + "/.isx-mcp/run";
+    }
+
+    /** {@link #build(String, String, String, Map, String, Integer)} in the login shell's own {@code HOME}, for {@link #kill(String)}. */
+    public static String build(String runId, String cwd, Map<String, String> env, String command,
+                        Integer timeoutSeconds) {
+        return build(runId, RUN_DIR, cwd, env, command, timeoutSeconds);
+    }
+
+    /**
+     * @param runDir         where the pid file goes, from {@link #runDir}; its kill is given the same
      * @param cwd            directory to run in; relative to agentuser's home if not absolute
      * @param timeoutSeconds null for no limit: how long a command may run is the agent's call
      */
-    public static String build(String runId, String cwd, Map<String, String> env, String command,
+    public static String build(String runId, String runDir, String cwd, Map<String, String> env, String command,
                         Integer timeoutSeconds) {
         requireId(runId);
         var sb = new StringBuilder();
         // The run directory is resolved here, before the caller's exports, into the shell's first
-        // positional parameter: an export can set HOME but cannot reach "$1", so the run and its
-        // kill (a fresh login shell reading agentuser's own HOME) agree on the directory.
-        sb.append("set -- \"").append(RUN_DIR).append("\"; mkdir -p \"$1\" && cd -- ")
+        // positional parameter: an export can set HOME but cannot reach "$1", so the run and a
+        // kill given the same runDir agree on the directory.
+        sb.append("set -- \"").append(runDir).append("\"; mkdir -p \"$1\" && cd -- ")
                 .append(quote(cwd)).append(" || exit 125; ");
         appendExports(sb, env, "; ");
         // The pid file goes once the session ends, however it ends: a stale one would name a
@@ -93,8 +109,13 @@ public final class ExecScript {
                 + Long.toUnsignedString(ThreadLocalRandom.current().nextLong(), 36) + "-";
     }
 
+    /** {@link #kill(String, String)} for a run built without a run directory, in a login shell as the run was. */
+    public static String kill(String runId) {
+        return kill(runId, RUN_DIR);
+    }
+
     /**
-     * Kill the process tree of a running {@link #build} script, TERM first, then KILL: every
+     * Kill the process tree of a running {@link #build} script that was given {@code runDir}, TERM first, then KILL: every
      * process in its session, found in {@code /proc}. The KILL comes three seconds after the TERM,
      * or as soon as nothing but zombies is left in the session. The session's process group alone is not
      * enough, since a process can leave it ({@code timeout} moves itself and the command into a
@@ -102,18 +123,18 @@ public final class ExecScript {
      * template may remove. Only bash builtins walk {@code /proc}; besides them the kill needs
      * only {@code cat}, {@code sleep} and {@code rm}.
      */
-    public static String kill(String runId) {
+    public static String kill(String runId, String runDir) {
         requireId(runId);
-        var pidFile = pidFile(RUN_DIR, runId);
+        var pidFile = pidFile(runDir, runId);
         // A stat line is "pid (comm) state ppid pgrp session ...", and comm may hold ") "
-        return "mkdir -p \"" + RUN_DIR + "\" && mkdir -p " + marker(RUN_DIR, runId) + "; "
-                + "p=$(" + ifFile(RUN_DIR + "/" + runId + ".pid", "cat") + ") || exit 0; "
+        return "mkdir -p \"" + runDir + "\" && mkdir -p " + marker(runDir, runId) + "; "
+                + "p=$(" + ifFile(runDir + "/" + runId + ".pid", "cat") + ") || exit 0; "
                 + "k() { n=0; kill -\"$1\" -- -\"$p\" 2>/dev/null; "
                 + "for f in /proc/[0-9]*/stat; do { read -r s < \"$f\"; } 2>/dev/null || continue; "
                 + "s=${s##*) }; set -- \"$1\" $s; "
                 + "[ \"$5\" = \"$p\" ] && [ \"$2\" != Z ] && { n=$((n+1)); q=${f#/proc/}; kill -\"$1\" \"${q%/stat}\" 2>/dev/null; }; done; }; "
                 + "k TERM; i=0; while [ \"$n\" -gt 0 ] && [ \"$i\" -lt 30 ]; do sleep 0.1; i=$((i+1)); k 0; done; k KILL; "
-                + "rm -rf " + pidFile + " " + marker(RUN_DIR, runId);
+                + "rm -rf " + pidFile + " " + marker(runDir, runId);
     }
 
     /** Where a run's session id is kept while it runs, under {@code dir} (a shell expression): double-quoted already. */
