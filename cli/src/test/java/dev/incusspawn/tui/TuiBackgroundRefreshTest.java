@@ -3,12 +3,16 @@ package dev.incusspawn.tui;
 import dev.incusspawn.command.InstanceListing;
 import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.IncusEventStream;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.util.Eventually;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import dev.tamboui.tui.event.TickEvent;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +24,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -59,6 +64,32 @@ class TuiBackgroundRefreshTest {
         tui.startSession(daemon.client(), new BackgroundTaskManager(tasks), new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
         return tui;
+    }
+
+    /** A client whose listing runs out of memory. */
+    private static IncusClient outOfMemory() {
+        return new IncusClient() {
+            @Override public JqValue listJson() { throw new OutOfMemoryError("test"); }
+        };
+    }
+
+    /** A subscribed event feed that announces nothing, so only refreshes decide whether the listing is current. */
+    private static InstanceEventWatcher connectedFeed() throws Exception {
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        var quiet = new IncusEventStream() {
+            @Override public String next() throws java.io.IOException {
+                try {
+                    closed.await();
+                } catch (InterruptedException e) {
+                    throw new java.io.IOException("interrupted");
+                }
+                return null;
+            }
+            @Override public void close() { closed.countDown(); }
+        };
+        var watcher = new InstanceEventWatcher(() -> quiet, change -> {}, () -> {}, () -> {}).start();
+        Eventually.await("the event feed connects", watcher::isConnected);
+        return watcher;
     }
 
     @Test
@@ -131,6 +162,64 @@ class TuiBackgroundRefreshTest {
         // The older snapshot queued before reloadData() must be ignored.
         tui.handleEvent(TickEvent.of(2), runner);
         assertEquals("Running", tui.entries.getFirst().status());
+    }
+
+    /** A light refresh that ends in an Error, such as running out of memory, must not stop every later one (#3626). */
+    @Test
+    void aLightRefreshThatEndsInAnErrorDoesNotStopTheNext() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        var incus = tui.incus;
+        tui.incus = outOfMemory();
+
+        tui.refreshAfterBackground();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertThrows(OutOfMemoryError.class, fetches.removeFirst()::run);
+
+        tui.incus = incus;
+        daemon.instance("ws", "container", "Running", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        // Past the debounce, which would hold the next refresh back for a moment
+        tui.lastLiveRefreshMs = 0;
+        tui.refreshAfterBackground();
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(1, fetches.size(), "the next request starts a refresh");
+        fetches.removeFirst().run();
+        tui.handleEvent(TickEvent.of(3), runner);
+        assertEquals("Running", tui.entries.getFirst().status());
+    }
+
+    /** What a refresh that ended in an Error was to show is not on screen, so the listing cannot answer for it (#3626). */
+    @Test
+    void theListingIsNotCurrentAfterALightRefreshThatEndedInAnError() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        var incus = tui.incus;
+        try (var watcher = connectedFeed()) {
+            tui.eventWatcher = watcher;
+            assertTrue(tui.listIsCurrent());
+
+            tui.incus = outOfMemory();
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(1), runner);
+            assertThrows(OutOfMemoryError.class, fetches.removeFirst()::run);
+            tui.handleEvent(TickEvent.of(2), runner);
+            assertFalse(tui.listIsCurrent(), "an action must ask Incus whether its instance exists");
+
+            tui.incus = incus;
+            tui.lastLiveRefreshMs = 0;
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(3), runner);
+            fetches.removeFirst().run();
+            tui.handleEvent(TickEvent.of(4), runner);
+            assertTrue(tui.listIsCurrent(), "the next listing holds what the lost one was to show");
+        }
     }
 
     /** `r` reads Incus off the UI thread, keeps the screen live meanwhile, and the tick shows what it read (#3273). */
