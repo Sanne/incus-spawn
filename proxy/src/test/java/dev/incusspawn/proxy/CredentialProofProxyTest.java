@@ -1094,6 +1094,52 @@ class CredentialProofProxyTest {
         assertEquals(before + 1, listings.get(), "the listing the request started is fresh enough for it");
     }
 
+    /**
+     * When a Vertex client disconnects while async {@code authorize} is in flight, the proxy must
+     * not leak {@link SpoolBudget} bytes or disk temp files.
+     */
+    @Test void disconnectingDuringAsyncAuthorizeDoesNotLeakVertexSpoolBudget() throws Exception {
+        serve(claude("vertex"));
+        clockAhead = InstanceRegistry.STALE_AFTER_MS + 1_000;
+        holdListing = new CompletableFuture<>();
+        var payload = "{\"model\":\"claude-test\",\"messages\":[{\"role\":\"user\",\"content\":\""
+                + "x".repeat(4096) + "\"}],\"max_tokens\":7}";
+        var bytes = payload.getBytes(StandardCharsets.UTF_8);
+        var raw = "POST /v1/messages HTTP/1.1\r\n"
+                + "Host: " + ANTHROPIC + "\r\n"
+                + "Content-Type: application/json\r\n"
+                + "x-api-key: " + ProofTestSupport.token("claude", "sk-ant-") + "\r\n"
+                + "Content-Length: " + bytes.length + "\r\n\r\n";
+        var netClient = vertx.createNetClient(new io.vertx.core.net.NetClientOptions()
+                .setSsl(true).setTrustAll(true).setHostnameVerificationAlgorithm(""));
+        try {
+            var socket = netClient.connect(proxy.mitmPort(), "127.0.0.1", ANTHROPIC)
+                    .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            socket.write(Buffer.buffer(raw).appendBytes(bytes))
+                    .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            listingEntered.get(5, TimeUnit.SECONDS);
+            // The listing starts just before the request is counted
+            Eventually.await("the request to be counted", () -> requestsInFlight() == 1);
+            // Disconnect while authorize waits for the listing, which goes on only once the proxy has seen it
+            socket.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            Eventually.await("the proxy to see the client's close", () -> requestsInFlight() == 0);
+            holdListing.complete(null);
+            // Joins the refresh the first request waits for, or comes after it: answered, the first has gone on too
+            request(false, GITHUB, "Authorization", "Bearer " + ProofTestSupport.token("github", "gho_"));
+            assertEquals(1, upstreamRequests.get(), "the call of the client that left must not reach upstream");
+            assertEquals(0, proxy.spoolBudget.held(), "SpoolBudget must not leak when the client disconnects during authorize");
+        } finally {
+            holdListing.complete(null);
+            netClient.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /** The instance's requests the proxy has not seen end, by an answer or by the client's close. */
+    private long requestsInFlight() {
+        var incarnations = registry.incarnations();
+        return proxy.apiActivity.snapshot(incarnations.byName(), incarnations.view()).of("outer-instance").traffic().total().inFlight();
+    }
+
     @Test void resetAcknowledgementReportsOnlyAppliedStateAndFailureClearsIt() throws Exception {
         serve(claude("api-key"));
         try (var reader = java.net.http.HttpClient.newHttpClient()) {

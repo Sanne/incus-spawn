@@ -2717,9 +2717,11 @@ public class MitmProxy {
     private void holdVertexRequest(HttpServerRequest clientReq, RequestContext ctx, String path,
                                    java.util.function.BiFunction<Consumer<Buffer>, DebugExchange, HeldBody> reader) {
         clientReq.pause();
+        var clientResp = clientReq.response();
+        // It may have left while authorize waited: a handler set on a closed response never runs
+        if (clientResp.closed()) return;
         var credentials = ctx.creds();
         var upstreamHost = vertexHost(credentials);
-        var clientResp = clientReq.response();
         var exchange = beginModelCall(clientReq, ctx);
         var debug = debugExchange(clientReq, null);
         var store = spoolStore;
