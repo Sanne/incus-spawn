@@ -309,9 +309,11 @@ P="$(plan eol-live)"
 [ ! -f "$P/issues/kernel-source-failed.json" ] && [ ! -f "$P/issues/kernel-extra.json" ] || fail "a live series opened an issue: $(ls "$P/issues")"
 jq -en --arg t "[upstream] kernel: the watch cannot read its source" --arg p "$(jq -r .pattern "$P/issues/kernel-source-failed.close")" '$t | test($p)' > /dev/null \
     || fail "a releases.json read again does not close the issue"
+[ "$(jq -r '.comment + "|" + .keep' "$P/issues/kernel.close")" = "The pin has moved to a live series.|" ] || fail "a done EOL issue is closed without its comment: $(cat "$P/issues/kernel.close")"
 jq '.releases[1].iseol = true' "$WORK/releases.json" > "$WORK/ended.json"; serve https://www.kernel.org/releases.json "$WORK/ended.json"
 P="$(plan eol-ended)"
 [ "$(jq -r .title "$P/issues/kernel-extra.json")" = "[upstream] kernel: series 7.2 is EOL" ] || fail "an ended series did not open its issue: $(ls "$P/issues")"
+[ "$(jq -r .keep "$P/issues/kernel.close")" = "[upstream] kernel: series 7.2 is EOL" ] || fail "the ended series' own issue is not kept: $(cat "$P/issues/kernel.close")"
 serve https://www.kernel.org/releases.json "$WORK/releases.json"
 echo "plan end of life: ok"
 

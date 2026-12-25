@@ -95,10 +95,11 @@ src_extra_issues() {
 }
 
 # An EOL issue of a series no longer pinned, or no longer ended, is done; the retired job's
-# "[kernel] <series> is EOL" title counts too. Prints <title regex>\t<title to keep>\t<comment>.
+# "[kernel] <series> is EOL" title counts too. Prints <title regex>\t<comment>\t<title to keep>:
+# the title is last because it may be empty, and read takes two tabs in a row for one.
 src_stale_issues() {
     local series
     series="$("$PIN_SCRIPT" eol)"
     printf '%s\t%s\t%s\n' '^(\[upstream\] kernel: series|\[kernel\]) [0-9.]+ is EOL$' \
-        "${series:+$(_eol_title "$series")}" "The pin has moved to a live series."
+        "The pin has moved to a live series." "${series:+$(_eol_title "$series")}"
 }
