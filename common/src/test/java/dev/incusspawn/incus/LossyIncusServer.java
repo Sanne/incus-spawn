@@ -57,6 +57,8 @@ final class LossyIncusServer implements AutoCloseable {
         TRUNCATE_CHUNKED,
         /** Read the request (plain or upgrade), then close without a single byte of response. */
         CLOSE_BEFORE_RESPONSE,
+        /** Close the first connection after one byte of its request; serve the later ones. */
+        CLOSE_FIRST_MID_REQUEST,
         /** Refuse WebSocket upgrades with 403. */
         REJECT_UPGRADE
     }
@@ -233,14 +235,15 @@ final class LossyIncusServer implements AutoCloseable {
                 var conn = server.accept();
                 accepted.add(conn);
                 connectionsAccepted.incrementAndGet();
-                Thread.ofVirtual().start(() -> serve(conn));
+                boolean first = accepted.size() == 1;
+                Thread.ofVirtual().start(() -> serve(conn, first));
             } catch (IOException e) {
                 return;
             }
         }
     }
 
-    private void serve(SocketChannel conn) {
+    private void serve(SocketChannel conn, boolean first) {
         try {
             if (fault == Fault.SILENT_ON_ACCEPT) {
                 parkUntilClosed(conn);
@@ -248,6 +251,11 @@ final class LossyIncusServer implements AutoCloseable {
             }
             var in = Channels.newInputStream(conn);
             var out = Channels.newOutputStream(conn);
+            if (first && fault == Fault.CLOSE_FIRST_MID_REQUEST) {
+                in.read();
+                conn.close();
+                return;
+            }
             while (true) {
                 var req = Request.read(in);
                 if (req == null) break; // client closed

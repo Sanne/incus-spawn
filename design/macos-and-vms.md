@@ -134,7 +134,10 @@ That single fault surfaced in two directions and shaped several design choices:
   It reads a head a byte at a time, so every path hands it the socket through `UnixSocketTransport.socketInput`, the read-ahead WebSocket frames use (#1650).
   A bare channel stream cost a read call per head byte: `isx list -q` made 331 one-byte reads for its one request.
   A pooled connection keeps the read-ahead it opened with for its whole life, since what it read past one response belongs to the next.
-  Every early EOF is an `EOFException` (EOF before the first byte is `NoResponseException`, which the keep-alive path maps to its retry-safe stale case), and malformed numbers are `IOException`s rather than runtime exceptions that escape callers' handlers.
+  Every early EOF is an `EOFException` (EOF before the first byte is `NoResponseException`), and malformed numbers are `IOException`s rather than runtime exceptions that escape callers' handlers.
+  A connection that closed with no answer does not show that the request did not run: Incus may have run it and restarted, or the tunnel dropped the answer.
+  So the keep-alive path sends a request once more only when its write failed, since Incus then never received the whole of it, or when it is a read.
+  A change whose answer was lost fails instead, and the person sees an error for something that may have happened, which is better than doing it twice unseen.
   WebSocket frames follow the same rule (EOF inside a frame is an error; EOF between frames is end-of-stream).
   The WebSocket connect + handshake is bounded by the transport timeout like any request, since a wedged tunnel accepts the connection and then never answers.
   Only the handshake is bounded -- an open exec or shell socket legitimately stays quiet, and its liveness comes from the keepalive pings.
