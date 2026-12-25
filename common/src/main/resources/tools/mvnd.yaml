@@ -13,18 +13,18 @@ packages:
   - bash-completion
 
 downloads:
-  - url: https://archive.apache.org/dist/maven/mvnd/1.0.6/maven-mvnd-1.0.6-linux-amd64.zip
-    sha256: 1a1c2ad0de53669c6d2bf64e2b6bcc7cb96f592c543230f00b4209002b19083c
+  - url: https://archive.apache.org/dist/maven/mvnd/1.1.0/maven-mvnd-1.1.0-linux-amd64.zip
+    sha256: b0f3bc80db8f0f893459919802a3e5910540ee6dba7a7150c4b7ac751c5b1cdb
     arch: x86_64
     extract: /opt
     links:
-      /opt/maven-mvnd-1.0.6-linux-amd64/bin/mvnd: /usr/local/bin/mvnd
-  - url: https://archive.apache.org/dist/maven/mvnd/1.0.6/maven-mvnd-1.0.6-linux-aarch64.zip
-    sha256: f23c319112f9f1ac50082eed2768f24551420fd2f31773045679de1e831588b7
+      /opt/maven-mvnd-1.1.0-linux-amd64/bin/mvnd: /usr/local/bin/mvnd
+  - url: https://archive.apache.org/dist/maven/mvnd/1.1.0/maven-mvnd-1.1.0-linux-aarch64.zip
+    sha256: 5e8234894e0310e0db8964d67b8eeb6277eeedf0627ee3b4484b8248e92b845f
     arch: aarch64
     extract: /opt
     links:
-      /opt/maven-mvnd-1.0.6-linux-aarch64/bin/mvnd: /usr/local/bin/mvnd
+      /opt/maven-mvnd-1.1.0-linux-aarch64/bin/mvnd: /usr/local/bin/mvnd
 
 run:
   - mvnd --completion bash > /usr/share/bash-completion/completions/mvnd
