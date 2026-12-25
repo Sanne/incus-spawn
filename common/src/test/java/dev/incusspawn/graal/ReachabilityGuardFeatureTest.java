@@ -80,4 +80,16 @@ class ReachabilityGuardFeatureTest {
             assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
         }
     }
+
+    @Test
+    void aMissingWindowsClassFailsTheCliBuildAndAMissingArcClassDoesNot() {
+        // A bare mock finds no class, as when a library is absent or has renamed its class.
+        var access = org.mockito.Mockito.mock(org.graalvm.nativeimage.hosted.Feature.AfterAnalysisAccess.class);
+        var violations = new ArrayList<String>();
+        ReachabilityGuardFeature.checkCliClasses(access, violations);
+        assertEquals(ReachabilityGuardFeature.CLI_WINDOWS_ONLY_CLASSES.size(), violations.size(), violations::toString);
+        for (var name : ReachabilityGuardFeature.CLI_WINDOWS_ONLY_CLASSES) {
+            assertTrue(violations.stream().anyMatch(v -> v.contains(name)), name);
+        }
+    }
 }

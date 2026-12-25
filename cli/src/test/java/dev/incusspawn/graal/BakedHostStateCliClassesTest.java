@@ -2,7 +2,9 @@ package dev.incusspawn.graal;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import java.lang.reflect.Modifier;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * The guard's CLI-only heap types are on the CLI's class path, never on {@code common}'s, so their
@@ -13,9 +15,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 class BakedHostStateCliClassesTest {
 
     @Test
-    void everyCliForbiddenHeapTypeIsOnTheCliClassPath() throws Exception {
+    void everyCliForbiddenHeapTypeIsAConcreteClassOnTheCliClassPath() throws Exception {
         for (var className : BakedHostStateFeature.CLI_FORBIDDEN_HEAP_TYPES) {
-            assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
+            var type = Class.forName(className, false, getClass().getClassLoader());
+            // The guard compares an object's own class name, which is never an abstract class's
+            assertFalse(Modifier.isAbstract(type.getModifiers()), className + " is abstract: list its subclasses");
         }
     }
 }

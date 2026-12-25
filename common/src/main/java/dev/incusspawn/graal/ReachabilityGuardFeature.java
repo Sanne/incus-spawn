@@ -51,6 +51,7 @@ public class ReachabilityGuardFeature implements Feature {
             new MethodTarget("dev.incusspawn.vm.VmManager", "stop"),
             new MethodTarget("dev.incusspawn.vm.VmManager", "ensureRunning"),
             new MethodTarget("dev.incusspawn.vm.VmManager", "restart"),
+            new MethodTarget("dev.incusspawn.vm.VmDisk", "read"),
             new MethodTarget("dev.incusspawn.util.MacKeychainTrust", "read"));
 
     /** Linux-only classes that constant-folding {@code Platform.IS_LINUX} must prune from macOS binaries. */
@@ -71,14 +72,21 @@ public class ReachabilityGuardFeature implements Feature {
     static final List<String> PROXY_FORBIDDEN_CLASSES = List.of(
             "dev.incusspawn.incus.InteractiveShell",
             "dev.incusspawn.incus.ShellStatusBar",
-            "dev.incusspawn.tool.BackgroundDownloads");
+            "dev.incusspawn.incus.Terminfo",
+            "dev.incusspawn.incus.TmuxSplit",
+            "dev.incusspawn.lifecycle.BranchFlow",
+            "dev.incusspawn.lifecycle.InstanceLifecycle",
+            "dev.incusspawn.tool.BackgroundDownloads",
+            "dev.incusspawn.tool.SkillsCache");
 
     /**
      * CLI/build-only methods in {@code common} whose declaring class has a tiny shared helper used
-     * by the proxy (for example, {@code Upstream} parses {@code Retry-After} via {@code DownloadCache.retryAfter}).
+     * by the proxy: {@code Upstream} parses {@code Retry-After} via {@code DownloadCache.retryAfter}, and
+     * loading a tool definition checks its skill pin with {@code PinnedSkills.repoProblem} and its siblings.
      */
     static final List<MethodTarget> PROXY_FORBIDDEN_METHODS = List.of(
-            new MethodTarget("dev.incusspawn.tool.DownloadCache", "download"));
+            new MethodTarget("dev.incusspawn.tool.DownloadCache", "download"),
+            new MethodTarget("dev.incusspawn.tool.PinnedSkills", "fetch"));
 
     /** Additional classes that must stay out of the Linux proxy binary once macOS VM code is pruned. */
     static final List<String> PROXY_LINUX_FORBIDDEN_CLASSES = List.of(
@@ -131,10 +139,7 @@ public class ReachabilityGuardFeature implements Feature {
         if (macOs) {
             for (var name : MACOS_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "Linux-only", violations);
         }
-        if (isCli) {
-            for (var name : CLI_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI stays CDI-free", violations);
-            for (var name : CLI_WINDOWS_ONLY_CLASSES) checkClassUnreachable(access, name, "Windows-only", violations);
-        }
+        if (isCli) checkCliClasses(access, violations);
         if (isProxy) {
             for (var name : PROXY_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI/build-only", violations);
             for (var target : PROXY_FORBIDDEN_METHODS) checkMethodUnreachable(access, target, "CLI/build-only", violations);
@@ -152,6 +157,12 @@ public class ReachabilityGuardFeature implements Feature {
                     + String.join("\n  ", violations)
                     + "\nCheck Platform.isMacOS()/isLinux() guards, module dependencies, and -Dsvm.targetName=Linux.");
         }
+    }
+
+    static void checkCliClasses(AfterAnalysisAccess access, List<String> violations) {
+        for (var name : CLI_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI stays CDI-free", false, violations);
+        // tamboui's panama jar is on the CLI classpath: a missing class means it moved or was renamed.
+        for (var name : CLI_WINDOWS_ONLY_CLASSES) checkClassUnreachable(access, name, "Windows-only", true, violations);
     }
 
     private void checkLinuxOsNameEliminated(AfterAnalysisAccess access, List<String> violations) {
@@ -207,8 +218,13 @@ public class ReachabilityGuardFeature implements Feature {
 
     private static void checkClassUnreachable(AfterAnalysisAccess access, String className,
                                               String why, List<String> violations) {
+        checkClassUnreachable(access, className, why, isOwn(className), violations);
+    }
+
+    private static void checkClassUnreachable(AfterAnalysisAccess access, String className,
+                                              String why, boolean mustExistOnClassPath, List<String> violations) {
         Class<?> clazz = access.findClassByName(className);
-        if (clazz == null && isOwn(className)) {
+        if (clazz == null && mustExistOnClassPath) {
             notFound(className, why, violations);
             return;
         }

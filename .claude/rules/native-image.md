@@ -74,7 +74,8 @@ Registered via `--features=` in both modules' `application.properties`, comma-es
 - **`ReachabilityGuardFeature`** aborts the build when a method or class that must be pruned is reachable after analysis: the other OS's code, the other binary's, and on Linux the `uname()` behind `os.name`.
   Its list in the class is the only one; when a change makes something unreachable on purpose, add it there (design/native-image.md "Build-time initialization must not capture host paths").
   A library class it names must also be resolved by a test whose class path holds that library: `ReachabilityGuardFeatureTest` in `common`, or `ReachabilityGuardCliClassesTest` in `cli` for a CLI dependency such as tamboui.
-  The build reports a class it cannot find as `not on the class path` and checks nothing (design/native-image.md "Build-time initialization must not capture host paths").
+  The build fails when it cannot find an isx class or a tamboui class the guard names, since a rename would leave the check with nothing to look at.
+  It reports only a class that may be absent by design, ArC's or the JDK's, as `not on the class path`, and does not check it (design/native-image.md "Build-time initialization must not capture host paths").
 - **`PlatformRoleFeature`** — aborts the build unless `Platform.isMacOS()` and `isLinux()` match the image's target OS (`org.graalvm.nativeimage.Platform`).
   The role decides whether the proxy keeps the Linux address check, so a Linux binary in macOS's role would drop it (#1800).
   It catches an `os.name` given to the builder and a `Platform` other than the one compiled from `common`, such as the macOS-role test build's.
