@@ -322,7 +322,7 @@ Until it can, the watch does not report such a change. Bumps of \`$i\` and of ev
         [[ -n "$title" ]] || continue
         issue_file "$out" "$i" extra "$title" "$body" "$(item "$i" judgement design)"
     done < "$out/$i.extra"
-    while IFS=$'\t' read -r pattern keep comment; do
+    while IFS=$'\t' read -r pattern comment keep; do
         [[ -n "$pattern" ]] || continue
         close_file "$out" "$i" "$pattern" "$keep" "$comment"
     done < "$out/$i.stale"
