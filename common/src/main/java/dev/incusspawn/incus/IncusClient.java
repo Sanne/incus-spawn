@@ -848,10 +848,36 @@ public class IncusClient {
     /** {@link #consoleLog}, but null when it could not be read rather than "". */
     public Printed consoleLogOrNull(String name) {
         try {
-            return printedOrNull(http().getTextOrNull("/1.0/instances/" + name + "/console"));
+            var log = http().getTextOrNull("/1.0/instances/" + name + "/console");
+            return log == null ? null : vmConsole(log);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** The size of the ring QEMU keeps a VM's console in between two reads, as Incus sets it. */
+    static final int VM_CONSOLE_RING = 1024 * 1024;
+
+    /** Stands for the agent's failure in a part of the log that {@link #vmConsole} drops; reads as one to {@link VmAgentFailure}. */
+    static final String VM_CONSOLE_FAILURE_DROPPED = "Failed to start incus-agent.service (isx left out the start of this log)\n";
+
+    /**
+     * A VM's console {@code log}, which knows where it may be cut (#3597). Each read empties QEMU's ring
+     * into Incus's file, and a ring that overflowed since the read before gives a whole ring's worth
+     * whose first line lost its start, wherever in the file that falls. So only the file's last
+     * ring's worth holds no such cut but at its start, and the rest of a longer file is dropped.
+     * The VM may be printing still, so the last line may be unfinished too.
+     * When what is dropped says that the agent failed, a line of isx's own says so in its place: isx
+     * does not restart a VM whose agent failed ({@link VmAgentFailure#unrecoveredLines}).
+     */
+    static Printed vmConsole(String log) {
+        var bytes = log.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (bytes.length < VM_CONSOLE_RING) return Printed.of(log).unfinished();
+        var end = new String(bytes, bytes.length - VM_CONSOLE_RING, VM_CONSOLE_RING, java.nio.charset.StandardCharsets.UTF_8);
+        var kept = Printed.endOf(end).unfinished();
+        boolean failureDropped = VmAgentFailure.unrecoveredLines(kept).isEmpty()
+                && !VmAgentFailure.unrecoveredLines(Printed.of(log).unfinished()).isEmpty();
+        return failureDropped ? Printed.endsOf("", VM_CONSOLE_FAILURE_DROPPED, end).unfinished() : kept;
     }
 
     private static Printed printedOrNull(String log) {
