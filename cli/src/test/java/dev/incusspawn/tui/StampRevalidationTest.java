@@ -86,7 +86,8 @@ class StampRevalidationTest {
         tui.loader.accountingPool = name -> pool;
         var request = tui.loader.beginReload();
         tui.loader.applyReload(new ListingLoader.ReloadRead(request, layers(parent, child),
-                tui.toolDefLoader.readFresh(null), InstanceListing.collectEntries(daemon.client().listJson()), "default", true, true, null, null, 0, null));
+                tui.toolDefLoader.readFresh(null), new dev.incusspawn.config.SpawnConfig(),
+                InstanceListing.collectEntries(daemon.client().listJson()), "default", true, true, null, null, 0, null));
 
         assertEquals(1, queued.size());
         assertTrue(pool.events.isEmpty(), "read or stamped the pool on the UI thread: " + pool.events);

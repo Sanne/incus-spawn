@@ -694,11 +694,14 @@ class TuiBackgroundRefreshTest {
     /**
      * With the production {@link ToolDefLoader} (which reads {@code config.yaml} for search paths),
      * a full reload reads tool definitions off the UI thread and swaps them in on the tick without
-     * touching {@code config.yaml} or disk on the UI thread.
+     * reading {@code config.yaml} on the UI thread.
      */
     @Test
     void aFullReloadWithProductionToolDefLoaderReadsConfigAndToolsOffTheUiThread() throws Exception {
+        // A built template with a definition fingerprint, so its row is compared with the tools' fingerprints.
         var daemon = new FakeIncusDaemon()
+                .instance("tpl-minimal", "container", "Stopped", Map.of(
+                        Metadata.TYPE, Metadata.TYPE_BASE, Metadata.DEFINITION_SHA, "stale"))
                 .instance("ws", "container", "Stopped", Map.of(
                         Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
         var reloads = new ArrayList<Runnable>();
@@ -711,11 +714,14 @@ class TuiBackgroundRefreshTest {
         dev.incusspawn.util.UiThread.within(() -> tui.handleEvent(KeyEvent.ofChar('r'), runner));
         assertEquals(1, reloads.size());
 
+        daemon.instance("ws", "container", "Running", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+
         // Run the off-thread reload (leaving UI thread, as fullReloadRunner's virtual thread does).
         dev.incusspawn.util.UiThread.leaving(reloads.removeFirst()).run();
 
-        // Applying the completed reload on the UI thread must not read config.yaml or scan disk.
+        // Applying the completed reload on the UI thread must not read config.yaml.
         assertTrue(dev.incusspawn.util.UiThread.within(() -> tui.handleEvent(TickEvent.of(1), runner)));
-        assertEquals("Stopped", tui.entries.getFirst().status());
+        assertEquals("Running", tui.entries.getFirst().status());
     }
 }

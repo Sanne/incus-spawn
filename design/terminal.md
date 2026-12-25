@@ -460,7 +460,7 @@ Running `reloadData()` per event would stall the UI during bursts (`isx clean`, 
 So events and the TUI's own background tasks (both intermediate pending-operation markers and completion refreshes) drive a *light* refresh: the instance listing and pool usage are fetched on a background thread and merged on the UI thread with the definitions already in memory, reusing the last full reload's disk-accounting results.
 Definitions cannot change because an instance did, and the accounting reads are deliberately on their own cadence ("the privileged read is rare, not per-refresh").
 Full reloads remain on `r` and on TUI re-entry, so `render()` no longer runs `reloadData()`, and a generation counter discards a light result that a full reload overtook.
-A full reload asked for while the TUI draws (`r`, Ctrl+L, a clean that freed space) reads the template and tool definitions, the listing, the pool and the accounting status on a background thread, and the tick merges what it read, so the screen stays live meanwhile (#3273).
+A full reload asked for while the TUI draws (`r`, Ctrl+L, a clean that freed space) reads the template and tool definitions, `config.yaml`, the listing, the pool and the accounting status on a background thread, and the tick merges what it read, so the screen stays live meanwhile (#3273).
 A press while one runs is served by it, and light refreshes wait for it, since it reads the listing too.
 The merge and the rare rfer probe of a template never measured stay on the UI thread.
 The merge also publishes the tool definitions that were read (`ToolDefLoader.publish`), in the same step that adds the stamps' fallback tools: the tool loader is shared, and a key must never find those missing between the two.

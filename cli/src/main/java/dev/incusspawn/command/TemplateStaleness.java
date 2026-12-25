@@ -130,7 +130,12 @@ public final class TemplateStaleness {
      * what a build stamps. A tool whose feature is off is not installed, so it has none (#1142).
      */
     public static Map<String, String> toolFingerprints(Collection<ImageDef> defs, ToolDefLoader loader) {
-        var config = SpawnConfig.load();
+        return toolFingerprints(defs, loader, SpawnConfig.load());
+    }
+
+    /** {@link #toolFingerprints(Collection, ToolDefLoader)} over a {@code config} the caller already read. */
+    public static Map<String, String> toolFingerprints(Collection<ImageDef> defs, ToolDefLoader loader,
+                                                       SpawnConfig config) {
         var rawFps = new TreeMap<String, String>();
         var depMap = new TreeMap<String, List<String>>();
         var visited = new HashSet<String>();
