@@ -699,6 +699,7 @@ Three rests of a key are still shown when its `BEGIN` line was dropped and no `E
 
 **A command isx stopped may be cut in its last line** (#3597).
 `Subprocess` marks what a process printed as `Printed.unfinished` whenever the process did not exit by itself, or when reading its output failed, and `GitProcess` does the same for a Git it stopped.
+A guest command that ended with no exit code is marked too, since the instance or the connection may have gone while it printed (`ExecResult`, `GuestExec.Outcome.Exited`, `TailBuffer.text(int)`, `Container.execLines`).
 What is shown then leaves out a last line with no line feed, unless it ends in blank space.
 A prompt such as `Password: ` does, and it often says why the command hung.
 No credential the scrub knows is cut there, since none but a private key holds blank space, and a key is redacted from its `BEGIN` line on.

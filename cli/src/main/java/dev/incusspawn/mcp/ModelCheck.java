@@ -60,7 +60,7 @@ final class ModelCheck {
         var out = new dev.incusspawn.util.TailBuffer(64 * 1024);
         var err = new dev.incusspawn.util.TailBuffer(64 * 1024);
         var exit = backend.exec(instance, script(model), null, out, err);
-        var refusal = refusal(exit, out.text(), err.text());
+        var refusal = refusal(exit, out.text(exit), err.text(exit));
         if (refusal != null) {
             throw new ToolError(ToolError.Code.REFUSED, "model '" + model + "' cannot be used in " + instance + " with the account its "
                     + "template '" + template + "' uses: " + refusal + ". Leave model unset for the template's own "
@@ -103,7 +103,7 @@ final class ModelCheck {
             // not a result: the exit code and stderr say what happened
         }
         if (exit == 0 && success && !isError && result != null) return null;
-        var detail = (!err.isBlank() ? err.scrubbed().strip() : out.scrubbed().lastFilledLine()).text();
+        var detail = (!err.showsNothing() ? err.scrubbed().strip() : out.scrubbed().lastFilledLine()).text();
         var why = isError && result != null && !result.isBlank() ? Printed.of(result).toString()
                 : exit == 0 ? "Claude Code did not report a successful result" + (detail.isEmpty() ? "" : ": " + detail)
                 : exit == 124 ? "Claude Code did not answer within " + TIMEOUT_SECONDS + " seconds"

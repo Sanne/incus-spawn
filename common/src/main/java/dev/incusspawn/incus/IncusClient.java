@@ -258,9 +258,17 @@ public class IncusClient {
 
     /**
      * How a command ended: {@code noExit} says why, in Incus's words, when it has no exit code
-     * ({@code exitCode} -1), and is null otherwise or when no reason is known (#3414).
+     * ({@code exitCode} -1), and is null otherwise or when no reason is known (#3414). Without one the
+     * output may have been lost before its end, so its last line may be cut ({@link Printed#unfinished}).
      */
     public record ExecResult(int exitCode, Printed stdout, Printed stderr, String noExit) {
+        public ExecResult {
+            if (noExit != null) {
+                stdout = stdout.unfinished();
+                stderr = stderr.unfinished();
+            }
+        }
+
         /** The streams as they were printed. */
         public ExecResult(int exitCode, String stdout, String stderr, String noExit) {
             this(exitCode, Printed.of(stdout), Printed.of(stderr), noExit);

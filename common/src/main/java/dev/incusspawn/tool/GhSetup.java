@@ -394,7 +394,7 @@ public class GhSetup implements ToolSetup {
             }
         }
         if (!result.success() || result.stdout().isBlank()) {
-            var detail = result.stderr().isBlank() ? "" : " (" + result.stderr() + ")";
+            var detail = result.stderr().showsNothing() ? "" : " (" + result.stderr() + ")";
             if (required || tokenConfigured) {
                 throw new IncusException("Could not determine git identity from GitHub" + detail);
             }
@@ -456,7 +456,7 @@ public class GhSetup implements ToolSetup {
         var login = result.success() ? result.stdout().forParsing().strip() : "";
         if (dev.incusspawn.git.RepoRemotes.validLogin(login)) return login;
         if (!tokenConfigured) return null;
-        var detail = result.stderr().isBlank() ? "" : " (" + result.stderr() + ")";
+        var detail = result.stderr().showsNothing() ? "" : " (" + result.stderr() + ")";
         throw new IncusException("Could not ask GitHub for the account's login" + detail);
     }
 

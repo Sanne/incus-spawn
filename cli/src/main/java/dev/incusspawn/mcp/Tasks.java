@@ -1174,7 +1174,7 @@ final class Tasks {
         var exit = backend.exec(instance, script, in, out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
-                    + "): " + err.text());
+                    + "): " + err.text(exit));
         }
         if (out.overflowed) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx's task control script in " + instance

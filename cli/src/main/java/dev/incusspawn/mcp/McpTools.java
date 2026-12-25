@@ -1185,7 +1185,7 @@ final class McpTools {
                 stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "could not ask about it in " + instance + " (exit " + exit + "): "
-                    + err.text());
+                    + err.text(exit));
         }
         return AskScript.parse(out.text().forParsing());
     }
