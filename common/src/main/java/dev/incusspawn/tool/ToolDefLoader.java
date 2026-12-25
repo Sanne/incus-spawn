@@ -79,49 +79,43 @@ public class ToolDefLoader {
             new CodexSetup(), new CopilotSetup(), new GeminiSetup(), new OpencodeSetup(), new AntigravitySetup()
     );
 
+    private record Builtins(Map<String, YamlToolSetup> setups, Map<String, String> filesByName) {}
+
     /**
-     * Built-in YAML tool definitions, parsed once at class-init (image-build time in native binaries)
-     * with their content fingerprints and account shapes precomputed. None of these definitions
-     * depends on host paths, environment, or user configuration; user, search-path and project-local
-     * layers still override them at runtime in {@link #load()}.
+     * Built-in YAML tool definitions and filename index, parsed once at class-init (image-build
+     * time in native binaries) with their content fingerprints and account shapes precomputed. None
+     * of these definitions depends on host paths, environment, or user configuration; user,
+     * search-path and project-local layers still override them at runtime in {@link #load()}.
      */
     // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
-    private static final Map<String, YamlToolSetup> BUILTIN_SETUPS = loadBuiltinSetups();
+    private static final Builtins BUILTINS = loadBuiltinIndex();
+    private static final Map<String, YamlToolSetup> BUILTIN_SETUPS = BUILTINS.setups();
+    private static final List<String> BUILTIN_TOOL_NAMES = List.copyOf(BUILTINS.filesByName().keySet());
 
     /**
      * The resource file the built-in YAML tool {@code name} is read from, under {@link #RESOURCE_DIR},
      * or null when no built-in YAML tool has that name.
      */
     public static String builtinToolFilename(String name) {
-        return BuiltinFiles.BY_NAME.get(name);
+        return BUILTINS.filesByName().get(name);
     }
 
     /** The names of the built-in YAML tools, in the order of {@link #BUILTIN_TOOLS}. */
     public static List<String> builtinToolNames() {
-        return List.copyOf(BuiltinFiles.BY_NAME.keySet());
+        return BUILTIN_TOOL_NAMES;
     }
 
-    /** Each built-in YAML tool's resource file, by the name the file gives it. */
-    private static final class BuiltinFiles {
-        static final Map<String, String> BY_NAME = index();
-
-        private static Map<String, String> index() {
-            var byName = new LinkedHashMap<String, String>(BUILTIN_TOOLS.size() * 2);
-            for (var filename : BUILTIN_TOOLS) {
-                try (var is = ToolDefLoader.class.getClassLoader().getResourceAsStream(RESOURCE_DIR + filename)) {
-                    if (is == null) continue;
-                    var name = ToolDef.loadFromStream(is).getName();
-                    if (name != null) byName.putIfAbsent(name, filename);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to load built-in tool " + filename, e);
-                }
-            }
-            return Collections.unmodifiableMap(byName);
-        }
+    /** The description of the built-in YAML tool {@code name}, or {@code ""} when it has none. */
+    public static String builtinDescription(String name) {
+        var setup = BUILTIN_SETUPS.get(name);
+        if (setup == null) return "";
+        var description = setup.description();
+        return description == null ? "" : description;
     }
 
-    private static Map<String, YamlToolSetup> loadBuiltinSetups() {
-        var map = new LinkedHashMap<String, YamlToolSetup>(BUILTIN_TOOLS.size() * 2);
+    private static Builtins loadBuiltinIndex() {
+        var setups = new LinkedHashMap<String, YamlToolSetup>(BUILTIN_TOOLS.size() * 2);
+        var filesByName = new LinkedHashMap<String, String>(BUILTIN_TOOLS.size() * 2);
         for (var filename : BUILTIN_TOOLS) {
             try (var is = ToolDefLoader.class.getClassLoader().getResourceAsStream(RESOURCE_DIR + filename)) {
                 if (is == null) {
@@ -131,13 +125,14 @@ public class ToolDefLoader {
                 if (def.getName() != null) {
                     // Precompute SHA-256 content fingerprint into the image heap as well.
                     def.contentFingerprint();
-                    map.put(def.getName(), new YamlToolSetup(def));
+                    setups.put(def.getName(), new YamlToolSetup(def));
+                    filesByName.putIfAbsent(def.getName(), filename);
                 }
             } catch (IOException e) {
                 throw new UncheckedIOException("Failed to load built-in tool " + filename, e);
             }
         }
-        return Collections.unmodifiableMap(map);
+        return new Builtins(Collections.unmodifiableMap(setups), Collections.unmodifiableMap(filesByName));
     }
 
     private static final Path PROJECT_TOOLS_DIR = Path.of(".incus-spawn/tools");

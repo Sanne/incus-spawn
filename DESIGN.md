@@ -48,7 +48,8 @@ Other sandboxes for coding agents make it differently, and `docs/SANDBOXES.md`, 
   An inner `sg <primary group>` gives back the primary group the outer one took, so the files init writes stay in the user's group, with `incus-admin` kept as a supplementary one.
   Without `sg`, which Arch-family distros removed, Storage & Network still stops and asks for a new login.
   Talking to the socket through `sudo` was rejected: it needs a relay such as `socat`, which a fresh host may not have.
-  Every other command does the same through `GroupContinuation`, `isx mcp` included, since an agent started before the root script cannot log in again (#2167).
+  Every other command that may reach Incus does the same through `GroupContinuation`, `isx mcp` included, since an agent started before the root script cannot log in again (#2167).
+  `completion`, `tools` and `validate` never reach Incus, so they run directly, without the check of the socket (`GroupContinuation.SKIP_CONTINUATION`).
   `IncusSpawn.run` asks it before any command runs, so stdin and stdout pass to the continuation untouched.
   On the way to a working socket it costs a `stat` and an `access(2)` per socket path (`IncusClient.socketDenied`); `id` and `sg` run only when the socket refuses this process.
   Init is left to its own continuation, which knows its steps, and `ISX_GROUP_CONTINUED` stops a second one.

@@ -310,9 +310,13 @@ When the socket refuses this process and the user is in the group, `continueInGr
 The probe (`incusConnectivity`, `IncusClient.diagnoseSocket`) connects afresh, since `IncusClient` keeps a failed connect and step 3 must probe for itself.
 The continuation sees `ISX_INIT_CONTINUED`, skips the banner, and `runLinuxSteps` starts it after Incus Installation; it closes with `GROUP_PENDING`.
 `InitGroupContinuationTest` pins it, through `runLinuxSteps` with a fake `host()`, and with `hasSg`, `incusConnectivity`, `ownCommandLine`, `runContinuation` and `exit` as its seams.
-Every other command, `isx mcp` and the TUI included, continues through `GroupContinuation` (#2167), which `IncusSpawn.run` asks before aesh sees the command.
+Every other command that may reach Incus, `isx mcp` and the TUI included, continues through `GroupContinuation` (#2167), which `IncusSpawn.run` asks before aesh sees the command.
 It reads only the socket's permission (`IncusClient.socketDenied`, a `stat` and an `access(2)` per socket path) unless that refuses this process, and marks its child `ISX_GROUP_CONTINUED`.
-`init` is excluded, since its own continuation starts after Incus Installation; `GroupContinuationTest` pins both.
+`GroupContinuation.SKIP_CONTINUATION` lists what is excluded: `init`, since its own continuation starts after Incus Installation, and `completion`, `tools` and `validate`, which never reach Incus.
+Never add a subcommand that needs Incus under one of those: in a session older than the user's `incus-admin` membership it would fail with permission denied, where `sg` helps every other command.
+Take the command off the list in the same change instead.
+`--version` is not excluded, since it asks Incus for the server's version.
+`GroupContinuationTest` pins the continuation and the exclusions.
 Surefire sets `ISX_GROUP_CONTINUED` for every test JVM, since an in-process `IncusSpawn.run` there would otherwise re-run the surefire fork under `sg` (#2201).
 The permission-denied message names `sg incus-admin -c 'isx ...'` beside `newgrp` and a new login, for a session that can do neither.
 

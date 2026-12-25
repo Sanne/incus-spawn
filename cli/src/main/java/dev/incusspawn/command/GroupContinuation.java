@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -20,9 +21,10 @@ import java.util.stream.Collectors;
  * script added the user to {@code incus-admin} is refused by the socket until it logs in again,
  * which an agent cannot do.
  * Init has its own continuation ({@link InitCommand#groupContinuation}), which starts its steps
- * after Incus Installation; this one is for every other command, {@code isx mcp} included.
+ * after Incus Installation; this one is for every other command that may reach Incus,
+ * {@code isx mcp} included, and leaves alone those of {@link #SKIP_CONTINUATION}.
  *
- * <p>Only the socket's permission is checked on every command, a {@code stat} and an
+ * <p>Only the socket's permission is checked on each of those commands, a {@code stat} and an
  * {@code access(2)} per socket path; {@code id} and {@code sg} run only when the socket refuses this process.
  */
 public class GroupContinuation {
@@ -31,6 +33,16 @@ public class GroupContinuation {
     static final String CONTINUED_ENV = "ISX_GROUP_CONTINUED";
 
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
+    /**
+     * Top-level commands that never need the Incus socket (or handle group continuation
+     * themselves, like {@code init}), so they skip the socket probe and never re-exec under {@code sg}.
+     * A subcommand of one of these must not need Incus: the socket would refuse it in a session
+     * older than the user's {@code incus-admin} membership, with no continuation to help.
+     * {@code --version} is not here: it asks Incus for the server's version.
+     */
+    private static final Set<String> SKIP_CONTINUATION = Set.of(
+            "init", "completion", "tools", "validate");
 
     /**
      * Runs {@code args}' command under {@code sg} if {@link #command} says to, and returns its exit
@@ -48,12 +60,12 @@ public class GroupContinuation {
 
     /**
      * The command that runs this one again in the {@code incus-admin} group, or null when it is
-     * not needed or cannot help: the command is init, which continues by itself, or this process
+     * not needed or cannot help: the command is one of {@link #SKIP_CONTINUATION}, or this process
      * is already a continuation, or the socket lets it in, or the user is not in the group, or
      * {@code sg} is missing.
      */
     List<String> command(String[] args) {
-        if (args.length > 0 && args[0].equals("init")) return null;
+        if (args.length > 0 && SKIP_CONTINUATION.contains(args[0])) return null;
         if (continued()) return null;
         if (!socketDenied()) return null;
         if (!configuredGroups().contains("incus-admin") || !hasSg()) return null;
