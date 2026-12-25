@@ -1085,7 +1085,8 @@ public class ImageDef extends DefinitionOrigin {
         return loadAll(searchPaths, ImageDef::warn);
     }
 
-    static Map<String, ImageDef> loadAll(List<String> searchPaths, Consumer<String> warnings) {
+    /** {@link #loadAll(Consumer)} with explicit search paths, avoiding a second read of {@code config.yaml}. */
+    public static Map<String, ImageDef> loadAll(List<String> searchPaths, Consumer<String> warnings) {
         return loadLayers(searchPaths, warnings).defs();
     }
 

@@ -51,7 +51,7 @@ class ActionResolverReposTest {
                 Metadata.PROFILE, TEMPLATE,
                 Metadata.BUILD_SOURCE, new BuildSource(built, Map.of(), Map.of(), Map.of()).toJson()));
         var resolver = new ActionResolver(daemon.client(), new ToolDefLoader(List.of()), List.of(), onDisk);
-        return resolver.buildActionContext(name, resolver.readInstance(name), TEMPLATE).repos().stream()
+        return resolver.collectRepos(resolver.readInstance(name), TEMPLATE).stream()
                 .map(ActionContext.RepoInfo::path).toList();
     }
 

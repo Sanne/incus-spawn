@@ -217,7 +217,15 @@ Only an answer is kept: the entry, or `infocmp` saying the host has none.
 A read that timed out or failed is read again by the next branch or shell, and a guest is remembered as needing nothing only after a real answer.
 What this gives up: a host terminfo entry installed while the TUI runs, and a guest's entry removed meanwhile, are seen only by the next isx process.
 Two related savings on the same path: `GuiPassthrough.removeGui()` returns after one read when the instance has no GUI state (it used to rewrite devices and config and push two empty files on every branch) and folds device and config unsets into one update when GUI state is present, and the setup script polls for the network address every 50 ms rather than every 0.5 s, which was ~400 ms of idle time per branch.
-On the `isx shell`, `isx run` and `isx start` path, `InstancePrep.prepareWithInstance()` reads the instance once and passes that snapshot through repairs, `readyForUse`, GUI health, `ShellPrep` and `ActionResolver`, only re-reading if a repair or start mutated it.
+On the `isx shell`, `isx run` and `isx start` path, `InstancePrep.prepareWithInstance()` reads the instance and `config.yaml` once each, passing both through repairs, `readyForUse`, GUI health, `ShellPrep` and `ActionResolver`, only re-reading the instance if a repair or start mutated it.
+The tools and templates `isx shell` and `isx run` resolve actions from are found through that config's search paths, so entering a running instance reads the file once.
+Starting a stopped one reads it again, for the proofs the start delivers and for how long to wait until the guest is ready.
+What reading it before the start gives up: an account changed in another terminal while a stopped instance starts is not seen by this shell's account reconcile, so Git in the instance keeps the old author until the next `isx shell`, while the proxy already uses the new account's token.
+The CA check has the same window: an instance started while `host-ca: propagate` is turned off elsewhere keeps the host's CAs until its next use.
+`isx branch` accepts the same window.
+A clone's tools and repositories come from its `build-source` stamp, and `ActionResolver` loads the template definitions only when that record is missing or incomplete, or to look up the default action of `isx run`.
+`isx run` takes the instance's stamped address rather than asking `/state`, as `isx shell` does, and does not hold a shell back for the host integrations.
+An action that runs on the host waits for them, since it may use what they register, such as the instance's machine in herdr.
 
 Three kinds of file still go in before the start, because they must be in place at boot: a container's own `/etc/machine-id`, the static `.network` file, and the Wayland profile.d/tmpfiles.d files of a `--gui` branch (or the empty files that clear them, when a branch drops GUI state it inherited).
 All are pushed well before the start.
@@ -487,7 +495,8 @@ Some serial consoles and `script` ptys report 0 rows, and a terminal ignores a s
 There F12 opens no menu and goes to the shell, and a shrink to that size closes an open menu and gives the keys back to the shell.
 It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
-Loading the definitions it needs is paid on every shell instead (docs/dev/PERFORMANCE-NOTES.md "Definitions the shell status bar's menu loads (PR #2976)").
+Loading the tool definitions it needs is paid on every `isx shell` instead.
+The template definitions are loaded only when the instance's build record is missing or incomplete (docs/dev/PERFORMANCE-NOTES.md "Definitions the shell status bar's menu loads (PR #2976)").
 It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
 It is asked only when the read shows it running, so a branch, whose menu comes from the read before its start, shows no address without the stamp.
 F12 opens a quick-action menu populated from tool actions with `shell_menu: true` and a `shortcut` -- only `url` actions, because the menu runs them while the session owns the terminal in raw mode, and a `command` action's process would share that tty with the shell (fighting it for keystrokes and writing past the bar).

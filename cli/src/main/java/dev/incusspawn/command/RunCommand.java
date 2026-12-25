@@ -2,7 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
-import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
@@ -48,21 +48,26 @@ public class RunCommand extends BaseCommand {
 
         // Begun here so it runs beside the preparation: the shell waits for the host's answer
         Terminfo.fromHost(System.getenv("TERM"));
-        var prepared = InstancePrep.prepareInstanceWithMetadata(incus, name);
+        var prepared = InstancePrep.prepareShellWithMetadata(incus, name);
         if (prepared == null) {
             return CommandResult.valueOf(1);
         }
+        try {
+            return run(incus, prepared);
+        } finally {
+            prepared.integrations().finish(BuildOutput.bound());
+        }
+    }
+
+    /** The action, or a shell when there is none to run, in the prepared instance. */
+    CommandResult run(IncusClient incus, InstancePrep.Prepared prepared) {
         var box = InstanceName.of(name);
         var parent = prepared.templateName();
 
-        // Build the action resolver
-        var toolDefLoader = RuntimeServices.toolDefLoader();
-        var cdiTools = RuntimeServices.toolSetups();
-        var imageDefs = ImageDef.loadAll(w -> {});
-        var resolver = new ActionResolver(incus, toolDefLoader, cdiTools, imageDefs);
+        var resolver = prepared.resolver(incus);
 
         // Reuse the post-prep read for the tools, the default action's stamp, the action's context
-        // and the shell (#1159); the context is built only where it is used, since it may ask for /state.
+        // and the shell (#1159).
         var instance = prepared.instance();
         var installedTools = resolver.collectInstalledTools(instance, parent);
         var repos = resolver.collectRepos(instance, parent);
@@ -80,7 +85,7 @@ public class RunCommand extends BaseCommand {
                 else BuildOutput.warn(format("%s.", line(noDefault)), "Opening a shell instead.");
                 var prep = prepared.shellPrep();
                 var through = ZmxSocketForward.interactiveShell(incus, box, "agentuser", prep,
-                        resolver.shellMenu(name, instance, parent, prep.workdir()));
+                        resolver.shellMenu(name, instance, parent, prep.workdir(), installedTools, repos));
                 ShellFarewell.say(box, through);
                 return CommandResult.SUCCESS;
             }
@@ -117,7 +122,7 @@ public class RunCommand extends BaseCommand {
             BuildOutput.step(format("Running action: %s", line(toolAction.label())));
         }
 
-        var context = resolver.buildActionContext(name, instance, parent);
+        var context = resolver.buildActionContext(name, instance, parent, installedTools, repos);
 
         // Execute the action
         var cmd = toolAction.shellCommand(context);
@@ -126,7 +131,7 @@ public class RunCommand extends BaseCommand {
             BuildOutput.step(format("Connecting to %s", box));
             var prep = prepared.shellPrep();
             var shellCmd = cmd.get();
-            var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
+            var updatedPrep = new IncusClient.ShellPrep(
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),
                     prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName(),
                     dev.incusspawn.incus.ShellSession.DEFAULT, prep.instanceId());
@@ -136,7 +141,10 @@ public class RunCommand extends BaseCommand {
             return CommandResult.SUCCESS;
         }
 
-        // Action executes directly (e.g., opens URL, copies to clipboard); it may ask only a terminal
+        // Action executes directly (e.g., opens URL, copies to clipboard) on the host, where it may
+        // need what the integrations register, such as the instance's machine in herdr
+        prepared.integrations().finish(BuildOutput.bound());
+        // It may ask only a terminal
         var prompts = Prompts.terminal();
         var result = toolAction.execute(context, prompts == null ? null : prompts::ask);
         var succeeded = report(result);

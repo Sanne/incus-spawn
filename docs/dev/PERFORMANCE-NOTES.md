@@ -2229,7 +2229,9 @@ It ran three times per process, against the built-in definitions plus `incus-spa
 
 A shell is one process and pays the first column pair once: about 3.5 ms, of which most of the second is loading the tool definitions the first time.
 With only the built-in definitions, `loadAll` takes 0.4-0.5 ms.
-It is paid on every `isx shell` and TUI shell, since the bar is always on; it adds no Incus request.
+When this was measured, every `isx shell` and TUI shell paid it, since the bar is always on; it adds no Incus request.
+Since PR #3713, `isx shell` skips the `loadAll` column when the instance's build record is complete, and still pays for the tools and actions.
+That saving is the column's own figure; the flow was not measured again.
 Not done: deferring it to the first F12, since the bar decides up front whether F12 is its own or the program's from whether the menu has any action.
 
 ## The shell status bar's repaint per output frame (PR #2976)

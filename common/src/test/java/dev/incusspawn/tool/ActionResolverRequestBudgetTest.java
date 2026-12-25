@@ -38,6 +38,13 @@ class ActionResolverRequestBudgetTest {
         return new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(), Map.of());
     }
 
+    /** The context {@code isx run} gives an action, from its one read of the instance. */
+    private static ActionContext runContext(ActionResolver resolver, String name) {
+        var instance = resolver.readInstance(name);
+        return resolver.buildActionContext(name, instance, TEMPLATE,
+                resolver.collectInstalledTools(instance, TEMPLATE), resolver.collectRepos(instance, TEMPLATE));
+    }
+
     private static String buildSource(String tool) {
         var def = new ImageDef();
         def.setTools(List.of(new ToolDef.ToolRef(tool)));
@@ -53,7 +60,7 @@ class ActionResolverRequestBudgetTest {
     }
 
     @Test
-    void aRunningInstanceIsReadOnceAndAskedForItsAddress() {
+    void aRunningInstanceIsReadOnceAndNotAskedForItsAddress() {
         var daemon = new FakeIncusDaemon()
                 .instance(NAME, "container", "Running", Map.of(
                         Metadata.TYPE, Metadata.TYPE_CLONE,
@@ -61,13 +68,12 @@ class ActionResolverRequestBudgetTest {
                         Metadata.NETWORK_MODE, NetworkMode.PROXY_ONLY.name(),
                         Metadata.BUILD_SOURCE, buildSource("some-tool")))
                 .ipFiltering(NAME, "true");
-        var context = resolver(daemon).buildActionContext(NAME, TEMPLATE);
-        assertBudget(2, daemon, "buildActionContext (running)");
+        var context = runContext(resolver(daemon), NAME);
+        assertBudget(1, daemon, "isx run's context (running)");
 
-        assertEquals("GET /1.0/instances/" + NAME + "/state", daemon.requests().get(1));
         assertEquals(MachineType.CONTAINER, context.machineType());
         assertEquals("Running", context.status());
-        assertEquals("10.166.11.20", context.ipv4(), "the address the guest holds, not the stamp");
+        assertEquals("10.166.11.99", context.ipv4(), "the stamped address");
         assertEquals(NetworkMode.PROXY_ONLY.name(), context.networkMode());
         assertEquals(TEMPLATE, context.parent());
         assertEquals(Set.of("some-tool"), context.installedTools(),
@@ -75,27 +81,27 @@ class ActionResolverRequestBudgetTest {
     }
 
     @Test
-    void aFrozenInstanceStillReportsTheAddressItHolds() {
+    void aFrozenInstanceWithoutAStampReportsTheAddressItHolds() {
         // Paused, not stopped: the guest keeps its network, so /state still has the address.
         var daemon = new FakeIncusDaemon()
-                .instance(NAME, "container", "Frozen", Map.of(Metadata.STATIC_IP, "10.166.11.99"))
+                .instance(NAME, "container", "Frozen", Map.of())
                 .ipFiltering(NAME, "true");
-        var context = resolver(daemon).buildActionContext(NAME, TEMPLATE);
-        assertBudget(2, daemon, "buildActionContext (frozen)");
-        assertEquals("10.166.11.20", context.ipv4(), "the address the guest holds, not the stamp");
+        var context = runContext(resolver(daemon), NAME);
+        assertBudget(2, daemon, "isx run's context (frozen, no stamp)");
+        assertEquals("GET /1.0/instances/" + NAME + "/state", daemon.requests().get(1));
+        assertEquals("10.166.11.20", context.ipv4(), "the address the guest holds");
     }
 
     @Test
-    void aStoppedVmFallsBackToItsStaticIpWithoutAskingForState() {
+    void aStoppedVmWithoutAStampIsNotAskedForState() {
         // A stopped guest holds no address, so its /state has nothing to give.
-        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of(
-                Metadata.STATIC_IP, "10.166.11.21"));
-        var context = resolver(daemon).buildActionContext(NAME, TEMPLATE);
-        assertBudget(1, daemon, "buildActionContext (stopped)");
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of());
+        var context = runContext(resolver(daemon), NAME);
+        assertBudget(1, daemon, "isx run's context (stopped)");
 
         assertEquals(MachineType.VM, context.machineType());
         assertEquals("Stopped", context.status());
-        assertEquals("10.166.11.21", context.ipv4());
+        assertEquals("", context.ipv4());
         assertEquals("", context.networkMode());
     }
 
@@ -106,9 +112,9 @@ class ActionResolverRequestBudgetTest {
                 Metadata.BUILD_SOURCE, buildSource("some-tool")));
         var def = new ImageDef();
         def.setTools(List.of(new ToolDef.ToolRef("other-tool")));
-        var context = new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(), Map.of(TEMPLATE, def))
-                .buildActionContext(TEMPLATE, TEMPLATE);
-        assertBudget(1, daemon, "buildActionContext (base template)");
+        var context = runContext(new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(), Map.of(TEMPLATE, def)),
+                TEMPLATE);
+        assertBudget(1, daemon, "isx run's context (base template)");
         assertEquals(Set.of("other-tool"), context.installedTools(), "the definition on disk is authoritative");
     }
 
@@ -117,8 +123,8 @@ class ActionResolverRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container(TEMPLATE, Map.of(
                 Metadata.TYPE, Metadata.TYPE_BASE,
                 Metadata.BUILD_SOURCE, buildSource("some-tool")));
-        var context = resolver(daemon).buildActionContext(TEMPLATE, TEMPLATE);
-        assertBudget(1, daemon, "buildActionContext (base template, YAML deleted)");
+        var context = runContext(resolver(daemon), TEMPLATE);
+        assertBudget(1, daemon, "isx run's context (base template, YAML deleted)");
         assertEquals(Set.of("some-tool"), context.installedTools(), "what it was built with (#868)");
     }
 
@@ -136,16 +142,16 @@ class ActionResolverRequestBudgetTest {
     @Test
     void runResolvesADefaultActionWhoseYamlIsGoneFromOneRead() {
         // isx run on a template whose definitions were deleted: tools from the build source,
-        // the reference from the stamp, and the context to run it in, all from one read (#1159),
-        // plus /state for the address of the running instance isx run always has.
-        var daemon = runningClone(Map.of(Metadata.DEFAULT_ACTION, "some-tool"));
+        // the reference from the stamp, and the context to run it in with its stamped address, all
+        // from one read (#1159).
+        var daemon = runningClone(Map.of(Metadata.DEFAULT_ACTION, "some-tool", Metadata.STATIC_IP, "10.166.11.99"));
         var resolver = new ActionResolver(daemon.client(), new ToolDefLoader(),
                 List.of(new ActionResolverDefaultCommandTest.Tool("some-tool")), Map.of());
         var instance = resolver.readInstance(NAME);
         var tools = resolver.collectInstalledTools(instance, TEMPLATE);
         var action = ActionResolver.findActionByRef(resolver.defaultActionRef(instance, TEMPLATE),
                 resolver.resolveActionsForInstance(NAME, TEMPLATE, tools, List.of()));
-        resolver.buildActionContext(NAME, instance, TEMPLATE);
+        resolver.buildActionContext(NAME, instance, TEMPLATE, tools, List.of());
         IncusClient.ShellPrep.fromInstance(daemon.client(), instance);
         assertInstanceReadOnce(daemon, "isx run's default action (YAML gone)");
         assertEquals("some-tool", action.orElseThrow().toolName(), "the stamped default action");
@@ -162,7 +168,7 @@ class ActionResolverRequestBudgetTest {
         assertNull(resolver.defaultActionRef(instance, TEMPLATE));
         var prep = IncusClient.ShellPrep.fromInstance(daemon.client(), instance);
         resolver.shellMenu(NAME, instance, TEMPLATE, prep.workdir());
-        assertInstanceRequests(daemon, "isx run's shell with no default action", false);
+        assertInstanceReadOnce(daemon, "isx run's shell with no default action");
     }
 
     @Test
@@ -175,7 +181,7 @@ class ActionResolverRequestBudgetTest {
         var resolver = resolver(daemon);
         var shell = resolver.prepareShell(NAME, resolver.readInstance(NAME));
         assertEquals("10.166.11.99", shell.menu().context().ipv4());
-        assertInstanceRequests(daemon, "isx shell's config and status bar menu", false);
+        assertInstanceReadOnce(daemon, "isx shell's config and status bar menu");
     }
 
     private static FakeIncusDaemon runningClone(Map<String, String> extra) {
@@ -185,27 +191,42 @@ class ActionResolverRequestBudgetTest {
         return new FakeIncusDaemon().instance(NAME, "container", "Running", config).ipFiltering(NAME, "true");
     }
 
-    /** The instance read once and its /state once; the shell's subnet check may add its own reads. */
+    /** The instance read once and its /state not at all; the shell's subnet check may add its own reads. */
     private static void assertInstanceReadOnce(FakeIncusDaemon daemon, String flow) {
-        assertInstanceRequests(daemon, flow, true);
-    }
-
-    private static void assertInstanceRequests(FakeIncusDaemon daemon, String flow, boolean state) {
         var instanceRequests = daemon.requests().stream()
                 .filter(r -> r.startsWith("GET /1.0/instances/" + NAME))
                 .toList();
-        var expected = state
-                ? List.of("GET /1.0/instances/" + NAME, "GET /1.0/instances/" + NAME + "/state")
-                : List.of("GET /1.0/instances/" + NAME);
-        assertEquals(expected, instanceRequests, () -> flow + " should read the instance once"
-                + (state ? " and its /state once" : " and not its /state") + ", made:\n  "
+        assertEquals(List.of("GET /1.0/instances/" + NAME), instanceRequests, () -> flow
+                + " should read the instance once and not its /state, made:\n  "
                 + String.join("\n  ", daemon.requests()));
     }
 
     @Test
-    void aMissingInstanceFailsRatherThanYieldingAnEmptyContext() {
+    void aMissingInstanceFailsRatherThanReadingAsEmpty() {
         var resolver = resolver(new FakeIncusDaemon());
-        assertThrows(IncusException.class, () -> resolver.buildActionContext(NAME, TEMPLATE));
         assertThrows(IncusException.class, () -> resolver.readInstance(NAME));
+    }
+
+    @Test
+    void aCloneWithBuildSourceNeverLoadsTemplateDefinitionsForShellOrNamedAction() {
+        var daemon = runningClone(Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.99"));
+        var loads = new java.util.concurrent.atomic.AtomicInteger();
+        var resolver = new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(),
+                () -> {
+                    loads.incrementAndGet();
+                    return Map.of();
+                }, null);
+
+        var instance = resolver.readInstance(NAME);
+        var shell = resolver.prepareShell(NAME, instance);
+        assertEquals("10.166.11.99", shell.menu().context().ipv4());
+
+        var tools = resolver.collectInstalledTools(instance, TEMPLATE);
+        var repos = resolver.collectRepos(instance, TEMPLATE);
+        var context = resolver.buildActionContext(NAME, instance, TEMPLATE, tools, repos);
+        assertEquals("10.166.11.99", context.ipv4());
+        assertEquals(Set.of("some-tool"), context.installedTools());
+        assertEquals(0, loads.get(), "template YAML definitions should not be loaded when BUILD_SOURCE is complete");
+        assertInstanceReadOnce(daemon, "isx shell on a clone with STATIC_IP");
     }
 }

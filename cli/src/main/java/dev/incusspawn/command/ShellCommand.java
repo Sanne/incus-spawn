@@ -1,7 +1,6 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
-import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
@@ -10,7 +9,6 @@ import dev.incusspawn.incus.ShellSession;
 import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.mcp.TaskJoin;
-import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
@@ -90,17 +88,15 @@ public class ShellCommand extends BaseCommand {
     }
 
     /** The shell, or the task's conversation, in the prepared instance. */
-    private CommandResult shell(IncusClient incus, InstancePrep.Prepared prepared, ShellSession shellSession) {
+    CommandResult shell(IncusClient incus, InstancePrep.Prepared prepared, ShellSession shellSession) {
         // Resolved before the shell is prepared: a refusal needs none of it.
         var joined = task ? toJoin(incus) : null;
         if (task && joined == null) return CommandResult.valueOf(1);
         // Names this join, so a refusal in the guest can be told from the conversation ending.
         var nonce = joined != null ? TaskJoin.nonce() : null;
         var command = joined != null ? joined.guestCommand(nonce) : null;
-        var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
-                RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));
         // The shell's config and the status bar's menu from the one read the preparation made
-        var shell = prepared.shell(resolver, name);
+        var shell = prepared.shell(prepared.resolver(incus), name);
         var config = shell.config();
         var prep = shell.prep();
         if (command != null) {

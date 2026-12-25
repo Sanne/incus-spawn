@@ -198,11 +198,11 @@ class InstancePrepTest {
         var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of(
                 Metadata.PARENT, "dev-template", Metadata.STATIC_IP, "10.166.11.99"));
         var incus = daemon.client();
-        var prepared = new InstancePrep.Prepared("dev-template", incus.instanceMetadata(NAME), "the bridge overlaps a route");
+        var prepared = new InstancePrep.Prepared("dev-template", incus.instanceMetadata(NAME), "the bridge overlaps a route",
+                dev.incusspawn.lifecycle.HostIntegration.Pending.NONE, dev.incusspawn.config.SpawnConfig.load());
         daemon.clearRequests();
 
-        var resolver = new dev.incusspawn.tool.ActionResolver(incus, new dev.incusspawn.tool.ToolDefLoader(), List.of(), Map.of());
-        assertEquals("the bridge overlaps a route", prepared.shell(resolver, NAME).prep().subnetDiagnostic(), "isx shell");
+        assertEquals("the bridge overlaps a route", prepared.shell(prepared.resolver(incus), NAME).prep().subnetDiagnostic(), "isx shell");
         assertEquals("the bridge overlaps a route", prepared.shellPrep().subnetDiagnostic(), "isx run");
 
         assertEquals(List.of(), daemon.requests(), () -> String.join("\n", daemon.requests()));
