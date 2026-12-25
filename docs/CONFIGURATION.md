@@ -832,4 +832,6 @@ Build-time caches:
 
 The DNF cache is a volume in the Incus storage pool; every other cache lives under `~/.cache/incus-spawn/`.
 `isx clean cache` removes them all.
+
+After a crash, the proxy itself deletes the partial downloads left behind, within a little over an hour of its next start.
 Nothing expires by age, and only the cache for the domains you name has a size limit; the proxy drops an artifact once a confirmation finds that upstream changed or withdrew it.

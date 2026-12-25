@@ -198,7 +198,7 @@ final class VerifiedArtifactStore {
     static Committed importCopy(Path source, Path artifact, Sidecar checksum,
                              byte[] expected, Instant lookedUp) throws IOException {
         Files.createDirectories(artifact.getParent());
-        var temp = Files.createTempFile(artifact.getParent(), "m2-", ".tmp");
+        var temp = CacheTemps.create(artifact.getParent(), CacheTemps.Kind.M2_COPY);
         try {
             Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
             return commit(temp, artifact, checksum, expected, null, true, NOTHING_ALONGSIDE, lookedUp);
@@ -557,7 +557,7 @@ final class VerifiedArtifactStore {
     /** With a {@code modified} time, the file is named with it already set. */
     private static void writeAtomically(Path target, byte[] content, FileTime modified) throws IOException {
         Files.createDirectories(target.getParent());
-        var temp = Files.createTempFile(target.getParent(), "sc-", ".tmp");
+        var temp = CacheTemps.create(target.getParent(), CacheTemps.Kind.SIDECAR);
         try {
             Files.write(temp, content);
             if (modified != null) Files.setLastModifiedTime(temp, modified);

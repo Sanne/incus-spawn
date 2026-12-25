@@ -219,7 +219,10 @@ class ArtifactCacheHandler {
         return Set.copyOf(domains);
     }
 
-    /** Says where each cache lives, and deletes the caches stored without verification. */
+    /**
+     * Says where each cache lives, and deletes the caches stored without verification and what
+     * unfinished downloads left. Called once this proxy holds its ports.
+     */
     void start() {
         ProxyLog.stdout("Registry cache: " + registryCacheDir() +
                 " (domains: " + REGISTRY_DOMAINS + ")");
@@ -235,6 +238,23 @@ class ArtifactCacheHandler {
         deleteUnverifiedLegacyCaches();
         ProxyLog.stdout("npm cache: " + npmCacheDir() +
                 " (domains: " + NPM_DOMAINS + ")");
+        sweepTemps();
+        upstream.clock.setTimer(vertx, SECOND_SWEEP.toMillis(), id -> sweepTemps());
+    }
+
+    /**
+     * When the temporary files are swept again, once. A supervisor restarts a killed proxy within
+     * seconds, when what it left is too young to be told from a download under way; by now it is
+     * past {@link HostFile#STALE_COPY}.
+     */
+    static final java.time.Duration SECOND_SWEEP = HostFile.STALE_COPY.plusMinutes(5);
+
+    private void sweepTemps() {
+        var roots = List.of(registryCacheDir(), mavenCacheDir(), gradleCacheDir(), npmCacheDir());
+        vertx.executeBlocking(() -> {
+            CacheTemps.sweep(roots, upstream.clock.now());
+            return null;
+        }, false).onFailure(err -> ProxyLog.warn("Could not look for unfinished downloads: " + err.getMessage()));
     }
 
     /** The handler of a domain served from a cache, or null: it sees only requests without a body. */
@@ -971,7 +991,7 @@ class ArtifactCacheHandler {
                 }
                 return vertx.executeBlocking(() -> {
                     Files.createDirectories(cacheFile.getParent());
-                    return Files.createTempFile(cacheFile.getParent(), "dl-", ".tmp");
+                    return CacheTemps.create(cacheFile.getParent(), CacheTemps.Kind.DOWNLOAD);
                 }, false);
             }).compose(temp -> {
                 tempFile = temp;
@@ -1486,7 +1506,7 @@ class ArtifactCacheHandler {
     static Gunzip gunzipBounded(Path file, Path dir, DiskReserve.Claim claim,
                                 java.security.MessageDigest digest) throws IOException {
         var limit = gunzipLimit(Files.size(file));
-        var decompFile = Files.createTempFile(dir, "gz-", ".tmp");
+        var decompFile = CacheTemps.create(dir, CacheTemps.Kind.GUNZIPPED);
         try {
             // The file's stream its own resource, so a bad gzip header does not leave it open
             try (var in = Files.newInputStream(file);

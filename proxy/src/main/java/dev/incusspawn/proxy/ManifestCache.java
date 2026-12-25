@@ -110,7 +110,7 @@ final class ManifestCache {
     static void recordTag(Path tag, String digest) throws IOException {
         if (digest.equals(resolvedDigest(tag))) return;
         Files.createDirectories(tag.getParent());
-        var temp = Files.createTempFile(tag.getParent(), "tag-", ".tmp");
+        var temp = CacheTemps.create(tag.getParent(), CacheTemps.Kind.TAG);
         try {
             Files.writeString(temp, digest, StandardCharsets.US_ASCII);
             Files.move(temp, tag, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
