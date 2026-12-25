@@ -135,6 +135,35 @@ class ProjectCommandTest {
         }
     }
 
+    /** #3620: a create ended by a signal leaves no hidden build running with proofs of the project's accounts. */
+    @Test
+    void anExitRevokesAndDeletesTheBuild() {
+        var hooks = new java.util.ArrayList<Thread>();
+        var real = WorkingCopy.exitHooks;
+        WorkingCopy.exitHooks = hooks::add;
+        try {
+            var incus = preparedClient(true);
+            doAnswer(inv -> {
+                clearInvocations(incus);
+                hooks.getFirst().start();
+                assertTrue(hooks.getFirst().join(java.time.Duration.ofSeconds(20)), "the hook did not end");
+                var order = inOrder(incus);
+                order.verify(incus).configSetAll(eq(BUILD), argThat(set -> "".equals(set.get(Metadata.INSTANCE_PROOF_SHA256))));
+                order.verify(incus).forceStop(BUILD);
+                order.verify(incus).delete(BUILD, true);
+                throw new IncusException("exec failed");
+            }).when(incus).execInContainer(eq(BUILD), eq("agentuser"), contains("git clone"));
+
+            RecordingOutput.during(() -> assertThrows(IncusException.class,
+                    () -> create(incus, config(null, "https://github.com/a/b.git"))));
+
+            assertFalse(incus.exists(BUILD));
+            assertTrue(incus.exists(NAME), "the previous template is kept");
+        } finally {
+            WorkingCopy.exitHooks = real;
+        }
+    }
+
     /** #3224: an instance a person named as the project's build is not deleted as what a create left. */
     @Test
     void aPersonsInstanceUnderTheBuildsNameIsLeftAlone() {

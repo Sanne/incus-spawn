@@ -164,7 +164,9 @@ isx revokes the grant of a failed build before it stops and retains that build, 
 They also register an address and deliver those proofs before cloning repositories, fetching updates or running pre-build commands.
 They retain inherited account pins and baked-identity compatibility checks, and remain untrusted for host routes.
 
-isx revokes those grants when the operation finishes or fails.
+isx revokes those grants when the operation finishes, fails or is interrupted with Ctrl+C.
+An interrupted operation also deletes the instance it was working in, and so does an interrupted `isx update-all`.
+
 On success or failure, cleanup attempts revocation, managed-cache scrubbing, shutdown and address release even if an earlier cleanup step fails.
 A cleanup failure prevents publication; an update keeps the project available for a later retry.
 

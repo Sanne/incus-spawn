@@ -414,6 +414,170 @@ class UpdateAllCommandTest {
         assertFalse(incus.exists(COPY));
     }
 
+    /**
+     * #3620: Ctrl+C or a SIGTERM runs no {@code finally}, so an exit hook revokes the copy's proofs,
+     * then stops and deletes it. Left running, it could use the template's accounts, and no listing
+     * shows it. A real process, since only the JVM's exit shows that a hook is registered.
+     */
+    @Test
+    void anUpdateEndedByASignalRevokesAndDeletesItsCopy(@TempDir Path home) throws Exception {
+        var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Duser.home=" + home, "-cp", System.getProperty("java.class.path"), InterruptedUpdate.class.getName())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try (var out = process.inputReader()) {
+            String line;
+            do line = out.readLine(); while (line != null && !line.equals("updating"));
+            assertEquals("updating", line, "the update did not start");
+            // SIGTERM, which ends the JVM through its hooks as Ctrl+C does; Process.destroy would close its output
+            process.toHandle().destroy();
+            var after = out.lines().filter(l -> l.startsWith("incus: ")).distinct().toList();
+            assertTrue(process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS), "the update did not end");
+            assertEquals(List.of("incus: revoke", "incus: force-stop", "incus: delete"), after);
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    /** An update that hangs in its system update, printing what is done to its copy from then on. */
+    public static final class InterruptedUpdate {
+        public static void main(String[] args) {
+            dev.incusspawn.proxy.ProxyService.replaceAccountRefreshSignal(() -> {});
+            var incus = new UpdateAllCommandTest().incus();
+            doAnswer(inv -> {
+                doAnswer(call -> said("revoke", call)).when(incus).configSetAll(eq(COPY), anyMap());
+                doAnswer(call -> said("force-stop", call)).when(incus).forceStop(COPY);
+                doAnswer(call -> said("delete", call)).when(incus).delete(COPY, true);
+                System.out.println("updating");
+                Thread.sleep(60_000);
+                return OK;
+            }).when(incus).shellExec(COPY, "dnf", "update", "-y");
+            update(incus);
+        }
+
+        private static Object said(String what, org.mockito.invocation.InvocationOnMock call) throws Throwable {
+            System.out.println("incus: " + what);
+            return call.callRealMethod();
+        }
+    }
+
+    /** Runs {@code work} with the exit hooks an update registers recorded, not the JVM's. */
+    private static void withExitHooks(java.util.function.Consumer<List<Thread>> work) {
+        var hooks = new ArrayList<Thread>();
+        var real = WorkingCopy.exitHooks;
+        WorkingCopy.exitHooks = hook -> {
+            if (hooks.stream().anyMatch(h -> h.getState() != Thread.State.NEW)) throw new IllegalStateException("Shutdown in progress");
+            hooks.add(hook);
+        };
+        try {
+            work.accept(hooks);
+        } finally {
+            WorkingCopy.exitHooks = real;
+        }
+    }
+
+    private static void exit(List<Thread> hooks) throws InterruptedException {
+        hooks.getFirst().start();
+        assertTrue(hooks.getFirst().join(java.time.Duration.ofSeconds(20)), "the hook did not end");
+    }
+
+    /** The work's thread outlives the hook's start: it goes on to no other template, and says nothing false. */
+    @Test
+    void anInterruptedUpdateGoesNoFurther() {
+        withExitHooks(hooks -> {
+            var incus = markedTemplate();
+            daemon.instance("tpl-other", "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
+            doAnswer(inv -> {
+                exit(hooks);
+                throw new IncusException("exec failed");
+            }).when(incus).execInContainer(COPY, "agentuser", GuestUpdate.GIT_FETCH_SCRIPT);
+            var resolved = new LinkedHashMap<String, ImageDef>();
+            resolved.put(NAME, null);
+            resolved.put("tpl-other", null);
+
+            var said = RecordingOutput.during(() -> assertThrows(IncusException.class,
+                    () -> new UpdateAllCommand().updateTemplates(incus, resolved, Map.of())));
+
+            assertFalse(incus.exists(COPY));
+            assertEquals("built", daemon.instance(NAME).path("config").pathText(MARK, ""));
+            verify(incus, never()).copy(eq("tpl-other"), anyString(), any(), anyMap());
+            assertEquals(List.of("Interrupted before " + NAME + " was finished."),
+                    said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
+        });
+    }
+
+    /** A start still under way lands after the hook's stop and fails its delete: the next pass removes the copy. */
+    @Test
+    void anExitRemovesACopyThatStartsUnderIt() {
+        withExitHooks(hooks -> {
+            var incus = markedTemplate();
+            doThrow(new IncusException("The instance is currently running")).doCallRealMethod().when(incus).delete(COPY, true);
+            doAnswer(inv -> {
+                exit(hooks);
+                throw new IncusException("exec failed");
+            }).when(incus).execInContainer(COPY, "agentuser", GuestUpdate.GIT_FETCH_SCRIPT);
+
+            RecordingOutput.during(() -> assertThrows(IncusException.class, () -> update(incus)));
+
+            assertFalse(incus.exists(COPY));
+        });
+    }
+
+    /** Interrupted while Incus still copies: the update goes no further, and the copy that request makes is removed. */
+    @Test
+    void anExitDuringTheCopyRequestRemovesTheCopy() {
+        withExitHooks(hooks -> {
+            var incus = markedTemplate();
+            doAnswer(inv -> {
+                hooks.getFirst().start();
+                // Until the removal waits for this request, which the hook set isx as exiting before
+                dev.incusspawn.util.Eventually.await("the removal waiting for the copy request", () ->
+                        Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("isx-working-copy-removal")
+                                && t.getState() == Thread.State.BLOCKED));
+                return inv.callRealMethod();
+            }).when(incus).copy(eq(NAME), eq(COPY), any(), anyMap());
+
+            RecordingOutput.during(() -> assertThrows(IllegalStateException.class, () -> update(incus)));
+
+            assertFalse(incus.exists(COPY));
+            verify(incus, never()).start(COPY);
+        });
+    }
+
+    /** An instance another isx made under the copy's name is not this update's to stop or delete. */
+    @Test
+    void anExitLeavesACopyAnotherIsxMade() {
+        withExitHooks(hooks -> {
+            var incus = markedTemplate();
+            doAnswer(inv -> {
+                daemon.createdAt(COPY, "2026-12-25T12:00:00Z");
+                exit(hooks);
+                verify(incus, never()).forceStop(COPY);
+                throw new IncusException("exec failed");
+            }).when(incus).execInContainer(COPY, "agentuser", GuestUpdate.GIT_FETCH_SCRIPT);
+
+            RecordingOutput.during(() -> assertThrows(IncusException.class, () -> update(incus)));
+
+            assertTrue(incus.exists(COPY));
+        });
+    }
+
+    /** Once the swap has begun the copy is the only template there is: an exit leaves it alone. */
+    @Test
+    void anExitDuringTheSwapDoesNotDeleteTheCopy() {
+        withExitHooks(hooks -> {
+            var incus = markedTemplate();
+            doAnswer(inv -> {
+                exit(hooks);
+                assertTrue(incus.exists(COPY), "the hook deleted what the swap was putting in place");
+                return inv.callRealMethod();
+            }).when(incus).rename(COPY, NAME);
+
+            RecordingOutput.during(() -> assertThrows(IllegalStateException.class, () -> update(incus)));
+
+            assertEquals("updated", daemon.instance(NAME).path("config").pathText(MARK, ""));
+        });
+    }
+
     /** A template rebuilt by another isx while the update ran is kept: the update was of the one it replaced. */
     @Test
     void anUpdateDoesNotReplaceATemplateRebuiltWhileItRan() {

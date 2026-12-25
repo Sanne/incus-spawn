@@ -124,7 +124,6 @@ public class ProjectCommand extends BaseCommand {
             // Read before the parent is locked: loading definitions is I/O the lock need not wait for
             var deprecation = deprecation(imageName.value(), parent);
             boolean exists;
-            boolean built;
             var buildName = InstanceName.of(imageName + BuildCommand.REBUILDING_SUFFIX);
             // Held from the lookup until the copy is made, so a rebuild of the parent cannot swap it
             // away meanwhile (#1212)
@@ -151,43 +150,57 @@ public class ProjectCommand extends BaseCommand {
                     if (leftover != null) incus.delete(buildName.value(), true, leftover);
                     // After that delete: a create killed once it filled the pool would otherwise refuse every retry (#2555)
                     if (BuildCommand.reportPoolTooFull(incus, "create", imageName)) return 1;
-                    try {
-                        var machineType = incus.machineType(parent);
-                        BuildOutput.stepStart(format("Cloning from %s", line(parent)));
-                        // Untrusted from the copy on, and for good: what a project's setup ran is never
-                        // its parent template, done or not (#936)
-                        incus.copy(parent, buildName.value(), projectBuild(buildName.value()));
-                        // Copied: another isx's rebuild of the parent may go ahead
-                        parentHeld.close();
-                        // The parent's own settings are the project template's, but not its Secure Boot
-                        if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName.value());
-                        built = build(incus, buildName, imageName.value(), parent, machineType, projectConfig);
-                    } catch (RuntimeException e) {
-                        try {
-                            // Only its own: a copy refused because another instance took the name made nothing (#3224)
-                            BuildCommand.deleteIfMadeByBuild(incus, buildName.value());
-                        } catch (RuntimeException deleteFailed) {
-                            e.addSuppressed(deleteFailed);
+                    try (var working = WorkingCopy.of(incus, imageName, buildName)) {
+                        if (!copyAndBuild(working, parentHeld, incus, buildName, imageName, parent, projectConfig)) {
+                            BuildOutput.stepStart("Deleting the incomplete template");
+                            incus.delete(buildName.value(), true);
+                            BuildOutput.stepDone();
+                            BuildOutput.error(format(exists ? "project template %s was not replaced; the previous one is kept."
+                                            : "project template %s was not created.", imageName),
+                                    literal("Fix the failure above and run 'isx project create' again."));
+                            return 1;
                         }
-                        throw e;
+                        // Measured before the swap deletes the previous template's subvolume, as a build's is
+                        var referenced = BuildCommand.probeReferencedSize(incus, buildName.value());
+                        // Not deleted if this fails: by then it may be the only build there is
+                        TemplateLock.replaceIf(incus, buildName.value(), imageName.value(), BuildOutput.bound(), () -> {
+                            working.release();
+                            return true;
+                        }, () -> {});
+                        BuildCommand.stampReferencedSize(incus, imageName.value(), referenced);
                     }
-                    if (!built) {
-                        BuildOutput.stepStart("Deleting the incomplete template");
-                        incus.delete(buildName.value(), true);
-                        BuildOutput.stepDone();
-                        BuildOutput.error(format(exists ? "project template %s was not replaced; the previous one is kept."
-                                        : "project template %s was not created.", imageName),
-                                literal("Fix the failure above and run 'isx project create' again."));
-                        return 1;
-                    }
-                    // Measured before the swap deletes the previous template's subvolume, as a build's is
-                    var referenced = BuildCommand.probeReferencedSize(incus, buildName.value());
-                    // Not deleted if this fails: by then it may be the only build there is
-                    TemplateLock.replace(incus, buildName.value(), imageName.value(), BuildOutput.bound());
-                    BuildCommand.stampReferencedSize(incus, imageName.value(), referenced);
                     block.success(format("Project template %s created", imageName));
                     return 0;
                 }
+            }
+        }
+
+        /**
+         * Copies {@code parent}, held by {@code parentHeld} until the copy is made, and builds the
+         * copy; false when a step failed, and nothing is left of a copy whose build threw.
+         */
+        private static boolean copyAndBuild(WorkingCopy working, TemplateLock.Held parentHeld, IncusClient incus,
+                                            InstanceName buildName, InstanceName imageName, String parent,
+                                            ProjectConfig projectConfig) {
+            try {
+                var machineType = incus.machineType(parent);
+                BuildOutput.stepStart(format("Cloning from %s", line(parent)));
+                // Untrusted from the copy on, and for good: what a project's setup ran is never
+                // its parent template, done or not (#936)
+                working.make(() -> incus.copy(parent, buildName.value(), projectBuild(buildName.value())));
+                // Copied: another isx's rebuild of the parent may go ahead
+                parentHeld.close();
+                // The parent's own settings are the project template's, but not its Secure Boot
+                if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName.value());
+                return build(incus, buildName, imageName.value(), parent, machineType, projectConfig);
+            } catch (RuntimeException e) {
+                try {
+                    // Only its own: a copy refused because another instance took the name made nothing (#3224)
+                    BuildCommand.deleteIfMadeByBuild(incus, buildName.value());
+                } catch (RuntimeException deleteFailed) {
+                    e.addSuppressed(deleteFailed);
+                }
+                throw e;
             }
         }
 

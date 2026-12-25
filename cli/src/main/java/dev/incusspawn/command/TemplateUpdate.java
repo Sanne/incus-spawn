@@ -2,7 +2,6 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
-import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.lifecycle.TemplateLock;
@@ -21,7 +20,8 @@ import static dev.incusspawn.util.TerminalText.lines;
  * and untrusted from its copy request on, and put it in place of the template only once every
  * step succeeded. A step that fails, or anything thrown, deletes the copy and leaves the template
  * as it was, so a branch never copies a half-updated template, and one made meanwhile copies the
- * consistent one the update started from.
+ * consistent one the update started from. An isx that exits meanwhile removes the copy too
+ * ({@link WorkingCopy}).
  */
 final class TemplateUpdate {
 
@@ -96,9 +96,6 @@ final class TemplateUpdate {
         if (lineage.isEmpty() && Metadata.TYPE_PROJECT.equals(config.pathText(Metadata.TYPE, ""))) {
             lineage = Metadata.TYPE_PROJECT;
         }
-        boolean trustOnSwap = lineage.isEmpty();
-        // Which instance the update started from: a rebuild swapped in meanwhile is not replaced
-        var copiedFrom = read.metadata().pathText("created_at", "");
 
         // What a build or update that died before its swap left behind, as a build deletes it; an
         // instance none made there is not (#3224)
@@ -108,6 +105,17 @@ final class TemplateUpdate {
         // An update runs dnf and the template's steps in a copy, writing as a build does (#2555).
         // After that delete: an update killed once it filled the pool would otherwise refuse every retry
         if (BuildCommand.reportPoolTooFull(incus, "update", template)) return Result.REFUSED;
+        try (var working = WorkingCopy.of(incus, template, copy)) {
+            return runIn(working, incus, template, copy, read, lineage, steps);
+        }
+    }
+
+    /** {@link #runHeld} once an exit removes the copy, which {@code working} makes. */
+    private static Result runIn(WorkingCopy working, IncusClient incus, InstanceName template, InstanceName copy,
+                                IncusClient.InstanceRead read, String lineage, Steps steps) {
+        boolean trustOnSwap = lineage.isEmpty();
+        // Which instance the update started from: a rebuild swapped in meanwhile is not replaced
+        var copiedFrom = read.metadata().pathText("created_at", "");
         // Null until this update's copy request returned. With the hold degraded, or an isx from
         // before it building, another may work under the name: what it made is not deleted or swapped in.
         String copyCreated = null;
@@ -117,16 +125,15 @@ final class TemplateUpdate {
             try (var held = TemplateLock.reading(template.value(), BuildOutput.bound())) {
                 // Untrusted from the copy on, as a build is, until it is in place; one that already
                 // was keeps its reason. Its size is measured again once it is updated.
-                incus.copy(template.value(), copy.value(), incus.planCopy(read.metadata()), Map.of(
+                copyCreated = working.make(() -> incus.copy(template.value(), copy.value(), incus.planCopy(read.metadata()), Map.of(
                         Metadata.UNTRUSTED_LINEAGE, trustOnSwap ? Metadata.UNTRUSTED_BUILDING : lineage,
                         Metadata.BUILD_NAME, copy.value(),
-                        Metadata.DISK_REFERENCED, ""));
+                        Metadata.DISK_REFERENCED, "")));
             }
-            copyCreated = createdAt(incus, copy.value());
             updated = steps.run(copy.value());
         } catch (RuntimeException e) {
             try {
-                if (copyCreated != null && copyCreated.equals(createdAt(incus, copy.value()))) incus.delete(copy.value(), true);
+                if (copyCreated != null && copyCreated.equals(WorkingCopy.createdAt(incus, copy.value()))) incus.delete(copy.value(), true);
             } catch (RuntimeException deleteFailed) {
                 e.addSuppressed(deleteFailed);
             }
@@ -140,7 +147,12 @@ final class TemplateUpdate {
         // Measured before the swap deletes the template's subvolume, as a build's is
         var referenced = BuildCommand.probeReferencedSize(incus, copy.value());
         boolean swapped = TemplateLock.replaceIf(incus, copy.value(), template.value(), BuildOutput.bound(),
-                () -> isStill(incus, template.value(), copiedFrom) && isStill(incus, copy.value(), made),
+                () -> {
+                    if (!isStill(incus, template.value(), copiedFrom) || !isStill(incus, copy.value(), made)) return false;
+                    // Last: from here on an exit leaves the copy to the swap
+                    working.release();
+                    return true;
+                },
                 () -> {
                     if (trustOnSwap) BuildCommand.trustBuilt(incus, template);
                 });
@@ -154,19 +166,13 @@ final class TemplateUpdate {
         return Result.UPDATED;
     }
 
-    /** When the instance named {@code name} was created; null when there is none. */
-    private static String createdAt(IncusClient incus, String name) {
-        var instance = incus.instanceMetadataOrThrow(name);
-        return instance == null ? null : instance.pathText("created_at", "");
-    }
-
     /**
      * Whether the instance now named {@code name} is the one created at {@code createdAt}; a read
      * that fails says no, and the update is discarded rather than swapped in blind.
      */
     private static boolean isStill(IncusClient incus, String name, String createdAt) {
         try {
-            return createdAt.equals(createdAt(incus, name));
+            return createdAt.equals(WorkingCopy.createdAt(incus, name));
         } catch (RuntimeException e) {
             return false;
         }
@@ -180,7 +186,7 @@ final class TemplateUpdate {
         BuildOutput.stepStart(format("Discarding the update; %s", kept));
         try {
             // A failed read is reported as one, not taken for another isx's copy and left in silence
-            if (copyCreated != null && copyCreated.equals(createdAt(incus, copy.value()))) incus.delete(copy.value(), true);
+            if (copyCreated != null && copyCreated.equals(WorkingCopy.createdAt(incus, copy.value()))) incus.delete(copy.value(), true);
             BuildOutput.stepDone();
         } catch (RuntimeException e) {
             BuildOutput.stepFail(format("Could not delete %s: %s", copy, lines(e.getMessage())));
