@@ -176,6 +176,10 @@ The rescan-trigger budget (`MAX_RESCAN_TRIGGERS`) counts *consecutive* attempts 
 The TUI also calls it every reload (cadence-limited: 30s normally, 2s while a repair is pending, so an agent round trip on macOS isn't on the hot path).
 While untrusted it keeps showing existing stamps (a stamp taken from consistent accounting stays valid, templates being immutable), does not read anything live (no backfill, no shared-base fold) and shows a one-shot "repairing" hint.
 The reload that first sees the flag clear re-validates the stamps with one live probe and re-stamps whatever differs — the one path that overwrites a stamp, which also fires once per session on the poisoned-stamp signature (a derived template stamped with exactly its parent's value) so pools broken before the check existed heal without a rebuild.
+That revalidation (`StampRevalidation`) is held to the conditions of the backfill's save: the templates held in place from the read to the stamp, the accounting read consistent before and after, and a forced commit.
+Without the hold, a template rebuilt meanwhile could be stamped with the size of the one it replaced (#3627).
+It runs off the UI thread, and a light refresh then shows the corrected sizes, so what this gives up is that the wrong ones stay on screen until it is done.
+A template being swapped is left out, since the new one brings its own stamp or a gap the backfill fills, and a rebuild that wants to swap one held waits for the read.
 `BuildCommand.probeReferencedSize` runs the same detect-and-repair before stamping, and never waits for it.
 A rescan walks the whole pool, which took over 20 s on a nested host, and every rebuild's swap deletes a subvolume and can flag the pool again, so a batch of builds would wait once per template.
 The stamp serves only the TUI's disk panel, so a build whose accounting is under repair leaves its template unstamped, prints no message, and the TUI's backfill measures and saves it once the flag clears.

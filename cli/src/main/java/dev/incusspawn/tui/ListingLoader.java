@@ -10,6 +10,8 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.proxy.ProxyHealthCheck;
+import dev.incusspawn.util.TerminalText;
+import dev.incusspawn.util.UiThread;
 import dev.incusspawn.vm.VmManager;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +21,7 @@ import static dev.incusspawn.tui.DiskUsageModel.hasSuspiciousStamps;
 import static dev.incusspawn.tui.DiskUsageModel.unstampedBuiltTemplates;
 import static dev.incusspawn.tui.DiskUsageModel.nearestStampedAncestorRfer;
 import static dev.incusspawn.tui.DiskUsageModel.referencedDelta;
-import static dev.incusspawn.tui.DiskUsageModel.restampFromLive;
+import static dev.incusspawn.tui.DiskUsageModel.stampedSizes;
 import static dev.incusspawn.tui.DiskUsageModel.sharedBaseBytes;
 import static dev.incusspawn.util.TerminalText.lines;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
@@ -106,7 +108,16 @@ final class ListingLoader {
     // poll cadence though — see beginReload.
     private boolean accountingRepairPending;
 
-    private boolean stampsSuspect;
+    // Set again off the UI thread when a revalidation could not settle the stamps
+    private final java.util.concurrent.atomic.AtomicBoolean stampsSuspect =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Runs a stamp revalidation off the UI thread; tests swap this to run it when they choose. */
+    java.util.function.Consumer<Runnable> revalidationRunner =
+            task -> Thread.ofVirtual().name("tui-stamp-revalidation").start(task);
+
+    /** What a pool's name gives the backfill and the revalidation to work on; tests swap it. */
+    java.util.function.Function<String, ReferencedBackfill.Pool> accountingPool = this::accountingPool;
 
     // The "a derived template's stamp equals its parent's" heuristic runs at most once per session:
     // it's how a pool poisoned before this check existed gets healed, but a live probe that comes
@@ -659,16 +670,17 @@ final class ListingLoader {
         if (!usagePoolIsBtrfs || usagePoolName == null) return;
         // design/terminal.md "A cheap refresh path": the rare rfer probe stays on the UI thread,
         // a choice weighed again and kept in #3363
-        var live = dev.incusspawn.util.UiThread.allowBlocking(
+        var live = UiThread.allowBlocking(
                 "the rare referenced-size probe of a template never measured, kept on the UI thread by design",
-                () -> referencedBackfill.fill(unstampedBuiltTemplates(tui.templateEntries), backfillPool(usagePoolName)));
+                () -> referencedBackfill.fill(unstampedBuiltTemplates(tui.templateEntries), accountingPool.apply(usagePoolName)));
         if (live.isEmpty()) return;
         backfilledReferenced = live;
         tui.templateEntries = fillMissingReferenced(tui.templateEntries, live);
     }
 
-    /** The real pool, locks and stamps {@link ReferencedBackfill} works on. */
-    private ReferencedBackfill.Pool backfillPool(String pool) {
+    /** The real pool, locks and stamps {@link ReferencedBackfill} and {@link StampRevalidation} work on. */
+    private ReferencedBackfill.Pool accountingPool(String pool) {
+        var incus = tui.incus;
         return new ReferencedBackfill.Pool() {
             @Override
             public boolean repairIfInconsistent() {
@@ -692,7 +704,7 @@ final class ListingLoader {
 
             @Override
             public boolean stamp(String template, long referenced) {
-                return BuildCommand.stampReferencedSize(tui.incus, template, referenced);
+                return BuildCommand.stampReferencedSize(incus, template, referenced);
             }
         };
     }
@@ -720,42 +732,50 @@ final class ListingLoader {
             }
         } else if (accountingRepairPending && qgroupStatus.available()) {
             accountingRepairPending = false;
-            stampsSuspect = true;
+            stampsSuspect.set(true);
         }
     }
 
     /**
-     * Re-validate stamped referenced sizes against one live read and re-stamp any that differ.
+     * Re-validate stamped referenced sizes against one live read and re-stamp any that differ
+     * ({@link StampRevalidation}), off the UI thread: the rows keep the old sizes until a light
+     * refresh lists the corrected stamps.
      * Runs only when there's reason to doubt them: right after a repair observed this session
      * (the stamps may have been recorded from frozen counters), or — at most once per session —
      * when they <em>look</em> poisoned: a built derived template stamped with exactly its parent's
-     * value (see {@link #hasSuspiciousStamps}). That second trigger is what heals a pool that went
-     * inconsistent before this check existed, without a rebuild. Corrected stamps are persisted so
-     * the next launch doesn't probe again; the privileged read stays out of the healthy path.
+     * value (see {@link DiskUsageModel#hasSuspiciousStamps}). That second trigger is what heals a
+     * pool that went inconsistent before this check existed, without a rebuild. Corrected stamps are
+     * persisted so the next launch doesn't probe again; the privileged read stays out of the healthy
+     * path. One that meets inconsistent accounting, or cannot write a stamp, leaves the stamps
+     * suspect for a later full reload.
      */
     private void revalidateStampsIfNeeded() {
         if (!usagePoolIsBtrfs || usagePoolName == null) return;
-        boolean run = stampsSuspect;
+        boolean run = stampsSuspect.getAndSet(false);
         if (!run && !poisonHeuristicSpent && hasSuspiciousStamps(tui.templateEntries)) {
             run = true;
             poisonHeuristicSpent = true;
         }
         if (!run) return;
-        stampsSuspect = false;
-        var live = dev.incusspawn.incus.BtrfsUsage.probe(usagePoolName, false);
-        if (live.isEmpty()) return;
-        var corrected = restampFromLive(tui.templateEntries, live);
-        for (int i = 0; i < corrected.size(); i++) {
-            var before = tui.templateEntries.get(i);
-            var after = corrected.get(i);
-            if (after.referencedBytes() == before.referencedBytes()) continue;
-            try {
-                tui.incus.configSet(after.name(), Metadata.DISK_REFERENCED, String.valueOf(after.referencedBytes()));
-            } catch (Exception ignored) {
-                // Best-effort persistence: the corrected value is used for this session regardless.
+        var stamped = stampedSizes(tui.templateEntries);
+        var drawing = tui.drawing;
+        var pool = accountingPool.apply(usagePoolName);
+        revalidationRunner.accept(UiThread.leaving(() -> {
+            // To the TUI's own log, since a shell may have the terminal by now. Never dropped: an
+            // unusable lock is reported once per process, so no later build or branch would say it
+            var warnings = new ArrayList<TerminalText>();
+            var outcome = Warnings.collected(warnings, () -> StampRevalidation.run(stamped, pool));
+            warnings.forEach(warning -> Warnings.warn(drawing, warning));
+            switch (outcome) {
+                case CORRECTED -> tui.needsRefresh.set(true);
+                case UNTRUSTED -> stampsSuspect.set(true);
+                case UNSAVED -> {
+                    stampsSuspect.set(true);
+                    tui.needsRefresh.set(true);
+                }
+                case UNCHANGED -> {}
             }
-        }
-        tui.templateEntries = corrected;
+        }));
     }
 
     List<InstanceInfo> collectEntries() {
