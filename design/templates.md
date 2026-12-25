@@ -1251,7 +1251,7 @@ It leaves out a `<template>-rebuilding` instance while `TemplateLock.building` i
 Its probe takes the lock for an instant, so a build starting in that instant is refused as if another were under way; doctor is run by a person, so that is rare.
 The package **install/upgrade** paths (and the VM rootfs dependency install, which runs only when `growpart`/`resize2fs`/`xfs_growfs` are missing: the prebaked VM image ships them, and a no-op dnf install still costs seconds of metadata loading) use `--setopt=keepcache=true` so downloaded RPMs persist, `--setopt=metadata_expire=3600` (1 hour) so repeated builds within that window skip metadata downloads, and `--setopt=max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to parallelize the download phase.
 The rpm transaction itself is serial.
-These shared flags are centralized in `BuildProgress.DNF_BASE_OPTS` and spliced on by `dnfCommand(...)`.
+These shared flags are added by `BuildProgress.dnfCommand(...)`, the fixed ones from `DNF_STATIC_OPTS`.
 Repo-management calls that download nothing (`dnf copr enable`, `dnf clean`) run plain `dnf` — the cache/download flags don't apply to them.
 `dnf copr` is a dnf5 plugin isx's base images do not ship (stock Fedora does), so a layer that enables a COPR repo first installs `dnf5-command(copr)` through `dnfCommand(...)` (#1736).
 An `rpm -q --whatprovides` check skips that install when the plugin is present, since a no-op dnf install still costs seconds of metadata loading.

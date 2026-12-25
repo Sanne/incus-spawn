@@ -30,7 +30,7 @@ A failed connection is not kept (#2386): the first call after `IncusClient.RECON
 Its error is the diagnosis taken right after that attempt, never a fresh probe, which would call the socket "accessible" while this client holds no connection.
 It names no relative time, since a caller may keep it (the proxy's registry does).
 A long-lived client (the proxy above all, also the TUI and `isx mcp`) thus recovers once Incus answers; `IncusClientReconnectTest` drives it through the package-private connector and clock seam.
-There is no HTTPS fallback (the old HTTPS-over-TCP path was removed -- it hit macOS Local Network prompts and VPN socket filters, and two transports made field issues undiagnosable; `HttpsTransport` remains in the tree but is unwired).
+There is no HTTPS fallback (the old HTTPS-over-TCP path was removed -- it hit macOS Local Network prompts and VPN socket filters, and two transports made field issues undiagnosable).
 `IncusApi` handles request serialization, async operation waiting, and WebSocket-based exec (capture, stream, PTY).
 An operation `/wait` that times out answers 200 with the operation still `Running`, so `waitForOperation` re-polls while it is `Running`/`Pending`/`Cancelling`, up to a 4-hour ceiling, then throws (a `Cancelled` one throws too) -- never treats a timed-out poll as done (#1089; `OperationWaitTest`).
 A write that removes a device is a GET and a whole-instance PUT (PATCH cannot remove a device), so it is always an `IncusClient.update` against a `readInstance` (metadata and `ETag` from the same GET): the PUT carries the `ETag` as `If-Match`, and a 412 (another writer got in between) throws `InstanceChangedException`.

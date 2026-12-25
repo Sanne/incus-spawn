@@ -117,8 +117,8 @@ That run has not been repeated on CR1.
 - **D-4: `sendFile(FileChannel)`.**
   New in Vert.x 5, it would close the stat-then-open window in `serveTrusted`, but it is marked unstable and HTTP/1-only.
 - **D-5: `InterceptedCertOptions.MAX_SERVED_NAMES`.**
-  Its javadoc says Vert.x caches an `SslContext` per SNI name forever, but both 4.5 and 5 keep a 16-entry LRU (`SslContextProvider.DEFAULT_SNI_CACHE_SIZE`).
-  The cap guards nothing on Vert.x's side, and with more than 16 hot names every miss rebuilds a context.
+  It was set on the belief that Vert.x caches an `SslContext` per SNI name forever, but both 4.5 and 5 keep a 16-entry LRU (`SslContextProvider.DEFAULT_SNI_CACHE_SIZE`).
+  The cap bounds isx's own set of answered names and guards nothing on Vert.x's side, and with more than 16 hot names every miss rebuilds a context.
 
 ## Feedback for the Quarkus team
 
@@ -189,5 +189,4 @@ The other items were read from the 5.2.2 sources; 5.2.3 changes none of the code
 ## Known before the upgrade, not changed by it
 
 - The WebSocket relay has no upgrade timeout, and the 51st concurrent WebSocket to one host waits with none either.
-- The WebSocket relay writes frames with no backpressure.
 - The MITM server never selects a sub-protocol, while upstream may choose one.

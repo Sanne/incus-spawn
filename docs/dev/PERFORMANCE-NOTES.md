@@ -1,9 +1,10 @@
 # Performance Notes
 
 Running notes on measured performance, kept as raw material for a future landing page.
-Add to it whenever a benchmark produces a number worth quoting. Every figure here must
-be reproducible with `bench/run.sh` and carry the conditions it was measured under —
-a marketing claim we cannot re-measure on demand is a liability, not an asset.
+Add to it whenever a benchmark produces a number worth quoting. Every figure here carries the
+conditions it was measured under and names what measured it: a script in `bench/` where there
+is one, or a harness kept outside the repository. A figure of the second kind cannot be
+re-measured on demand, so it may justify a decision but is not one to publish.
 
 ## Which number describes what
 
@@ -13,8 +14,10 @@ one as if it were the other is the easiest way to publish something false.
 | Profile | Path exercised | Result |
 |---|---|---|
 | `--load=constant` | `/health`, plain HTTP | 5,000 req/s tripwire; ~3% of that endpoint's capacity |
-| `--load=saturate` | `/health`, plain HTTP | ~166,000 req/s — **HTTP server core only** |
-| `--load=maven` | intercepted HTTPS, TLS + cached 642 KB artifact | **~1,530 req/s, ~960 MB/s** |
+| `--load=saturate` | `/health`, plain HTTP | ~152,500 req/s — **HTTP server core only** |
+| `--load=maven` | intercepted HTTPS, TLS + cached 642 KB artifact | **~1,685 req/s** |
+
+The last two figures are the `heap256` build's in "The proxy's heap on Linux (PR #2981)", without a PGO profile, which releases have.
 
 **`--load=maven` is the one that describes the product.** It terminates TLS with a minted
 per-domain cert, routes by SNI, classifies the domain, hits the artifact cache and streams a
@@ -678,7 +681,7 @@ The guest's and the host's `ls-remote` cost the same with `refs/tags/*` as witho
    the Vertex translation, though not against an uninjected baseline; their figures are in
    "Phase 2, measurement (2026-10-25)" and "The released binaries, v0.4.2 against
    v0.5.0-dev.1".
-2. **Cache effectiveness in aggregate** — the 16× per-artifact figure is good; bandwidth and
+2. **Cache effectiveness in aggregate** — the ~60× per-artifact figure is good; bandwidth and
    wall-clock saved across a realistic full build would be better.
 3. **Container branch time**, partly answered.
    `isx branch --shell` to a usable prompt is measured in "CLI latency on macOS: the vsock
@@ -721,7 +724,9 @@ The branch figure is `--no-start`, so it leaves out the start, runtime setup, CA
 
 ## CLI latency on macOS: the vsock tunnel is not where the time goes
 
-On macOS every Incus request crosses the vfkit vsock tunnel into the appliance VM, and until
+These figures are of the vfkit tunnel, which `isx-vm`'s relay has since replaced, and were not taken again.
+
+On macOS every Incus request crosses the vsock tunnel into the appliance VM, and until
 #803 nobody had measured what that costs. The worry was that a branch's ~40 requests, cheap
 over a local socket, would dominate there.
 They do not.
@@ -1730,7 +1735,8 @@ The script has counted descriptors only since (`open_descriptors`), under rows n
 The first record on that Mac had the branch at 442 ms under vfkit and 389 ms under `isx-vm`, so three runs give both orders.
 Nobody looked into vfkit's 12 s start of 2026-11-15.
 
-**After a minute of sleep the launcher ends the connections made before it, and the guest's clock stays behind under both programs.**
+**After a minute of sleep the launcher ended the connections made before it, and the guest's clock stayed behind under both programs.**
+Superseded where it says the launcher ends connections: since #2851 it keeps them ("The launcher's machine keeps its connections across a sleep, on a Mac").
 
 | A sleep with 20 event streams held | vfkit | `isx-vm` |
 |---|---|---|
@@ -1746,6 +1752,8 @@ That was confirmed on Linux, on the x86_64 appliance under QEMU with a vsock dev
 The clock was read once, 10 s after the wake, so how long the guest stays behind before chrony steps it was not measured.
 
 ## The launcher's machine after a sleep, with the agent fixed, on a Mac (issue #2031)
+
+Superseded where it says the launcher ends connections: since #2851 it keeps them ("The launcher's machine keeps its connections across a sleep, on a Mac").
 
 One round of `bench/vm-launcher-compare.sh --sleep` on the Mac runner on 2026-11-18, recorded on the issue as stage 3's hop 4.
 The new side was PR #2316 at `567336d9` built native (`0.5.3-dev.1+24`) with its appliance 0.5.3, whose `qemu-ga` listens since #2293; the old side was Homebrew's isx 0.5.2 under vfkit.
@@ -1936,6 +1944,8 @@ Five reads in one JVM, the last three after warm-up:
 | --- | --- |
 | `main` | 378-383 ms |
 | with `TaskRuns` | 439-447 ms |
+
+Reading a line has become cheaper since ("Reading the event log"), so the difference is what still holds here, not the totals.
 
 Booking calls to runs keeps every model call of the read in memory until the end, and costs about 65 ms, 17%, on the largest log the proxy keeps.
 It is paid only by the overview's on-demand read, never by `isx list`.
@@ -2529,8 +2539,8 @@ Reading it:
   Its bulk wall time also falls here, from about 120 to 70 ms, though the ranges reach 100 and 118 ms: the load generator shares the guest's two CPUs.
 - **The forwarder is a small part of a transfer's cost.** Through `vm.incus.sock` a GiB takes about 1.7 s down and 2.2 s up ("The Mac relay's Unix-socket buffers"), and the forwarder's 80 ms of CPU in this harness is about 5% of that, so splice can save little of it if the real path costs the forwarder the same; the launcher's relay, at about 30% of one core, is not CPU-bound.
   A hybrid that moves a connection to splice only after it has carried some data was not tried; it would pay no pipe cost on a short call, but through the real path splice saved nothing for it to keep ("What caps a transfer through the Mac's tunnel (issue #3173)").
-- **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for, and a connection to Incus's API is short far more often than it carries a GiB.
-  Through the real path it saved nothing ("What caps a transfer through the Mac's tunnel (issue #3173)").
+- **On the appliance's real path splice saved nothing.** There one side is vsock, which these sockets do not stand in for.
+  It was measured in "What caps a transfer through the Mac's tunnel (issue #3173)".
 
 ## What caps a transfer through the Mac's tunnel (issue #3173)
 
@@ -3033,7 +3043,7 @@ Reading it:
 
 - **A compiled query does not help here.** A line is small and the reader uses most of its fields, so there is no subtree to skip, and a strict query that refuses repeated keys parses the whole line first.
 - **Compiled keys do.** They halve the parse alone, from 365 to 191 ns, and keep every check of the strict parse.
-  That is the one to take when isx moves to a jjq that has them.
+  isx's jjq has them since 0.3.1, and `EventLogReader` does not use them yet (#3530).
 - A JIT-compiled JVM is not the native image isx ships, so these say how much less work a read does, not the time a person waits.
 
 The same was tried on the lines `JsonlSessions` reads, with the six closing candidates of one Claude Code transcript, 2.4 KiB on average.
