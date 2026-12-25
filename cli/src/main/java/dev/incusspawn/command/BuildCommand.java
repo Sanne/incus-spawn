@@ -1090,6 +1090,10 @@ public class BuildCommand extends BaseCommand {
                 // is printed, so nothing added to these messages later can slip through (#1228).
                 errorOfLines(e.getMessage());
                 throw new BuildFailedException(canonicalName.value());
+            } catch (IllegalArgumentException e) {
+                // Path.of's refusal quotes the raw path, whose line breaks must not read as isx's.
+                BuildOutput.error(line(e.getMessage()));
+                throw new BuildFailedException(canonicalName.value());
             }
 
             // Again here: an ancestor the run builds only because it is missing or outdated was not checked up front

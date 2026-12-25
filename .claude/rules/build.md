@@ -273,6 +273,7 @@ On a VM a device present at boot gets its own PCIe port, while a hot-plug takes 
 Do not move a device attach after `start` (a branch attaches its host resources and inbox pre-start too, in its one write, `BranchDevices`).
 Mounts can create `/home/agentuser` before `useradd`, which is why user creation uses `AGENT_HOME_OWNERSHIP` rather than `chown -R`.
 Because mounts exist from first boot, `readonly`/`overlay` targets under system directories (`FORBIDDEN_MOUNT_ROOTS`) are rejected at build, validation and branch, but not at start (`requireAllowedMountTarget`).
+The same check refuses a target that would break out of the overlay boot service's configuration; `resolveContainerPath` must not refuse, since the TUI calls it while drawing any template.
 The overlay unit is ordered `After=incus-agent.service` so a VM's lower layers are mounted before it runs.
 See design/host-resources.md "Devices are attached before start" and "Mounts may not target system directories".
 File-level resources (not directories) fall back to `copy` mode on VMs since disk devices only support directories.

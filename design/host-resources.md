@@ -203,6 +203,12 @@ The rules:
   A template built before the rule can still carry such a mount in `user.incus-spawn.host-resources`.
   `requireBranchableTemplate` refuses to branch from it before `incus copy`, so no half-made branch is left behind, and the error says to fix and rebuild the template.
   `planForInstance` checks again before planning any device, as a backstop.
+- **A target may not hold what separates overlay settings.**
+  A root boot service in the instance reads each overlay from a line of `/etc/incus-spawn/overlay-mounts.conf`, its fields separated by `|`.
+  A line break in a target would add a line of the template's choosing, which that service would mount, and `,` or `:` would change the mount options.
+  So a line break or a NUL is refused in every mode, and `|`, `,` and `:` in an `overlay` target.
+  The directory of an overlay's layers is refused the same way where it is computed (`overlayDir`), as a backstop.
+  This gives up overlay targets with those characters, which `readonly` and `copy` still take.
 - **Existing instances still start.**
   The start path (`prepareForStart`) does not check: such an instance has been working with that mount, and failing its start would be a surprise with no rebuild on that path.
 - **An absolute source without `path:` is also its target.**

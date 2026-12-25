@@ -236,6 +236,55 @@ class HostResourceSetupTest {
     }
 
     @Test
+    void aLineBreakOrNulInTheTargetIsRefusedInEveryMode() {
+        for (var bad : List.of("/opt/ok\n/tmp/a|/tmp/b|/tmp/c|/etc", "/opt/ok\r/bad", "/opt/ok\0bad", "/etc/ok\0bad")) {
+            for (var mode : List.of("readonly", "overlay", "copy")) {
+                var e = assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                        () -> HostResourceSetup.requireAllowedMountTarget(
+                                new ImageDef.HostResource("~/src", bad, mode)), mode);
+                assertTrue(e.getMessage().contains("a line break or a NUL character"), e.getMessage());
+            }
+        }
+    }
+
+    /** With no {@code path}, the source names the target. */
+    @Test
+    void aLineBreakInASourceUsedAsTheTargetIsRefused() {
+        assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                () -> HostResourceSetup.requireAllowedMountTarget(
+                        new ImageDef.HostResource("~/a\n/tmp/l", null, "overlay")));
+    }
+
+    /** The TUI resolves the paths of any template it shows, so resolving one must not refuse it. */
+    @Test
+    void aRefusedTargetStillResolvesForDisplay() {
+        assertEquals("/opt/a\nb", HostResourceSetup.resolveContainerPath("~/src", "/opt/a\nb"));
+    }
+
+    @Test
+    void overlayModeRejectsDelimiterCharactersInMountTarget() {
+        for (var bad : List.of("/opt/a|b", "/opt/a,b", "/opt/a:b")) {
+            var overlay = new ImageDef.HostResource("~/src", bad, "overlay");
+            assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                    () -> HostResourceSetup.requireAllowedMountTarget(overlay), bad);
+            // readonly and copy do not feed overlay mount options or overlay-mounts.conf.
+            assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                    new ImageDef.HostResource("~/src", bad, "readonly")), bad);
+            assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                    new ImageDef.HostResource("~/src", bad, "copy")), bad);
+        }
+    }
+
+    @Test
+    void collectEffectiveRejectsInjectedOverlayConfLine() {
+        var injected = new ImageDef.HostResource(
+                "~/src", "/opt/cache\n/tmp/l|/tmp/u|/tmp/w|/etc", "overlay");
+        var def = makeImageDef("tpl-bad", null, List.of(injected));
+        assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                () -> HostResourceSetup.collectEffective(def, Map.of("tpl-bad", def)));
+    }
+
+    @Test
     void mountOutsideSystemDirectoriesAndCopyAnywhereAreAllowed() {
         for (var target : List.of("~/.m2", "/home/agentuser/x", "/opt/cache", "/srv/data",
                 "/mnt/podman-host-storage", "/etcetera", "/variable")) {
