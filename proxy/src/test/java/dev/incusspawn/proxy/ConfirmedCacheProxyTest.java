@@ -73,6 +73,8 @@ class ConfirmedCacheProxyTest {
     static volatile boolean evictBefore304;
     /** A whole body is labelled with the coding {@link NegotiatedCoding} chooses, its bytes unchanged. */
     static volatile boolean negotiates;
+    /** The status the next request is refused with, a 404 carrying {@code Retry-After}; 0 for none. */
+    static volatile int throttleNext;
 
     @BeforeAll
     static void start() throws Exception {
@@ -113,6 +115,7 @@ class ConfirmedCacheProxyTest {
         wholeBodies.set(0);
         evictBefore304 = false;
         negotiates = false;
+        throttleNext = 0;
         wholePaths.clear();
         releaseStalled();
         stallWhole = false;
@@ -143,6 +146,14 @@ class ConfirmedCacheProxyTest {
     static void answer(HttpServerRequest req) {
         var resp = req.response();
         var inm = req.getHeader("If-None-Match");
+        var refusal = throttleNext;
+        if (refusal != 0) {
+            throttleNext = 0;
+            received.add(String.valueOf(refusal));
+            if (refusal == 404) resp.putHeader("Retry-After", "30");
+            resp.setStatusCode(refusal).end("slow down");
+            return;
+        }
         var range = req.getHeader("x-ms-range") != null ? req.getHeader("x-ms-range") : req.getHeader("Range");
         // Azure checks the signature before any condition: a forged link never learns the ETag
         if (!"good".equals(req.getParam("sig")) || !req.path().startsWith("/actions-results/")) {
@@ -556,5 +567,28 @@ class ConfirmedCacheProxyTest {
         } finally {
             proxy.confirmedCache.openTempOptions = defaultOptions;
         }
+    }
+
+    /** A 429 from a confirmed-cache domain is reported to {@code upstream.throttles} and recovers on 200. */
+    @Test
+    void upstreamThrottleOnConfirmedCacheDomainIsRecorded() throws Exception {
+        throttleNext = 429;
+        var throttled = get(GOOD);
+        assertEquals(429, throttled.status());
+        var reported = proxy.upstream.throttles.snapshot().get(HOST);
+        assertNotNull(reported, "429 on confirmed-cache domain must be recorded in throttles");
+        assertEquals(1, reported.refusals());
+        assertTrue(reported.refusing());
+        assertEquals(200, get(GOOD).status());
+        assertFalse(proxy.upstream.throttles.snapshot().get(HOST).refusing(),
+                "a 200 answer clears the refusing state");
+
+        // A 404 with Retry-After reaches the client as a 429, so it is counted as one
+        throttleNext = 404;
+        assertEquals(429, get(GOOD).status());
+        assertEquals(2, proxy.upstream.throttles.snapshot().get(HOST).refusals());
+        assertTrue(proxy.upstream.throttles.snapshot().get(HOST).refusing());
+        assertEquals(200, get(GOOD).status());
+        assertFalse(proxy.upstream.throttles.snapshot().get(HOST).refusing());
     }
 }
