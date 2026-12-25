@@ -10,6 +10,8 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -495,29 +497,50 @@ public final class HostAgentProbe {
             return dir != null && Path.of(dir).isAbsolute() ? Path.of(dir) : home.resolve(fallback);
         }
 
-        /** {@code file}'s text; empty when it does not exist. */
-        String read(Path file) {
-            if (!Files.exists(file)) return "";
+        /** {@code file}'s raw bytes, bounded by {@link #MAX_FILE_BYTES}; empty when it does not exist. */
+        byte[] readBytes(Path file) {
+            if (!Files.exists(file)) return new byte[0];
             try {
                 if (!Files.isRegularFile(file) || Files.size(file) > MAX_FILE_BYTES) throw new Unreadable();
-                return Files.readString(file, StandardCharsets.UTF_8);
+                try (var in = Files.newInputStream(file)) {
+                    var bytes = in.readNBytes((int) MAX_FILE_BYTES + 1);
+                    if (bytes.length > MAX_FILE_BYTES) throw new Unreadable();
+                    return bytes;
+                }
             } catch (IOException | RuntimeException e) {
+                throw new Unreadable();
+            }
+        }
+
+        /** {@code file}'s text; empty when it does not exist, {@link Unreadable} when it is not UTF-8. */
+        String read(Path file) {
+            try {
+                return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readBytes(file))).toString();
+            } catch (CharacterCodingException e) {
                 throw new Unreadable();
             }
         }
 
         /** {@code file}'s JSON object; empty when the file does not exist or is empty. */
         JqObject json(Path file) {
-            var text = read(file);
-            if (text.isBlank()) return JqObject.EMPTY;
+            var bytes = readBytes(file);
+            if (isBlankJson(bytes)) return JqObject.EMPTY;
             JqValue value;
             try {
-                value = Jjq.parseForeign(text, file.toString());
+                value = Jjq.parseForeign(bytes, file.toString());
             } catch (RuntimeException e) {
                 throw new Unreadable();
             }
             if (value instanceof JqObject object) return object;
             throw new Unreadable();
+        }
+
+        /** Only JSON's own whitespace is blank: a file of NUL bytes, as a crash can leave, is corrupt. */
+        private static boolean isBlankJson(byte[] bytes) {
+            for (byte b : bytes) {
+                if (b != ' ' && b != '\t' && b != '\n' && b != '\r') return false;
+            }
+            return true;
         }
 
         /** The environment over the first of the {@code .env} files that exists, as Gemini CLI reads only that one. */

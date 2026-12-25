@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -34,9 +36,13 @@ class HostAgentProbeTest {
     private Path bin;
 
     private void write(String relative, String content) throws IOException {
+        write(relative, content, StandardCharsets.UTF_8);
+    }
+
+    private void write(String relative, String content, Charset charset) throws IOException {
         var file = home.resolve(relative);
         Files.createDirectories(file.getParent());
-        Files.writeString(file, content);
+        Files.writeString(file, content, charset);
     }
 
     private void onPath(String command) throws IOException {
@@ -434,5 +440,21 @@ class HostAgentProbeTest {
         onPath("bob");
         assertEquals("Coding agents on this host: Claude Code signed in with a subscription, model sonnet (~/.claude.json);"
                 + " Bob Shell signed in with an API key ($BOBSHELL_API_KEY).", HostAgentProbe.note(probe()));
+    }
+
+    @Test
+    void aFileThatIsNotUtf8MakesItsAgentNotFound() throws IOException {
+        write(".codex/config.toml", "# caf\u00e9\nmodel = \"gpt-5-codex\"\n", StandardCharsets.ISO_8859_1);
+        write(".gemini/settings.json", "{\"selectedAuthType\": \"gemini-api-key\"}");
+        write(".gemini/.env", "# caf\u00e9\nGEMINI_API_KEY=" + SENTINEL + "\n", StandardCharsets.ISO_8859_1);
+        assertEquals(List.of(), probe());
+    }
+
+    @Test
+    void aJsonFileOfNulBytesIsCorruptNotEmpty() throws IOException {
+        write(".claude.json", "\0".repeat(16));
+        assertEquals(List.of(), probe());
+        write(".claude.json", " \t\r\n");
+        assertFalse(only("claude").signedIn());
     }
 }
