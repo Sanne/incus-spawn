@@ -222,6 +222,25 @@ class InstallScriptBrewPrefixTest {
         assertHomebrewLinks(result, BINARIES.size());
     }
 
+    /** Without Java there is nothing to build with, and the script says what to do about it (#3635). */
+    @Test
+    void saysHowToGoOnWithoutJava() throws Exception {
+        Files.delete(stubs.resolve("java"));
+        // Only the tools the script needs to get that far: /usr/bin may hold a java.
+        var tools = Files.createDirectories(tmp.resolve("tools"));
+        for (var tool : List.of("dirname", "mkdir")) {
+            var usrBin = Path.of("/usr/bin", tool);
+            Files.createSymbolicLink(tools.resolve(tool), Files.exists(usrBin) ? usrBin : Path.of("/bin", tool));
+        }
+
+        var result = run(Map.of("PATH", stubs + ":" + tools), null);
+
+        assertEquals(1, result.exit(), result.output());
+        assertTrue(result.output().contains("Set JAVA_HOME"), result.output());
+        assertFalse(result.output().contains("failed at line"), result.output());
+        assertFalse(Files.exists(tmp.resolve("built")), result.output());
+    }
+
     private void assertRefused(String installDir) throws Exception {
         assertRefused(Map.of(), installDir, BINARIES.size());
     }
