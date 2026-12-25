@@ -1193,8 +1193,17 @@ What this gives up: a flow without a transcript test is not read, and a term use
 
 ## Interactive shell resize and status bar rendering
 
-`IncusApi.execPty` watches for terminal resizes with a `SIGWINCH` signal handler instead of polling `stty size`.
-That removes the `stty` subprocess forks of every idle interactive shell while forwarding resizes immediately; if registering `SIGWINCH` is unsupported, it falls back to the poll.
+`IncusApi.execPty` reads terminal dimensions, enters raw mode and restores the prior terminal settings directly via POSIX `ioctl(TIOCGWINSZ)`, `tcgetattr` and `tcsetattr` over Java 25 FFM (`NativeTerminal`), in the native binary.
+It runs `stty` on a JVM, and in the native binary when a call is unavailable.
+So the native binary runs no `stty` when a shell opens, resizes or closes, and it reuses the exact foreign downcall descriptors `tamboui-panama-backend` already registers for native image.
+Settings apply at once (`TCSANOW`), so what a person types while the shell opens or closes is kept.
+What this gives up: isx keeps each platform's `termios` layout and flag values itself.
+If tamboui's metadata stops listing one of these calls, the native binary goes back to `stty` without saying so, which the `isx shell` check of `test-host-distro.sh` catches in CI.
+On a JVM, linking the calls takes longer than the `stty` runs when isx has already started a process, such as `infocmp` for a `TERM` that is not a stock one, and less time when `stty` would be the first (docs/dev/PERFORMANCE-NOTES.md "Terminal setup on a JVM").
+A JVM install therefore keeps `stty`, which gives up the gain of the second case and leaves two paths to keep working.
+The unit tests make the native calls on a JVM, on a pseudo-terminal of their own.
+It also watches for terminal resizes with a `SIGWINCH` signal handler instead of polling.
+If registering `SIGWINCH` is unsupported, it polls the size instead.
 It checks the size once when the handler is in place, since a resize before then sent it no signal.
 `execPty` also opens the control and data WebSockets concurrently, saving one handshake round trip on shell attach.
 
