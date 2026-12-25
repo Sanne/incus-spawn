@@ -99,6 +99,8 @@ final class ConfirmedCacheHandler {
 
     // What every background fill's deadline starts from; tests shorten it
     volatile long fillDeadlineBaseMillis = 120_000;
+    // How temporary fill files are opened; tests override it to provoke a disk write failure
+    volatile OpenOptions openTempOptions = new OpenOptions().setWrite(true);
 
     /**
      * How long a background fill that has written {@code written} bytes may have run: checked as it
@@ -116,9 +118,9 @@ final class ConfirmedCacheHandler {
     private volatile List<String> domains = List.of();
     private volatile long maxSize = ConfirmedCache.DEFAULT_MAX_SIZE;
     // The objects a background fill is downloading, so a burst of ranges starts one
-    private final ConcurrentHashMap<Path, Object> filling = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<Path, Object> filling = new ConcurrentHashMap<>();
     // The bytes every fill under way will write, together never more than max-size; a commit evicts room for them
-    private final java.util.concurrent.atomic.AtomicLong inFlight = new java.util.concurrent.atomic.AtomicLong();
+    final java.util.concurrent.atomic.AtomicLong inFlight = new java.util.concurrent.atomic.AtomicLong();
     // The free disk the host keeps, shared by every fill, made at the first one
     private volatile DiskReserve reserve;
     // At most one eviction pass runs, and the commits that arrive meanwhile share one follow-up
@@ -370,7 +372,13 @@ final class ConfirmedCacheHandler {
                     hold.reset();
                 });
                 var diskHold = hold.newLease();
-                fill.onFailure(diskHold::release);
+                fill.onFailure(() -> {
+                    vertx.cancelTimer(deadline);
+                    diskHold.release();
+                    filling.remove(object, token);
+                    fill.abandon();
+                    hold.reset();
+                });
                 hold.handler(chunk -> {
                     fill.write(chunk);
                     holdWhileFull(fill, diskHold);
@@ -440,7 +448,7 @@ final class ConfirmedCacheHandler {
                 throw e;
             }
         }, false).onFailure(err -> inFlight.addAndGet(-length))
-                .compose(temp -> vertx.fileSystem().open(temp.toString(), new OpenOptions().setWrite(true))
+                .compose(temp -> vertx.fileSystem().open(temp.toString(), openTempOptions)
                         .map(file -> new Fill(object, temp, file, length))
                         .recover(err -> {
                             inFlight.addAndGet(-length);
@@ -484,10 +492,13 @@ final class ConfirmedCacheHandler {
             this.temp = temp;
             this.file = file;
             this.reserved = reserved;
-            file.exceptionHandler(err -> {
-                failed = true;
-                if (failureHook != null) failureHook.run();
-            });
+            file.exceptionHandler(err -> fail());
+        }
+
+        private void fail() {
+            if (failed) return;
+            failed = true;
+            if (failureHook != null) failureHook.run();
         }
 
         void onFailure(Runnable hook) {
@@ -518,16 +529,24 @@ final class ConfirmedCacheHandler {
             // Handed over in batches of WRITE_BATCH_BYTES as it lands, not under the shared
             // reserve's monitor per socket chunk: a sample taken meanwhile sees the batch on disk
             // while it is still pending, and counts it twice, so it refuses early, never late
-            file.write(chunk).onSuccess(v -> {
-                if (released) return;
-                var share = Math.min(len, reserved - onDisk);
-                onDisk += share;
-                unflushedOnDisk += share;
-                if (unflushedOnDisk >= DiskReserve.WRITE_BATCH_BYTES) {
-                    reserve.written(unflushedOnDisk);
-                    unflushedOnDisk = 0;
-                }
-            });
+            try {
+                file.write(chunk).onComplete(ar -> {
+                    if (ar.failed()) {
+                        fail();
+                        return;
+                    }
+                    if (released) return;
+                    var share = Math.min(len, reserved - onDisk);
+                    onDisk += share;
+                    unflushedOnDisk += share;
+                    if (unflushedOnDisk >= DiskReserve.WRITE_BATCH_BYTES) {
+                        reserve.written(unflushedOnDisk);
+                        unflushedOnDisk = 0;
+                    }
+                });
+            } catch (RuntimeException e) {
+                fail();
+            }
         }
 
         /** Commits the bytes as the copy at {@code etag} when they are all of them, else drops them. */
