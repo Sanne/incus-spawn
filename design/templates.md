@@ -1421,6 +1421,8 @@ It records the file in the session's allowlist, and each of the person's templat
 What this gives up: the file reaches the agent without a yes of its own, and only `--read`, which then decides for the named template too, keeps it back.
 A name that no template has but one is close to is asked about first, since a typo would otherwise start a new template.
 The names are compared without `tpl-`, which would make any two short names close.
+A short name is matched more loosely than a mistyped `config.yaml` key, since the person is asked and nothing is assumed (`MappedDefinition.closestName`, #3601).
+What this gives up: a new template whose short name is one letter off an existing one costs one more answer.
 A name is refused when the file in effect for it is not one the workshop can improve: the project defines it, or a file that would define or override it does not load.
 Such a file is found by the `name:` line it holds, else by its file name.
 One that a parent of the template needs is only warned of, since the workshop can still improve the template.

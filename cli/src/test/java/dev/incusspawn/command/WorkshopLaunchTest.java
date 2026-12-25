@@ -546,6 +546,26 @@ class WorkshopLaunchTest {
         assertTrue(brief().contains("Goal: a new template 'tpl-js'."), brief());
     }
 
+    /** A typo of a short name starts a new template just as easily, whichever of the two is the short one (#3601). */
+    @Test
+    void aTypoOfAShortNameIsAskedAbout() {
+        assertEquals("tpl-agent", meantBy("tpl-agnt", "tpl-agent"));
+        assertEquals("tpl-java", meantBy("tpl-jvaa", "tpl-java"));
+        assertEquals("tpl-dev", meantBy("tpl-dve", "tpl-dev"));
+        assertEquals("tpl-dev", meantBy("tpl-de", "tpl-dev"));
+
+        // Two letters off in a short name, or a word more, is another name
+        assertEquals("tpl-rust", meantBy("tpl-rust", "tpl-java", "tpl-dev"));
+        assertEquals("tpl-java-web", meantBy("tpl-java-web", "tpl-java"));
+    }
+
+    /** What {@code named} is taken for beside {@code existing}, the template asked about being the answer: itself when none is. */
+    private String meantBy(String named, String... existing) {
+        var definitions = new LinkedHashMap<String, ImageDef>();
+        for (var name : existing) definitions.put(name, new ImageDef());
+        return launch(ScriptedPrompts.lines("1")).askWhichTemplate(named, definitions);
+    }
+
     /** Its file is there, so it is no new template, and the close name is not what the person meant. */
     @Test
     void aTemplateWhoseFileDoesNotLoadIsNotTakenForANewOne() throws Exception {

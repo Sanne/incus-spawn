@@ -1388,7 +1388,7 @@ class WorkshopLaunch {
         // Compared without the prefix they share, which would make any two short names close
         var byStem = new java.util.TreeMap<String, String>();
         for (var name : definitions.keySet()) byStem.put(stem(name), name);
-        var close = MappedDefinition.closest(stem(named), byStem.keySet(), false);
+        var close = MappedDefinition.closestName(stem(named), byStem.keySet());
         if (close == null) return named;
         var meant = byStem.get(close);
         BuildOutput.step(format("You have no template %s, but there is %s.", line(named), line(meant)));
