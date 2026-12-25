@@ -390,6 +390,32 @@ class TuiWorkshopTest {
         assertTrue(daemon.client().exists("workshop-0123abcd"));
     }
 
+    /** An Error while the end is checked is said, and leaves neither the dialog nor the instance busy (#3663). */
+    @Test
+    void anEndThatDiesWithAnErrorLeavesTheInstanceFree() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        tui.workshopWorker = polls::add;
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER));
+        tui.incus = new IncusClient() {
+            @Override public io.hyperfoil.tools.jjq.value.JqValue instanceMetadataOrThrow(String name) {
+                throw new StackOverflowError("test");
+            }
+        };
+
+        while (!polls.isEmpty()) polls.removeFirst().run();
+        tui.handleEvent(TickEvent.of(6), runner);
+        while (!polls.isEmpty()) polls.removeFirst().run();
+        tui.handleEvent(TickEvent.of(7), runner);
+
+        assertFalse(tui.destroysChecking.contains("workshop-0123abcd"));
+        assertTrue(screen(tui).contains("StackOverflowError"), screen(tui));
+    }
+
     /** F2 on an instance whose agreed destroy is still being checked would start a shell only to lose it. */
     @Test
     void anInstanceWhoseEndIsBeingCheckedIsBusy() throws Exception {

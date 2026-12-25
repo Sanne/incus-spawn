@@ -212,8 +212,8 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
                     GuestRead guest;
                     try {
                         guest = read(incus, instance, kept);
-                    } catch (RuntimeException e) {
-                        guest = unknown("it did not answer: " + e.getMessage());
+                    } catch (RuntimeException | Error e) {
+                        guest = unknown("it did not answer: " + BaseCommand.failure(e));
                     }
                     read.accept(instance.name(), guest);
                 });

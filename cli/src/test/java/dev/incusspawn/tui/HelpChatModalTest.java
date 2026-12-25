@@ -313,6 +313,16 @@ class HelpChatModalTest {
                 TuiSnapshot.render(80, 24, f -> modal.render(f, f.area())));
     }
 
+    /** The failure is shown, rather than a spinner that never ends (#3663). */
+    @Test
+    void anErrorWhileAskingEndsTheWait() {
+        var modal = modal((target, q, t) -> { throw new StackOverflowError("test"); });
+        type(modal, "hello");
+        modal.handleKey(CTRL_S);
+        assertFalse(modal.isLoading());
+        assertTrue(renderedText(modal).contains("StackOverflowError"), renderedText(modal));
+    }
+
     @Test
     void errorCannotInjectTerminalCommands() {
         var modal = modal((target, q, t) -> { throw new IllegalStateException(

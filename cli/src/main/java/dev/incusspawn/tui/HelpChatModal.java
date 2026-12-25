@@ -276,9 +276,10 @@ final class HelpChatModal {
             var accountFailed = false;
             try {
                 response = asker.ask(target, question, attach);
-            } catch (Exception e) {
+            } catch (Exception | Error e) {
                 // Whatever wrote the message (a provider, gcloud), it must not drive the terminal.
-                failure = e.getMessage() != null ? OutputFormat.oneLine(SecretRedactor.scrubOwnText(e.getMessage())) : e.getClass().getSimpleName();
+                failure = e instanceof Error || e.getMessage() == null ? e.getClass().getSimpleName()
+                        : OutputFormat.oneLine(SecretRedactor.scrubOwnText(e.getMessage()));
                 // The account failed, not the question: named, so the person knows which to replace
                 accountFailed = e instanceof AiHelpClient.ApiError api && api.accountFailed();
                 if (accountFailed) failure = "The" + target.named().substring("the".length()) + " did not answer: " + failure;

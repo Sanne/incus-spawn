@@ -373,7 +373,7 @@ public final class WorkshopDesk {
     public static String instanceNow(IncusClient incus, String instance, String id, String recordedId) {
         try {
             return instanceNowOrThrow(incus, instance, id, recordedId);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             return instance;
         }
     }
