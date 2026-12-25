@@ -301,7 +301,7 @@ else
     if [ -n "$JAVA_HOME" ]; then
         JAVA_BIN="$JAVA_HOME/bin/java"
     else
-        JAVA_BIN="$(command -v java)"
+        JAVA_BIN="$(command -v java || true)"
     fi
     if [ -z "$JAVA_BIN" ] || [ ! -x "$JAVA_BIN" ]; then
         echo "Error: no Java binary found."
