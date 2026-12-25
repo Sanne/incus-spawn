@@ -1902,14 +1902,13 @@ class IncusApi {
         Thread stderrThread = null;
         try {
             // Opened at once (#2626): over the macOS tunnel each handshake is a vsock connect, and the
-            // command waits for all of them. A stdin nothing is sent to is connected and closed beside them;
-            // one that is sent is opened alongside control/stdout/stderr so a handshake failure fails fast
-            // and closes the others without consuming any input.
+            // command waits for all of them, stdin included. So any failed handshake fails the exec here,
+            // before any input is read. A stdin nothing is sent to comes back closed already.
             var sockets = openExecSockets(exec, stdin == null);
             try (var controlWs = sockets[0];
                  var stdoutWs  = sockets[1];
                  var stderrWs  = sockets[2];
-                 var stdinWs   = sockets.length > 3 ? sockets[3] : null) {
+                 var stdinWs   = sockets[3]) {
 
                 // Control fd is connected only to satisfy wait-for-websocket and kept alive
                 // with pings; it is no longer used as the termination signal.
@@ -1922,9 +1921,9 @@ class IncusApi {
                 var keepalive    = startKeepalive(controlWs);
                 var stdoutAlive  = startKeepalive(stdoutWs);
                 var stderrAlive  = startKeepalive(stderrWs);
-                var stdinAlive   = stdinWs != null ? startKeepalive(stdinWs) : null;
+                var stdinAlive   = stdin != null ? startKeepalive(stdinWs) : null;
                 try {
-                    if (stdinWs != null) {
+                    if (stdin != null) {
                         // Take the pongs the pings draw, which would otherwise pile up unread in the socket.
                         stdinDrain = Thread.ofVirtual().start(() -> drainQuietly(stdinWs));
                         stdinThread = Thread.ofVirtual().start(() -> wsForward(stdinWs, stdin));
@@ -1977,16 +1976,21 @@ class IncusApi {
     }
 
     /**
-     * Open an exec's control, stdout and stderr sockets at once, plus stdin when {@code closeStdin}
-     * is false (otherwise connect and close stdin beside them). If any of them fails, the others
+     * Open an exec's control, stdout, stderr and stdin sockets at once, in that order; with
+     * {@code closeStdin}, stdin's is closed as soon as it is open. If any of them fails, the others
      * are closed once their handshakes end, so no connection outlives the failure.
      */
     private IncusTransport.WsConnection[] openExecSockets(ExecOp exec, boolean closeStdin) {
-        var fds = closeStdin ? List.of("control", "1", "2") : List.of("control", "1", "2", "0");
+        var fds = List.of("control", "1", "2", "0");
         var opened = new ArrayList<java.util.concurrent.Future<IncusTransport.WsConnection>>();
         try (var handshakes = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-            for (var fd : fds) opened.add(handshakes.submit(() -> transport.openWebSocket(wsUrl(exec, fd))));
-            if (closeStdin) handshakes.submit(() -> wsCloseOnly(exec.opPath, exec.fds.pathText("0", "")));
+            for (var fd : fds) {
+                opened.add(handshakes.submit(() -> {
+                    var ws = transport.openWebSocket(wsUrl(exec, fd));
+                    if (closeStdin && fd.equals("0")) closeAtOnce(ws);
+                    return ws;
+                }));
+            }
         } // waits for every handshake
         var sockets = new IncusTransport.WsConnection[fds.size()];
         Throwable failed = null;
@@ -2159,12 +2163,12 @@ class IncusApi {
         }
     }
 
-    /** Connect a WebSocket and immediately send a close frame. */
-    private void wsCloseOnly(String opPath, String secret) {
-        try (var ws = transport.openWebSocket(opPath + "/websocket?secret=" + secret)) {
+    /** Send a close frame on an open socket and close it. */
+    private static void closeAtOnce(IncusTransport.WsConnection ws) {
+        try (ws) {
             ws.sendClose();
         } catch (IOException e) {
-            // Non-fatal: stdin close failure just means the command may hang waiting for input.
+            // Not fatal: the socket is closed all the same, which ends the command's input too.
         }
     }
 
