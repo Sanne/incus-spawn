@@ -20,7 +20,7 @@ class ProjectConfigTest {
                   -
                   - https://github.com/example/repo.git
                 """);
-        assertEquals(List.of("https://github.com/example/repo.git"), Jjq.projectConfig(file).getRepos());
+        assertEquals(List.of("https://github.com/example/repo.git"), ProjectConfig.load(file).getRepos());
     }
 
     @Test
@@ -32,7 +32,7 @@ class ProjectConfigTest {
                   sshKey: ~/.ssh/id_rsa
                   token: ignored
                 """);
-        var loaded = Jjq.projectConfig(file);
+        var loaded = ProjectConfig.load(file);
         assertEquals("p", loaded.getName());
         assertEquals("tpl-java", loaded.getParent());
     }

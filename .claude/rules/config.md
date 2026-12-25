@@ -26,13 +26,15 @@ paths:
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers
 - A key added to `ImageDef`, `ToolDef`, `McpConfig`, `SpawnConfig`, one of their entries or the `KEYS` of a raw `config.yaml` or `mcp.yaml` section needs a property, with a description, in its schema under `site/schema/` (`template.json`, `tool.json`, `mcp.json`, `config.json`), which editors read: `EditorSchemasTest` fails without it (design/templates.md "A schema for editors").
-- `ProjectConfig`: per-project config from `incus-spawn.yaml` or `.incus-spawn/incus-spawn.yaml`
+- `ProjectConfig`: per-project config from `incus-spawn.yaml`
 
 Resolution order for both images and tools (later overrides earlier): built-in -> user (`~/.config/incus-spawn/`) -> search paths -> project-local (`.incus-spawn/`).
 
 **Project-local is untrusted**: it is whatever a cloned repo ships.
 Project-local templates' host-resources are confined to the project directory (`ImageDef.projectRoot` stamped at load, never from YAML; enforced in `HostResourceSetup.collectEffective()`, re-checked via `verifyConfined()` at build, branch, and start; recorded in `BuildSource.projectRoots`).
 A `file://` base image URL in a project-local template gets the same check (`HostResourceSetup.requireConfinedBaseImages`), at build and in the template check `validate` and `templates new --from` share (`TemplateValidator`, #2095).
+A definition file (`images/`, `tools/`, `incus-spawn.yaml`), in any layer, is read only through `DefinitionFiles`, never with `Files.newInputStream` or `Files.read*`: a planted FIFO would hang isx, and a planted symlink would show a host file.
+Use `readBytes` with the project root for a file isx found, and `readNamed` for a path a person gave.
 Project-local templates get no host repo references and are skipped by `HostRepoRefresh.collectAllRepos()`.
 Their `image_url` may only replace an image their own project imported (`incus-spawn.project` image stamp; trusted builds refuse or re-import project-stamped images, `BuildCommand.requireImageTrustedFor`).
 Project-local tools cannot declare `proxy:`: wherever served tools are read (`ToolProxyResolver.proxyToolSetups()`), a project-local tool counts as the trusted definition of its name, or as absent, and only its warning is said (`warnProjectLocalProxy`).

@@ -3,17 +3,21 @@ package dev.incusspawn.command;
 import dev.incusspawn.Environment;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.Subprocess;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -93,6 +97,78 @@ class ToolsValidateTest {
         assertEquals(1, validate("broken", null).exit());
 
         assertEquals(1, validate("nonesuch", null).exit());
+    }
+
+    private static Path fifo(Path file) {
+        Subprocess.probe(List.of("mkfifo", file.toString())).run().orThrow(IllegalStateException::new);
+        return file;
+    }
+
+    @Test
+    void aFifoNamedAsADefinitionIsRefusedWithoutBlocking() throws Exception {
+        var tools = Files.createDirectories(Environment.configDir().resolve("tools"));
+        fifo(tools.resolve("hang.yaml"));
+        var planted = fifo(Files.createDirectories(dir.resolve(".incus-spawn/tools")).resolve("hang.yaml"));
+        for (var target : List.of("hang", planted.toString())) {
+            var run = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> validate(target, "json"));
+            assertEquals(1, run.exit(), target);
+            assertEquals(List.of("error hang.yaml: not a regular file"), run.findings(), target);
+        }
+    }
+
+    @Test
+    void aPipeAPersonNamesIsRead() throws Exception {
+        // What process substitution passes: <(cat mine.yaml) is /dev/fd/63
+        var pipe = fifo(dir.resolve("63"));
+        Thread.ofVirtual().start(() -> {
+            try (var out = Files.newOutputStream(pipe)) {
+                out.write("name: mine\n".getBytes(StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        var run = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> validate(pipe.toString(), "json"));
+        assertEquals(List.of(), run.findings());
+        assertEquals("mine", run.json().pathText("name", null));
+    }
+
+    @Test
+    void aProjectFileLinkingOutsideTheProjectIsRefusedUnread() throws Exception {
+        var outside = Files.writeString(dir.resolve("secret.yaml"), "name: mine\nprivate-key: x\n");
+        var tools = Files.createDirectories(dir.resolve("project/.incus-spawn/tools"));
+        var link = Files.createSymbolicLink(tools.resolve("mine.yaml"), outside);
+        var run = validate(link.toString(), "json");
+        assertEquals(1, run.exit());
+        assertEquals(List.of("error mine.yaml: symlink points outside project directory"), run.findings());
+    }
+
+    @Test
+    void aToolOfASearchPathInsideAProjectIsCheckedAsItLoads() throws Exception {
+        // The loader trusts a search path, so its link may leave the project
+        var outside = Files.writeString(dir.resolve("shared.yaml"), "name: mine\n");
+        var searchPath = dir.resolve("project/.incus-spawn");
+        Files.createSymbolicLink(Files.createDirectories(searchPath.resolve("tools")).resolve("mine.yaml"), outside);
+        Files.writeString(Files.createDirectories(Environment.configDir()).resolve("config.yaml"),
+                "searchPaths:\n  - " + searchPath + "\n");
+        for (var target : List.of("mine", searchPath.resolve("tools/mine.yaml").toString())) {
+            var run = validate(target, "json");
+            assertEquals(List.of(), run.findings(), target);
+            assertEquals(0, run.exit(), target);
+        }
+    }
+
+    @Test
+    void aToolOfASearchPathConfiguredThroughALinkIsCheckedAsItLoads() throws Exception {
+        // As where /home links to /var/home: the working directory is the real path, the search path is not
+        var outside = Files.writeString(dir.resolve("shared.yaml"), "name: mine\n");
+        var tools = Files.createDirectories(dir.resolve("real/project/.incus-spawn/tools"));
+        var file = Files.createSymbolicLink(tools.resolve("mine.yaml"), outside);
+        var alias = Files.createSymbolicLink(dir.resolve("alias"), dir.resolve("real"));
+        Files.writeString(Files.createDirectories(Environment.configDir()).resolve("config.yaml"),
+                "searchPaths:\n  - " + alias.resolve("project/.incus-spawn") + "\n");
+        var run = validate(file.toString(), "json");
+        assertEquals(List.of(), run.findings());
+        assertEquals(0, run.exit());
     }
 
     @Test

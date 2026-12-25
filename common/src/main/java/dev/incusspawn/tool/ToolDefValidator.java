@@ -63,8 +63,9 @@ public class ToolDefValidator {
         var warnings = new ArrayList<String>();
 
         ToolDef def;
-        try (var is = java.nio.file.Files.newInputStream(file)) {
-            def = ToolDef.loadFromStream(is);
+        try {
+            def = dev.incusspawn.config.Jjq.toolDef(
+                    dev.incusspawn.config.DefinitionFiles.readNamed(file));
         } catch (IOException e) {
             errors.add(YamlErrors.friendly(file.getFileName().toString(), e));
             return new ValidationResult(errors, warnings);

@@ -280,6 +280,16 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
 - **Covers `file://` base images too.**
   `image_url`/`vm_image_url` accept `file://` (the incus-spawn-images local-testing workflow), so the build preflight applies the same check to a project-local template's resolved base image URL (`HostResourceSetup.requireConfinedBaseImages`).
   The template check reports it on `image_url` or `vm_image_url`, so `isx templates validate` and `isx templates new --from` never pass what the build refuses (#2095).
+- **Its definition files are read as untrusted files too.**
+  A repository can ship a FIFO, a link to a device, a huge file or a symlink to a host file where isx reads a definition.
+  Opened as it is, the first hangs every command that loads definitions, `isx list` included, and the last puts a host file's text in a parse error.
+  So every definition, in every layer, is read through `DefinitionFiles`: a regular file of bounded size, or it is skipped as one that does not parse is.
+  A project-local file must also resolve inside its project, and an `incus-spawn.yaml` isx finds from the working directory inside its Git repository (its own directory when there is none).
+  A Git repository at the home directory or above it, as dotfiles kept in Git are, does not count: a project unpacked below it could link to any file in the home.
+  A path a person names, to `isx templates validate`, `isx tools validate`, `--from` or `--config`, may be a pipe, since process substitution passes one.
+  A pipe named `*.yaml` or `*.yml` is still refused, because the check of a cloned repository's files must not hang on a planted one; that gives up a named pipe a person made with such a name.
+  A named file inside a project's `.incus-spawn/` is confined to that project, so a check never passes what a build there refuses.
+  The exception is a `.incus-spawn/` the person listed as a search path, which the loader trusts.
 - **No GUI by default.**
   A branch's GUI passthrough mounts the host's Wayland and audio sockets and hands over its GPU.
   So a project-local `gui: true` (the definition's own, any ancestor in its chain, or any the source was built from via `BuildSource.usedProjectLocal()`) or an untrusted lineage does not turn it on by default.

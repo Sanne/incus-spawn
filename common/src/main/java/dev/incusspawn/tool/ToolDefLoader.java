@@ -505,7 +505,7 @@ public class ToolDefLoader {
         BUILTIN_SETUPS.forEach(loaded::putBuiltin);
         SCANS.incrementAndGet();
         var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
-        userAndSearchPathToolDirs(paths).forEach(dir -> loadFromDirectory(dir, loaded, loadedWarnings, loadedFailures));
+        userAndSearchPathToolDirs(paths).forEach(dir -> loadFromDirectory(dir, null, loaded, loadedWarnings, loadedFailures));
         if (!staged.isEmpty()) {
             loaded.beginDirectory();
             new java.util.TreeMap<>(staged).forEach((name, s) ->
@@ -514,12 +514,13 @@ public class ToolDefLoader {
         }
         if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
             loadedBeforeProject = Map.copyOf(loaded.defs());
-            loadFromDirectory(projectToolsDir, loaded, loadedWarnings, loadedFailures);
+            loadFromDirectory(projectToolsDir, dev.incusspawn.config.DefinitionFiles.projectRootOf(projectToolsDir),
+                    loaded, loadedWarnings, loadedFailures);
         }
         return new Snapshot(loaded, loadedBeforeProject, List.copyOf(loadedWarnings), List.copyOf(loadedFailures));
     }
 
-    private void loadFromDirectory(Path dir, LayeredDefinitions<YamlToolSetup> loaded,
+    private void loadFromDirectory(Path dir, Path confineToRoot, LayeredDefinitions<YamlToolSetup> loaded,
                                    List<String> loadedWarnings, List<LoadFailure> loadedFailures) {
         if (!Files.isDirectory(dir)) return;
         loaded.beginDirectory();
@@ -530,8 +531,9 @@ public class ToolDefLoader {
                     .toList();
             for (var path : paths) {
                 if (skipped.contains(path.toAbsolutePath().normalize())) continue;
-                try (var is = Files.newInputStream(path)) {
-                    var def = ToolDef.loadFromStream(is);
+                try {
+                    var def = dev.incusspawn.config.Jjq.toolDef(
+                            dev.incusspawn.config.DefinitionFiles.readBytes(path, confineToRoot));
                     // First: a misspelled key may be why the tool has no name or is refused ('nmae:').
                     var file = OutputFormat.oneLine(path.getFileName().toString());
                     def.unknownKeyWarnings().forEach(w -> loadedWarnings.add(file + ": " + w));

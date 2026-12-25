@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -354,7 +355,7 @@ class TemplatesNewFromTest {
         var cmd = new TemplatesCommand.New();
         cmd.name = "tpl-x";
         cmd.from = "-";
-        var big = new byte[TemplatesCommand.MAX_DEFINITION_BYTES + 1];
+        var big = new byte[DefinitionFiles.MAX_BYTES + 1];
         java.util.Arrays.fill(big, (byte) '#');
         cmd.stdin = () -> new ByteArrayInputStream(big);
         var run = run(cmd);
