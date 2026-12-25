@@ -305,7 +305,8 @@ else
     fi
     if [ -z "$JAVA_BIN" ] || [ ! -x "$JAVA_BIN" ]; then
         echo "Error: no Java binary found."
-        echo "  Set JAVA_HOME to a Java 25+ installation, or build with --native to avoid the Java requirement."
+        echo "  Set JAVA_HOME to a JDK 25 or later. A build with --native needs one too."
+        echo "  To install a released isx, which needs no Java, see https://isx.run"
         exit 1
     fi
     JAVA_VER=$("$JAVA_BIN" -version 2>&1 | grep -oE '"[^"]+"' | head -1 | tr -d '"')
@@ -315,7 +316,8 @@ else
     esac
     if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 25 ] 2>/dev/null; then
         echo "Error: Java 25+ is required, but $JAVA_BIN reports version ${JAVA_MAJOR:-unknown}."
-        echo "  Set JAVA_HOME to a Java 25+ installation, or build with --native to avoid the Java requirement."
+        echo "  Set JAVA_HOME to a JDK 25 or later. A build with --native needs one too."
+        echo "  To install a released isx, which needs no Java, see https://isx.run"
         exit 1
     fi
     echo "Building JVM package..."
