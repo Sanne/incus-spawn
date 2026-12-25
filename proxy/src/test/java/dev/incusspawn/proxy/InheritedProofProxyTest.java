@@ -374,6 +374,20 @@ class InheritedProofProxyTest {
         assertEquals("sk-ant-isx_" + ProofToken.derive(PARENT_SECRET, "claude"), received.get("ws:/socket#x-api-key"));
     }
 
+    /** Nor from {@code Authorization} (#3641), over HTTP or a WebSocket. */
+    @Test
+    void aClaudeRequestPresentsTheParentsProofInItsAuthorization() throws Exception {
+        serve("claude:\n  default: inherit\n", "");
+        var proof = "Bearer sk-ant-oat01-isx_" + ProofToken.derive(INSTANCE_SECRET, "claude");
+        var parents = "Bearer sk-ant-oat01-isx_" + ProofToken.derive(PARENT_SECRET, "claude");
+
+        assertEquals(200, send(CLAUDE, "/v1/models", proof));
+        openSocket(CLAUDE, "Authorization", proof);
+
+        assertEquals(parents, received.get("/v1/models"));
+        assertEquals(parents, received.get("ws:/socket"));
+    }
+
     /** Opens a WebSocket to {@code host} through the proxy and waits until upstream has its headers. */
     private void openSocket(String host, String header, String value) throws Exception {
         var options = new WebSocketConnectOptions()

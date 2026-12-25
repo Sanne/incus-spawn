@@ -944,6 +944,36 @@ class CredentialProofProxyTest {
                 request(true, ANTHROPIC, "x-api-key", "sk-ant-real-inner-account").key(), "a key of the guest's own is its own");
     }
 
+    /** Nor does one that came in {@code Authorization}, where a token of the guest's own may stand instead (#3641). */
+    @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void onAVertexAccountOnlyAnAuthorizationHoldingTheProofIsWithheld(boolean websocket) throws Exception {
+        serve(claude("vertex"));
+        var proof = ProofTestSupport.token("claude", "sk-ant-oat01-");
+        assertNull(notAModelCall(websocket, Map.of("Authorization", "Bearer " + proof)).authorization());
+
+        var own = notAModelCall(websocket, Map.of("x-api-key", proof, "Authorization", "Bearer sk-ant-oat01-guests-own"));
+        assertEquals("Bearer sk-ant-oat01-guests-own", own.authorization(), "a token of the guest's own is its own");
+        assertNull(own.key());
+    }
+
+    /** What upstream got of a request to Claude's API that a Vertex account does not translate. */
+    private Received notAModelCall(boolean websocket, Map<String, String> headers) throws Exception {
+        if (!websocket) {
+            extraHeaders = headers;
+            assertEquals(200, http(HttpMethod.GET, ANTHROPIC, "/v1/models", null, null, null));
+            return received.get(10, TimeUnit.SECONDS);
+        }
+        received = new CompletableFuture<>();
+        var options = new WebSocketConnectOptions().setHost(ANTHROPIC).setPort(proxy.mitmPort()).setSsl(true)
+                .setURI("/v1/models");
+        headers.forEach(options::addHeader);
+        var ws = wsClient.connect(options).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        // Leave the connection alive until the upstream has received its headers.
+        var result = received.get(10, TimeUnit.SECONDS);
+        ws.close();
+        return result;
+    }
+
     @Test void theGitBasicPasswordCarriesTheSameProof() throws Exception {
         serve(claude("api-key"));
         var basic = "Basic " + Base64.getEncoder().encodeToString(("x-access-token:"
