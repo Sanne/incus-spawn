@@ -51,7 +51,7 @@ final class ConnectionPool {
         while (!q.isEmpty()) {
             var c = q.pollFirst();
             if (c.healthy() && (now - c.idleSinceNanos()) < idleTtlNanos) {
-                return c; // optimistic — server-closed-while-idle is caught at execute()
+                return c; // optimistic — the caller finds one the server closed while idle
             }
             c.close(); // dead or expired
         }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.SocketChannel;
@@ -101,6 +102,24 @@ final class KeepAliveConnection {
 
     /** Whether this connection can be reused (not dead, and the server didn't ask to close). */
     boolean healthy() { return state != State.DEAD && !serverWantsClose; }
+
+    /**
+     * Whether the peer has left this idle connection open, asked of the socket without waiting.
+     * Anything there to read, an end of stream or bytes no request asked for, makes it unusable.
+     */
+    boolean stillOpen() {
+        try {
+            if (in.available() > 0) return false;
+            channel.configureBlocking(false);
+            try {
+                return channel.read(ByteBuffer.allocate(1)) == 0;
+            } finally {
+                channel.configureBlocking(true);
+            }
+        } catch (IOException e) {
+            return false;
+        }
+    }
 
     void markIdle() {
         state = State.IDLE;

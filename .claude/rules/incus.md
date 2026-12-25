@@ -129,6 +129,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   EOF anywhere before the response is complete is an `EOFException`, never a shorter success (`NoResponseException` = nothing received); only close-framed bodies may end at EOF.
   No answer means the request may have run, never that it did not.
   `requestPooled` sends a request once more only when its write failed (`StaleConnectionException.sentWhole()` is false) or running it twice does no harm (a `GET` or `HEAD`).
+  Any other request first checks that a reused connection is still open (`KeepAliveConnection.stillOpen`), since it is not retried after that.
   `wsReadFrame` applies the same rule inside a frame.
   `openWebSocket` bounds connect + handshake with the transport timeout via `Watchdog`, whose `cancel()` returning false means the deadline won and the channel must not be handed on.
   Do not add a second parser, or read EOF as a blank line -- that is how a dropped upgrade became an exec with silently empty output.

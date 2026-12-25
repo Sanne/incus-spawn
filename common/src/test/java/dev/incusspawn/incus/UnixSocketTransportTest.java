@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -239,6 +240,39 @@ class UnixSocketTransportTest {
         assertTrue(resp.isSuccess());
         assertEquals(1, server.requestCount("POST /mutate"), "the server received one whole request");
         assertEquals(2, server.connectionsAccepted.get());
+    }
+
+    @Test
+    @Timeout(10)
+    void aChangeSentWholeOnAReusedConnectionIsNotRetried() throws IOException {
+        transport.requestPooled("GET", "/first", null, Map.of(), NO_BODY); // parks its connection
+        server.fault = LossyIncusServer.Fault.CLOSE_BEFORE_RESPONSE;
+        assertThrows(IOException.class,
+                () -> transport.requestPooled("POST", "/mutate", "application/json", Map.of(), "{}".getBytes()));
+        assertEquals(1, server.requestCount("POST /mutate"), "the server may have run it");
+        assertEquals(1, server.connectionsAccepted.get(), "the parked connection was the one used");
+    }
+
+    @Test
+    @Timeout(10)
+    void aChangeDoesNotGoOutOnAParkedConnectionTheServerClosed() throws Exception {
+        server.fault = LossyIncusServer.Fault.DROP_AFTER_RESPONSE;
+        transport.requestPooled("GET", "/first", null, Map.of(), NO_BODY);
+        Eventually.await("the server to close the parked connection", () -> server.connectionsEnded.get() == 1);
+        var resp = transport.requestPooled("POST", "/mutate", "application/json", Map.of(), "{}".getBytes());
+        assertTrue(resp.isSuccess());
+        assertEquals(1, server.requestCount("POST /mutate"));
+        assertEquals(2, server.connectionsAccepted.get());
+    }
+
+    @Test
+    @Timeout(10)
+    void changesShareOneConnectionWhileItStaysOpen() throws IOException {
+        for (int i = 0; i < 3; i++) {
+            assertTrue(transport.requestPooled("POST", "/mutate", "application/json", Map.of(), "{}".getBytes())
+                    .isSuccess());
+        }
+        assertEquals(1, server.connectionsAccepted.get(), "the check must leave an open connection usable");
     }
 
     @Test
