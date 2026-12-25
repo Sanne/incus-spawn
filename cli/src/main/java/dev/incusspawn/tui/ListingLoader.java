@@ -349,6 +349,7 @@ final class ListingLoader {
     /** Merge the Incus listing with the image definitions into the two panels' entry lists. */
     // Package-private, with buildTemplateRowData and buildContextLine, for the wiring tests
     void mergeInstances(List<InstanceInfo> allInstances) {
+        tui.listingMissedRefresh = false;
         var byName = new java.util.HashMap<String, InstanceInfo>(Math.max(16, allInstances.size() * 2));
         for (var inst : allInstances) {
             byName.put(inst.name(), inst);

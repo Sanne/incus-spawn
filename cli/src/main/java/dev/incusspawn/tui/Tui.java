@@ -235,6 +235,8 @@ public class Tui {
     final AtomicBoolean liveRefreshRequested = new AtomicBoolean(false);
     private final AtomicBoolean liveRefreshInFlight = new AtomicBoolean(false);
     private final AtomicReference<LiveSnapshot> pendingLiveSnapshot = new AtomicReference<>();
+    // A light refresh ended in an Error, so what it was asked to show is on screen only after the next listing
+    volatile boolean listingMissedRefresh;
     // The full reload of `r`, Ctrl+L or a clean: read off the UI thread, applied by the tick
     private final AtomicBoolean fullReloadInFlight = new AtomicBoolean(false);
     private final AtomicReference<FullReload> pendingFullReload = new AtomicReference<>();
@@ -253,7 +255,7 @@ public class Tui {
     long dataGeneration;
     // The dataGeneration the latest full reload began at: only a newer full reload overtakes one
     long fullReloadGeneration;
-    private long lastLiveRefreshMs;
+    long lastLiveRefreshMs;
     long lastDataLoadMs;
     // Only while the event feed is down (older daemon, flaky appliance): poll slowly instead.
     private static final long FALLBACK_POLL_MS = 60_000;
@@ -5245,7 +5247,7 @@ public class Tui {
         long generation = dataGeneration;
         var pool = loader.usagePoolName;
         liveRefreshRunner.accept(UiThread.leaving(() -> {
-            LiveSnapshot snapshot;
+            LiveSnapshot snapshot = null;
             try {
                 var instances = loader.clearStalePendingOps(loader.collectEntries());
                 IncusClient.PoolUsage usage = null;
@@ -5255,10 +5257,13 @@ public class Tui {
                 snapshot = new LiveSnapshot(generation, instances, usage, null);
             } catch (RuntimeException e) {
                 snapshot = new LiveSnapshot(generation, null, null, e);
+            } finally {
+                // Even an Error ends the refresh, or every later one would wait for it forever
+                if (snapshot != null) pendingLiveSnapshot.set(snapshot);
+                else listingMissedRefresh = true;
+                liveRefreshInFlight.set(false);
+                needsRepaint.set(true);
             }
-            pendingLiveSnapshot.set(snapshot);
-            liveRefreshInFlight.set(false);
-            needsRepaint.set(true);
         }));
     }
 
@@ -5311,10 +5316,12 @@ public class Tui {
 
     /**
      * Whether the listing on screen reflects every event received: subscribed, and no refresh
-     * requested, running or waiting to be applied. Then it can answer "does X exist" itself.
+     * requested, running, waiting to be applied or lost to an Error. Then it can answer
+     * "does X exist" itself.
      */
-    private boolean listIsCurrent() {
+    boolean listIsCurrent() {
         return eventWatcher != null && eventWatcher.isConnected()
+                && !listingMissedRefresh
                 && !liveRefreshRequested.get() && !needsRefresh.get()
                 && !liveRefreshInFlight.get()
                 && !fullReloadInFlight.get() && pendingFullReload.get() == null
