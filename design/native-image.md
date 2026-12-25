@@ -564,7 +564,7 @@ JDK-8371045 is a different failure: there every carrier is pinned by class initi
 
 A run against a fake Incus that answers at once ends such a stall at a timer: 5 s, `OutputDrain`'s ceiling, or 2 s, the stdin forwarder's join.
 
-So both entry points, `IncusSpawn.run` and `ProxyMain.run`, first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` (`SYSTEM_THREADS`).
+So both entry points, `IncusSpawn.main` and `ProxyMain.main`, first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` (`SYSTEM_THREADS`).
 Its `Read-Poller` and `Write-Poller` platform threads block in `epoll_wait` and unpark the waiting reader themselves, which takes the virtual sub-pollers and the master poller out of the wakeup path.
 No virtual thread polls, so none holds a registration while it waits for `Poller`'s initializer.
 A virtual thread that meets `Poller` mid-initialization waits before it registers its socket, where a merged unpark costs nothing.
@@ -604,7 +604,8 @@ Both entry points call `LogHostName.set()` before any virtual thread starts, whi
 `HostName` takes that property and looks nothing up, on any thread.
 Neither binary prints a record's host name, so the value only has to be a name.
 Initializing `HostName` on the main thread at start would also work, but it would look the name up on every command, and nothing reads it.
-The CLI calls `LogHostName.set()` in `main`; the proxy in `ProxyMain.run`, after Quarkus has started on platform threads and before it starts a virtual thread of its own.
+The CLI calls `LogHostName.set()` in `IncusSpawn.main`, and the proxy in `ProxyMain.main`, before `Quarkus.run`, so a record made while Quarkus starts is covered too.
+Each entry point's `run` repeats this call and the poller mode's, for a test that calls `run` without `main`; a repeated call changes nothing.
 
 `.github/scripts/test-mcp-delegate.sh`, in `isx-integration-tests-native`, is the test of the path that failed: the native host `isx mcp` makes an instance and delegates to a stub `claude` in it, twice.
 It fails on the commit of #3000 and passes on its parent, and fails with both fixes reverted.

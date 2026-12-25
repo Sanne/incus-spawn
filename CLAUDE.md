@@ -519,7 +519,7 @@ A loop whose pause is the test says so with a `// pause is the test:` comment on
 `PollingLoopGateTest` enforces it in the test sources of every module (design/testing.md "Waiting for another thread or process").
 
 **Virtual threads are woken by platform pollers** (#2129).
-`IncusSpawn.run` and `ProxyMain.run` first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` before any virtual thread waits on a socket.
+`IncusSpawn.main` and `ProxyMain.main` first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` before any virtual thread waits on a socket.
 The JDK's Linux default delivers a socket's readiness through virtual sub-pollers, and in a native image one can lose its wakeup for good while `sun.nio.ch.Poller` is still being initialized.
 GraalVM's class-initialization wait spends the virtual thread's park permit, so the poller's unpark is lost and that sub-poller's sockets stay unread until closed: 30 s in CI for `isx ssh-proxy`, likelier the fewer free cores.
 Mode 1's platform `Read-Poller` and `Write-Poller` take the sub-pollers out of the wakeup path.
