@@ -183,7 +183,17 @@ class AntigravitySetupTest {
         assertTrue(patched.contains("2030-01-01T00:00:00Z") && patched.contains("me@example.invalid"), "the rest is kept: " + patched);
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(token)),
                 "the copy the edit makes is owner-only too");
-        assertFalse(Files.exists(home.resolve(".gemini/antigravity-cli/antigravity-oauth-token.isx-new")), "no temp file left");
+        try (var entries = Files.list(token.getParent())) {
+            assertEquals(List.of(token), entries.toList(), "no temp file left beside token");
+        }
+        // Safe under set -u when GEMINI_API_KEY is unset.
+        var nounset = new ProcessBuilder("sh", "-u", "-c", AntigravitySetup.LOGIN_SCRIPT).redirectErrorStream(true);
+        nounset.environment().put("HOME", home.toString());
+        nounset.environment().remove("GEMINI_API_KEY");
+        var startedNounset = nounset.start();
+        var nounsetOut = new String(startedNounset.getInputStream().readAllBytes());
+        assertTrue(startedNounset.waitFor(30, TimeUnit.SECONDS));
+        assertEquals(0, startedNounset.exitValue(), nounsetOut);
 
         var real = "{\"token\":{\"access_token\":\"ya29.a-real-token\",\"refresh_token\":\"1//a-real-token\"}}";
         Files.writeString(token, real);
@@ -196,6 +206,28 @@ class AntigravitySetupTest {
         assertEquals(0, login(home, "gemini-isx_$(touch " + home.resolve("pwned") + ")"), "an unhex digest runs nothing");
         assertFalse(Files.exists(token));
         assertFalse(Files.exists(home.resolve("pwned")));
+    }
+
+    /** A rewrite that cannot replace the token file keeps the file and leaves no copy beside it. */
+    @Test
+    void aFailedRewriteOfTheTokenFileLeavesNoTempFile(@TempDir Path home) throws Exception {
+        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        Files.createDirectories(token.getParent());
+        var old = "{\"token\":{\"access_token\":\"ya29.isx_fedcba9876543210fedcba9876543210\"}}";
+        Files.writeString(token, old);
+        var bin = Files.createDirectories(home.resolve("bin"));
+        var mv = Files.writeString(bin.resolve("mv"), "#!/bin/sh\ntouch \"$HOME/mv-ran\"\nexit 1\n");
+        assertTrue(mv.toFile().setExecutable(true));
+
+        assertEquals("", GuestShell.login(home, AntigravitySetup.LOGIN_SCRIPT,
+                Map.of("GEMINI_API_KEY", "gemini-isx_0123456789abcdef0123456789abcdef",
+                        "PATH", bin + ":" + System.getenv("PATH")), "true"));
+
+        assertTrue(Files.exists(home.resolve("mv-ran")), "the rewrite reached the failing mv");
+        assertEquals(old, Files.readString(token));
+        try (var entries = Files.list(token.getParent())) {
+            assertEquals(List.of(token), entries.toList(), "no temp file left beside token");
+        }
     }
 
     private static int login(Path home, String geminiApiKey) throws Exception {

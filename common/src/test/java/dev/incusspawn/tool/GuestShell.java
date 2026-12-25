@@ -7,12 +7,12 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Runs a guest shell snippet in a local {@code sh}, with nothing of the test's environment but {@code PATH}. */
-final class GuestShell {
+public final class GuestShell {
 
     private GuestShell() {}
 
     /** {@code command}'s output, with {@code HOME} at {@code home} and {@code env} set; fails unless it exits 0. */
-    static String run(Path home, Map<String, String> env, String... command) throws Exception {
+    public static String run(Path home, Map<String, String> env, String... command) throws Exception {
         var result = exec(home, env, command);
         assertEquals(0, result.exitCode(), result.output());
         return result.output();

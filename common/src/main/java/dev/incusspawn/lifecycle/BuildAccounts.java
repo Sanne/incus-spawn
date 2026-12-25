@@ -13,6 +13,7 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.proxy.ProofToken;
 import dev.incusspawn.proxy.ProxyService;
+import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
 
@@ -143,7 +144,7 @@ public final class BuildAccounts {
                     for script in /etc/profile.d/isx-zz-claude-auth.sh /etc/profile.d/isx-zz-codex-auth.sh; do
                       if [ -r "$script" ]; then . "$script"; fi
                     done
-                    """, "Failed to clear build credential caches");
+                    """ + AntigravitySetup.REMOVE_LOOK_ALIKES, "Failed to clear build credential caches");
         } catch (RuntimeException e) {
             // The login shell runs the guest's profile scripts, which can hold it or fail; the
             // secrets and the machine-id are still removed, by a plain root command

@@ -4,9 +4,14 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.tool.AntigravitySetup;
+import dev.incusspawn.tool.GuestShell;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -130,5 +135,30 @@ class BuildAccountsTest {
                 Map.of("claude", "oauth", "github", "me#0123456789ab"), java.util.Set.of());
         assertEquals(Map.of(Metadata.accountIdentityKey("claude"), "api-key",
                 Metadata.accountIdentityKey("github"), "me#0123456789ab"), stamps);
+    }
+
+    /** Runs the script the build sends, with the guest's home and profile directory moved under {@code home}. */
+    @Test
+    void clearGuestProofsRemovesAgysLookAlikesAndKeepsARealToken(@TempDir Path home) throws Exception {
+        var daemon = new FakeIncusDaemon().container("tpl-q-rebuilding", Map.of()).servesExecs();
+        BuildAccounts.clearGuestProofs(daemon.client(), "tpl-q-rebuilding");
+        var scripts = daemon.execs().stream().map(e -> e.command().getLast())
+                .filter(s -> s.contains(AntigravitySetup.TOKEN_PATH)).toList();
+        assertEquals(1, scripts.size(), "one command clears agy's token file: " + scripts);
+        var script = scripts.getFirst().replace("/home/agentuser", home.toString())
+                .replace("/etc/profile.d", home.resolve("profile.d").toString());
+
+        GuestShell.run(home, Map.of(), "sh", "-c", script); // no token file: nothing to do, and no failure
+
+        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        Files.createDirectories(token.getParent());
+        var real = "{\"token\":{\"access_token\":\"ya29.a-real-token\",\"refresh_token\":\"1//a-real-token\"}}";
+        Files.writeString(token, real);
+        GuestShell.run(home, Map.of(), "sh", "-c", script);
+        assertEquals(real, Files.readString(token), "a real sign-in is kept");
+
+        Files.writeString(token, "{\"token\":{\"access_token\":\"ya29.isx_0123456789abcdef0123456789abcdef\"}}");
+        GuestShell.run(home, Map.of(), "sh", "-c", script);
+        assertFalse(Files.exists(token), "the build's look-alikes are removed");
     }
 }
