@@ -344,4 +344,19 @@ class ContainerTest {
         var daemon = new FakeIncusDaemon().execAttachFails("dnf", 1, "Failed to retrieve PID of executing child process");
         buildContainer(daemon).runInteractive("Failed to install", "dnf", "install");
     }
+
+    // Only the wait's own limit is a timeout: a command Incus lost says why it has no exit code
+    @Test
+    void aWaitForAPathIsATimeoutOnlyWhenItsLimitPassed() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString()))
+                .thenReturn(new IncusClient.ExecResult(Container.WAIT_TIMED_OUT, "", ""))
+                .thenReturn(new IncusClient.ExecResult(-1, "", "", "the connection to Incus was lost"));
+        var container = Container.forBuildSteps(incus, "test");
+
+        var late = assertThrows(IncusException.class, () -> container.waitForPath("/mnt/x"));
+        assertEquals("Timed out waiting for /mnt/x in test", late.getMessage());
+        var lost = assertThrows(IncusException.class, () -> container.waitForPath("/mnt/x"));
+        assertEquals("Failed to wait for /mnt/x in test: the connection to Incus was lost", lost.getMessage());
+    }
 }

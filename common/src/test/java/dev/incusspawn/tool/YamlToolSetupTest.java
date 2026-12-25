@@ -555,17 +555,25 @@ class YamlToolSetupTest {
         new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        // Waits for a real mountpoint (not merely a leftover directory) and unmounts in the guest
+        // before removing the hot-plugged disk device.
+        InOrder mountOrder = inOrder(incus);
+        mountOrder.verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        mountOrder.verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("mountpoint -q"));
         // The directory, the copy and the permissions are one checked exec
-        verify(incus).shellExec(CONTAINER, "sh", "-c", String.join("\n",
+        mountOrder.verify(incus).shellExec(CONTAINER, "sh", "-c", String.join("\n",
                 "set -e",
                 "mkdir -p -- '/opt/downloads'",
                 "cp -- '/mnt/isx-download-file/tool.zip' '/opt/downloads/tool.zip'",
                 "chmod -- a+r '/opt/downloads/tool.zip'"));
+        mountOrder.verify(incus).shellExec(CONTAINER, "sh", "-c",
+                "mountpoint -q '/mnt/isx-download-file' && umount '/mnt/isx-download-file'; true");
+        mountOrder.verify(incus).deviceRemove(CONTAINER, "dl-file-vm-file");
+        mountOrder.verify(incus).shellExec(CONTAINER, "rm", "-rf", "/mnt/isx-download-file");
         assertTrue(org.mockito.Mockito.mockingDetails(incus).getInvocations().stream()
                         .noneMatch(call -> call.getArguments().length > 1
                                 && List.of("mkdir", "chmod").contains(call.getArguments()[1])),
                 "no mkdir or chmod of their own");
-        verify(incus).deviceRemove(CONTAINER, "dl-file-vm-file");
         verify(incus, never()).filePush(any(), any(), any());
         assertEquals(cachePermissions, Files.getPosixFilePermissions(downloaded));
         assertFalse(Files.exists(mountedSource.get()));
@@ -576,9 +584,7 @@ class YamlToolSetupTest {
         var incus = mockIncusWithArch();
         when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        // The mount never shows up, and the build is interrupted while it waits
-        when(incus.shellExec(CONTAINER, "test", "-e", "/mnt/isx-download-file"))
-                .thenReturn(new IncusClient.ExecResult(1, "", ""));
+        // The build is interrupted while waiting for the mount to appear.
         doAnswer(invocation -> {
             Thread.currentThread().interrupt();
             return null;

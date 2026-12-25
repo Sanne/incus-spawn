@@ -113,17 +113,28 @@ public class Container {
         return machineType;
     }
 
+    /** Exit status of a {@link #waitUntil} whose limit passed, which is {@code timeout}'s. */
+    public static final int WAIT_TIMED_OUT = 124;
+
+    /**
+     * Shell that waits until {@code test}, a guest command such as {@code mountpoint -q}, succeeds
+     * on {@code path}, exiting {@link #WAIT_TIMED_OUT} after {@code seconds}. {@code timeout} bounds
+     * the loop on the monotonic clock.
+     */
+    public static String waitUntil(String test, String path, int seconds) {
+        return "timeout " + seconds + " sh -c 'until " + test + " \"$1\"; do sleep 0.1; done' sh " + shellQuote(path);
+    }
+
     public void waitForPath(String path) {
-        for (int i = 0; i < 30; i++) {
-            if (exec("test", "-e", path).success()) return;
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IncusException("Interrupted waiting for " + path + " in " + name, e);
-            }
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IncusException("Interrupted waiting for " + path + " in " + name);
         }
-        throw new IncusException("Timed out waiting for " + path + " in " + name);
+        var result = sh("if command -v mountpoint >/dev/null 2>&1; then " + waitUntil("mountpoint -q", path, 15)
+                + "; else " + waitUntil("test -e", path, 15) + "; fi");
+        if (result.exitCode() == WAIT_TIMED_OUT) {
+            throw new IncusException("Timed out waiting for " + path + " in " + name);
+        }
+        requireSuccess(result, "Failed to wait for " + path + " in " + name);
     }
 
     public void addDiskDevice(String deviceName, String hostSource, String containerPath, boolean readonly) {
