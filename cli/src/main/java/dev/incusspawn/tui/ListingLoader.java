@@ -170,7 +170,9 @@ final class ListingLoader {
      * when it was due, the accounting status. {@code error} is the Incus failure that left the
      * rest unread.
      */
-    record ReloadRead(ReloadRequest request, dev.incusspawn.config.LayeredDefinitions<dev.incusspawn.config.ImageDef> layers,
+    record ReloadRead(ReloadRequest request,
+                      dev.incusspawn.config.LayeredDefinitions<dev.incusspawn.config.ImageDef> layers,
+                      dev.incusspawn.tool.ToolDefLoader.Snapshot tools,
                       List<InstanceInfo> instances, String pool, boolean poolIsCow, boolean poolIsBtrfs,
                       IncusClient.PoolUsage usage, dev.incusspawn.incus.BtrfsUsage.QgroupStatus qgroup,
                       long qgroupReadMs, RuntimeException error) {}
@@ -209,6 +211,9 @@ final class ListingLoader {
         // problems again, and Warnings reports a message once until the user presses 'r'.
         var drawing = tui.drawing;
         var layers = dev.incusspawn.config.ImageDef.loadLayers(message -> Warnings.warn(drawing, lines(message)));
+        // Re-read tool defs from disk off the UI thread alongside the image defs, so edited tool YAML
+        // is reflected without reading config.yaml or scanning directories on the UI thread.
+        var tools = tui.toolDefLoader.readFresh(w -> Warnings.warn(drawing, lines(w)));
 
         var pool = request.pool();
         boolean poolIsCow = request.poolIsCow();
@@ -234,7 +239,7 @@ final class ListingLoader {
             var cause = e.getCause();
             if (cause instanceof Error err) throw err;
             if (cause instanceof RuntimeException re) {
-                return new ReloadRead(request, layers, null, pool, poolIsCow, poolIsBtrfs, usage, null, 0, re);
+                return new ReloadRead(request, layers, tools, null, pool, poolIsCow, poolIsBtrfs, usage, null, 0, re);
             }
             throw new RuntimeException(cause);
         }
@@ -246,7 +251,7 @@ final class ListingLoader {
             qgroupReadMs = System.currentTimeMillis();
             qgroup = dev.incusspawn.incus.BtrfsUsage.repairIfInconsistent(pool);
         }
-        return new ReloadRead(request, layers, instances, pool, poolIsCow, poolIsBtrfs, usage, qgroup, qgroupReadMs, null);
+        return new ReloadRead(request, layers, tools, instances, pool, poolIsCow, poolIsBtrfs, usage, qgroup, qgroupReadMs, null);
     }
 
     /**
@@ -256,12 +261,9 @@ final class ListingLoader {
      */
     void applyReload(ReloadRead read) {
         tui.lastDataLoadMs = System.currentTimeMillis();
-        // Re-read tool defs from disk alongside the image defs, so edited tool YAML
-        // is reflected in the "△ definition changed" flag. Must precede addFallbacks(),
-        // which re-populates the freshly cleared cache. Its warnings reach the log itself.
-        // On this thread: the loader is shared, and the stamps' fallbacks below must not be missing
-        // while an event handler resolves a tool.
-        tui.toolDefLoader.reload();
+        // Publish the freshly read tool defs atomically before addFallbacks() runs in mergeInstances(),
+        // so an event handler never observes an empty cache and the UI thread does no config/disk I/O.
+        tui.toolDefLoader.publish(read.tools());
         tui.imageLayers = read.layers();
         tui.imageDefs = tui.imageLayers.defs();
         mergedFromStamps.clear();
