@@ -1540,9 +1540,14 @@ jobs:
                 effort: medium
           default-action: codex
           EOF
+          # A read-only mount beside the authorized_keys the sshd tool creates, as for podman above
+          touch ~/isx-test-resources/known_hosts
           cat > ~/.config/incus-spawn/images/test-ssh.yaml << 'EOF'
           name: tpl-test-ssh
           parent: tpl-minimal
+          host-resources:
+            - source: ~/isx-test-resources/known_hosts
+              path: ~/.ssh/known_hosts
           tools:
             - sshd
           EOF

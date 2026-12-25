@@ -16,7 +16,8 @@ run:
   - systemctl enable --now sshd
   - mkdir -p /home/agentuser/.ssh
   - touch /home/agentuser/.ssh/authorized_keys
-  - chown -R agentuser:agentuser /home/agentuser/.ssh
+  # Not recursive: a read-only host resource mounted below cannot be owned
+  - chown -h agentuser:agentuser /home/agentuser/.ssh /home/agentuser/.ssh/authorized_keys
   - chmod 700 /home/agentuser/.ssh
   - chmod 600 /home/agentuser/.ssh/authorized_keys
 
