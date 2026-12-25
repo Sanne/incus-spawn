@@ -3,10 +3,8 @@ package dev.incusspawn;
 import dev.incusspawn.command.*;
 import dev.incusspawn.tui.PreTuiOutput;
 import io.quarkus.runtime.annotations.QuarkusMain;
-import org.aesh.AeshRuntimeRunner;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
-import org.aesh.command.impl.LazyHelp;
 import org.aesh.command.option.Option;
 
 import java.util.ArrayList;
@@ -70,15 +68,14 @@ public class IncusSpawn {
             var topCommand = Platform.isMacOS()
                     ? IncusSpawnCommand.class
                     : IncusSpawnLinuxCommand.class;
-            // Colour only where aesh's own runner gives it: not piped, not under NO_COLOR
             if (isTopLevelHelp(args)) {
-                var help = LazyHelp.render(topCommand, args, BuildOutput.ansi());
+                var help = Aesh.help(topCommand, args);
                 if (help != null) {
                     BuildOutput.results().println(withLogo(filterHiddenCommands(help), System::getenv));
                     return 0;
                 }
             } else if (isSubcommandHelp(args)) {
-                var help = LazyHelp.render(topCommand, args, BuildOutput.ansi());
+                var help = Aesh.help(topCommand, args);
                 if (help != null) {
                     BuildOutput.results().println(filterHiddenCommands(help));
                     return 0;
@@ -99,7 +96,7 @@ public class IncusSpawn {
                 Completers.answer(topCommand, words, BuildOutput.results());
                 return 0;
             }
-            var result = AeshRuntimeRunner.builder()
+            var result = Aesh.runner()
                     .command(topCommand)
                     .args(args)
                     .execute();

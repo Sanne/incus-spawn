@@ -10,7 +10,8 @@
 #   2. Short-lived fast-path & os.name regressions: asserts `--help` triggers no getcwd(), uname(),
 #      /etc/passwd read, or config.yaml read, and asserts none of the checked commands call uname().
 #   3. Escape codes in captured output: asserts `--help` holds none when piped, nor on a terminal
-#      under NO_COLOR, whose value must be read at run time rather than when the image was built.
+#      under NO_COLOR, whose value must be read at run time rather than when the image was built,
+#      and that a piped usage error, which aesh prints itself, holds none under FORCE_COLOR.
 #
 # Usage:
 #   scripts/check-native-binary.sh <path-to-isx-binary> [builder-home] [builder-cwd]
@@ -238,6 +239,19 @@ elif [ "${REQUIRE_STRACE:-0}" = "1" ]; then
     fail "script(1) is not on PATH, so --help under NO_COLOR on a terminal was not checked"
 else
     echo "Warning: script(1) not found; skipping the NO_COLOR check on a terminal" >&2
+fi
+
+# aesh prints a usage error itself, on stderr, and FORCE_COLOR would colour it: isx's own rule holds
+out="$WORK/out/usage-error.out"
+if env -i HOME="$WORK/home" PATH="/usr/bin:/bin" ISX_GROUP_CONTINUED=1 FORCE_COLOR=1 \
+        "$WORK/bin/isx" list --no-such-option </dev/null >"$out" 2>&1; then
+    fail "isx list --no-such-option exited zero"
+elif ! grep -F -- "Usage:" "$out" >/dev/null; then
+    fail "isx list --no-such-option printed no usage, so its colour was not checked:"
+    cat "$out" >&2
+else
+    check_no_escapes "FORCE_COLOR=1 isx list --no-such-option, piped," "$out"
+    echo "ok   isx list --no-such-option (no colour when piped)"
 fi
 
 # 2. Version command: --version (zero builder paths, zero uname, zero config.yaml)

@@ -478,6 +478,7 @@ What reaches the binary is checked on the binary itself, too.
 `scripts/check-native-binary.sh`, run by CI's `build-native-cli` on the Linux CLI, runs a few short commands under `strace` as a different user in a private mount namespace.
 `templates list` must find a template in that user's home, no command may touch a path of the builder's or make a `uname()` call, and `--help` and `--version` must read no config at all.
 `--help` must also hold no escape code when piped, nor on a terminal under `NO_COLOR`, since a check of that variable made while the image is built is baked in (#3630).
+A piped usage error, which aesh prints itself, must hold none even under `FORCE_COLOR` (#3648).
 The guards above see only what analysis and the heap show, and a lookup at run time that still resolves to the builder's paths is visible only there.
 
 `Platform` stays initialized at build time and caches `IS_MAC_OS` and `IS_LINUX` as `static final boolean` primitives derived from `OS_NAME`.

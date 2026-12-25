@@ -16,7 +16,7 @@ import static dev.incusspawn.util.TerminalText.literal;
 
 public abstract class BaseCommand implements Command<CommandInvocation> {
 
-    protected CommandInvocation commandInvocation;
+    private CommandInvocation commandInvocation;
 
     @Override
     public CommandResult execute(CommandInvocation invocation) throws InterruptedException {
@@ -38,6 +38,12 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
     }
 
     protected CommandResult doExecute() throws Exception {
+        return CommandResult.SUCCESS;
+    }
+
+    /** This command's own help as its answer: what a command that only groups others does. */
+    protected CommandResult printHelp() {
+        BuildOutput.results().println(Aesh.help(commandInvocation));
         return CommandResult.SUCCESS;
     }
 

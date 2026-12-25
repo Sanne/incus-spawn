@@ -60,8 +60,7 @@ public class CleanCommand extends BaseCommand {
 
     @Override
     protected CommandResult doExecute() throws Exception {
-        BuildOutput.results().println(commandInvocation.getHelpInfo());
-        return CommandResult.SUCCESS;
+        return printHelp();
     }
 
     // -- shared helpers --

@@ -368,6 +368,12 @@ Every window title, the shell's `isx:<name>`, the TUI's `isx` and the TUI shell'
 It matches every literal spelling (`\033`, `\33`, `\u001b`, `(char) 27` with 27 in any literal form, `Character.toString(27)`, `Character.toChars(27)`) whatever follows, so splitting `"\033" + "["` does not hide one.
 A regular expression that matches escapes carries the marker too (`// raw ANSI: matches escapes, writes none`), so no line is exempt for what else it holds, and only a `//` comment holds a marker, never a string, a text block or a block comment (the file is blanked whole to tell them apart).
 A bare number (`(byte) 0x1B`, `new byte[]{0x1B}`), as the shell status bar writes ESC and `EscapeSequenceParser` reads it, is one the gate cannot tell from any other.
+An escape a library writes is in none of isx's sources, so that scan cannot see it (#3648).
+aesh is the one library whose text isx prints outside the TUI, and it coloured help and usage errors by rules of its own: `isx --help` (#3630) and a bare `isx proxy` were coloured in a pipe, and `FORCE_COLOR` coloured a piped usage error.
+So isx takes aesh's runner and its rendered help from one class, `Aesh`, which asks `BuildOutput.ansi()`, and the same test fails any other class that asks aesh for either.
+**Alternative:** `BuildOutput.results()` strips escapes when `ansi()` is false.
+**Why not:** a query's answer must hold exactly what it names, every answer would pay for the scan, and aesh prints usage errors on stderr itself, past that stream.
+**What it gives up:** another library whose text isx starts to print needs its own such class, and no test notices that one is missing.
 Only the three gates (`BuildOutput`, `TerminalOutput`, `TerminalLink`), `TerminalProgress` and the shell status bar are exempt as whole files, by repository path, so a new escape on an ordinary path in `BuildCommand` or in a namesake of a gate still fails.
 `RawOutputGateTest` does the same for the raw streams (#1703): `System.out`, `System.err`, `System.setOut`/`setErr`, `System.console()`, `FileDescriptor.out`/`err` and `printStackTrace()`, and a print literal indented by hand.
 It also refuses what writes to the same streams by another road: `Thread.dumpStack()`, a logger (Quarkus, JBoss, `java.util.logging`, `System.Logger`, SLF4J, Log4j, Commons Logging, Logback) and reflection on `System.class`.
