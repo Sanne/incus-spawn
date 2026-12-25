@@ -173,7 +173,9 @@ A removal of a device the instance does not declare is dropped rather than forci
 Devices are sent complete -- their expanded config with the new properties merged in -- so a profile device such as `root` or `eth0` is overridden, not replaced by a fragment Incus rejects.
 `InstanceLifecycleRequestBudgetTest` pins the one write.
 Its read also gives the host checkouts' git remotes the host repositories and template the copy carried, so a branch does not read the copy again for them.
-`configureBranch` returns that read with the parent and the caller's stamps it wrote laid over it; it changes none of the keys the remotes read.
+`configureBranch` returns that read with every config change of the write laid over it, and the start takes its config from it instead of reading the instance again.
+Device changes are not laid over it: the snapshot's `devices` and `expanded_devices` do not show what the write changed, so code that needs the branch's devices must read the instance.
+What this gives up: a config key that Incus or another process changes between that read and the start is not seen by the steps that use the snapshot.
 
 One write cannot say which of its settings Incus refused, and the old separate writes existed partly to keep two apart: failing to pin the address is fatal, failing to enable `security.ipv4_filtering` only warns.
 Incus rolls a refused write back whole, so on failure the write is retried once without filtering: failure surfaces the real error.

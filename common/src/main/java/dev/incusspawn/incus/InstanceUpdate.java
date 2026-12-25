@@ -79,7 +79,7 @@ public final class InstanceUpdate {
     }
 
     /** Config changes, a {@code null} value meaning "remove". */
-    Map<String, String> config() {
+    public Map<String, String> config() {
         return Collections.unmodifiableMap(config);
     }
 

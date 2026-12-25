@@ -919,7 +919,7 @@ public final class BranchFlow {
         // shell takes the terminal or a failed branch's cleanup looks for its remotes
         RuntimeSetup.RuntimeConfig started;
         try {
-            started = startConfigured(incus, preflight, secret, placeholders, machineType);
+            started = startConfigured(incus, preflight, secret, placeholders, machineType, configured);
         } catch (RuntimeException | Error e) {
             // The failure may have struck mid-step, and the remotes' own step must not nest in it
             BuildOutput.abandonStep();
@@ -947,7 +947,7 @@ public final class BranchFlow {
     private static RuntimeSetup.RuntimeConfig startConfigured(IncusClient incus, Preflight preflight,
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
-                                                              MachineType machineType) {
+                                                              MachineType machineType, JqValue configured) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
@@ -955,12 +955,11 @@ public final class BranchFlow {
         // inbox is plain device config, so it is there however the instance is later started (#852).
         if (!req.start()) return null;
 
-        // Pre-fetch config while instance is stopped — the Incus daemon blocks
-        // API calls after start due to seccomp_notify lock contention.
+        // Reuse the post-configureBranch snapshot so no redundant GET runs before start.
         // Preflight probes the subnet only for a networked branch; an airgap one probes here, as before
         var prefetched = req.networkMode() == NetworkMode.AIRGAP
-                ? RuntimeSetup.prefetchAndStart(incus, name, machineType)
-                : RuntimeSetup.prefetchAndStart(incus, name, machineType, preflight.subnetDiagnostic());
+                ? RuntimeSetup.prefetchAndStart(incus, name, machineType, configured)
+                : RuntimeSetup.prefetchAndStart(incus, name, machineType, preflight.subnetDiagnostic(), configured);
 
         JqValue started = null;
         if (machineType == MachineType.VM) {

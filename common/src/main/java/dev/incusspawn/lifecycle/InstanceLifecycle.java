@@ -130,9 +130,10 @@ public final class InstanceLifecycle {
      * {@link #configureBranch(IncusClient, InstanceName, BranchSettings)} with the branch's one read of
      * the bridge, which its preflight has usually made already for the proxy's health check.
      *
-     * @return the instance as its one read found it, with the {@link Metadata#PARENT} and
-     *         {@link BranchSettings#extraConfig} the write set: what the host checkouts' git
-     *         remotes read from it is none of what the write changes otherwise
+     * @return the instance as its one read found it, with every config change of the write laid
+     *         over its {@code config}, so the start and the host checkouts' git remotes need no
+     *         read of their own. Device changes are not laid over: {@code devices} and
+     *         {@code expanded_devices} do not show what the write changed
      */
     public static JqValue configureBranch(IncusClient incus, InstanceName name, BranchSettings settings, BridgeRead bridgeRead) {
         var mode = settings.networkMode();
@@ -149,12 +150,7 @@ public final class InstanceLifecycle {
             configured[0] = configureBranchOnce(incus, name, settings, bridge, after);
         });
         after.forEach(Runnable::run);
-        var instance = configured[0];
-        if (settings.parent() != null) instance = withConfig(instance, Metadata.PARENT, settings.parent());
-        for (var entry : settings.extraConfig().entrySet()) {
-            instance = withConfig(instance, entry.getKey(), entry.getValue());
-        }
-        return instance;
+        return configured[0];
     }
 
     /**
@@ -256,7 +252,7 @@ public final class InstanceLifecycle {
 
         if (nicDevice == null) incus.update(name.value(), read, update);
         else InstanceNetwork.claimAndWrite(incus, name, read, update, nicDevice, bridge, Set.of(), true);
-        return instance;
+        return withConfigChanges(instance, update.config());
     }
 
     /**
@@ -1263,6 +1259,24 @@ public final class InstanceLifecycle {
         if (!(instance instanceof JqObject object)) return instance;
         var config = object.get("config") instanceof JqObject c ? c : JqObject.EMPTY;
         return object.with("config", config.with(key, JqString.of(value)));
+    }
+
+    /**
+     * {@code instance} as Incus shows it once {@code changes} are applied to its config (a null
+     * value removes the key).
+     */
+    private static JqValue withConfigChanges(JqValue instance, Map<String, String> changes) {
+        if (!(instance instanceof JqObject object) || changes.isEmpty()) return instance;
+        var existing = object.get("config") instanceof JqObject c ? c : JqObject.EMPTY;
+        var merged = new LinkedHashMap<String, JqValue>();
+        existing.forEach(merged::put);
+        for (var entry : changes.entrySet()) {
+            if (entry.getValue() == null) merged.remove(entry.getKey());
+            else merged.put(entry.getKey(), JqString.of(entry.getValue()));
+        }
+        var builder = JqObject.builder(merged.size());
+        merged.forEach(builder::put);
+        return object.with("config", builder.build());
     }
 
     /**
