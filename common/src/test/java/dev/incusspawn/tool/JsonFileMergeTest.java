@@ -19,6 +19,7 @@ class JsonFileMergeTest {
 
     private static final String CONTAINER = "test-container";
     private static final String PATH = "/home/agentuser/.pi/agent/models.json";
+    private static final String WRITE = "cat > '" + PATH + "'";
     private static final IncusClient.ExecResult OK = new IncusClient.ExecResult(0, "", "");
 
     @Test
@@ -98,9 +99,9 @@ class JsonFileMergeTest {
         new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine"));
 
         verify(incus).shellExec(CONTAINER, "sh", "-c", Container.READ_IF_PRESENT, "sh", PATH);
-        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.startsWith("mkdir -p")
-                && script.contains("\"theirs\": {}") && script.contains("\"mine\": {\n      \"url\": \"https://b\"")));
-        verify(incus).shellExec(CONTAINER, "chown", "-R", "agentuser:agentuser", PATH);
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.contains(WRITE)
+                && script.contains("\"theirs\": {}") && script.contains("\"mine\": {\n      \"url\": \"https://b\"")
+                && script.indexOf(Container.chownScript(PATH, "agentuser:agentuser")) > script.indexOf(WRITE)));
     }
 
     @Test
@@ -111,7 +112,7 @@ class JsonFileMergeTest {
 
         new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine"));
 
-        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.startsWith("mkdir -p")
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.contains(WRITE)
                 && !script.contains("theirs") && script.contains("\"mine\"")));
     }
 
@@ -125,7 +126,7 @@ class JsonFileMergeTest {
                 () -> new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine")));
 
         assertTrue(e.getMessage().contains(PATH + ", which it merges into, is not valid JSON"), e.getMessage());
-        verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), startsWith("mkdir -p"));
+        verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(WRITE));
     }
 
     @Test

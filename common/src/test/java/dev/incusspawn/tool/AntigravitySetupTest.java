@@ -372,11 +372,11 @@ class AntigravitySetupTest {
 
         assertTrue(AntigravitySetup.rebakeIfInstalled(Container.forBuildSteps(incus, "c"), true));
 
-        verify(incus).shellExec("c", "sh", "-c", "mkdir -p " + AntigravitySetup.STATUSLINE_DIR);
         verify(incus).shellExec(eq("c"), eq("sh"), eq("-c"),
-                argThat(cmd -> cmd.contains(AntigravitySetup.STATUSLINE_PATH)
-                        && cmd.contains("Running unconstrained in isx")));
-        verify(incus).shellExec("c", "chmod", "+x", AntigravitySetup.STATUSLINE_PATH);
+                argThat(cmd -> cmd.contains("mkdir -p " + AntigravitySetup.STATUSLINE_DIR)
+                        && cmd.contains(AntigravitySetup.STATUSLINE_PATH)
+                        && cmd.contains("Running unconstrained in isx")
+                        && cmd.contains("chmod +x " + AntigravitySetup.STATUSLINE_PATH)));
     }
 
     private static IncusClient cliGuest(Path dir, MachineType type) throws IOException {

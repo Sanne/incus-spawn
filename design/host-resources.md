@@ -172,7 +172,7 @@ The reasons:
   Only the copy is best-effort: the ownership and mode steps after it still fail the build.
   It then chowns everything except mount points (which belong to the host), and sets the home to the `0700` that `useradd -m` would have given it (a directory created by a mount is `0755`).
   The chown is `Container.chownOutsideMounts`, which skips a mount point by asking `mountpoint -q`, so a bind mount from the same filesystem is skipped too, where `find -xdev` would visit it.
-  A tool's `Container.chown` of its config directory falls back to it when `chown -R` fails, since a read-only host resource can sit under `~/.claude` or another agent's directory; a failure outside the mounts still fails the build.
+  A tool's `Container.chown` of its config directory, or `Container.chownScript` in a script that does several steps in one exec, falls back to it when `chown -R` fails, since a read-only host resource can sit under `~/.claude` or another agent's directory; a failure outside the mounts still fails the build.
   A YAML tool's steps are plain shell and do not reach that fallback, so `ToolDefValidator.ownsHomeRecursively` warns on a `chown -R` of the home or a hidden directory in it, where a template mounts configuration (#3705).
   It holds the built-in YAML tools through `ToolDefValidationTest`, and a user's through `isx tools validate`.
   The loader does not repeat it, unlike the `loginctl` one (design/templates.md "logind is opt-in per tool"): that step fails every build, this one only a build with such a mount.

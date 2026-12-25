@@ -37,10 +37,12 @@ class FileModeTest {
 
         new YamlToolSetup(def).install(Container.forBuildSteps(incus, CONTAINER), Map.of("name", "qraven"));
 
-        var order = inOrder(incus);
-        order.verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("cat > '/usr/local/bin/qraven'"));
-        order.verify(incus).shellExec(CONTAINER, "chown", "-R", "root:root", "/usr/local/bin/qraven");
-        order.verify(incus).shellExec(CONTAINER, "chmod", "0755", "/usr/local/bin/qraven");
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> {
+            int write = script.indexOf("cat > '/usr/local/bin/qraven'");
+            int own = script.indexOf(Container.chownScript("/usr/local/bin/qraven", "root:root"));
+            int mode = script.indexOf("chmod -- '0755' '/usr/local/bin/qraven'");
+            return script.startsWith("set -e\n") && write >= 0 && own > write && mode > own;
+        }));
     }
 
     @Test
@@ -59,7 +61,8 @@ class FileModeTest {
 
         new YamlToolSetup(def).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
-        verify(incus, never()).shellExec(eq(CONTAINER), eq("chmod"), any(), any());
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                argThat((String script) -> script.contains("cat > '/etc/x'") && !script.contains("chmod")));
     }
 
     @Test

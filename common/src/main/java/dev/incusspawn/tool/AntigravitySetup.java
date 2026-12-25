@@ -483,21 +483,21 @@ public class AntigravitySetup implements ToolSetup {
                 .assertSuccess("Failed to read Antigravity CLI's settings");
         c.shAsUser("agentuser", "mkdir -p " + CLI_DIR + "/cache " + RULES_DIR + " && " + linkSkillsScript())
                 .assertSuccess("Failed to create Antigravity CLI's directories");
-        c.sh("mkdir -p " + STATUSLINE_DIR).assertSuccess("Failed to create " + STATUSLINE_DIR);
-        c.writeFile(STATUSLINE_PATH, ClaudeSetup.STATUSLINE_SH);
-        c.exec("chmod", "+x", STATUSLINE_PATH).assertSuccess("Failed to mark Antigravity CLI statusline executable");
         McpStdioBridge.install(c);
-        c.writeFile(SETTINGS_PATH, settingsJson(read.stdout().forParsing(), googleSignIn));
-        c.chown(SETTINGS_PATH, "agentuser:agentuser");
-        if (googleSignIn) {
-            c.writeFile(LOGIN_SCRIPT_PATH, LOGIN_SCRIPT);
-        } else {
-            c.sh("rm -f " + LOGIN_SCRIPT_PATH + "; " + REMOVE_LOOK_ALIKES)
-                    .assertSuccess("Failed to remove Antigravity CLI's sign-in script");
-        }
-        c.sh("[ -s " + ONBOARDING_PATH + " ] || { " + Container.heredoc("cat > " + ONBOARDING_PATH, ONBOARDING.strip())
-                        + "\nchown agentuser:agentuser " + ONBOARDING_PATH + "; }")
-                .assertSuccess("Failed to write Antigravity CLI's onboarding state");
+        var loginPart = googleSignIn
+                ? Container.writeFileScript(LOGIN_SCRIPT_PATH, LOGIN_SCRIPT)
+                : "rm -f " + LOGIN_SCRIPT_PATH + "\n" + REMOVE_LOOK_ALIKES;
+        c.sh(String.join("\n",
+                "set -e",
+                "mkdir -p " + STATUSLINE_DIR,
+                Container.writeFileScript(STATUSLINE_PATH, ClaudeSetup.STATUSLINE_SH),
+                "chmod +x " + STATUSLINE_PATH,
+                Container.writeFileScript(SETTINGS_PATH, settingsJson(read.stdout().forParsing(), googleSignIn)),
+                Container.chownScript(SETTINGS_PATH, "agentuser:agentuser"),
+                loginPart,
+                "[ -s " + ONBOARDING_PATH + " ] || { " + Container.heredoc("cat > " + ONBOARDING_PATH, ONBOARDING.strip())
+                        + "\nchown agentuser:agentuser " + ONBOARDING_PATH + "; }"))
+                .assertSuccess("Failed to configure Antigravity CLI");
     }
 
     /** {@link #settingsJson(String, boolean)} for the API key mode. */
