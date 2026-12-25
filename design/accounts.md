@@ -748,7 +748,7 @@ With no account that can answer, `isx ask`, `?` in the TUI and `isx doctor --exp
 Each goes beside the namespace's accounts under a name the person gives, and the namespace's `default:` is left alone, so instances keep the account they spend.
 In a namespace with no account it is the first account, and so its default, as `isx account add` makes it.
 A subscription's user is shown the credits note and link there, with the key.
-An OpenAI or Gemini key is checked before it is saved (#2606): a short question goes to the provider with it, through `CredentialSetup.checkAiHelpKey` and `AiHelpClient.checkKey`, waiting at most 15 seconds for the answer to start and allowing it 256 tokens.
+An OpenAI or Gemini key is checked before it is saved (#2606): a short question goes to the provider with it, through `CredentialSetup.checkAiHelpKey` and `AiHelpClient.checkKey`, waiting at most 15 seconds for the answer to start and for each further part of it, and allowing it 256 tokens.
 A question, not a list of models, because only a question shows a key with no quota left.
 The question waiting to be asked is not the check, since the TUI's `?` asks for an account before any question is typed, and `--explain`'s request is large.
 When the check fails, the offer shows the menu every credential step shows (`CredentialSetup.askVerificationFailureAction`): try again, or skip back to the kinds.
@@ -776,6 +776,11 @@ Gemini caches a repeated prefix by itself and reports what it read as `cachedCon
 Its model is `ai-help-gemini` in `models.yaml`, Gemini Helium, which steps up to the Gemini 4 workhorse family at the same standard price as Flash while keeping free-tier keys usable; Neon and Carbon have no free tier.
 This is the one place isx calls a model API on its own behalf; everywhere else (`ProxyCredentials`, `ClaudeSetup`, `PiSetup`) credentials are only forwarded into instances.
 Because providers answer errors with varying usefulness, `describeError()` reports the HTTP status, the error `type` and the `request_id` alongside the message.
+**An answer that stops arriving fails** (#3622).
+The JDK's request timeout ends once the response headers arrive, so a connection that died silently after them was waited on forever, and in the TUI no other session summary was merged until a restart.
+`AiHelpClient.sendStream` therefore gives each wait for more of the body the request's own limit, and closes the body when it passes.
+The limit is on silence and not on the whole answer, since a long answer that keeps arriving is not a fault.
+This gives up a bound on an answer that arrives forever in small parts, and fails a model that thinks silently for longer than the limit.
 A stream that ends in a refusal, at `max_tokens` or at the context window reads like a finished answer, so `processStream()` returns a note saying which (`StreamEnd`).
 The note is isx's word, not the model's, so it never joins the answer: `isx ask` warns with it on stderr, keeping stdout to what the model wrote, and the TUI shows it under the answer in the warning colour.
 Every answer also carries `AiHelpClient.DISCLAIMER`, that it is AI-generated and to check it against the docs, by the same rule: `isx ask` prints it as a note on stderr, and the TUI shows it in the footer below the answer, outside its scrolling.

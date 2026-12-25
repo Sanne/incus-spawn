@@ -16,6 +16,7 @@ import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -27,6 +28,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public class AiHelpClient {
@@ -450,9 +453,9 @@ public class AiHelpClient {
     }
 
     /**
-     * How long a request may wait for its answer to start, how many tokens it may answer with,
-     * and how hard the model thinks: null leaves the provider's own default for OpenAI's output
-     * cap, and {@link #GEMINI_MAX_OUTPUT} for Gemini.
+     * How long a request may wait for its answer to start, and then for each further part of it,
+     * how many tokens it may answer with, and how hard the model thinks: null leaves the
+     * provider's own default for OpenAI's output cap, and {@link #GEMINI_MAX_OUTPUT} for Gemini.
      */
     private record Limits(Duration timeout, Long maxOutputTokens, String effort) {}
 
@@ -1399,20 +1402,102 @@ public class AiHelpClient {
         return OutputFormat.oneLine(detail.toString());
     }
 
-    private static InputStream sendStream(HttpRequest request) throws IOException {
+    /** The most of an error's body read: a provider's error is a few hundred bytes of JSON. */
+    private static final int MAX_ERROR_BYTES = 64 * 1024;
+
+    /**
+     * The answer's body. The request's timeout ends once the headers arrive, so the body is read
+     * through {@link StallLimited}, which allows each wait for more of it the same time.
+     */
+    static InputStream sendStream(HttpRequest request) throws IOException {
         try {
             var response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
+            var body = new StallLimited(response.body(), request.timeout().orElse(HELP.timeout()));
             if (response.statusCode() >= 400) {
-                try (var errStream = response.body()) {
-                    var bytes = errStream.readAllBytes();
+                try (body) {
+                    var bytes = errorBody(body);
                     throw new ApiError(response.statusCode(), describeError(response.statusCode(), bytes),
                             new String(bytes, StandardCharsets.UTF_8).contains("API_KEY_INVALID"));
                 }
             }
-            return response.body();
+            return body;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
+        }
+    }
+
+    /**
+     * What arrived of an error's body, at most {@link #MAX_ERROR_BYTES}. A body that stalls or
+     * breaks off ends there: the status is known, and says whether the account or its key failed.
+     */
+    private static byte[] errorBody(InputStream body) {
+        var arrived = new ByteArrayOutputStream();
+        var buffer = new byte[8192];
+        try {
+            int n;
+            while (arrived.size() < MAX_ERROR_BYTES
+                    && (n = body.read(buffer, 0, Math.min(buffer.length, MAX_ERROR_BYTES - arrived.size()))) >= 0) {
+                arrived.write(buffer, 0, n);
+            }
+        } catch (IOException ignored) {
+            // The status and what arrived before are reported
+        }
+        return arrived.toByteArray();
+    }
+
+    /**
+     * A response body whose read fails when nothing arrives within {@code limit} (#3622). Only the
+     * wait for the provider counts, never the time the caller takes between two reads.
+     */
+    private static final class StallLimited extends InputStream {
+        private final InputStream body;
+        private final Duration limit;
+
+        StallLimited(InputStream body, Duration limit) {
+            this.body = body;
+            this.limit = limit;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            var arrived = new CompletableFuture<Void>();
+            // Closing the body is what ends a read blocked on it
+            arrived.orTimeout(limit.toMillis(), TimeUnit.MILLISECONDS).whenComplete((v, stalled) -> {
+                if (stalled != null) closeQuietly();
+            });
+            int n;
+            try {
+                n = body.read(b, off, len);
+            } catch (IOException e) {
+                throw arrived.complete(null) ? e : stalled();
+            }
+            if (!arrived.complete(null)) throw stalled();
+            return n;
+        }
+
+        @Override
+        public int read() throws IOException {
+            var one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+        }
+
+        private IOException stalled() {
+            return new IOException("The AI provider sent nothing for " + limit.toSeconds()
+                    + " s, so isx stopped waiting for the rest of its answer");
+        }
+
+        private void closeQuietly() {
+            try {
+                body.close();
+            } catch (IOException ignored) {
+                // The read it was to end reports the stall
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            body.close();
         }
     }
 }
