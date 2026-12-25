@@ -154,10 +154,12 @@ case "${1:-}" in
         ;;
     eol)
         fetch https://www.kernel.org/releases.json "$WORK/releases.json"
-        # A series is listed by its newest release, "7.2" or "7.2.<n>".
+        # A series is listed by its newest release, "7.2" or "7.2.<n>". One listed without a true
+        # or false iseol fails: jq would read the missing field as a live series.
         state="$(jq -r --arg s "$SERIES" '[.releases[]
                     | select(.version == $s or (.version | startswith($s + ".")))
-                    | if .iseol then "eol" else "live" end] | first // "gone"' "$WORK/releases.json")"
+                    | if (.iseol | type) != "boolean" then error("releases.json does not say whether \($s) has ended")
+                      elif .iseol then "eol" else "live" end] | first // "gone"' "$WORK/releases.json")"
         [ "$state" = live ] || echo "$SERIES"
         ;;
     releases)

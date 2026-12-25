@@ -282,6 +282,10 @@ class KernelPinUpdateTest {
 
         Files.writeString(served.resolve("releases.json"), releases("7.20.1", false));
         assertEquals("7.2", script(copy, "eol").output.strip());
+
+        Files.writeString(served.resolve("releases.json"), releases("7.2.11", true).replace("iseol", "eol"));
+        var renamed = script(copy, "eol");
+        assertNotEquals(0, renamed.exit, "a series kernel.org says nothing of was read as live");
     }
 
     /**
