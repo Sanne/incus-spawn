@@ -383,6 +383,14 @@ class ArtifactCacheHandler {
                 .recover(err -> Future.succeededFuture(SidecarAnswer.UNREACHABLE));
     }
 
+    /** A cached manifest verified and opened on a worker thread, ready to send on the event loop. */
+    private record OpenedManifest(String digest, String type, java.nio.channels.FileChannel channel) {}
+
+    /** Opens a digest-addressed manifest copy on the current worker thread. */
+    private static OpenedManifest openManifestHere(String digest, String type) throws IOException {
+        return new OpenedManifest(digest, type, CachedFile.openHere(ManifestCache.copy(digest)));
+    }
+
     /** The registry confirmed the caller's manifest at {@code digest}: serve the copy of it if there is one. */
     private void serveConfirmedManifest(HttpServerRequest clientReq, long started, String domain, String name,
                                         String reference, Path tag, String ref, String digest) {
@@ -392,19 +400,29 @@ class ArtifactCacheHandler {
         }
         vertx.executeBlocking(() -> {
             var type = ManifestCache.storedType(digest);
-            if (type != null) {
-                if (tag != null) ManifestCache.recordTag(tag, digest);
+            if (type == null) return null;
+            if (tag != null) {
+                try {
+                    ManifestCache.recordTag(tag, digest);
+                } catch (IOException e) {
+                    // The record only serves later pulls: a full disk must not fail this confirmed one
+                    ProxyLog.trace("Could not record " + ref + ": " + e.getMessage());
+                }
             }
-            return type;
+            return openManifestHere(digest, type);
         }, false).onComplete(ar -> {
-            var type = ar.succeeded() ? ar.result() : null;
-            if (type == null) {
+            if (ar.failed()) {
+                manifestReadError(clientReq, ar.cause());
+                return;
+            }
+            var opened = ar.result();
+            if (opened == null) {
                 fetchManifest(clientReq, started, domain, name, reference, tag, ref);
             } else {
                 ProxyLog.trace("Registry manifest cache hit: " + ref + " (" + digest.substring(0, 19) + "..., confirmed)");
-                serveManifestCopy(clientReq, digest, type);
+                serveManifestCopy(clientReq, opened);
                 // Hits must renew it too: a manifest that never moves is never fetched again
-                checkPublicInBackground(domain, name, digest, type);
+                checkPublicInBackground(domain, name, digest, opened.type());
             }
         });
     }
@@ -422,31 +440,49 @@ class ArtifactCacheHandler {
         vertx.executeBlocking(() -> {
             if (!ManifestCache.isPublic(domain, name, digest)) return null;
             var type = ManifestCache.storedType(digest);
-            return type == null ? null : new String[] {digest, type};
+            if (type == null) return null;
+            return openManifestHere(digest, type);
         }, false).onComplete(ar -> {
-            var copy = ar.succeeded() ? ar.result() : null;
-            if (copy == null) {
+            if (ar.failed()) {
+                manifestReadError(clientReq, ar.cause());
+                return;
+            }
+            var opened = ar.result();
+            if (opened == null) {
                 upstream.relayRequest(clientReq, domain, started);
                 return;
             }
             var why = answer == SidecarAnswer.UNREACHABLE ? "could not be reached" : "answered " + answer.status();
-            ProxyLog.info("Registry " + why + ": serving " + ref + " unconfirmed, at " + copy[0]);
+            ProxyLog.info("Registry " + why + ": serving " + ref + " unconfirmed, at " + opened.digest());
             upstream.throttles.servedUnconfirmed(domain, answer.status());
-            serveManifestCopy(clientReq, copy[0], copy[1]);
+            serveManifestCopy(clientReq, opened);
         });
     }
 
-    private void serveManifestCopy(HttpServerRequest clientReq, String digest, String type) {
+    private void manifestReadError(HttpServerRequest clientReq, Throwable err) {
+        ProxyLog.trace("Failed to serve cached manifest: " + err.getMessage());
         var resp = clientReq.response();
-        resp.setStatusCode(200);
-        resp.putHeader("Content-Type", type);
-        resp.putHeader("Docker-Content-Digest", digest);
-        CachedFile.open(vertx, ManifestCache.copy(digest))
-                .compose(channel -> CachedFile.send(resp, channel, 0, Long.MAX_VALUE))
-                .onFailure(err -> {
-                    ProxyLog.trace("Failed to serve cached manifest: " + err.getMessage());
-                    if (!resp.ended() && !resp.closed()) upstream.sendError(resp, 500, "Cache read error");
-                });
+        if (!resp.ended() && !resp.closed()) upstream.sendError(resp, 500, "Cache read error");
+    }
+
+    private void serveManifestCopy(HttpServerRequest clientReq, OpenedManifest opened) {
+        var resp = clientReq.response();
+        if (resp.closed() || resp.ended()) {
+            CachedFile.closeQuietly(opened.channel());
+            return;
+        }
+        try {
+            resp.setStatusCode(200);
+            resp.putHeader("Content-Type", opened.type());
+            resp.putHeader("Docker-Content-Digest", opened.digest());
+        } catch (RuntimeException e) {
+            // A stored type that is no header value throws before the send, which alone closes the channel
+            CachedFile.closeQuietly(opened.channel());
+            manifestReadError(clientReq, e);
+            return;
+        }
+        CachedFile.send(resp, opened.channel(), 0, Long.MAX_VALUE)
+                .onFailure(err -> manifestReadError(clientReq, err));
     }
 
     /**

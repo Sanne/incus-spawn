@@ -21,6 +21,7 @@ import dev.incusspawn.util.Eventually;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * Container image manifests through the proxy (#2306): a pull of a cached image asks the registry
@@ -222,6 +224,50 @@ class ManifestCacheProxyTest {
 
             assertTrue(answer.startsWith("HTTP/1.1 500"), answer);
             assertFalse(opener.opened.isEmpty(), "the copy was never opened");
+        }
+    }
+
+    /** A stored media type no header can hold, as a crash can leave, is a 500 too, and its copy is closed. */
+    @Test
+    void aStoredTypeThatIsNoHeaderValueIsA500AndTheCopyIsClosed() throws Exception {
+        var body = latest.get(repository);
+        assertOk(pull("latest", CALLER), body);
+        awaitTagged(body);
+        var copy = ManifestCache.copy(digestOf(body));
+        Files.write(copy.resolveSibling(copy.getFileName() + ManifestCache.TYPE), new byte[8]);
+
+        try (var opener = RecordingOpener.install()) {
+            var answer = pull("latest", CALLER);
+
+            assertTrue(answer.startsWith("HTTP/1.1 500"), answer);
+            assertFalse(opener.opened.isEmpty(), "the copy was never opened");
+            Eventually.await("the copy closed", opener::allOffTheEventLoopAndClosed);
+        }
+    }
+
+    /**
+     * A tag that moved to a manifest already cached is served from that copy when the tag's new
+     * digest cannot be recorded, as on a full disk: the record only serves later pulls.
+     */
+    @Test
+    void movedTagThatCannotBeRecordedIsStillServedFromTheCopy() throws Exception {
+        assertOk(pull("latest", CALLER), latest.get(repository));
+        awaitTagged(latest.get(repository));
+        var moved = "{\"manifests\":[],\"n\":2,\"repository\":\"" + repository + "\"}";
+        latest.put(repository, moved);
+        assertOk(pull(digestOf(moved), CALLER), moved);
+        awaitCopy(moved);
+        var tags = ManifestCache.tag(REGISTRY, repository, "latest", List.of(TYPE)).getParent();
+        var perms = Files.getPosixFilePermissions(tags);
+        Files.setPosixFilePermissions(tags, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            assumeFalse(Files.isWritable(tags), "needs a directory this user cannot write to (not root)");
+
+            assertOk(pull("latest", CALLER), moved);
+
+            assertEquals(1, hits("GET", "latest", CALLER), "The cached manifest was fetched again: a counted pull");
+        } finally {
+            Files.setPosixFilePermissions(tags, perms);
         }
     }
 
