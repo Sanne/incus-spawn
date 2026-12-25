@@ -4076,4 +4076,57 @@ class BuildCommandTest {
             verify(incus, times(1)).devicesRemoveAll(eq("tpl-minimal-rebuilding"), anyCollection());
         });
     }
+
+    /**
+     * A child build whose parent already carries the build's DHCP config and an active
+     * systemd-networkd skips rewriting 10-eth0.network and restarting systemd-networkd.
+     */
+    @Test
+    void prepareContainerForPackageInstallSkipsRedundantNetworkdRestart(@TempDir Path tmp) throws Exception {
+        var root = Files.createDirectories(tmp.resolve("root"));
+        var bin = Files.createDirectories(tmp.resolve("bin"));
+        var log = tmp.resolve("calls.log");
+        var activeFlag = tmp.resolve("networkd.active");
+
+        var systemctl = bin.resolve("systemctl");
+        Files.writeString(systemctl, "#!/bin/sh\n"
+                + "echo \"systemctl $*\" >> " + log + "\n"
+                + "if [ \"$1\" = 'is-active' ]; then test -f " + activeFlag + "; exit $?; fi\n"
+                + "exit 0\n");
+        systemctl.toFile().setExecutable(true);
+        var tmpfiles = bin.resolve("systemd-tmpfiles");
+        Files.writeString(tmpfiles, "#!/bin/sh\necho \"systemd-tmpfiles $*\" >> " + log + "\nexit 0\n");
+        tmpfiles.toFile().setExecutable(true);
+
+        var script = BuildCommand.prepareContainerForPackageInstallScript(root.toString());
+        var run = (Runnable) () -> {
+            try {
+                var pb = new ProcessBuilder("bash", "-c", script);
+                pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+                assertEquals(0, pb.start().waitFor());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        // First run (scratch): writes 10-eth0.network, enables and restarts systemd-networkd.
+        run.run();
+        assertEquals(BuildCommand.BUILD_NETWORK_CONFIG + "\n",
+                Files.readString(root.resolve("etc/systemd/network/10-eth0.network")));
+        assertEquals(List.of("systemctl enable systemd-networkd", "systemctl restart systemd-networkd"),
+                Files.readAllLines(log));
+
+        // Second run (parent already has matching config and active networkd): no restart!
+        Files.writeString(log, "");
+        Files.writeString(activeFlag, "1");
+        run.run();
+        assertEquals(List.of("systemctl is-active --quiet systemd-networkd"), Files.readAllLines(log));
+
+        // Third run (matching config, but networkd not active): enables --now without restarting.
+        Files.writeString(log, "");
+        Files.delete(activeFlag);
+        run.run();
+        assertEquals(List.of("systemctl is-active --quiet systemd-networkd",
+                "systemctl enable --now systemd-networkd"), Files.readAllLines(log));
+    }
 }
