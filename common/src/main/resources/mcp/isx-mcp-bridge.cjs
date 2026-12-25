@@ -13,6 +13,7 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const readline = require('readline');
+const { setTimeout: pause } = require('timers/promises');
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -115,22 +116,44 @@ function post(message, signal) {
     Accept: 'application/json, text/event-stream',
     ...credentialHeaders(),
   };
-  if (sessionId) headers['Mcp-Session-Id'] = sessionId;
-  if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
+  if (message.method !== 'initialize') { // which starts a session, so it names none
+    if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+    if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
+  }
   // node:http follows no redirect, so the secret header never reaches another origin: a redirect is answered as an error
   return request('POST', headers, JSON.stringify(message), signal ? AbortSignal.any([shutdown.signal, signal]) : shutdown.signal);
 }
 
-/** The server ended our session (another client initialized, or it restarted): initialize again, with what agy sent the first time. */
+/** How long an initialize the server refuses for now is sent again, in all. */
+const INITIALIZE_WAIT_SECONDS = 30;
+
+/**
+ * Sends an initialize, and again after each 429 that says when (Retry-After, in seconds): isx's proxy
+ * starts one session of an instance at a time and refuses all but the next (#3628). The last answer
+ * is returned, a refusal too once the wait would pass INITIALIZE_WAIT_SECONDS.
+ */
+async function postInitialize(message, signal) {
+  for (let waited = 0; ;) {
+    const response = await post(message, signal);
+    const seconds = Math.max(1, Number.parseInt(response.headers.get('retry-after'), 10));
+    if (response.status !== 429 || !(waited + seconds <= INITIALIZE_WAIT_SECONDS)) return response;
+    discard(response);
+    await pause(seconds * 1000, undefined, { signal: signal ? AbortSignal.any([shutdown.signal, signal]) : shutdown.signal });
+    waited += seconds;
+  }
+}
+
+/**
+ * The server ended our session (another client initialized, or it restarted): initialize again, with what agy sent the first time.
+ * The ended session's id is kept until there is a new one, so a call sent meanwhile, or after a renewal that failed, is
+ * answered 404 and renews in its turn.
+ */
 let renewing = null;
 function renew() {
   renewing = renewing || (async () => {
-    sessionId = undefined;
-    protocolVersion = undefined;
-    const response = await post({ ...initMessage, id: 'isx-renew' });
-    const session = response.headers.get('mcp-session-id');
-    if (session) sessionId = session;
+    const response = await postInitialize({ ...initMessage, id: 'isx-renew' });
     if (!response.ok) { discard(response); return false; }
+    sessionId = response.headers.get('mcp-session-id');
     for await (const text of texts(response)) {
       try {
         const parsed = JSON.parse(text);
@@ -153,7 +176,7 @@ async function send(message, retried, cancel) {
   const used = sessionId;
   let response;
   try {
-    response = await post(message, cancel && cancel.signal);
+    response = await (isInitialize ? postInitialize : post)(message, cancel && cancel.signal);
   } catch (e) {
     return failed('the MCP server could not be reached: ' + (e.code || e.message));
   }
