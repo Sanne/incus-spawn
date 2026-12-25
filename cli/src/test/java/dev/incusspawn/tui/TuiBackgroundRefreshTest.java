@@ -571,4 +571,32 @@ class TuiBackgroundRefreshTest {
                         Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
                         Metadata.ACCOUNT_IDENTITY_PREFIX + "claude", "oauth"));
     }
+
+    /**
+     * With the production {@link ToolDefLoader} (which reads {@code config.yaml} for search paths),
+     * a full reload reads tool definitions off the UI thread and swaps them in on the tick without
+     * touching {@code config.yaml} or disk on the UI thread.
+     */
+    @Test
+    void aFullReloadWithProductionToolDefLoaderReadsConfigAndToolsOffTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var reloads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), true);
+        // Use the production no-arg ToolDefLoader (searchPaths == null -> reads SpawnConfig.load()).
+        tui.toolDefLoader = new ToolDefLoader();
+        tui.fullReloadRunner = reloads::add;
+
+        // Pressing 'r' schedules readReload off the UI thread; applying it on the tick runs under UiThread.
+        dev.incusspawn.util.UiThread.within(() -> tui.handleEvent(KeyEvent.ofChar('r'), runner));
+        assertEquals(1, reloads.size());
+
+        // Run the off-thread reload (leaving UI thread, as fullReloadRunner's virtual thread does).
+        dev.incusspawn.util.UiThread.leaving(reloads.removeFirst()).run();
+
+        // Applying the completed reload on the UI thread must not read config.yaml or scan disk.
+        assertTrue(dev.incusspawn.util.UiThread.within(() -> tui.handleEvent(TickEvent.of(1), runner)));
+        assertEquals("Stopped", tui.entries.getFirst().status());
+    }
 }

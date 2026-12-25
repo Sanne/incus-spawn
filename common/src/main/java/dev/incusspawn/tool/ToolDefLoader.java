@@ -156,9 +156,7 @@ public class ToolDefLoader {
     private Path projectToolsDir = PROJECT_TOOLS_DIR;
     private List<String> searchPaths;
 
-    /** What a load is filling in; read and written only under this loader's lock. */
-    private LayeredDefinitions<YamlToolSetup> defs;
-    /** {@link #defs} once its load finished: never a half-read set of definitions. */
+    /** {@link #readSnapshot()} once published: never a half-read set of definitions. */
     private volatile LayeredDefinitions<YamlToolSetup> published;
     private boolean reportWarnings = true;
     /** Files this loader never reads, absolute and normalized ({@link #withoutFiles}). */
@@ -279,16 +277,46 @@ public class ToolDefLoader {
     }
 
     /**
+     * A freshly read set of tool definitions not yet published to this loader, so a caller such
+     * as the TUI can read {@code config.yaml} and tool YAML off its UI thread and swap the result
+     * in atomically on the UI thread without a window where {@link #published} is empty.
+     */
+    public record Snapshot(
+            LayeredDefinitions<YamlToolSetup> defs,
+            Map<String, YamlToolSetup> beforeProject,
+            List<String> warnings,
+            List<LoadFailure> loadFailures) {}
+
+    /**
      * Discard cached definitions so the next access re-reads tool YAML from disk.
-     * The loader is a process-lifetime singleton, so a long-running process that reloads
-     * on-disk state (e.g. the TUI, or an in-process build) must call this to observe edits
-     * to tool YAML — otherwise fingerprints stay frozen at first load.
+     * The loader is a process-lifetime singleton, so a long-running process must refresh it to
+     * observe edits to tool YAML — otherwise fingerprints stay frozen at first load.
+     * An in-process build calls this; the TUI's full reload uses {@link #readFresh} and
+     * {@link #publish} instead, so its UI thread reads nothing.
      */
     public synchronized void reload() {
         this.published = null;
-        this.defs = null;
         this.beforeProject = null;
         this.projectFallbacks.clear();
+    }
+
+    /**
+     * Re-read tool YAML from disk without mutating this loader's published state. Safe to run off
+     * the TUI's UI thread and then install atomically via {@link #publish(Snapshot)}.
+     */
+    public Snapshot readFresh(java.util.function.Consumer<String> warnSink) {
+        var snapshot = readSnapshot();
+        if (reportWarnings && warnSink != null) snapshot.warnings().forEach(warnSink);
+        return snapshot;
+    }
+
+    /** Atomically install a {@link Snapshot} previously read by {@link #readFresh}. */
+    public synchronized void publish(Snapshot snapshot) {
+        this.beforeProject = snapshot.beforeProject();
+        this.warnings = snapshot.warnings();
+        this.loadFailures = snapshot.loadFailures();
+        this.projectFallbacks.clear();
+        this.published = snapshot.defs();
     }
 
     /** Same-directory name collisions found during the last load (always a mistake). */
@@ -461,44 +489,45 @@ public class ToolDefLoader {
         if (current != null) return current;
         synchronized (this) {
             if (published == null) {
-                var loaded = new LayeredDefinitions<YamlToolSetup>("tool");
-                var loadedWarnings = new ArrayList<String>();
-                var loadedFailures = new ArrayList<LoadFailure>();
-                defs = loaded;
-                warnings = loadedWarnings;
-                loadFailures = loadedFailures;
-                loadBuiltins();
-                SCANS.incrementAndGet();
-                var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
-                userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
-                if (!staged.isEmpty()) {
-                    defs.beginDirectory();
-                    new java.util.TreeMap<>(staged).forEach((name, s) ->
-                            defs.put(name, new YamlToolSetup(s.def()), s.source().toAbsolutePath().normalize()));
-                    defs.endDirectory();
-                }
-                if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
-                    beforeProject = Map.copyOf(loaded.defs());
-                    loadFromDirectory(projectToolsDir);
-                }
-                warnings = List.copyOf(loadedWarnings);
-                loadFailures = List.copyOf(loadedFailures);
+                var snapshot = readSnapshot();
+                beforeProject = snapshot.beforeProject();
+                warnings = snapshot.warnings();
+                loadFailures = snapshot.loadFailures();
                 if (reportWarnings) warnings.forEach(w -> Warnings.warn(lines(w)));
-                published = loaded;
+                published = snapshot.defs();
             }
             return published;
         }
     }
 
-    private void loadBuiltins() {
+    private Snapshot readSnapshot() {
+        var loaded = new LayeredDefinitions<YamlToolSetup>("tool");
+        var loadedWarnings = new ArrayList<String>();
+        var loadedFailures = new ArrayList<LoadFailure>();
+        Map<String, YamlToolSetup> loadedBeforeProject = null;
         // Built-ins are parsed once at class-init (image-build time) with unique names by
         // construction, so no conflict/override tracking or runtime YAML parsing is needed here.
-        BUILTIN_SETUPS.forEach(defs::putBuiltin);
+        BUILTIN_SETUPS.forEach(loaded::putBuiltin);
+        SCANS.incrementAndGet();
+        var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
+        userAndSearchPathToolDirs(paths).forEach(dir -> loadFromDirectory(dir, loaded, loadedWarnings, loadedFailures));
+        if (!staged.isEmpty()) {
+            loaded.beginDirectory();
+            new java.util.TreeMap<>(staged).forEach((name, s) ->
+                    loaded.put(name, new YamlToolSetup(s.def()), s.source().toAbsolutePath().normalize()));
+            loaded.endDirectory();
+        }
+        if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
+            loadedBeforeProject = Map.copyOf(loaded.defs());
+            loadFromDirectory(projectToolsDir, loaded, loadedWarnings, loadedFailures);
+        }
+        return new Snapshot(loaded, loadedBeforeProject, List.copyOf(loadedWarnings), List.copyOf(loadedFailures));
     }
 
-    private void loadFromDirectory(Path dir) {
+    private void loadFromDirectory(Path dir, LayeredDefinitions<YamlToolSetup> loaded,
+                                   List<String> loadedWarnings, List<LoadFailure> loadedFailures) {
         if (!Files.isDirectory(dir)) return;
-        defs.beginDirectory();
+        loaded.beginDirectory();
         try (var stream = Files.list(dir)) {
             var paths = stream
                     .filter(ToolDefLoader::isToolFile)
@@ -510,39 +539,43 @@ public class ToolDefLoader {
                     var def = ToolDef.loadFromStream(is);
                     // First: a misspelled key may be why the tool has no name or is refused ('nmae:').
                     var file = OutputFormat.oneLine(path.getFileName().toString());
-                    def.unknownKeyWarnings().forEach(w -> warnings.add(file + ": " + w));
+                    def.unknownKeyWarnings().forEach(w -> loadedWarnings.add(file + ": " + w));
                     if (def.getName() != null && !def.getName().isBlank()) {
                         var source = path.toAbsolutePath().normalize();
                         var refused = ToolDefValidator.refusal(def);
                         if (refused != null) {
-                            failed(path, def.getName(), file + ": " + refused + LayeredDefinitions.REFUSED);
+                            failed(loaded, loadedWarnings, loadedFailures, path, def.getName(),
+                                    file + ": " + refused + LayeredDefinitions.REFUSED);
                             continue;
                         }
-                        warnings.addAll(ToolDefValidator.embeddedTokens(def));
-                        warnings.addAll(ToolDefValidator.lingersThroughLoginctl(def));
-                        defs.put(def.getName(), new YamlToolSetup(def), source);
+                        loadedWarnings.addAll(ToolDefValidator.embeddedTokens(def));
+                        loadedWarnings.addAll(ToolDefValidator.lingersThroughLoginctl(def));
+                        loaded.put(def.getName(), new YamlToolSetup(def), source);
                     } else {
-                        failed(path, null, file + ": " + (def.getName() == null ? "no 'name:'" : "a blank 'name:'")
-                                + LayeredDefinitions.REFUSED);
+                        failed(loaded, loadedWarnings, loadedFailures, path, null,
+                                file + ": " + (def.getName() == null ? "no 'name:'" : "a blank 'name:'")
+                                        + LayeredDefinitions.REFUSED);
                     }
                 } catch (IOException e) {
-                    failed(path, null, YamlErrors.friendly(path.getFileName().toString(), e));
+                    failed(loaded, loadedWarnings, loadedFailures, path, null,
+                            YamlErrors.friendly(path.getFileName().toString(), e));
                 }
             }
         } catch (IOException e) {
-            warnings.add("failed to scan " + dir + ": " + e.getMessage());
+            loadedWarnings.add("failed to scan " + dir + ": " + e.getMessage());
         }
-        defs.endDirectory();
+        loaded.endDirectory();
     }
 
     /**
      * Skips {@code path}, with {@code reason} as its warning. Like an unparsable template, it may
      * have meant to replace a lower layer's tool, so {@code isx build} refuses until it is fixed.
      */
-    private void failed(Path path, String name, String reason) {
+    private static void failed(LayeredDefinitions<YamlToolSetup> loaded, List<String> loadedWarnings,
+                               List<LoadFailure> loadedFailures, Path path, String name, String reason) {
         var source = path.toAbsolutePath().normalize();
-        warnings.add(reason);
-        loadFailures.add(new LoadFailure(source, name, reason));
-        defs.parseFailed(source);
+        loadedWarnings.add(reason);
+        loadedFailures.add(new LoadFailure(source, name, reason));
+        loaded.parseFailed(source);
     }
 }
