@@ -12,12 +12,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 /** Authentication carriers declared by trusted tools, resolved without reading any account. */
 public final class ProofCarriers {
+
     private record Carrier(String domain, String namespace, String header, boolean authorizationHeader,
-                           List<Pattern> tokens, List<Pattern> claims) {}
+                           List<String> prefixes) {}
     private record WildcardCarrier(String suffix, Carrier carrier) {}
 
     private final Map<String, List<Carrier>> exactCarriers;
@@ -45,8 +45,7 @@ public final class ProofCarriers {
      */
     public ProofCarriers(Collection<? extends ToolSetup> tools, Collection<ResolvedToolProxy> resolved) {
         var placeholders = InheritedProof.byNamespace(ProofToken.declaredBy(tools));
-        var tokensByNamespace = new HashMap<String, List<Pattern>>();
-        var claimsByNamespace = new HashMap<String, List<Pattern>>();
+        var prefixesByNamespace = new HashMap<String, List<String>>();
         var declared = new ArrayList<Carrier>();
         missing = new LinkedHashMap<>();
         for (var tool : tools) {
@@ -60,13 +59,12 @@ public final class ProofCarriers {
                         missing.computeIfAbsent(new MissingPlaceholders(tool.name(), namespace),
                                 key -> new java.util.LinkedHashSet<>()).addAll(auth.getDomains());
                     }
-                    var patterns = tokensByNamespace.computeIfAbsent(namespace, ns -> tokens(placeholders, ns));
-                    var claims = claimsByNamespace.computeIfAbsent(namespace, ns -> claims(placeholders, ns));
+                    var prefixes = prefixesByNamespace.computeIfAbsent(namespace, ns -> prefixes(placeholders, ns));
                     for (var domain : auth.getDomains()) {
                         if (ToolProxyResolver.isConfiguredDomain(domain)) continue;
                         for (var header : headers) {
                             declared.add(new Carrier(domain, namespace, header,
-                                    header.equalsIgnoreCase("Authorization"), patterns, claims));
+                                    header.equalsIgnoreCase("Authorization"), prefixes));
                         }
                     }
                 }
@@ -78,21 +76,19 @@ public final class ProofCarriers {
                     || auth.getDomains().stream().noneMatch(ToolProxyResolver::isConfiguredDomain)) continue;
             for (var namespace : entry.namespaces()) {
                 if (!placeholders.containsKey(namespace)) continue;
-                var patterns = tokensByNamespace.computeIfAbsent(namespace, ns -> tokens(placeholders, ns));
-                var claims = claimsByNamespace.computeIfAbsent(namespace, ns -> claims(placeholders, ns));
+                var prefixes = prefixesByNamespace.computeIfAbsent(namespace, ns -> prefixes(placeholders, ns));
                 for (var header : headersOf(auth)) {
                     declared.add(new Carrier(entry.domain(), namespace, header,
-                            header.equalsIgnoreCase("Authorization"), patterns, claims));
+                            header.equalsIgnoreCase("Authorization"), prefixes));
                 }
             }
         }
         // The proxy's own route for Pi's google-vertex provider, which no tool's auth entry declares
         var claude = dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE;
         if (placeholders.containsKey(claude)) {
-            var patterns = tokensByNamespace.computeIfAbsent(claude, ns -> tokens(placeholders, ns));
-            var claims = claimsByNamespace.computeIfAbsent(claude, ns -> claims(placeholders, ns));
+            var prefixes = prefixesByNamespace.computeIfAbsent(claude, ns -> prefixes(placeholders, ns));
             for (var domain : ProxyConfig.GOOGLE_VERTEX_DOMAINS) {
-                declared.add(new Carrier(domain, claude, "x-goog-api-key", false, patterns, claims));
+                declared.add(new Carrier(domain, claude, "x-goog-api-key", false, prefixes));
             }
         }
         var exact = new HashMap<String, List<Carrier>>();
@@ -119,16 +115,9 @@ public final class ProofCarriers {
         };
     }
 
-    private static List<Pattern> tokens(Map<String, List<ProofToken.Placeholder>> placeholders, String namespace) {
+    private static List<String> prefixes(Map<String, List<ProofToken.Placeholder>> placeholders, String namespace) {
         return placeholders.getOrDefault(namespace, List.of()).stream()
-                .map(p -> Pattern.compile("(?<![A-Za-z0-9._-])" + Pattern.quote(p.prefix() + ProofToken.MARKER) // regex at run time: once per declared placeholder, at load
-                        + "([0-9a-f]{" + ProofToken.DIGEST_HEX_CHARS + "})(?![A-Za-z0-9._-])"))
-                .toList();
-    }
-
-    private static List<Pattern> claims(Map<String, List<ProofToken.Placeholder>> placeholders, String namespace) {
-        return placeholders.getOrDefault(namespace, List.of()).stream()
-                .map(p -> Pattern.compile("(?<![A-Za-z0-9._-])" + Pattern.quote(p.prefix()) + "(?:isx_|placeholder)")) // regex at run time: once per declared placeholder, at load
+                .map(ProofToken.Placeholder::prefix)
                 .toList();
     }
 
@@ -188,6 +177,9 @@ public final class ProofCarriers {
                                        Map<String, List<String>> result, boolean claimsProof) {
         var existing = result.putIfAbsent(carrier.namespace(), List.of());
         ArrayList<String> found = existing instanceof ArrayList<String> list ? list : null;
+        var prefixes = carrier.prefixes();
+        if (prefixes.isEmpty()) return claimsProof;
+        int markerLen = ProofToken.MARKER.length();
         for (var value : headers.apply(carrier.header())) {
             if (value == null || value.length() > 16384) continue;
             if (carrier.authorizationHeader() && value.regionMatches(true, 0, "Basic ", 0, 6)) {
@@ -197,29 +189,63 @@ public final class ProofCarriers {
                     continue;
                 }
             }
-            var hasMarker = value.contains(ProofToken.MARKER);
-            if (!claimsProof && (hasMarker || value.contains("placeholder"))) {
-                for (var claim : carrier.claims()) {
-                    if (claim.matcher(value).find()) {
+            int idx = value.indexOf(ProofToken.MARKER);
+            if (idx >= 0) {
+                do {
+                    for (int p = 0; p < prefixes.size(); p++) {
+                        var prefix = prefixes.get(p);
+                        int start = idx - prefix.length();
+                        if (start < 0) continue;
+                        if (start > 0 && isTokenChar(value.charAt(start - 1))) continue;
+                        if (!value.regionMatches(start, prefix, 0, prefix.length())) continue;
+                        // Matches (?<![A-Za-z0-9._-])<prefix>isx_ — counts as a proof claim immediately.
                         claimsProof = true;
-                        break;
-                    }
-                }
-            }
-            if (hasMarker) {
-                for (var pattern : carrier.tokens()) {
-                    var matcher = pattern.matcher(value);
-                    while (matcher.find()) {
-                        if (found == null) {
-                            found = new ArrayList<>();
-                            result.put(carrier.namespace(), found);
+                        int digestStart = idx + markerLen;
+                        int digestEnd = digestStart + ProofToken.DIGEST_HEX_CHARS;
+                        if (digestEnd <= value.length()
+                                && (digestEnd == value.length() || !isTokenChar(value.charAt(digestEnd)))
+                                && isLowerHex(value, digestStart, digestEnd)) {
+                            if (found == null) {
+                                found = new ArrayList<>();
+                                result.put(carrier.namespace(), found);
+                            }
+                            found.add(value.substring(digestStart, digestEnd));
                         }
-                        found.add(matcher.group(1));
                     }
+                    idx = value.indexOf(ProofToken.MARKER, idx + 1);
+                } while (idx >= 0);
+            }
+            if (!claimsProof) {
+                int pIdx = value.indexOf(ProofToken.STATIC_MARKER);
+                while (pIdx >= 0 && !claimsProof) {
+                    for (int p = 0; p < prefixes.size(); p++) {
+                        var prefix = prefixes.get(p);
+                        int start = pIdx - prefix.length();
+                        if (start < 0) continue;
+                        if (start > 0 && isTokenChar(value.charAt(start - 1))) continue;
+                        if (value.regionMatches(start, prefix, 0, prefix.length())) {
+                            claimsProof = true;
+                            break;
+                        }
+                    }
+                    pIdx = value.indexOf(ProofToken.STATIC_MARKER, pIdx + 1);
                 }
             }
         }
         return claimsProof;
+    }
+
+    private static boolean isTokenChar(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || c == '.' || c == '_' || c == '-';
+    }
+
+    private static boolean isLowerHex(String s, int from, int to) {
+        for (int i = from; i < to; i++) {
+            char c = s.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
     }
 
     /** Whether {@code domain} is the auth entry domain {@code declared}, or under its {@code *.} wildcard. */

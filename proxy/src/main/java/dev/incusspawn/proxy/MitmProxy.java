@@ -216,6 +216,16 @@ public class MitmProxy {
     }
 
     /**
+     * What an {@link InheritedProof.Swap} is built from besides the config: the parent's seed and
+     * the namespaces to swap. Both belong in the key: a request given another namespace's swap
+     * leaves with its own instance's proof, which the parent's proxy does not accept.
+     */
+    private record SwapKey(String secret, List<String> namespaces) {}
+
+    /** The most swaps {@code ConfigState.inheritedSwaps} holds; past it they are built per request. */
+    private static final int MAX_CACHED_SWAPS = 256;
+
+    /**
      * Everything derived from one read of the config: the default account's credentials and
      * routing, and what a pinned instance's request needs. Published whole, in one write, and
      * replaced -- never mutated -- by a reload, so a request never mixes two configs. The caches live inside it: a request that read the old state and finishes
@@ -250,6 +260,8 @@ public class MitmProxy {
      *                               auth mode) -- see {@code AccountSelection.servingMismatches}.
      *                               Keyed by the registry record, so a re-pinned or rebuilt
      *                               instance is looked up afresh
+     * @param inheritedSwaps         the swaps built for inheriting requests (#1110), only those of
+     *                               the parent's newest seed once one is built for it
      * @param hostRoutes             {@code host-routes:} as served (#936), by name, each with the
      *                               secret its controller checks; their names
      *                               are in the routing's intercepted domains, for certificates
@@ -275,6 +287,7 @@ public class MitmProxy {
             Map<Map<String, String>, AccountBundle> credentialsBySelection,
             Map<Map<String, String>, Map<String, String>> signInBySelection,
             Map<InstanceRegistry.InstanceAccounts, Map<String, String>> mismatchesByInstance,
+            Map<SwapKey, InheritedProof.Swap> inheritedSwaps,
             Map<String, HostRouteRelay.Served> hostRoutes,
             Map<String, List<ProofToken.Placeholder>> placeholders,
             ProofCarriers proofCarriers, boolean nested, boolean signInAccounts) {
@@ -293,7 +306,8 @@ public class MitmProxy {
                             hostRoutes.keySet(), alsoIntercepted),
                     dev.incusspawn.config.AccountSelection.byNamespace(toolSetups),
                     dev.incusspawn.config.AccountSelection.namespacesByDomain(toolSetups, proxiesAcrossAccounts),
-                    new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), hostRoutes,
+                    new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
+                    new ConcurrentHashMap<>(), hostRoutes,
                     InheritedProof.byNamespace(ProofToken.declaredBy(toolSetups.values())),
                     new ProofCarriers(toolSetups.values(), proxiesAcrossAccounts), nested,
                     dev.incusspawn.config.AccountSelection.anySignInAccount(configTree,
@@ -579,7 +593,21 @@ public class MitmProxy {
                     InheritedProof.notNestedMessage(namespaces.getFirst(), secretState.filePresent(), secretState.file()));
         }
         // Never a namespace the caller did not prove: its own proof is what the parent's replaces.
-        return InheritedProof.Swap.of(secretState.secret(), namespaces, state.placeholders());
+        var secret = secretState.secret();
+        var key = new SwapKey(secret, namespaces);
+        var cache = state.inheritedSwaps();
+        var cached = cache.get(key);
+        if (cached != null) return cached;
+        var swap = InheritedProof.Swap.of(secret, namespaces, state.placeholders());
+        // A superseded seed's swaps are never looked up again
+        cache.keySet().removeIf(k -> !k.secret().equals(secret));
+        if (cache.size() < MAX_CACHED_SWAPS) cache.putIfAbsent(key, swap);
+        return swap;
+    }
+
+    /** For tests: how many inherited swaps the current config's cache holds. */
+    int cachedInheritedSwaps() {
+        return configState.inheritedSwaps().size();
     }
 
     /** Why a request was refused for {@code e}, for the log: inheriting is never a missing account. */
@@ -3198,10 +3226,21 @@ public class MitmProxy {
     private static void presentInheritedProofs(io.vertx.core.MultiMap headers, RequestContext ctx) {
         var swap = ctx.inherited();
         if (!ctx.authorized() || swap == null || headers == null) return;
-        for (var name : Set.copyOf(headers.names())) {
+        List<String> modified = null;
+        for (var entry : headers) {
+            var value = entry.getValue();
+            if (value == null) continue;
+            if (!swap.apply(value).equals(value)) {
+                if (modified == null) modified = new java.util.ArrayList<>(2);
+                if (!modified.contains(entry.getKey())) modified.add(entry.getKey());
+            }
+        }
+        if (modified == null) return;
+        for (var name : modified) {
             var values = headers.getAll(name);
-            var swapped = values.stream().map(swap::apply).toList();
-            if (!swapped.equals(values)) headers.set(name, swapped);
+            var swapped = new java.util.ArrayList<String>(values.size());
+            for (var value : values) swapped.add(swap.apply(value));
+            headers.set(name, swapped);
         }
     }
 

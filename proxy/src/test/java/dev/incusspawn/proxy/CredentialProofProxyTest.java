@@ -330,7 +330,7 @@ class CredentialProofProxyTest {
                 var scheme = ns.equals("github") ? "Bearer " : "";
                 var token = ProofTestSupport.token(ns, prefix);
                 cases.add(new Case(ws, host, header, null, false));
-                for (var value : List.of(prefix + "placeholder", prefix + "isx_bad", token + "f",
+                for (var value : List.of(prefix + "placeholder", prefix + "isx_bad", token + "f", "x" + token,
                         prefix + "isx_" + ProofToken.derive("55".repeat(32), ns),
                         prefix + "isx_" + ProofToken.derive(SECRET, ns.equals("github") ? "claude" : "github"),
                         prefix + "real-inner-account")) {
