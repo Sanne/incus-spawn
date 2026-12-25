@@ -12,6 +12,7 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/ProjectCommand.java"
   - "cli/src/main/java/dev/incusspawn/command/UpdateAllCommand.java"
   - "cli/src/main/java/dev/incusspawn/command/TemplateUpdate.java"
+  - "cli/src/main/java/dev/incusspawn/command/WorkingCopy.java"
   - "common/src/main/java/dev/incusspawn/lifecycle/TemplateLock.java"
   - "cli/src/main/java/dev/incusspawn/command/UpdateBaseCommand.java"
   - "cli/src/main/java/dev/incusspawn/baseimage/**"
@@ -70,6 +71,7 @@ Everything that copies from a template holds it shared (`TemplateLock.reading`) 
 A new path that copies a template takes `TemplateLock.reading` the same way.
 `isx project create` builds under `<name>-rebuilding` too and swaps through the same call, so a failed re-create keeps the previous template (a failed swap keeps the build).
 `isx update-all` and `isx project update` run in a copy under the same name and swap it in with `TemplateLock.replaceIf` only when every step succeeded and both the template and the copy are still the instances it started with, by `created_at` (`TemplateUpdate`, #1760); any failure deletes the copy and keeps the template.
+Both, and `isx project create`, make their copy through `WorkingCopy`, whose exit hook revokes its proofs and deletes it when isx is interrupted (#3620); a new path that starts such a copy does the same, and calls `release` inside the swap's lock, or the hook could delete the copy after the swap deleted the template (design/accounts.md "An isx that exits part way removes the copy").
 Builds, `isx project create` and updates of one template are serialized by `TemplateLock.building`, which never waits: they share `<name>-rebuilding`, and each deletes what it finds there only when `Metadata.madeByBuild` says a build made it, and refuses otherwise (#3224).
 Every instance they make carries `Metadata.BUILD_NAME` from the request that makes it (`BuildCommand.building`, `ProjectCommand.projectBuild`, `TemplateUpdate`), and a new path that makes or deletes one under a build's name does the same.
 Only names Incus accepts get a lock file (a project-local `name:` or an agent's argument is untrusted), and `isx mcp` takes the hold only after `TemplatePolicy.requireListed`.
