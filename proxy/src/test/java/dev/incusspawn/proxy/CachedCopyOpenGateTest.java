@@ -54,7 +54,7 @@ class CachedCopyOpenGateTest {
             "ArtifactCacheHandler.java", Map.of(
                     "CachedFile.openHere(blobFile)", new Allowed(1,
                             "an OCI blob, named by its digest and committed only when its bytes hash to it, so no confirmation replaces or evicts it"),
-                    "CachedFile.open(vertx, ManifestCache.copy(digest))", new Allowed(1,
+                    "CachedFile.openHere(ManifestCache.copy(digest))", new Allowed(1,
                             "an OCI manifest, named by its digest in ManifestCache, served only after the registry confirmed it"),
                     "vertx.fileSystem().open(temp.toString(),", new Allowed(1,
                             "writes a download's temp file, before it is verified and committed"),
