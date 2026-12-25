@@ -478,6 +478,10 @@ The dialog stays on screen and says it is checking, holds the selection it sent,
 The check itself runs on the UI thread on what was read, since its setups come from the shared tool loader.
 An action key's last checks read the same way, and the key acts when they land (#3363).
 A shell's network mode, proxy check and repairs, Shift+F2's read of the tasks, F5's and the branch dialog's proxy checks, and `c`'s pool scan, under its progress line, all wait off the UI thread.
+A tool action that keeps the TUI on screen, such as opening VS Code, runs there too, since it starts host processes and waits on them (`Tui.runInTui`).
+The status line names it until its result lands, and the same action on that instance does not start twice meanwhile.
+What this gives up: a quit can come before the action is done, so isx then waits for it, up to a limit, before it exits (`Tui.finishRunningActions`).
+A result that lands after the TUI came back from a shell or a build does not replace a message already on the status line: a failure goes to the warning log, text to copy by hand shows after the next key, and any other success is not shown.
 A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
 Enter in the clean dialog deletes off the UI thread too, and the dialog stays and says so until the result replaces it (#3448).
 No key closes it meanwhile, since a build started beside a clean could lose the base image it starts from.

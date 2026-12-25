@@ -56,6 +56,7 @@ import dev.incusspawn.incus.ShellSession;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ActionResolver;
+import dev.incusspawn.tool.ActionResult;
 import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
@@ -163,9 +164,11 @@ public class Tui {
      * names the instances it no longer acts on, which the batch's own messages, often posted before
      * the next frame, would otherwise replace before anyone saw it.
      */
-    private boolean holdingStatus;
+    boolean holdingStatus;
     /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
     private String deferredStatus;
+    /** Counts the TUI's sessions, so an action's result knows whether it lands in the one it started in. */
+    private long session;
     // The host checkouts F3 on a template links its repos to, looked for off the UI thread (#3273)
     private final java.util.concurrent.atomic.AtomicReference<SpawnConfig> templateDetailConfig =
             new java.util.concurrent.atomic.AtomicReference<>();
@@ -921,6 +924,7 @@ public class Tui {
             // superseded, so its failure is not announced, and GitHub's client is closed
             overviewReads.incrementAndGet();
             overviewGitHub.close();
+            finishRunningActions(ACTIONS_FINISH_LIMIT);
             printUnreadWarnings();
         }
     }
@@ -933,7 +937,7 @@ public class Tui {
     }
 
     /** A key has been pressed, so the held line was seen: what waited behind it takes the line (#1497). */
-    private void releaseHeldStatus() {
+    void releaseHeldStatus() {
         statusMessage = deferredStatus;
         holdingStatus = false;
         deferredStatus = null;
@@ -956,7 +960,8 @@ public class Tui {
         }
     }
 
-    private void runTuiLoopUntilQuit() {
+    /** Overridable so a test can press keys here and quit. */
+    void runTuiLoopUntilQuit() {
         liveRefreshEnabled = SpawnConfig.load().tuiLiveRefreshEnabled();
         if (!liveRefreshEnabled) {
             runTuiSessions();
@@ -1183,6 +1188,7 @@ public class Tui {
      */
     void enterSession(String reloadError) {
         var previousAction = pendingAction;
+        session++;
         // A key's answer still out from an earlier session does nothing here: its screen is gone (#3363)
         dialogOpenings++;
         // A search left open by a task joined from it would hide rows on return, the instance's own included
@@ -2481,7 +2487,7 @@ public class Tui {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /** Run what background tasks left for the UI thread; whether there was any. */
-    private boolean runUiTasks() {
+    boolean runUiTasks() {
         boolean ran = false;
         for (Runnable task; (task = onUiThread.poll()) != null; ) {
             task.run();
@@ -3833,11 +3839,117 @@ public class Tui {
             pendingActionTarget = context;
             return true;
         }
-        // The TUI still owns the terminal: an action that would ask on stdin says what to do instead.
-        var execResult = action.executeWithoutPrompting(context);
-        statusMessage = execResult.message();
-        statusToCopy = execResult.toCopy() ? statusMessage : null;
+        // The TUI still owns the terminal: an action that would ask on stdin says what to do instead
+        runInTui(action, context);
         return false;
+    }
+
+    /** An action on an instance, told apart from the copies {@code expand: repos} makes of it. */
+    private record RunningAction(String instance, String tool, Optional<String> id, String label, Optional<String> repo) {
+        /** What runs where, as a person reads it. */
+        String what() {
+            return "'" + label + "' on " + instance;
+        }
+    }
+
+    /**
+     * The actions whose result nobody has seen yet, in the order they were started. Touched only by
+     * the UI thread, and by {@link #finishRunningActions} once the TUI has quit.
+     */
+    private final Map<RunningAction, java.util.concurrent.CompletableFuture<ActionResult>> runningActions =
+            new java.util.LinkedHashMap<>();
+
+    /** How long quitting waits for the actions still running; one asks VS Code for up to 10 s, then opens it. */
+    private static final Duration ACTIONS_FINISH_LIMIT = Duration.ofSeconds(20);
+
+    /**
+     * Run {@code action} off the UI thread, since it may start host processes and wait on them, and
+     * say so on the status line until its result replaces that. The same action on the same instance
+     * does not start again meanwhile.
+     */
+    private void runInTui(ToolAction action, ActionContext context) {
+        var running = new RunningAction(context.instanceName(), action.toolName(), action.id(), action.label(), action.repoPath());
+        if (runningActions.containsKey(running)) {
+            showStatus("Still running " + running.what());
+            return;
+        }
+        var finished = new java.util.concurrent.CompletableFuture<ActionResult>();
+        runningActions.put(running, finished);
+        var progress = "Running " + running.what();
+        showStatus(progress);
+        long startedIn = session;
+        readForDialog(() -> {
+            ActionResult result;
+            try {
+                result = action.executeWithoutPrompting(context);
+            } catch (Exception e) {
+                result = ActionResult.error("Action failed: " + BaseCommand.failure(e));
+            } catch (Throwable t) {
+                // Always an answer, or the action would count as running for as long as the TUI is open
+                result = ActionResult.error("Action failed: " + t);
+            }
+            finished.complete(result);
+            var landed = result;
+            onUiThread.add(() -> {
+                runningActions.remove(running);
+                showActionResult(landed, progress, startedIn);
+            });
+            landed();
+        });
+        // A reader that ran it already, as the tests' does, shows its result now
+        runUiTasks();
+    }
+
+    /**
+     * Show what an action did. In a later session than the one it started in, a line that is
+     * already taken says what the person just came back from, so it stays: a failure goes to the
+     * warning log, which is announced once the line is free. Text to copy waits for the next key
+     * instead, since the log would redact it.
+     */
+    private void showActionResult(ActionResult result, String progress, long startedIn) {
+        boolean lineFree = !holdingStatus && (statusMessage == null || statusMessage.equals(progress));
+        if (startedIn != session && !lineFree) {
+            if (result.toCopy()) {
+                holdingStatus = true;
+                deferredStatus = statusToCopy = result.message();
+            } else if (!result.success()) {
+                warningLog.add(result.message());
+            }
+            return;
+        }
+        showStatus(result.message());
+        statusToCopy = result.toCopy() ? result.message() : null;
+    }
+
+    /** Put {@code message} on the status line, or behind a held one until the next key (#1497). */
+    private void showStatus(String message) {
+        if (holdingStatus) deferredStatus = message;
+        else statusMessage = message;
+    }
+
+    /**
+     * The TUI has quit, and isx exits next, which would end an action between two of its host
+     * processes: let each finish, within {@code limit} for all of them, and say what failed.
+     */
+    private void finishRunningActions(Duration limit) {
+        long deadline = System.nanoTime() + limit.toNanos();
+        runningActions.forEach((running, finished) -> {
+            var what = line(running.what());
+            BuildOutput.liveStep(format("Finishing %s", what), () -> {
+                try {
+                    return finished.get(Math.max(0, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS).success();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                    return false;
+                }
+            });
+            var result = finished.getNow(null);
+            if (result == null) BuildOutput.warn(format("%s did not finish before isx exited", what));
+            else if (!result.success() || result.toCopy()) RunCommand.report(result);
+        });
+        runningActions.clear();
     }
 
     private String suggestBranchName(String sourceName) {
