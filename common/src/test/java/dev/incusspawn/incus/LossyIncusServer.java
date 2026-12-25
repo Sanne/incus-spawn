@@ -120,6 +120,9 @@ final class LossyIncusServer implements AutoCloseable {
     volatile boolean trailingInOneWrite = false;
     /** The command never ends by itself: a login profile that never returns. */
     volatile boolean runsForever = false;
+    /** The command reads its stdin to the end before it exits; 124 if that has not come after {@link #STDIN_WAIT_MS}. */
+    volatile boolean readsStdinToEnd = false;
+    private static final long STDIN_WAIT_MS = 5_000;
     /** Stdout without end, until a signal or the client hanging up ends it: a {@code cat} of {@code /dev/zero}. */
     volatile boolean streamsForever = false;
     /** This many bytes of {@code x} on stdout, before {@link #stdout}. */
@@ -194,6 +197,9 @@ final class LossyIncusServer implements AutoCloseable {
 
     /** Counted down when this server closes. */
     private final CountDownLatch closed = new CountDownLatch(1);
+    /** Counted down when the client ends the stdin fd (closes it, with or without a close frame). */
+    private final CountDownLatch stdinEnded = new CountDownLatch(1);
+
     private final Map<String, WsPeer> execFds = new ConcurrentHashMap<>();
     private volatile CountDownLatch operationDone = new CountDownLatch(1);
     /** Claimed by whichever fd thread first sees every fd connected, so the command runs once. */
@@ -580,6 +586,7 @@ final class LossyIncusServer implements AutoCloseable {
                 return;
             }
             awaitPings(runsUntilPinged);
+            if (readsStdinToEnd && !stdinEnded.await(STDIN_WAIT_MS, TimeUnit.MILLISECONDS)) exitCode = 124;
             if (opAttachFails) { // the command never ran: Incus ends the fds with nothing on them
                 for (var fd : List.of("1", "2", "control")) execFds.get(fd).closeWithFrame();
                 operationDone.countDown();
@@ -692,6 +699,7 @@ final class LossyIncusServer implements AutoCloseable {
         } catch (IOException ignored) {
         } finally {
             if (fd.equals("1")) stdoutHungUp.countDown();
+            if (fd.equals("0")) stdinEnded.countDown();
         }
     }
 
