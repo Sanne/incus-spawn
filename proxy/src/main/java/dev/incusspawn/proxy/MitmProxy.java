@@ -1762,15 +1762,6 @@ public class MitmProxy {
     }
 
     private final WarningWindow refusedProofWarnings = new WarningWindow();
-    /**
-     * Guards {@link #proofRefresh}, never {@code this}: the event loop takes it for every proof
-     * refresh, and {@link #reload} holds the instance monitor while it lists Incus and waits for
-     * the TLS update, so sharing that monitor would stop the loop for as long as a reload runs.
-     */
-    private final Object proofRefreshLock = new Object();
-    private Future<Void> proofRefresh;
-    /** The listing {@link #proofRefresh} waits for: see {@link #refreshProofs}. */
-    private long proofRefreshWanted;
     private final java.util.concurrent.atomic.AtomicLong refusedInjections = new java.util.concurrent.atomic.AtomicLong();
     /** Claimed proofs refused after a check, and from an address no instance has, for {@code /activity} (#1586). */
     private final java.util.concurrent.atomic.AtomicLong refusedProofs = new java.util.concurrent.atomic.AtomicLong();
@@ -1825,93 +1816,75 @@ public class MitmProxy {
             refusedProof(address, byProofAlone, presented, registry != null && !maybeBehind);
             return Future.succeededFuture(null);
         }
-        var caller = registry.prove(address, offered, byProofAlone);
-        if (caller != null && !registry.isStale()) return Future.succeededFuture(new Proof(caller, offered.keySet()));
-        var viewBefore = registry.incarnations().view();
-        var refreshed = refreshProofs(registry, arrived > 0 ? arrived : registry.nextListing());
-        return refreshed.map(done -> provenOrWarn(registry, address, byProofAlone, presented, offered, viewBefore))
+        var caller = provenNow(registry, address, byProofAlone, offered);
+        if (caller != null) return Future.succeededFuture(new Proof(caller, offered.keySet()));
+        var wanted = arrived > 0 ? arrived : registry.nextListing();
+        var deadline = upstream.clock.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                InstanceRegistry.MISS_REFRESH_INTERVAL_MS + CallerCheck.REFRESH_WAIT_MILLIS);
+        return awaitListing(registry, wanted, deadline, () -> provenNow(registry, address, byProofAlone, offered) != null)
+                .map(done -> provenOrWarn(registry, address, byProofAlone, presented, offered, wanted))
                 .recover(error -> {
-                    // The refresh timed out or failed: the snapshot may lack the caller's proofs
+                    // The wait itself failed: the snapshot may lack the caller's proofs
                     refusedProof(address, byProofAlone, presented, false);
                     return Future.succeededFuture(null);
                 });
     }
 
+    /** The caller the snapshot proves, or null: never from a stale one, which may hold a revoked proof. */
+    private static InstanceRegistry.Caller provenNow(InstanceRegistry registry, String address, boolean byProofAlone,
+                                                     Map<String, List<String>> offered) {
+        return registry.isStale() ? null : registry.prove(address, offered, byProofAlone);
+    }
+
     /**
-     * Coalesce worker jobs too, including requests arriving on different event loops.
-     * {@code wanted}: the listing number the request took when it arrived ({@link #listingOnArrival}).
-     * A listing numbered that or later started after the request did, so it is fresh enough for it;
-     * the refresh waits for the newest number of the requests that joined before it went to the
-     * worker. Taken at the request's arrival, not when the worker runs: {@link #callerAt} starts a
-     * listing for a stale snapshot first, and a number taken after that would wait it out and list
-     * a second time.
+     * Completes once the snapshot answers a request whose proof it did not know: {@code proven}
+     * holds, a listing numbered {@code wanted} or later has ended, or {@code deadline} has passed.
+     * {@code wanted} is the number the request took when it arrived ({@link #listingOnArrival}): a
+     * listing numbered that or later started after the request did. Taken then, not here, since
+     * {@link #callerAt} starts a listing for a stale snapshot first, and a number taken after that
+     * would wait it out and list a second time.
+     *
+     * <p>A listing already under way may predate the proof, but most often it does prove the
+     * caller, so it is waited for first and another is asked for only when it did not, no sooner
+     * than the interval between two listings. The requests share the listings and their one worker
+     * job ({@link ListingWait}), including requests on different event loops, but never a
+     * deadline: one that runs out refuses only its own request.
      */
-    private Future<Void> refreshProofs(InstanceRegistry registry, long wanted) {
-        io.vertx.core.Promise<Void> promise;
-        synchronized (proofRefreshLock) {
-            proofRefreshWanted = Math.max(proofRefreshWanted, wanted);
-            if (proofRefresh != null) return proofRefresh;
-            promise = io.vertx.core.Promise.promise();
-            proofRefresh = promise.future();
-        }
-        // One timer and one worker for every waiter, with a bounded total wait even if other
-        // registry consumers keep refreshing. Ordinary independent credentials never get here.
-        refreshProofsWhenDue(registry, promise, upstream.clock.nanoTime()
-                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(InstanceRegistry.MISS_REFRESH_INTERVAL_MS
-                        + CallerCheck.REFRESH_WAIT_MILLIS));
-        return promise.future();
-    }
-
-    private void refreshProofsWhenDue(InstanceRegistry registry, io.vertx.core.Promise<Void> promise, long deadline) {
-        var delay = registry.missRefreshDelayMillis();
-        if (delay > 0) {
-            if (upstream.clock.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(delay) >= deadline) {
-                promise.tryComplete();
-                releaseProofRefresh(promise);
-            } else {
-                upstream.clock.setListingWait(vertx, delay, ignored -> refreshProofsWhenDue(registry, promise, deadline));
-            }
-            return;
-        }
-        var remaining = Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - upstream.clock.nanoTime()));
-        var timeout = upstream.clock.setTimer(vertx, remaining, ignored -> promise.tryFail("Credential registry refresh timed out"));
-        long wanted;
-        synchronized (proofRefreshLock) {
-            wanted = proofRefreshWanted;
-        }
-        vertx.<Void>executeBlocking(() -> {
-            registry.refreshFrom(wanted, CallerCheck.REFRESH_WAIT_MILLIS);
-            return null;
-        }, false).onComplete(result -> {
-            upstream.clock.cancelTimer(vertx, timeout);
-            // Keep coalescing onto even a timed-out waiter while its Incus job still runs.
-            // Otherwise a stalled daemon could accumulate one worker job per request.
-            if (result.succeeded()) promise.tryComplete();
-            else promise.tryFail(result.cause());
-            releaseProofRefresh(promise);
-        });
-    }
-
-    private void releaseProofRefresh(io.vertx.core.Promise<Void> promise) {
-        synchronized (proofRefreshLock) {
-            if (proofRefresh == promise.future()) {
-                proofRefresh = null;
-                proofRefreshWanted = 0;
+    private Future<Void> awaitListing(InstanceRegistry registry, long wanted, long deadline,
+                                      java.util.function.BooleanSupplier proven) {
+        // Read before the check below: a listing that ends after it still counts as under way, and
+        // the request looks again at once rather than after the interval between two listings
+        var lastStarted = registry.nextListing() - 1;
+        var underWay = !registry.listedFrom(lastStarted);
+        if (registry.listedFrom(wanted) || proven.getAsBoolean()) return Future.succeededFuture();
+        var left = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - upstream.clock.nanoTime());
+        if (left <= 0) return Future.succeededFuture();
+        if (!underWay) {
+            var delay = registry.missRefreshDelayMillis();
+            if (delay >= left) return Future.succeededFuture();
+            if (delay > 0) {
+                var due = io.vertx.core.Promise.<Void>promise();
+                upstream.clock.setListingWait(vertx, delay, ignored -> due.complete());
+                return due.future().compose(done -> awaitListing(registry, wanted, deadline, proven));
             }
         }
+        var next = underWay ? Math.min(lastStarted, wanted) : wanted;
+        // Not listed: the deadline passed, or the job could not run (Vert.x closing) and never will
+        return ListingWait.from(vertx, upstream.clock, registry, next, left).compose(done ->
+                registry.listedFrom(next) ? awaitListing(registry, wanted, deadline, proven) : Future.succeededFuture());
     }
 
     /**
-     * {@code viewBefore}: the listing the request was first refused by. A refusal counts on
-     * {@code /activity} only from a later one: a refresh coalesced onto a stalled listing returns
-     * at its deadline with the snapshot that may lack the caller's new proof.
+     * A refusal counts on {@code /activity} only when a listing numbered {@code wanted} or later
+     * has ended: at its deadline a request is refused by a snapshot that may lack its new proof.
      */
     private Proof provenOrWarn(InstanceRegistry registry, String address, boolean byProofAlone,
-                               ProofCarriers.Presented presented, Map<String, List<String>> offered, long viewBefore) {
-        var stale = registry.isStale();
-        var caller = stale ? null : registry.prove(address, offered, byProofAlone);
+                               ProofCarriers.Presented presented, Map<String, List<String>> offered, long wanted) {
+        // Before the check: a listing that ends after it did not answer this request
+        var current = registry.listedFrom(wanted) && !registry.isStale();
+        var caller = provenNow(registry, address, byProofAlone, offered);
         if (caller == null) {
-            refusedProof(address, byProofAlone, presented, !stale && registry.incarnations().view() > viewBefore);
+            refusedProof(address, byProofAlone, presented, current);
             return null;
         }
         return new Proof(caller, offered.keySet());
@@ -1943,9 +1916,9 @@ public class MitmProxy {
      * proof from an address that is no known instance was never checked, and nothing inside an
      * instance fixes that; one that was checked and does not match is the instance's to renew.
      * {@code /activity} counts the two apart (#1586), but neither when the refusal came from a
-     * snapshot that may lack the caller's proofs: not {@code current} (no registry, a refresh
-     * timed out or listed nothing new, or the snapshot was stale), or the last listing failed,
-     * which {@code registry_stale} says.
+     * snapshot that may lack the caller's proofs: not {@code current} (no registry, a wait
+     * that ended with no listing started since the request arrived, or the snapshot was stale), or
+     * the last listing failed, which {@code registry_stale} says.
      * Such a refusal is no instance's to renew.
      */
     private void refusedProof(String address, boolean byProofAlone, ProofCarriers.Presented presented, boolean current) {

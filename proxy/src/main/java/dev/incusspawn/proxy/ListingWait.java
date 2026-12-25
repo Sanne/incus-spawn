@@ -90,13 +90,24 @@ final class ListingWait {
             start = !working;
             working = true;
         }
-        if (start) work(vertx, registry);
+        if (start) {
+            work(vertx, registry);
+        } else if (registry.listedFrom(wanted)) {
+            // Its listing ended before the waiter was listed, and the job may be on a later one already
+            boolean unanswered;
+            synchronized (waiting) {
+                unanswered = waiting.remove(waiter);
+            }
+            if (unanswered) waiter.answer(true);
+        }
         return waiter.promise.future();
     }
 
     /**
      * One worker job, for the oldest listing any caller waits for, then another if one still waits:
-     * each caller is answered as soon as its own listing ends, never held for a later one.
+     * each caller is answered as soon as its own listing ends, never held for a later one. So a job
+     * whose callers all want the listing after the one under way ends with that one too: a caller
+     * that joins meanwhile may wait for it ({@code MitmProxy.awaitListing}).
      */
     private void work(Vertx vertx, InstanceRegistry registry) {
         long wanted = Long.MAX_VALUE;
@@ -109,7 +120,15 @@ final class ListingWait {
         }
         var oldest = wanted;
         vertx.executeBlocking(() -> {
-            registry.refreshFrom(oldest, CallerCheck.REFRESH_WAIT_MILLIS);
+            var next = oldest;
+            // Read again: a caller may have joined, and its listing ended, before a worker was free.
+            // One that joins after this lock is released checks by itself whether its listing ended
+            synchronized (waiting) {
+                for (var waiter : waiting) next = Math.min(next, waiter.wanted);
+                var lastStarted = registry.nextListing() - 1;
+                if (!registry.listedFrom(lastStarted)) next = Math.min(next, lastStarted);
+            }
+            registry.refreshFrom(next, CallerCheck.REFRESH_WAIT_MILLIS);
             return null;
         }, false).onComplete(job -> {
             var answered = new ArrayList<Waiter>();
