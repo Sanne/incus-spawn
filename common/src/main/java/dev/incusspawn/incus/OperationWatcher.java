@@ -4,10 +4,12 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -34,13 +36,15 @@ final class OperationWatcher implements AutoCloseable {
     private static final int KEPT_ENDS = 256;
 
     private final IncusEventStream stream;
-    private final Map<String, CompletableFuture<End>> waiters = new ConcurrentHashMap<>();
+    // Read and changed only while holding unclaimed's monitor, as unclaimed is
+    private final Map<String, CompletableFuture<End>> waiters = new HashMap<>();
     private final Map<String, End> unclaimed = new LinkedHashMap<>(16, 0.75f, false) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, End> eldest) {
             return size() > KEPT_ENDS;
         }
     };
+    // Set under the same monitor, so no waiter is added after it; volatile for lost(), which takes no lock
     private volatile boolean lost;
 
     OperationWatcher(IncusEventStream stream) {
@@ -57,10 +61,17 @@ final class OperationWatcher implements AutoCloseable {
         synchronized (unclaimed) {
             var end = unclaimed.remove(id);
             if (end != null) future.complete(end);
+            else if (lost) future.complete(LOST);
             else waiters.put(id, future);
         }
-        if (lost) future.complete(LOST);
         return new Waiter(id, future);
+    }
+
+    /** For tests: number of active waiters still registered. */
+    int waiterCount() {
+        synchronized (unclaimed) {
+            return waiters.size();
+        }
     }
 
     final class Waiter implements AutoCloseable {
@@ -88,7 +99,9 @@ final class OperationWatcher implements AutoCloseable {
 
         @Override
         public void close() {
-            waiters.remove(id, end);
+            synchronized (unclaimed) {
+                waiters.remove(id, end);
+            }
         }
     }
 
@@ -119,9 +132,14 @@ final class OperationWatcher implements AutoCloseable {
         } catch (IOException ignored) {
             // the subscription is gone: every waiter asks /wait instead
         } finally {
-            lost = true;
+            List<CompletableFuture<End>> remaining;
+            synchronized (unclaimed) {
+                lost = true;
+                remaining = new ArrayList<>(waiters.values());
+                waiters.clear();
+            }
+            for (var waiter : remaining) waiter.complete(LOST);
             stream.close();
-            waiters.values().forEach(w -> w.complete(LOST));
         }
     }
 
