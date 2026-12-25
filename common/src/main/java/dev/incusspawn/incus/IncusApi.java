@@ -1895,21 +1895,21 @@ class IncusApi {
                               long deadline, OperationWatcher.Waiter end) {
         var outDst = stdout != null ? stdout : OutputStream.nullOutputStream();
         var errDst = stderr != null ? stderr : OutputStream.nullOutputStream();
-        var stdinSocket = stdin != null ? new StdinSocket() : null;
         Thread stdinThread = null;
+        Thread stdinDrain = null;
         Thread controlDrain = null;
         Thread stdoutThread = null;
         Thread stderrThread = null;
         try {
             // Opened at once (#2626): over the macOS tunnel each handshake is a vsock connect, and the
             // command waits for all of them. A stdin nothing is sent to is connected and closed beside them;
-            // one that is sent is opened by its forwarder, which reads nothing until the others are open.
-            if (stdin != null) stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
+            // one that is sent is opened alongside control/stdout/stderr so a handshake failure fails fast
+            // and closes the others without consuming any input.
             var sockets = openExecSockets(exec, stdin == null);
-            if (stdinSocket != null) stdinSocket.start();
             try (var controlWs = sockets[0];
                  var stdoutWs  = sockets[1];
-                 var stderrWs  = sockets[2]) {
+                 var stderrWs  = sockets[2];
+                 var stdinWs   = sockets.length > 3 ? sockets[3] : null) {
 
                 // Control fd is connected only to satisfy wait-for-websocket and kept alive
                 // with pings; it is no longer used as the termination signal.
@@ -1922,7 +1922,13 @@ class IncusApi {
                 var keepalive    = startKeepalive(controlWs);
                 var stdoutAlive  = startKeepalive(stdoutWs);
                 var stderrAlive  = startKeepalive(stderrWs);
+                var stdinAlive   = stdinWs != null ? startKeepalive(stdinWs) : null;
                 try {
+                    if (stdinWs != null) {
+                        // Take the pongs the pings draw, which would otherwise pile up unread in the socket.
+                        stdinDrain = Thread.ofVirtual().start(() -> drainQuietly(stdinWs));
+                        stdinThread = Thread.ofVirtual().start(() -> wsForward(stdinWs, stdin));
+                    }
                     controlDrain = Thread.ofVirtual().start(() -> drainQuietly(controlWs));
 
                     // Timestamp of the last byte received on either data fd, for the adaptive drain.
@@ -1957,28 +1963,26 @@ class IncusApi {
                     }
                     return exitCode;
                 } finally {
+                    if (stdinAlive != null) stdinAlive.stop();
                     stdoutAlive.stop();
                     stderrAlive.stop();
                     keepalive.stop();
                 }
             }
         } finally {
-            // However the exec ends, its stdin ends with it: a read still blocked is abandoned,
-            // but its socket, keepalive and pong drain need not outlive the exec.
-            if (stdinSocket != null) stdinSocket.close();
             // All WebSockets are closed now so reader threads unblock promptly; join before
             // returning so no background write can touch stdout/stderr after execWebSocket throws.
-            joinQuietly(stdoutThread, stderrThread, controlDrain);
+            joinQuietly(stdoutThread, stderrThread, controlDrain, stdinDrain);
         }
     }
 
     /**
-     * Open an exec's control, stdout and stderr sockets at once, and with {@code closeStdin} connect
-     * and close its stdin beside them. If any of them fails, the others are closed once their
-     * handshakes end, so no connection outlives the failure.
+     * Open an exec's control, stdout and stderr sockets at once, plus stdin when {@code closeStdin}
+     * is false (otherwise connect and close stdin beside them). If any of them fails, the others
+     * are closed once their handshakes end, so no connection outlives the failure.
      */
     private IncusTransport.WsConnection[] openExecSockets(ExecOp exec, boolean closeStdin) {
-        var fds = List.of("control", "1", "2");
+        var fds = closeStdin ? List.of("control", "1", "2") : List.of("control", "1", "2", "0");
         var opened = new ArrayList<java.util.concurrent.Future<IncusTransport.WsConnection>>();
         try (var handshakes = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             for (var fd : fds) opened.add(handshakes.submit(() -> transport.openWebSocket(wsUrl(exec, fd))));
@@ -2438,67 +2442,15 @@ class IncusApi {
     }
 
     /**
-     * The stdin fd's socket, which its forwarder opens on its own thread. The forwarder reads the
-     * caller's input only once {@link #start} says the exec's other sockets are open, so a failed
-     * handshake consumes none of it (a git pack, scp data). Closing it ends the socket and its
-     * keepalive whenever it is called: before the open, the forwarder closes the socket as soon as
-     * it has one, and before the start, it reads nothing.
+     * Send what {@code src} holds on {@code ws}, then a close frame, and close the socket. It closes
+     * too when {@code src} cannot be read, so the command never waits for input that will not come.
      */
-    private static final class StdinSocket {
-        private IncusTransport.WsConnection ws; // guarded by this
-        private Keepalive keepalive;            // guarded by this
-        private boolean started;                // guarded by this
-        private boolean closed;                 // guarded by this
-
-        /** Let the forwarder read the caller's input: every other socket of the exec is open. */
-        synchronized void start() {
-            started = true;
-            notifyAll();
-        }
-
-        /** Wait for {@link #start}; false if the exec ended first and nothing may be read. */
-        synchronized boolean awaitStart() throws InterruptedException {
-            while (!started && !closed) wait();
-            return !closed;
-        }
-
-        /** Take the opened socket; false if the exec is already over and it must close. */
-        synchronized boolean opened(IncusTransport.WsConnection ws, Keepalive keepalive) {
-            if (closed) return false;
-            this.ws = ws;
-            this.keepalive = keepalive;
-            return true;
-        }
-
-        synchronized void close() {
-            closed = true;
-            notifyAll();
-            if (keepalive != null) keepalive.stop();
-            if (ws != null) ws.close();
-        }
-    }
-
-    /**
-     * Open a WebSocket, read from src and send frames, close when src reaches EOF. The socket
-     * is pinged meanwhile; the transport drops a ping that would follow the close frame.
-     */
-    private void wsForward(String url, InputStream src, StdinSocket socket) {
-        try (var ws = transport.openWebSocket(url)) {
-            var keepalive = startKeepalive(ws);
-            try {
-                if (!socket.opened(ws, keepalive)) return;
-                // Take the pongs the pings draw, which would otherwise pile up unread in the socket.
-                Thread.ofVirtual().start(() -> drainQuietly(ws));
-                if (!socket.awaitStart()) return;
-                forwardStdin(src, ws);
-                ws.sendClose();
-            } finally {
-                keepalive.stop();
-            }
+    private static void wsForward(IncusTransport.WsConnection ws, InputStream src) {
+        try (ws) {
+            forwardStdin(src, ws);
+            ws.sendClose();
         } catch (IOException e) {
             // EOF or closed — normal when the git pack exchange completes.
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
         }
     }
 

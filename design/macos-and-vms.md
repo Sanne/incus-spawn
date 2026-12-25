@@ -59,7 +59,9 @@ That single fault surfaced in two directions and shaped several design choices:
   Completion no longer depends on close-frame delivery.
   Every exec fd is keepalive-pinged (each is a separate forwarder connection that the inactivity backstop would otherwise collect on a quiet command).
   That includes stdin, which carries no output back, so an `isx ssh-proxy` session nobody types into for 180 s would otherwise lose its input (#1647).
-  Its pongs are drained, and however the exec ends, its stdin socket closes with it (`StdinSocket`), even one still being opened.
+  Its pongs are drained.
+  Its stdin socket is opened beside the others, and the caller's input is read only once all of them are open, so a refused handshake fails the exec at once and consumes none of it.
+  It closes when the input ends or cannot be read, so the command never waits for input that will not come, and at the latest when the exec ends.
   The close frame that ends stdin carries status 1000, normal closure (`UnixWsConnection.sendClose`).
   Incus 7.7 takes a stdin socket that ends with any other status, an empty close frame's 1005 included, for truncated input, and sends the command SIGPIPE.
   Every Incus release since 6.0 reads status 1000 as the end of input, so the command reads its stdin to the end and keeps running.

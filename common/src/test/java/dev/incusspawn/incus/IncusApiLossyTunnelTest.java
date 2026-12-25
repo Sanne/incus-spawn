@@ -1018,6 +1018,42 @@ class IncusApiLossyTunnelTest {
         assertEquals(1, read.getCount(), "the caller's stdin was read for an exec that never started");
     }
 
+    @Test
+    @Timeout(10)
+    void aRefusedStdinSocketFailsTheExecAtOnceAndReadsNoStdin() {
+        server.rejectsFd = "0";
+        var read = new AtomicBoolean();
+        var stdin = new java.io.InputStream() {
+            @Override
+            public int read() {
+                read.set(true);
+                return -1;
+            }
+        };
+        var e = assertThrows(IncusException.class, () -> api().execBidirectional("c1", List.of("cat"), null, null, null, null,
+                stdin, OutputStream.nullOutputStream(), OutputStream.nullOutputStream()));
+        assertTrue(e.getMessage().contains("WebSocket"), e.getMessage());
+        assertFalse(read.get(), "the caller's stdin was read for an exec that never started");
+        assertEquals(0, server.waits.get(), "the exec must not wait for a command that cannot start");
+    }
+
+    // A directory push whose file changes size while it is sent ends this way: the guest's tar has to
+    // see its input end, or the exec waits for it as long as an exec may last.
+    @Test
+    @Timeout(10)
+    void aStdinThatCannotBeReadEndsTheCommandsInput() {
+        server.readsStdinToEnd = true;
+        var stdin = new java.io.InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("the file changed while it was read");
+            }
+        };
+        assertEquals(0, api().execBidirectional("c1", List.of("cat"), null, null, null, null,
+                stdin, OutputStream.nullOutputStream(), OutputStream.nullOutputStream()),
+                "the command was left waiting for the rest of its input");
+    }
+
     // #2698: stdout's close frame can still be on its way to its reader when the operation's end
     // reaches the drain, so a poll while stdout's reader runs is the drain doing its job. Only a
     // poll after a pause that found the reader ended waits for stderr, and none may.
