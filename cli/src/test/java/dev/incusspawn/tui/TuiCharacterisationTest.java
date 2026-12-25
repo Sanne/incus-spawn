@@ -1029,6 +1029,32 @@ class TuiCharacterisationTest {
         assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
     }
 
+    /** An edit that ends wakes the UI thread, so its result shows at once rather than at the next tick. */
+    @Test
+    void aFinishedEditWakesTheUiThread() throws InterruptedException {
+        var tui = tui();
+        var reads = new java.util.ArrayList<Runnable>();
+        tui.dialogReader = reads::add;
+        tui.awake = runner;
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F6));
+        reads.removeFirst().run();
+        tui.handleEvent(runner.pollEvent(), runner);
+        assertEquals(Tui.Mode.EDIT, tui.mode());
+
+        // Enter checks the instance exists, which wakes the UI thread too: that wake is taken first
+        press(tui, TAB, KeyEvent.ofChar('x'), KeyEvent.ofKey(KeyCode.ENTER));
+        reads.removeFirst().run();
+        var checked = runner.pollEvent();
+        assertEquals(Tui.Wake.LANDED, checked);
+        assertNull(runner.pollEvent(), "only the check has landed");
+        int before = started.size();
+        tui.handleEvent(checked, runner);
+        assertTrue(started.size() > before, "the edit started");
+        // Not editEnds: its tick can start work that wakes the UI thread as well
+        for (var thread : started) assertTrue(thread.join(java.time.Duration.ofSeconds(30)), "still running: " + thread);
+        assertEquals(Tui.Wake.LANDED, runner.pollEvent());
+    }
+
     /**
      * Enter, F2 and n read the network mode, the proxy and the repairs a shell needs off the UI
      * thread, and leave the shell pending only when those land (#3363).
