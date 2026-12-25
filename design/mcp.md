@@ -667,6 +667,8 @@ The pieces, and why each is the way it is:
   So while an instance's `initialize` starts, its next one waits without a worker, and any further one is answered 429 with `Retry-After`.
   One that waits loses its place when its client leaves, so a client that gave up and tries again is not refused because of its own earlier request.
   What it gives up: when three or more agents in one instance connect at the same moment, some must send their `initialize` again.
+  isx's stdio bridge, which Codex and Antigravity CLI use, does so by itself for a bounded time (`INITIALIZE_WAIT_SECONDS` in `isx-mcp-bridge.cjs`), and a call after a renewal that failed tries to renew again.
+  A build writes that bridge into the image, so an image built before this keeps the one that gives up.
 - *The session is the instance -- this one, not its name.*
   `mcp-caller` holds a random grant id (`Metadata.newMcpCallerGrant()`, 128 bits), and `SessionId.ofInstance()` stamps `instance:<name>:<grant>` as the holder.
   The name alone would let a coordinator destroyed and recreated under the same name take over its predecessor's workers: hold them again, stop their orphan clocks and count them against its cap.

@@ -196,6 +196,73 @@ class McpStdioBridgeTest {
         }
     }
 
+    /**
+     * isx's proxy starts one session of an instance at a time and answers 429 past the next (#3628): the
+     * bridge sends its initialize again, and a renewal that failed all the same is tried by the next call.
+     */
+    @Test
+    void sendsARefusedInitializeAgainAndRenewsAfterARenewalThatFailed() throws Exception {
+        var node = node();
+        // What each initialize is answered: the agent's own twice, then a renewal that fails, then one refused for now
+        var statuses = new java.util.concurrent.LinkedBlockingQueue<>(List.of(429, 200, 502, 429, 200));
+        var live = new java.util.concurrent.atomic.AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/mcp", ex -> {
+            var body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            int status = 202;
+            if (body.contains("\"initialize\"")) {
+                status = java.util.Objects.requireNonNullElse(statuses.poll(), 500);
+                if (status == 429) ex.getResponseHeaders().add("Retry-After", "1");
+                if (status == 200) {
+                    live.set("s-" + statuses.size());
+                    ex.getResponseHeaders().add("Mcp-Session-Id", live.get());
+                }
+            } else if (!live.get().equals(ex.getRequestHeaders().getFirst("Mcp-Session-Id"))) {
+                status = 404;
+            } else if (body.contains("\"tools/list\"")) {
+                status = 200;
+            }
+            if (status != 200) {
+                ex.sendResponseHeaders(status, -1);
+            } else {
+                var id = body.replaceFirst(".*\"id\":([^,}]+).*", "$1");
+                var answer = ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"protocolVersion\":\"2025-06-18\"}}").getBytes();
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, answer.length);
+                ex.getResponseBody().write(answer);
+            }
+            ex.close();
+        });
+        server.start();
+        try {
+            var script = dir.resolve("bridge.cjs");
+            Files.writeString(script, McpStdioBridge.script());
+            var secret = dir.resolve("secret");
+            Files.writeString(secret, "x\n");
+            var process = new ProcessBuilder(node, script.toString(), "--url", "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp",
+                    "--header", "X-Isx-Instance-Secret", "--header-file", secret.toString()).start();
+            var in = process.getOutputStream();
+            var out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+            in.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n".getBytes());
+            in.flush();
+            var opened = out.readLine();
+            assertTrue(opened.contains("\"protocolVersion\""), "the agent never sees the 429: " + opened);
+            live.set("gone"); // another client initialized
+            in.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n".getBytes());
+            in.flush();
+            var failed = out.readLine();
+            assertTrue(failed.contains("\"id\":2") && failed.contains("\"error\""), "its renewal failed: " + failed);
+            in.write("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n".getBytes());
+            in.flush();
+            var answered = out.readLine();
+            assertTrue(answered.contains("\"id\":3") && answered.contains("\"result\""), "the next call renews again: " + answered);
+            in.close();
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /** A server need not answer a cancelled request nor end its stream, and no deadline of the bridge's ends it (#3320). */
     @Test
     void endsTheRequestOfACallTheAgentCancelledWithoutAnsweringIt() throws Exception {
