@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,6 +33,8 @@ public class ProxyMain implements QuarkusApplication {
 
     /** Short-circuit {@code --help} and {@code --version} before booting Quarkus or Vert.x. */
     public static void main(String[] args) {
+        // First: the user's locale must not change text that programs read (#3631)
+        Locale.setDefault(Locale.ROOT);
         // Before Quarkus or any virtual thread logs or waits on a socket (#2129, #3030)
         VirtualThreadPollers.usePlatformThreads();
         LogHostName.set();

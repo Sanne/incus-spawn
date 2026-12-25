@@ -112,3 +112,7 @@ Keep `quarkus.log.min-level=WARN` in the CLI's `application.properties`: it is r
 Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: in `IncusSpawn.main`, and in `ProxyMain.main` before `Quarkus.run`.
 Without either, the first log record made on a virtual thread fails `HostName`'s initialization in a native image, and every record after it throws into the code that logged; `isx mcp` handles every tool call on a virtual thread (design/native-image.md "Log records never look up the host name").
 `isx-integration-tests-native` runs `.github/scripts/test-mcp-delegate.sh`, and `build-native-cli` runs `scripts/native-log-check/native-log-check.sh`, which needs the failure without the call and its absence with it.
+
+## The default locale is `Locale.ROOT` (#3631)
+
+`IncusSpawn.main` and `ProxyMain.main` set it before anything else, and a new entry point does too, or the user's locale changes scripts and keys that programs read (design/native-image.md "The user's locale does not change what isx writes").

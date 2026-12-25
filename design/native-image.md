@@ -614,6 +614,17 @@ It builds a small native program that asks `HostName` on a virtual thread, once 
 That second run shows the check still meets the failure: if smallrye's substitution stops failing on a virtual thread, the job says so, and `LogHostName` can go.
 What it gives up: a log record carries `isx` rather than the machine's name, which nothing shows.
 
+## The user's locale does not change what isx writes
+
+Java formats numbers and changes case by the default locale, which a JVM takes from the user's settings.
+Under `ar_EG`, `%d` in a script isx generates came out in Arabic digits on a JVM install, and the guest's `head` refused them.
+Under `tr_TR`, `toLowerCase()` turned `I` into a dotless `ı` on every install, so a host checkout did not match its template's repository (#3631).
+
+So both entry points, `IncusSpawn.main` and `ProxyMain.main`, set `Locale.ROOT` as the default before anything else, since a class can build a script in a static field.
+Naming a locale at each call was the alternative, and one forgotten call brings the failure back for users no test runs as.
+`GitRemoteUtils.normalizeGitUrl` names it all the same, so its answer does not depend on which program calls it.
+What it gives up: a number shown to a person always has a decimal point, also where the user's locale writes a comma.
+
 ## jjq rather than Jackson
 YAML definitions, `config.yaml` and every JSON isx reads or writes go through jjq (#1250, from #1249): `Jjq` holds one mapper with the generated `@JqMapped` mappings registered explicitly (no reflection, no `ServiceLoader`), YAML in `YamlOptions.STRICT` (duplicate keys fail), JSON through `JqValues.parseStrict`.
 Every DTO it binds has a registered generated mapping (`JjqGeneratedMappingTest`), `ImageDef` included, so no DTO carries `@RegisterForReflection`: jjq's reflective fallback would need it in the native image (#1316).

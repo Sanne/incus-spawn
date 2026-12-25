@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -139,7 +140,7 @@ public final class GitRemoteUtils {
         }
         // Strip www. prefix on host
         if (s.startsWith("www.")) s = s.substring(4);
-        return s.toLowerCase();
+        return s.toLowerCase(Locale.ROOT);
     }
 
     public static boolean urlsMatch(String a, String b) {
