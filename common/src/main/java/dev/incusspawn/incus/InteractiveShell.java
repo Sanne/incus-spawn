@@ -13,6 +13,8 @@ import dev.incusspawn.util.TerminalStreams;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -54,6 +56,9 @@ final class InteractiveShell {
     /** What a session with a bridge subnet conflict shows in the host tmux's {@code status-right}. */
     private static final String SUBNET_WARNING = "#[bg=yellow,fg=black,bold] ⚠ Bridge subnet conflict — run 'isx init' #[default]";
 
+    /** The host tmux's values from before the session, put back when it ends; null for one not read. */
+    private record TmuxSaved(String windowName, String statusRight) {}
+
     /**
      * The session on the terminal {@link #interactiveShell} checked is there; a seam for tests,
      * which pass {@code inTmux} so a test run in tmux does not rename its window, and the host's
@@ -65,20 +70,21 @@ final class InteractiveShell {
         var title = "isx:" + container;
         BuildOutput.pushWindowTitle(line(title));
 
-        String savedWindowName = null;
-        String savedStatusRight = null;
-        if (inTmux) {
-            savedWindowName = hostExecCapture("tmux", "display-message", "-p", "#W");
-            // Renamed only when the old name was read, so the finally below can put it back
-            if (savedWindowName != null) hostExecQuiet("tmux", "rename-window", title);
-            if (prep.subnetDiagnostic() != null) {
-                // Set only when the old one was read (empty when unset), so the finally below can put it back
-                savedStatusRight = hostExecCapture("tmux", "show-option", "-v", "status-right");
-                if (savedStatusRight != null) {
-                    hostExecQuiet("tmux", "set-option", "status-right", SUBNET_WARNING);
-                }
-            }
-        }
+        // The host tmux's forks run beside opening the shell. The old values are read before the
+        // PTY opens, since a guest prompt may name the window; the writes are not waited for until
+        // the session ends
+        Executor beside = task -> Thread.ofVirtual().name("isx-host-tmux").start(task);
+        var tmuxRead = inTmux ? CompletableFuture.supplyAsync(() -> new TmuxSaved(
+                hostExecCapture("tmux", "display-message", "-p", "#W"),
+                prep.subnetDiagnostic() != null ? hostExecCapture("tmux", "show-option", "-v", "status-right") : null),
+                beside) : null;
+        // Each is set only when the old one was read (an unset status-right reads empty), so the
+        // finally below can put it back
+        var tmuxSet = inTmux ? tmuxRead.thenApplyAsync(old -> {
+            if (old.windowName() != null) hostExecQuiet("tmux", "rename-window", title);
+            if (old.statusRight() != null) hostExecQuiet("tmux", "set-option", "status-right", SUBNET_WARNING);
+            return old;
+        }, beside) : null;
 
         try {
             // Inside the try, so a failed propagation still restores the title and tmux window
@@ -114,6 +120,7 @@ final class InteractiveShell {
             }
 
             var clearScreen = clearsScreen(prep, inTmux);
+            if (inTmux) tmuxRead.join();
             reconnecting(() -> {
                 var size = IncusApi.terminalSize();
                 return incus.http().execPty(container, shellArgs, 0, 0, null, env, size[0], size[1], statusBar, clearScreen);
@@ -126,14 +133,17 @@ final class InteractiveShell {
             // A second shell split from this one (ShellMenu.SPLIT_KEY) read this session's title
             // and warning as the old values: it puts back nothing, or ending after this one would
             // leave them on the window for good
-            if (inTmux && savedWindowName != null && !savedWindowName.equals(title)) {
-                hostExecQuiet("tmux", "rename-window", savedWindowName);
-            }
-            if (savedStatusRight != null && !SUBNET_WARNING.equals(savedStatusRight)) {
-                if (savedStatusRight.isEmpty()) {
-                    hostExecQuiet("tmux", "set-option", "-u", "status-right");
-                } else {
-                    hostExecQuiet("tmux", "set-option", "status-right", savedStatusRight);
+            if (inTmux) {
+                var saved = tmuxSet.join();
+                if (saved.windowName() != null && !saved.windowName().equals(title)) {
+                    hostExecQuiet("tmux", "rename-window", saved.windowName());
+                }
+                if (saved.statusRight() != null && !SUBNET_WARNING.equals(saved.statusRight())) {
+                    if (saved.statusRight().isEmpty()) {
+                        hostExecQuiet("tmux", "set-option", "-u", "status-right");
+                    } else {
+                        hostExecQuiet("tmux", "set-option", "status-right", saved.statusRight());
+                    }
                 }
             }
             BuildOutput.popWindowTitle();
@@ -459,12 +469,12 @@ final class InteractiveShell {
     }
 
     /**
-     * How long each guest command of {@link #propagateTerminfo} may take before it is killed and
+     * How long the guest command of {@link #propagateTerminfo} may take before it is killed and
      * the shell goes on without the entry: root in the guest can block what it runs.
      * {@code infocmp} and {@code tic} each read or write one small file.
      */
     static final java.time.Duration TERMINFO_LIMIT = java.time.Duration.ofSeconds(10);
-    /** What a terminfo check keeps of the guest's output: one entry is a few KB. */
+    /** What is kept of the output of the guest's {@code tic}, which is not read; {@code infocmp}'s is discarded there. */
     private static final int TERMINFO_OUTPUT_BYTES = 64 * 1024;
 
     private void propagateTerminfo(String container, String instanceId, String term) {
@@ -495,26 +505,25 @@ final class InteractiveShell {
                                   java.util.function.Function<String, Terminfo.HostAnswer> read) {
         if (term == null || term.isEmpty() || isStockTerm(term)) return;
         if (Terminfo.known(instanceId, term)) return;
-        // Read on the host while the guest is asked: it is the same answer for every instance
-        var fromHost = read == null ? Terminfo.answer(term) : Terminfo.answer(term, read);
+        // Read the host first (often already started beside instance prep): when the host has no
+        // entry to give, there is nothing to install and no guest exec is needed.
+        var host = (read == null ? Terminfo.answer(term) : Terminfo.answer(term, read)).join();
+        // infocmp said the host has none: no later shell can give it one either. A read that
+        // failed is not an answer, and the next shell asks again
+        if (host instanceof Terminfo.NoEntry) {
+            Terminfo.remember(instanceId, term);
+            return;
+        }
+        String terminfo = host.source();
+        if (terminfo == null) return;
         try {
-            var check = GuestExec.in(incus, container).within(TERMINFO_LIMIT)
-                    .root("infocmp", term).capture(TERMINFO_OUTPUT_BYTES);
-            // Killed at its limit: its shell works without the entry, and the next one asks again
-            if (!(check instanceof GuestExec.Outcome.Exited exited)) return;
-            if (exited.success()) {
+            var script = "infocmp " + Container.shellQuote(term) + " >/dev/null 2>&1 || "
+                    + Container.heredoc("tic -x -", terminfo);
+            var installed = GuestExec.in(incus, container).within(TERMINFO_LIMIT)
+                    .root("sh", "-c", script).capture(TERMINFO_OUTPUT_BYTES);
+            if (installed instanceof GuestExec.Outcome.Exited done && done.success()) {
                 Terminfo.remember(instanceId, term);
-                return;
             }
-            var host = fromHost.join();
-            // infocmp said the host has none: no later shell can give it one either. A read that
-            // failed is not an answer, and the next shell asks again
-            if (host instanceof Terminfo.NoEntry) Terminfo.remember(instanceId, term);
-            String terminfo = host.source();
-            if (terminfo == null) return;
-            var installed = GuestExec.in(incus, container).within(TERMINFO_LIMIT).root("sh", "-c",
-                    "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF").capture(TERMINFO_OUTPUT_BYTES);
-            if (installed instanceof GuestExec.Outcome.Exited done && done.success()) Terminfo.remember(instanceId, term);
         } catch (ExecOutputTooLargeException guestHeldIt) {
             // It printed more than isx reads: its shell works without the entry
         }

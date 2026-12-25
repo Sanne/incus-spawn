@@ -203,6 +203,12 @@ The terminal types in `InteractiveShell.STOCK_TERMS`, all in Fedora's `ncurses-b
 What this gives up: a template whose `image_url` is not Fedora-based and lacks one of them in its base terminfo gets no copy pushed, so curses programs there report an unknown terminal until the template installs it.
 For any other terminal type, the host's `infocmp -x` runs once per isx process, in the background (`Terminfo`, #3381).
 A branch starts it before the copy, and only the setup script, built after the start, waits for it, so the start never waits for the fork.
+Every way to open a shell in an existing instance (`isx shell`, `isx run`, the TUI, a workshop) starts the same read beside the instance's preparation.
+The shell then waits for the host's answer: with no entry on the host the guest is not asked, and otherwise one guest exec checks for the entry and installs it when it is missing.
+What this gives up: the shell waits for the host's `infocmp` even when the guest already has the entry, which matters only when that read outlasts the preparation.
+An `infocmp` that hangs delays each shell by up to `Terminfo.READ_LIMIT`, since a failed read is not kept.
+In a host tmux, the window's old name is read beside the terminfo step and waited for before the PTY opens, since a guest prompt may name the window and isx would then restore the guest's name.
+The rename itself runs in the background and is waited for only when the session ends, so the window may show its old name for a moment after the shell opens.
 On `isx shell` the guest's own `infocmp` check is skipped when this process already saw that instance hold the entry, keyed by Incus's `volatile.uuid`, which a copy and a re-created instance get anew.
 So in the TUI only the first shell into an instance pays for the check.
 Only an answer is kept: the entry, or `infocmp` saying the host has none.
