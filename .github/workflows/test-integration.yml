@@ -1491,9 +1491,19 @@ jobs:
           tools:
             - podman
           EOF
+          # Read-only mounts beside and below what the podman tool creates: its build step must
+          # not try to own them. isx skips a missing source, so they are made first.
+          mkdir -p ~/isx-test-resources
+          touch ~/isx-test-resources/starship.toml
+          printf '[Service]\nExecStart=/bin/true\n' > ~/isx-test-resources/isx-test.service
           cat > ~/.config/incus-spawn/images/test-podman-rootless.yaml << 'EOF'
           name: tpl-test-podman-rootless
           parent: tpl-minimal
+          host-resources:
+            - source: ~/isx-test-resources/starship.toml
+              path: ~/.config/starship.toml
+            - source: ~/isx-test-resources/isx-test.service
+              path: ~/.config/systemd/user/isx-test.service
           tools:
             - podman:
                 mode: rootless

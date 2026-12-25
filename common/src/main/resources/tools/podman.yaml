@@ -63,7 +63,12 @@ run:
       mkdir -p /home/agentuser/.config/systemd/user/sockets.target.wants &&
       ln -sf /usr/lib/systemd/user/podman.socket \
         /home/agentuser/.config/systemd/user/sockets.target.wants/podman.socket &&
-      chown -R agentuser:agentuser /home/agentuser/.config &&
+      # Not recursive: a read-only host resource mounted below cannot be owned
+      chown -h agentuser:agentuser /home/agentuser/.config \
+        /home/agentuser/.config/systemd \
+        /home/agentuser/.config/systemd/user \
+        /home/agentuser/.config/systemd/user/sockets.target.wants \
+        /home/agentuser/.config/systemd/user/sockets.target.wants/podman.socket &&
       # Symlink /var/run/docker.sock to the rootless socket so that
       # DOCKER_HOST can be the same static value for both modes
       # (env: entries don't support conditionals).
