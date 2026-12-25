@@ -233,6 +233,11 @@ Each download must set `extract`, `destination_file`, or both.
 Setting both preserves the downloaded archive at `destination_file` and also exposes its extracted contents.
 Supported archive formats for `extract` are `.tar.gz`/`.tgz`, `.tar.bz2`, `.tar.xz`, `.zip`.
 
+The build fails when one archive unpacks to more than 8 GB or 100,000 files, directories and links, which keeps a crafted archive from filling the host's disk.
+
+For a larger tool, download and unpack the archive in a `run` step instead, which runs inside the instance.
+A container can also set `extract_in_container`, which has no such limit; a VM ignores it.
+
 A JDK ships its own root store, and its HTTPS calls fail until isx binds it to the system store.
 isx binds a runtime extracted under `/opt`, `/usr/local`, `/usr/lib/jvm` or one of the home directories that [File bindings](FEDORA.md#file-bindings) lists.
 

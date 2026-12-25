@@ -2408,7 +2408,7 @@ public final class VmManager {
         return MemorySize.shown(memoryMiB * MemorySize.MIB);
     }
 
-    static String humanDiskSize(long bytes) {
+    public static String humanDiskSize(long bytes) {
         long gib = 1024L * 1024 * 1024;
         if (bytes >= gib && bytes % gib == 0) return (bytes / gib) + " GB";
         // In the same unit as the whole sizes, never humanSize's "1.5G"

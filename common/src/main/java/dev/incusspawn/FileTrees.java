@@ -125,7 +125,7 @@ public final class FileTrees {
      * Adds the owner's read, write and search to {@code dir}, when its filesystem has POSIX modes.
      * Whether its mode changed.
      */
-    private static boolean giveOwnerAccess(Path dir) {
+    public static boolean giveOwnerAccess(Path dir) {
         try {
             var mode = Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS);
             if (mode.containsAll(OWNER_ACCESS)) return false;

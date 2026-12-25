@@ -687,6 +687,32 @@ A disk device and a copy in the guest, as VMs use, which costs a device attach a
 Why: a stream of the tree costs one exec whatever its size and writes nothing on the host.
 It gives up the per-file push's independence from the guest's tools, which the fallback keeps for a guest without GNU tar.
 
+## A tool archive is unpacked on the host within limits
+
+A YAML tool's archive is unpacked on the host, by the host's own `tar` or `unzip`, before its files go into the instance.
+A project-local tool names that archive too, so whoever wrote a cloned repository chooses what the host unpacks.
+A small archive can unpack to far more than it weighs, and without a limit it could fill the host's disk.
+isx therefore stops the build when one archive unpacks to more files or bytes than `YamlToolSetup.MAX_EXTRACTED_ENTRIES` or `MAX_EXTRACTED_BYTES`, and deletes what it had unpacked.
+
+isx counts the files on disk, not what the archive's headers declare (`YamlToolSetup.ExtractedSize`).
+It counts a few times a second while `tar` or `unzip` runs, and stops that process once a limit is passed.
+It counts once more at the end, so an archive over a limit never reaches the instance.
+It refuses an archive that leaves anything it cannot count, such as a path too long for Java to open, which `tar` can still write.
+A file with holes counts at its full length, and a file with several names counts once for each, since a container receives them that way.
+
+`tar` refuses by itself to write outside the staging directory, through a `..` name or through a link, and `unzip` keeps a `..` name inside it.
+isx relies on them for that.
+A link that points outside the archive is kept as a link, as "A directory is pushed as one tar stream" says: a JDK whose `cacerts` links to the instance's own store needs it.
+isx refuses an archive that holds a FIFO or another special file, which no tool needs and a push cannot send.
+
+Chosen: the host's `tar` and `unzip`, with isx counting what they write.
+Alternative: read every entry in Java first, and unpack zips in Java.
+Why: a second reader of the format must agree with `tar` on every header, and where the two differ a crafted archive passes the limits or a valid one is refused.
+It would also need its own decompressor for each format, and macOS ships no `xz` command.
+It gives up an exact limit while the archive unpacks: what `tar` writes between two counts can pass the limit until isx deletes it.
+It also refuses a legitimate tool above a limit.
+Such a tool downloads and unpacks its archive in a `run` step, inside the instance, which works in a container and in a VM alike.
+
 ## YAML tools vs a full plugin system (Packer, Ansible, etc.)
 We evaluated Packer (null builder + shell provisioner) and Ansible but rejected both.
 Packer's null builder is just indirection over what Java already does, and Ansible adds a Python dependency and playbook complexity for what amounts to "install some packages and run some scripts."
