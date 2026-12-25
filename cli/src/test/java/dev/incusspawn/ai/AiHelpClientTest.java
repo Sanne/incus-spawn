@@ -1,10 +1,19 @@
 package dev.incusspawn.ai;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SpawnConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -443,6 +452,62 @@ class AiHelpClientTest {
         assertTrue(new AiHelpClient.ApiError(400, "API_KEY_INVALID", true).refusesKey());
         for (var status : new int[] {400, 403, 404, 500, 503}) {
             assertFalse(new AiHelpClient.ApiError(status, "other", false).refusesKey(), "HTTP " + status);
+        }
+    }
+
+    @Test
+    void anAnswerThatStallsMidwayFailsInsteadOfWaitingForever() throws Exception {
+        answering(200, "data: {}\n", request -> {
+            var failure = assertThrows(IOException.class, () -> {
+                try (var answer = AiHelpClient.sendStream(request)) {
+                    answer.readAllBytes();
+                }
+            });
+            assertFalse(failure instanceof AiHelpClient.ApiError, failure.toString());
+            assertTrue(failure.getMessage().contains("sent nothing for 2 s"), failure.toString());
+        });
+    }
+
+    @Test
+    void anErrorIsReportedFromTheStartOfABodyThatDoesNotEnd() throws Exception {
+        answering(500, "x".repeat(1024 * 1024), request -> {
+            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request));
+            assertEquals(500, failure.status());
+        });
+    }
+
+    @Test
+    void anErrorWhoseBodyStallsKeepsItsStatus() throws Exception {
+        answering(401, "bad key", request -> {
+            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request));
+            assertTrue(failure.refusesKey(), failure.toString());
+            assertTrue(failure.getMessage().contains("bad key"), failure.toString());
+        });
+    }
+
+    /** Runs {@code check} on a request, limited to 2 s, that is answered with {@code start} and then with silence. */
+    private static void answering(int status, String start, ThrowingConsumer<HttpRequest> check) throws Exception {
+        var done = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(task -> Thread.ofVirtual().start(task));
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(status, 0);
+                exchange.getResponseBody().write(start.getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"))
+                    .timeout(Duration.ofSeconds(2)).build();
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> check.accept(request));
+        } finally {
+            done.countDown();
+            server.stop(0);
         }
     }
 }
