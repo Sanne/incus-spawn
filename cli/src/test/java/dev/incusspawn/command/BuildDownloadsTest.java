@@ -114,6 +114,33 @@ class BuildDownloadsTest {
         assertEquals(List.of(), events);
     }
 
+    @Test
+    void vmTypeChangeBuildPrefetchesAncestorLayerToolsToo() {
+        var loader = loader(Map.of(
+                "jdk", tool("jdk", download("https://example.com/jdk.tar.gz", "2".repeat(64), null)),
+                "maven", tool("maven", download("https://example.com/maven.tar.gz", "1".repeat(64), null))));
+        var root = base();
+        root.setTools(List.of(new ToolDef.ToolRef("jdk")));
+        var vmChild = layer("tpl-java-vm", "tpl-minimal", "maven");
+        vmChild.setType("vm");
+        var defs = Map.of("tpl-minimal", root, "tpl-java-vm", vmChild);
+
+        var cmd = new BuildCommand();
+        cmd.toolDefLoader = loader;
+        cmd.toolSetups = List.of();
+
+        assertEquals(List.of(
+                        new DownloadCache.Pinned("https://example.com/jdk.tar.gz", "2".repeat(64)),
+                        new DownloadCache.Pinned("https://example.com/maven.tar.gz", "1".repeat(64))),
+                cmd.planDownloadsAhead(vmChild, defs, MachineType.VM),
+                "VM built from container parent builds from scratch and needs ancestor tools prefetched");
+
+        var containerChild = layer("tpl-java", "tpl-minimal", "maven");
+        assertEquals(List.of(new DownloadCache.Pinned("https://example.com/maven.tar.gz", "1".repeat(64))),
+                cmd.planDownloadsAhead(containerChild, Map.of("tpl-minimal", root, "tpl-java", containerChild), MachineType.CONTAINER),
+                "container built on container parent only prefetches its own layer's tools");
+    }
+
     private static List<DownloadCache.Pinned> plan(ImageDef template, Map<String, ImageDef> defs, MachineType type,
                                                    String arch, java.util.function.Predicate<String> built,
                                                    ToolDefLoader loader) {

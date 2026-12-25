@@ -1211,8 +1211,9 @@ public class BuildCommand extends BaseCommand {
      * Start fetching this layer's pinned tool downloads while the build boots its instance and
      * installs packages (#2411's {@link dev.incusspawn.tool.BackgroundDownloads}), so a tool's
      * setup finds them in the cache. Planned here, on the build's thread, since the build's
-     * {@link #toolDefLoader} is not safe to share. Every ancestor counts as built, since each is a
-     * build of its own, and the base image is left out: the build fetches it first thing.
+     * {@link #toolDefLoader} is not safe to share. Every ancestor counts as built unless this
+     * layer builds from scratch across a machine-type change (e.g. a VM built from container
+     * parents), and the base image is left out: the build fetches it first thing.
      *
      * @return what to close once the layer is built, or null when nothing is fetched ahead
      */
@@ -1221,15 +1222,28 @@ public class BuildCommand extends BaseCommand {
         if (!prefetchDownloads) return null;
         List<DownloadCache.Pinned> planned;
         try {
-            planned = BuildDownloads.plan(imageDef, defs, machineType, ImageDef.hostArch(),
-                    name -> !name.equals(imageDef.getName()), def -> new BaseImage(null, null, null, null),
-                    toolDefLoader, toolSetups);
+            planned = planDownloadsAhead(imageDef, defs, machineType);
         } catch (RuntimeException e) {
             // The build resolves the same tools again, and says what is wrong
             return null;
         }
         if (planned.isEmpty()) return null;
         return dev.incusspawn.tool.BackgroundDownloads.start(newDownloadCache(), () -> planned);
+    }
+
+    List<DownloadCache.Pinned> planDownloadsAhead(ImageDef imageDef, Map<String, ImageDef> defs,
+                                                  MachineType machineType) {
+        boolean fromScratch = imageDef.isRoot() || isTypeChange(imageDef, defs, machineType);
+        return BuildDownloads.plan(imageDef, defs, machineType, ImageDef.hostArch(),
+                fromScratch ? name -> false : name -> !name.equals(imageDef.getName()),
+                def -> new BaseImage(null, null, null, null),
+                toolDefLoader, toolSetups);
+    }
+
+    private boolean isTypeChange(ImageDef imageDef, Map<String, ImageDef> defs, MachineType machineType) {
+        if (imageDef.isRoot()) return false;
+        var parent = defs.get(imageDef.getParent());
+        return parent != null && machineType != effectiveMachineType(parent);
     }
 
     /**
@@ -1394,9 +1408,7 @@ public class BuildCommand extends BaseCommand {
 
     /** Builds the template under {@code tempName}, from scratch or from its parent. */
     void buildInto(ImageDef imageDef, Map<String, ImageDef> defs, InstanceName tempName) {
-        boolean typeChange = !imageDef.isRoot()
-                && activeBuild.machineType() != effectiveMachineType(defs.get(imageDef.getParent()));
-        if (imageDef.isRoot() || typeChange) {
+        if (imageDef.isRoot() || isTypeChange(imageDef, defs, activeBuild.machineType())) {
             buildFromScratch(imageDef, defs, tempName);
         } else {
             buildFromParent(imageDef, defs, tempName, imageDef.getParent());
@@ -3312,9 +3324,7 @@ public class BuildCommand extends BaseCommand {
      * layer of its chain.
      */
     private List<ImageDef> toolLayers(ImageDef imageDef, Map<String, ImageDef> defs) {
-        var parent = imageDef.isRoot() ? null : defs.get(imageDef.getParent());
-        var fromScratch = parent != null && effectiveMachineType(imageDef) != effectiveMachineType(parent);
-        return fromScratch ? ImageDef.chain(imageDef, defs) : List.of(imageDef);
+        return isTypeChange(imageDef, defs, effectiveMachineType(imageDef)) ? ImageDef.chain(imageDef, defs) : List.of(imageDef);
     }
 
     /**
