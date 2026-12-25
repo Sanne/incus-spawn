@@ -1037,6 +1037,15 @@ class IncusApiLossyTunnelTest {
         assertEquals(0, server.waits.get(), "the exec must not wait for a command that cannot start");
     }
 
+    @Test
+    @Timeout(10)
+    void aRefusedStdinSocketFailsAnExecThatSendsNoStdinToo() {
+        server.rejectsFd = "0";
+        var e = assertThrows(IncusException.class, () -> exec(api()));
+        assertTrue(e.getMessage().contains("WebSocket"), e.getMessage());
+        assertEquals(0, server.waits.get(), "the exec must not wait for a command that cannot start");
+    }
+
     // A directory push whose file changes size while it is sent ends this way: the guest's tar has to
     // see its input end, or the exec waits for it as long as an exec may last.
     @Test
