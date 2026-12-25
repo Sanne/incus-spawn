@@ -126,6 +126,19 @@ class CodexSetupTest {
     }
 
     @Test
+    void aReadOnlyHostResourceUnderTheConfigDirectoryDoesNotFailTheBuild() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
+
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        // ContainerTest runs the script against such a mount
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg -> arg.contains(CodexSetup.AUTH_PATH)
+                && arg.endsWith(Container.chownScript("/home/agentuser/.codex", "agentuser:agentuser"))));
+    }
+
+    @Test
     void installOmitsModelAndEffortWhenNotProvided() {
         // Codex picks both from its own server-side catalog when the config is silent;
         // a default baked in here would override that and age the way o4-mini did.

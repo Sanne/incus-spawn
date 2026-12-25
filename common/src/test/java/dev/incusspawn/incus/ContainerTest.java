@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Timeout;
 import java.util.Map;
 import org.mockito.ArgumentCaptor;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -243,14 +244,25 @@ class ContainerTest {
     private static int runChownScript(java.nio.file.Path dir, java.nio.file.Path tree,
                                       java.util.List<java.nio.file.Path> mounts,
                                       java.util.List<java.nio.file.Path> failing) throws Exception {
+        return runScript(dir, Container.chownOutsideMounts(tree.toString(), "agentuser:agentuser"), mounts, failing);
+    }
+
+    /** {@link #runChownScript} for any script; {@code chown -R} fails when a failing path is at or below its own. */
+    private static int runScript(java.nio.file.Path dir, String script, java.util.List<java.nio.file.Path> mounts,
+                                 java.util.List<java.nio.file.Path> failing) throws Exception {
         var bin = java.nio.file.Files.createDirectories(dir.resolve("bin"));
         var chown = new StringBuilder("""
                 #!/bin/sh
-                while [ "$1" = -h ] || [ "$1" = -- ]; do shift; done
+                recursive=
+                while [ "$1" = -h ] || [ "$1" = -- ] || [ "$1" = -R ]; do [ "$1" = -R ] && recursive=1; shift; done
                 shift
                 for f in "$@"; do
+                  for bad in FAILING; do
+                    [ -n "$recursive" ] && case $bad in "$f"|"$f"/*) exit 1 ;; esac
+                  done
                   case $f in
-                """);
+                """.replace("FAILING", String.join(" ",
+                failing.stream().map(f -> Container.shellQuote(f.toString())).toList())));
         for (var f : failing) chown.append("    ").append(Container.shellQuote(f.toString())).append("|")
                 .append(Container.shellQuote(f.toString())).append("/*) exit 1 ;;\n");
         chown.append("  esac\n  printf '%s\\n' \"$f\" >> ").append(Container.shellQuote(dir.resolve("chown.log").toString()))
@@ -262,7 +274,7 @@ class ContainerTest {
             java.nio.file.Files.writeString(bin.resolve(stub.getKey()), stub.getValue());
             assertTrue(bin.resolve(stub.getKey()).toFile().setExecutable(true));
         }
-        var process = new ProcessBuilder("sh", "-c", Container.chownOutsideMounts(tree.toString(), "agentuser:agentuser"))
+        var process = new ProcessBuilder("sh", "-c", script)
                 .redirectErrorStream(true);
         process.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         var started = process.start();
@@ -310,6 +322,30 @@ class ContainerTest {
         var owned = java.nio.file.Files.readAllLines(dir.resolve("chown.log"));
         assertTrue(owned.contains(tree.toString()), owned.toString());
         assertTrue(owned.stream().noneMatch(p -> p.startsWith(mount.toString())), owned.toString());
+    }
+
+    /** A batched script's chown keeps {@link Container#chown}'s two promises, and {@code set -e} hides neither. */
+    @Test
+    void aBatchedChownSkipsAReadOnlyMountAndStopsTheScriptOnAnyOtherFailure(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var tree = java.nio.file.Files.createDirectories(dir.resolve("codex"));
+        var mount = java.nio.file.Files.createDirectories(tree.resolve("prompts"));
+        var file = java.nio.file.Files.writeString(tree.resolve("auth.json"), "{}");
+        var after = dir.resolve("after");
+        var script = "set -e\n" + Container.chownScript(tree.toString(), "agentuser:agentuser")
+                + "\ntouch " + Container.shellQuote(after.toString());
+
+        for (var failing : java.util.List.of(tree, file)) {
+            assertTrue(runScript(dir, script, java.util.List.of(mount), java.util.List.of(failing)) != 0, failing.toString());
+            assertFalse(java.nio.file.Files.exists(after), failing.toString());
+        }
+
+        java.nio.file.Files.deleteIfExists(dir.resolve("chown.log"));
+        assertEquals(0, runScript(dir, script, java.util.List.of(mount), java.util.List.of(mount)));
+        assertTrue(java.nio.file.Files.exists(after));
+        var owned = java.nio.file.Files.readAllLines(dir.resolve("chown.log"));
+        assertTrue(owned.contains(file.toString()), owned.toString());
+        assertFalse(owned.contains(mount.toString()), owned.toString());
     }
 
     private static final String ATTACH_TIMEOUT = "Timed out attaching to the instance";

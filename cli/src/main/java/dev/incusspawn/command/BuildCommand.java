@@ -2241,13 +2241,10 @@ public class BuildCommand extends BaseCommand {
         // After the repos' prime commands, which may download a runtime (a Gradle toolchain into
         // ~/.gradle/jdks); the parent's path units do not settle in time before the stop.
         trust.bindTrustStores();
-        updateClaudeJsonTrust(container, imageDef, defs);
-        updateCodexTrust(container, imageDef, defs);
-        updateAntigravityTrust(container, imageDef, defs);
+        trustRepos(container, imageDef, defs, allTools);
         // After every tool's setup, which may have rewritten an agent's config, and after the
         // repos a server may name: the whole chain's servers, with every agent in the image.
-        var mcpServers = McpServerRegistration.register(container, imageDef, defs, allTools);
-        GuestProvisioning.markClaudeAutocompactNoticeShown(container);
+        var mcpServers = registerMcpServers(container, imageDef, defs, allTools);
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
         // After the repos it lists have actually been cloned, matching buildFromScratch.
         writeAgentContext(container, imageDef, defs, allTools, mcpServers, canonicalName);
@@ -2545,15 +2542,12 @@ public class BuildCommand extends BaseCommand {
                 cloneRepos(container, layer, defs, machineType);
             }
         }
-        updateClaudeJsonTrust(container, imageDef, defs);
-        updateCodexTrust(container, imageDef, defs);
-        updateAntigravityTrust(container, imageDef, defs);
+        trustRepos(container, imageDef, defs, allTools);
         var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities(), bakedBySetup);
         // The last layer's env file already holds every tool: nothing since changed what it writes
         GuestProvisioning.verifyTools(container, allTools, true, verifyingTitle(chain));
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
-        var mcpServers = McpServerRegistration.register(container, imageDef, defs, allTools);
-        GuestProvisioning.markClaudeAutocompactNoticeShown(container);
+        var mcpServers = registerMcpServers(container, imageDef, defs, allTools);
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
         writeAgentContext(container, imageDef, defs, allTools, mcpServers, canonicalName);
         trust.bindTrustStores();
@@ -3947,6 +3941,25 @@ public class BuildCommand extends BaseCommand {
     /** {@link BuildTools#collectEffectiveTools} with this command's tool loader and CDI tools. */
     ToolResolution collectEffectiveTools(ImageDef imageDef, Map<String, ImageDef> defs) {
         return BuildTools.collectEffectiveTools(imageDef, defs, toolDefLoader, toolSetups);
+    }
+
+    /** Trusts the chain's clones in the config of each agent whose tool is in {@code tools}, and reads no other's. */
+    private static void trustRepos(Container container, ImageDef imageDef, Map<String, ImageDef> defs, List<ResolvedTool> tools) {
+        if (hasTool(tools, "claude")) updateClaudeJsonTrust(container, imageDef, defs);
+        if (hasTool(tools, "codex")) updateCodexTrust(container, imageDef, defs);
+        if (hasTool(tools, "antigravity")) updateAntigravityTrust(container, imageDef, defs);
+    }
+
+    /** Registers the chain's MCP servers, then marks Claude Code's notice as shown, after the build's last {@code claude}. */
+    private static List<String> registerMcpServers(Container container, ImageDef imageDef,
+                                              Map<String, ImageDef> defs, List<ResolvedTool> tools) {
+        var servers = McpServerRegistration.register(container, imageDef, defs, tools);
+        if (hasTool(tools, "claude")) GuestProvisioning.markClaudeAutocompactNoticeShown(container);
+        return servers;
+    }
+
+    private static boolean hasTool(List<ResolvedTool> tools, String name) {
+        return tools.stream().anyMatch(tool -> tool.name().equals(name));
     }
 
     /** Prepare and clone the repos without changing user checkouts. */

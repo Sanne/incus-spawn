@@ -113,13 +113,10 @@ class YamlToolSetupTest {
         order.verify(incus).execInContainer(eq(CONTAINER),
                 eq("agentuser"), eq("echo user-step"));
 
-        // 3. writeFile -> shellExec with sh -c (heredoc)
+        // 3. writeFile + chown in one shellExec
         order.verify(incus).shellExec(eq(CONTAINER),
-                eq("sh"), eq("-c"), contains("/etc/test.conf"));
-
-        // 4. chown -> shellExec
-        order.verify(incus).shellExec(eq(CONTAINER),
-                eq("chown"), eq("-R"), eq("testuser:testuser"), eq("/etc/test.conf"));
+                eq("sh"), eq("-c"),
+                argThat(s -> s.contains("/etc/test.conf") && s.contains("chown -R -- 'testuser:testuser' '/etc/test.conf'")));
 
         // 5. env is no longer written by install() — collected centrally by BuildCommand
 
@@ -831,8 +828,8 @@ class YamlToolSetupTest {
         setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         // writeFile is called, but chown is not
-        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("/tmp/test"));
-        verify(incus, never()).shellExec(eq(CONTAINER), eq("chown"), any(), any(), any());
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                argThat(s -> s.contains("/tmp/test") && !s.contains("chown")));
     }
 
     /** Tool setup's host process leads a session of its own: a build's first Ctrl+C reaches isx alone (#1425). */

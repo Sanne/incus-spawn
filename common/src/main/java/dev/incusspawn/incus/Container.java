@@ -377,6 +377,13 @@ public class Container {
         sh(chownOutsideMounts(path, owner)).assertSuccess("Failed to chown " + path);
     }
 
+    /** The shell for what {@link #chown} does, for a caller that owns a path within a longer script. */
+    public static String chownScript(String path, String owner) {
+        // exit 1: set -e in a caller's script would let a chown that fails inside the braces pass unnoticed
+        return "chown -R -- " + shellQuote(owner) + " " + shellQuote(path) + " 2>/dev/null || { "
+                + chownOutsideMounts(path, owner) + "; } || exit 1";
+    }
+
     /** Push a directory recursively into the container. */
     public void filePushRecursive(String sourceDir, String destPath) {
         incus.filePushRecursive(sourceDir, name, destPath);
