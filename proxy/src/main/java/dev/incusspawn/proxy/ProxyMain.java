@@ -32,6 +32,9 @@ public class ProxyMain implements QuarkusApplication {
 
     /** Short-circuit {@code --help} and {@code --version} before booting Quarkus or Vert.x. */
     public static void main(String[] args) {
+        // Before Quarkus or any virtual thread logs or waits on a socket (#2129, #3030)
+        VirtualThreadPollers.usePlatformThreads();
+        LogHostName.set();
         if (handleImmediateFlags(args)) return;
         io.quarkus.runtime.Quarkus.run(ProxyMain.class, args);
     }
@@ -68,9 +71,9 @@ public class ProxyMain implements QuarkusApplication {
     @Override
     public int run(String... args) {
         if (handleImmediateFlags(args)) return 0;
-        // Before any virtual thread waits on a socket: the poller mode is read once (#2129)
+        // As in main(), for a caller that skips it: the poller mode is read once (#2129)
         VirtualThreadPollers.usePlatformThreads();
-        // Before the MCP bridge or a relay logs on a virtual thread: a native image cannot look the name up there (#3030)
+        // As in main(), before the MCP bridge or a relay logs on a virtual thread: a native image cannot look the name up there (#3030)
         LogHostName.set();
         int port = ProxyConfig.DEFAULT_MITM_PORT;
         int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;

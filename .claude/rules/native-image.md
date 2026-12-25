@@ -100,7 +100,7 @@ Never call `String.matches`, `replaceAll`, `replaceFirst` or a regex `split` wit
 
 ## Socket wakeups come from platform threads (#2129)
 
-`IncusSpawn.run` and `ProxyMain.run` first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` (`SYSTEM_THREADS`) unless a mode was set already.
+`IncusSpawn.main` and `ProxyMain.main` first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` (`SYSTEM_THREADS`) unless a mode was set already.
 The JDK's `sun.nio.ch.Poller` reads it once, when the first virtual thread waits on a socket, a pipe or a selector, so a new entry point calls it before anything else.
 In mode 1 platform `Read-Poller` and `Write-Poller` threads unpark a waiting reader, without the virtual sub-pollers of the Linux default (design/native-image.md "Socket wakeups come from platform threads").
 In a native image a sub-poller started during `Poller`'s static initializer can lose its wakeup for good: the class-initialization wait parks through `LockSupport` and spends the permit the master poller's unpark set.
@@ -109,6 +109,6 @@ In a native image a sub-poller started during `Poller`'s static initializer can 
 ## Log records never look up the host name (#3030)
 
 Keep `quarkus.log.min-level=WARN` in the CLI's `application.properties`: it is read when the image is built, and without it the JDK logs a DEBUG event whenever isx parses a certificate.
-Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: in `IncusSpawn.main`, and in `ProxyMain.run`, which Quarkus calls after starting on platform threads.
+Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: in `IncusSpawn.main`, and in `ProxyMain.main` before `Quarkus.run`.
 Without either, the first log record made on a virtual thread fails `HostName`'s initialization in a native image, and every record after it throws into the code that logged; `isx mcp` handles every tool call on a virtual thread (design/native-image.md "Log records never look up the host name").
 `isx-integration-tests-native` runs `.github/scripts/test-mcp-delegate.sh`, and `build-native-cli` runs `scripts/native-log-check/native-log-check.sh`, which needs the failure without the call and its absence with it.
