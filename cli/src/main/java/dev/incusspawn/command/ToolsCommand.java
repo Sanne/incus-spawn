@@ -3,8 +3,11 @@ package dev.incusspawn.command;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.DefinitionFiles;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.YamlErrors;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
@@ -629,12 +632,12 @@ public class ToolsCommand extends BaseCommand {
                     // Files of this name the loader skipped, every one, since the build refuses on each;
                     // the tool listed, if any, is another layer's
                     path = failures.getFirst().file().toString();
-                    for (var failure : failures) name = checkFile(failure.file(), loader, findings);
+                    for (var failure : failures) name = checkLoaded(failure.file(), loader, findings);
                 } else {
                     path = loader.getSource(target);
                     name = tool.name();
                     if (!"built-in".equals(path)) {
-                        name = checkFile(Path.of(path), loader, findings);
+                        name = checkLoaded(Path.of(path), loader, findings);
                     } else if (tool instanceof YamlToolSetup yaml) {
                         check(yaml.toolDef(), loader, findings);
                     }
@@ -723,25 +726,41 @@ public class ToolsCommand extends BaseCommand {
 
         /** Checks the tool file {@code file}; the name it gives, or null. */
         static String checkFile(Path file, ToolDefLoader loader, List<Finding> findings) {
-            var result = ToolDefValidator.validate(file);
-            result.errors().forEach(e -> findings.add(new Finding(true, e)));
-            result.warnings().forEach(w -> findings.add(new Finding(false, w)));
-            if (result.hasErrors()) return nameIn(file);
-            try (var in = Files.newInputStream(file)) {
-                var def = ToolDef.loadFromStream(in);
-                checkRequires(def, loader, findings);
-                ToolDefValidator.embeddedTokens(def).forEach(w -> findings.add(new Finding(false, w)));
-                return def.getName();
-            } catch (java.io.IOException e) {
-                // The validator read it a moment ago, and reported what it found
-                return null;
-            }
+            return checkRead(file, () -> DefinitionFiles.readNamed(file), loader, findings);
         }
 
-        /** The name {@code file} gives, or null when it does not parse or gives none. */
+        /**
+         * {@link #checkFile} for a file {@code loader} found, confined as the loader confines it: a
+         * search path may be a project's {@code .incus-spawn/}, whose files are then trusted.
+         */
+        private static String checkLoaded(Path file, ToolDefLoader loader, List<Finding> findings) {
+            var projectTools = ToolDefLoader.projectToolsDir().toAbsolutePath().normalize();
+            var confine = projectTools.equals(file.toAbsolutePath().normalize().getParent())
+                    ? DefinitionFiles.projectRootOf(projectTools) : null;
+            return checkRead(file, () -> DefinitionFiles.readBytes(file, confine), loader, findings);
+        }
+
+        private interface Read {
+            byte[] bytes() throws java.io.IOException;
+        }
+
+        private static String checkRead(Path file, Read read, ToolDefLoader loader, List<Finding> findings) {
+            var fileName = file.getFileName().toString();
+            String yaml;
+            try {
+                // Read once: a pipe has nothing left for a second read
+                yaml = DefinitionFiles.decode(read.bytes());
+            } catch (java.io.IOException e) {
+                findings.add(new Finding(true, YamlErrors.friendly(fileName, e)));
+                return null;
+            }
+            return checkText(yaml, fileName, loader, findings);
+        }
+
+        /** The name {@code file} gives, or null when it cannot be read, does not parse or gives none. */
         private static String nameIn(Path file) {
-            try (var in = Files.newInputStream(file)) {
-                return ToolDef.loadFromStream(in).getName();
+            try {
+                return Jjq.toolDef(DefinitionFiles.readNamed(file)).getName();
             } catch (java.io.IOException | RuntimeException e) {
                 return null;
             }

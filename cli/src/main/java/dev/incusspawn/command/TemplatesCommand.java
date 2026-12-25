@@ -8,6 +8,7 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.BaseImagePin;
 import dev.incusspawn.config.CredentialCheck;
+import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
@@ -516,7 +517,8 @@ public class TemplatesCommand extends BaseCommand {
                         location = Path.of(filename);
                     } else {
                         location = Path.of(def.getSource());
-                        yaml = readDefinition(def.getSource(), stdin);
+                        // Confined as the loader confined it: a search path may be a project's .incus-spawn/
+                        yaml = DefinitionFiles.readString(location, def.getProjectRoot());
                     }
                 } else {
                     BuildOutput.error(format("No template or file named '%s'.", line(target)),
@@ -547,23 +549,11 @@ public class TemplatesCommand extends BaseCommand {
 
     // ── the shared check and write (#2076) ──────────────────────────────────────
 
-    /** The most a definition read by {@code --from} or {@code validate} may hold. */
-    static final int MAX_DEFINITION_BYTES = 1 << 20;
-
-    /** A definition's text, from a file or ({@code -}) stdin, refused when it is larger than any template. */
+    /** A definition's text, from a file a person named or ({@code -}) stdin. */
     static String readDefinition(String from, Supplier<InputStream> stdin) throws IOException {
-        try (var in = "-".equals(from) ? stdin.get() : Files.newInputStream(Path.of(from))) {
-            var bytes = in.readNBytes(MAX_DEFINITION_BYTES + 1);
-            if (bytes.length > MAX_DEFINITION_BYTES) {
-                throw new IOException("larger than " + (MAX_DEFINITION_BYTES >> 10) + " KiB, which no file isx reads is");
-            }
-            try {
-                // Strict, as the loader is: a lenient decode would store U+FFFD in place of what was given
-                return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-                        .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
-            } catch (java.nio.charset.CharacterCodingException e) {
-                throw new IOException(TemplateValidator.NOT_UTF8, e);
-            }
+        if (!"-".equals(from)) return DefinitionFiles.decode(DefinitionFiles.readNamed(Path.of(from)));
+        try (var in = stdin.get()) {
+            return DefinitionFiles.decode(DefinitionFiles.readBounded(in));
         }
     }
 

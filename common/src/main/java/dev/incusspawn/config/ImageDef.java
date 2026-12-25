@@ -1316,7 +1316,7 @@ public class ImageDef extends DefinitionOrigin {
         return PROJECT_IMAGES_DIR.toAbsolutePath().getParent().getParent();
     }
 
-    private static void loadFromDirectory(Path dir, LayeredDefinitions<ImageDef> defs, Consumer<String> warnings,
+    static void loadFromDirectory(Path dir, LayeredDefinitions<ImageDef> defs, Consumer<String> warnings,
                                           Path projectRoot, java.util.Set<Path> skipped) {
         if (!Files.isDirectory(dir)) return;
         defs.beginDirectory();
@@ -1327,8 +1327,8 @@ public class ImageDef extends DefinitionOrigin {
                     .sorted()
                     .toList();
             for (var path : paths) {
-                try (var is = Files.newInputStream(path)) {
-                    var def = Jjq.imageDef(is);
+                try {
+                    var def = Jjq.imageDef(DefinitionFiles.readBytes(path, projectRoot));
                     var source = path.toAbsolutePath().normalize();
                     if (def == null) def = new ImageDef(); // a document of just `~`: no name either
                     def.setSource(source.toString());

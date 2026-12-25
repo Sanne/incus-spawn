@@ -58,6 +58,31 @@ class TemplatesValidateToolsTest {
     }
 
     @Test
+    void aProjectFileLinkingOutsideTheProjectIsRefusedUnread() throws Exception {
+        var outside = Files.writeString(dir.resolve("secret.yaml"), "name: tpl-x\nparent: tpl-minimal\nprivate-key: x\n");
+        var images = Files.createDirectories(dir.resolve("project/.incus-spawn/images"));
+        var link = Files.createSymbolicLink(images.resolve("x.yaml"), outside);
+        var cmd = new TemplatesCommand.Validate();
+        cmd.target = link.toString();
+        var exit = new int[1];
+        var out = RecordingOutput.during(() -> exit[0] = cmd.doExecute().getResultValue());
+        assertEquals(1, exit[0]);
+        assertEquals(List.of("Could not read '" + link + "': symlink points outside project directory"),
+                out.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
+    }
+
+    @Test
+    void aTemplateOfASearchPathInsideAProjectIsCheckedAsItLoads() throws Exception {
+        // The loader trusts a search path, so its link may leave the project
+        var outside = Files.writeString(dir.resolve("shared.yaml"), "name: tpl-x\nparent: tpl-minimal\n");
+        var searchPath = dir.resolve("project/.incus-spawn");
+        Files.createSymbolicLink(Files.createDirectories(searchPath.resolve("images")).resolve("x.yaml"), outside);
+        Files.writeString(Files.createDirectories(Environment.configDir()).resolve("config.yaml"),
+                "searchPaths:\n  - " + searchPath + "\n");
+        assertEquals(new Run(0, List.of()), validateTarget("tpl-x"));
+    }
+
+    @Test
     void anUnknownToolIsAWarningOnItsEntry() throws Exception {
         // Not an error: a template may be saved before its tools are defined; the build refuses it
         var run = validate(template("sshd", "gradlex"));

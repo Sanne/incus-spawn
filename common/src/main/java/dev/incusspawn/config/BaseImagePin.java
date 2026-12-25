@@ -169,7 +169,7 @@ public class BaseImagePin extends MappedDefinition {
     public static boolean isLegacyPin(Path file) {
         if (!Files.isRegularFile(file)) return false;
         try {
-            JqValue root = JqYaml.parse(Files.readString(file));
+            JqValue root = JqYaml.parse(DefinitionFiles.readString(file, null));
             if (!root.isObject()) return false;
             var map = root.asMap();
             if (!(LEGACY_PIN_KEYS.containsAll(map.keySet())

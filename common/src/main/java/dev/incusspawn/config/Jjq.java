@@ -78,8 +78,12 @@ public final class Jjq {
         return read(in.readAllBytes(), ImageDef.class);
     }
 
+    public static ImageDef imageDef(byte[] yaml) throws IOException {
+        return read(yaml, ImageDef.class);
+    }
+
     public static ImageDef imageDef(java.nio.file.Path file) throws IOException {
-        return read(Files.readAllBytes(file), ImageDef.class);
+        return read(DefinitionFiles.readBytes(file, null), ImageDef.class);
     }
 
     /** {@code base-image-pin.yaml}; null for an empty document. */
@@ -91,12 +95,16 @@ public final class Jjq {
         return read(yaml, ToolDef.class);
     }
 
+    public static ToolDef toolDef(byte[] yaml) throws IOException {
+        return read(yaml, ToolDef.class);
+    }
+
     public static ToolDef toolDef(InputStream in) throws IOException {
         return read(in.readAllBytes(), ToolDef.class);
     }
 
-    public static ProjectConfig projectConfig(java.nio.file.Path file) throws IOException {
-        return read(Files.readAllBytes(file), ProjectConfig.class);
+    public static ProjectConfig projectConfig(byte[] yaml) throws IOException {
+        return read(yaml, ProjectConfig.class);
     }
 
     public static SpawnConfig spawnConfig(String yaml) throws IOException {

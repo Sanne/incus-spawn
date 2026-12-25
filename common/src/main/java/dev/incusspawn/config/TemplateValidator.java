@@ -46,10 +46,10 @@ public class TemplateValidator {
     static ValidationResult validate(Path file, Map<String, ImageDef> knownTemplates, Path projectImagesDir) {
         String yaml;
         try {
-            yaml = Files.readString(file);
-        } catch (java.nio.charset.CharacterCodingException e) {
-            return new ValidationResult(List.of(TemplateFinding.error(null,
-                    OutputFormat.oneLine(file.getFileName().toString()) + ": " + NOT_UTF8)), List.of(), null);
+            var confine = projectLocal(file, projectImagesDir)
+                    ? DefinitionFiles.projectRootOf(projectImagesDir)
+                    : null;
+            yaml = DefinitionFiles.readString(file, confine);
         } catch (IOException e) {
             return new ValidationResult(List.of(TemplateFinding.error(null,
                     YamlErrors.friendly(file.getFileName().toString(), e))), List.of(), null);
@@ -128,8 +128,6 @@ public class TemplateValidator {
         return projectImagesDir.toAbsolutePath().normalize().equals(file.toAbsolutePath().normalize().getParent());
     }
 
-    /** Why a definition that is not UTF-8 is refused: the loader reads it as UTF-8, or not at all. */
-    public static final String NOT_UTF8 = "not valid UTF-8 text";
 
     /** Each repo the loader would refuse, which would skip the whole definition. */
     private static void validateRepos(ImageDef def, boolean projectLocal, List<TemplateFinding> findings) {
