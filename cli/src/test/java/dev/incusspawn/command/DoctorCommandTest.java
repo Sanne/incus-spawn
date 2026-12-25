@@ -1020,7 +1020,7 @@ class DoctorCommandTest {
                 .containerSubvolumes("tpl-old");
         var incus = daemon.client();
 
-        var findings = DoctorCommand.checkInstancesOffCowPool(incus, "cow", DIR_AND_COW);
+        var findings = DoctorCommand.checkInstancesOffCowPool(incus, "cow", DIR_AND_COW, incus.listInstanceRoots());
 
         assertEquals(1, findings.size());
         var f = findings.getFirst();
@@ -1062,7 +1062,8 @@ class DoctorCommandTest {
                 .instance("failed-start", "container", "Error", Map.of())
                 .instance("paused", "container", "Frozen", Map.of());
 
-        var f = DoctorCommand.checkInstancesOffCowPool(daemon.client(), "cow", DIR_AND_COW).getFirst();
+        var f = DoctorCommand.checkInstancesOffCowPool(daemon.client(), "cow", DIR_AND_COW,
+                daemon.client().listInstanceRoots()).getFirst();
 
         assertEquals("Move 1 stopped instance(s) to pool 'cow' (a full copy, once)", f.remediation().description());
         assertTrue(f.detail().contains("paused is running"), f.detail());
@@ -1072,7 +1073,8 @@ class DoctorCommandTest {
     void onlyRunningInstancesOffTheCowPoolOfferNoMove() {
         var daemon = dirDefaultWithCowPool().instance("dev-1", "container", "Running", Map.of());
 
-        var f = DoctorCommand.checkInstancesOffCowPool(daemon.client(), "cow", DIR_AND_COW).getFirst();
+        var f = DoctorCommand.checkInstancesOffCowPool(daemon.client(), "cow", DIR_AND_COW,
+                daemon.client().listInstanceRoots()).getFirst();
 
         assertNull(f.remediation());
     }

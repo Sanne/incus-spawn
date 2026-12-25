@@ -254,8 +254,27 @@ public final class ProxyHealthCheck {
     private static volatile CacheEntry cache;
     private static final long CACHE_TTL_MS = 2000;
 
+    /**
+     * A proxy health check's outcome, with where the proxy was asked and what it answered;
+     * {@code info} is null when it did not answer.
+     */
+    public record CheckResult(ProxyStatus status, String address, ProxyInfo info) {}
+
     public static ProxyStatus check(IncusClient incus) {
         return health(incus, BridgeRead.of(incus), false).status();
+    }
+
+    /**
+     * {@link #check(IncusClient)} with what the proxy answered it, for a diagnosis. A proxy too slow
+     * for that check is asked once more with {@link #fetchProxyInfo(String)}'s longer limit, so what
+     * it reports about itself is not lost; the status stays the one every other command sees.
+     */
+    public static CheckResult checkWithInfo(IncusClient incus) {
+        var bridge = BridgeRead.of(incus);
+        var h = health(incus, bridge, false);
+        if (h.info() != null) return new CheckResult(h.status(), h.address(), h.info());
+        var address = healthAddress(bridge);
+        return new CheckResult(h.status(), address, fetchProxyInfo(address));
     }
 
     /**

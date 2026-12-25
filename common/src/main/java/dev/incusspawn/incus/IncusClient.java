@@ -1342,12 +1342,11 @@ public class IncusClient {
         public boolean running() { return "Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status); }
     }
 
-    /** Default-project instances with a root disk, or null if they cannot be listed. */
-    private List<InstanceRoot> instanceRoots() {
-        var resp = http().get("/1.0/instances?recursion=1");
-        if (!resp.isSuccess()) return null;
+    /** Extracts instance roots from an already-fetched {@code recursion=1} instance listing. */
+    public static List<InstanceRoot> instanceRoots(JqValue listing) {
+        if (listing == null || !listing.isArray()) return List.of();
         var result = new ArrayList<InstanceRoot>();
-        for (var inst : resp.body().getField("metadata").asList()) {
+        for (var inst : listing.asList()) {
             var name = inst.path("name").asText("");
             var pool = rootDiskPoolFromDevices(inst.path("expanded_devices"));
             if (!name.isEmpty() && pool != null) {
@@ -1356,6 +1355,13 @@ public class IncusClient {
             }
         }
         return result;
+    }
+
+    /** Default-project instances with a root disk, or null if they cannot be listed. */
+    private List<InstanceRoot> instanceRoots() {
+        var resp = http().get("/1.0/instances?recursion=1");
+        if (!resp.isSuccess()) return null;
+        return instanceRoots(resp.body().getField("metadata"));
     }
 
     /**

@@ -77,8 +77,12 @@ final class SupportBundle {
      * @param config the loaded config, redacted structurally into the bundle
      * @param findingsText the rendered doctor findings
      * @param findingsJson the same findings, machine-readable
+     * @param cachedInstances the instance listing doctor's checks read, or null to ask Incus for it
+     * @param cachedProxyHealth what the proxy answered doctor's checks, or null to ask it
      */
-    static SupportBundle collect(SpawnConfig config, String findingsText, String findingsJson) {
+    static SupportBundle collect(SpawnConfig config, String findingsText, String findingsJson,
+                                 io.hyperfoil.tools.jjq.value.JqValue cachedInstances,
+                                 ProxyHealthCheck.CheckResult cachedProxyHealth) {
         // The CLI already holds a loaded tool set, trusted definitions included; going through
         // it avoids a second scan of every tool directory just to learn where secrets live.
         var redaction = SecretRedactor.redactConfig(config,
@@ -96,13 +100,13 @@ final class SupportBundle {
             bundle.add("isx-vm.log", logTail(Environment.launcherLogFile()));
             bundle.add("proxy-service.log", logTail(Environment.proxyServiceLogFile()));
         }
-        bundle.add("proxy-status.txt", collectProxyStatus());
-        bundle.add("instances.json", collectInstances());
+        bundle.add("proxy-status.txt", collectProxyStatus(cachedProxyHealth));
+        bundle.add("instances.json", collectInstances(cachedInstances));
         bundle.add("service-status.txt", collectServiceStatus());
         // The config is already redacted structurally; it still goes through the funnel
         // so its own markers are counted consistently with everything else.
         bundle.add("config-sanitized.yaml", redaction.yaml());
-        bundle.add("mcp.yaml", collectMcpPolicy());
+        bundle.add("mcp.yaml", collectMcpPolicy(config));
 
         bundle.add("REDACTIONS.txt", bundle.redactionManifest(redaction.redactedPaths()));
         bundle.add(README, readme());
@@ -250,9 +254,13 @@ final class SupportBundle {
 
     /** The policy as parsed, so only the keys isx knows reach the bundle; it holds no credentials. */
     static String collectMcpPolicy() {
+        return collectMcpPolicy(SpawnConfig.load());
+    }
+
+    static String collectMcpPolicy(SpawnConfig config) {
         try {
             var policy = McpConfig.load();
-            var legacy = McpConfig.legacySectionNotice(SpawnConfig.load());
+            var legacy = McpConfig.legacySectionNotice(config);
             return (legacy == null ? "" : "# " + legacy + "\n") + (Files.notExists(McpConfig.file())
                     ? "# no " + McpConfig.FILE_NAME + ": isx mcp approves no templates\n"
                     : Jjq.toYaml(policy));
@@ -278,13 +286,12 @@ final class SupportBundle {
         return sb.toString();
     }
 
-    private static String collectProxyStatus() {
+    private static String collectProxyStatus(ProxyHealthCheck.CheckResult cached) {
         var sb = new StringBuilder();
         try {
-            var incus = RuntimeServices.incus();
-            var status = ProxyHealthCheck.check(incus);
-            sb.append("Status: ").append(status.name()).append("\n");
-            var info = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(incus));
+            var checked = cached != null ? cached : ProxyHealthCheck.checkWithInfo(RuntimeServices.incus());
+            sb.append("Status: ").append(checked.status().name()).append("\n");
+            var info = checked.info();
             if (info != null) {
                 sb.append("Version: ").append(info.displayVersion()).append("\n");
                 sb.append("Git SHA: ").append(info.gitSha()).append("\n");
@@ -298,9 +305,10 @@ final class SupportBundle {
         return sb.toString();
     }
 
-    private static String collectInstances() {
+    private static String collectInstances(io.hyperfoil.tools.jjq.value.JqValue cached) {
         try {
-            return RuntimeServices.incus().listJsonConfig().toJsonString();
+            var listing = cached != null ? cached : RuntimeServices.incus().listJsonConfig();
+            return listing == null ? "[]" : listing.toJsonString();
         } catch (Exception e) {
             return "[]";
         }

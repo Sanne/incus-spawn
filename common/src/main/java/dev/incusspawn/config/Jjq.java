@@ -10,8 +10,10 @@ import io.hyperfoil.tools.jjq.yaml.YamlOptions;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.file.Files;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -103,11 +105,19 @@ public final class Jjq {
 
     public static SpawnConfig spawnConfig(java.nio.file.Path file) throws IOException {
         var bytes = Files.readAllBytes(file);
-        var yaml = new String(bytes, UTF_8);
-        // Bytes that are not UTF-8 go to jjq, which refuses them: decoded, a malformed byte would
-        // read as U+FFFD and the next save would write that
-        return Arrays.equals(yaml.getBytes(UTF_8), bytes)
-                ? readSaved(yaml, SpawnConfig.class) : read(bytes, SpawnConfig.class);
+        // Bytes that are not UTF-8 go to jjq, which refuses them: decoded leniently, a malformed
+        // byte would read as U+FFFD and the next save would write that
+        String yaml;
+        try {
+            yaml = UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException invalidUtf8) {
+            return read(bytes, SpawnConfig.class);
+        }
+        return readSaved(yaml, SpawnConfig.class);
     }
 
     /** {@code mcp.yaml}; null for an empty document. */

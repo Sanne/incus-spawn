@@ -508,8 +508,8 @@ public class DoctorCommand extends BaseCommand {
     }
 
     /** False once a person declined; an unreadable config.yaml offers, and its own finding says why. */
-    private static boolean writeTuningOffered() {
-        return SpawnConfig.load().hostWriteTuning(w -> {}).offer();
+    private boolean writeTuningOffered() {
+        return spawnConfig().hostWriteTuning(w -> {}).offer();
     }
 
     /** Keeps a person's no in config.yaml, so the offer is not made again. */
@@ -1374,9 +1374,22 @@ public class DoctorCommand extends BaseCommand {
      * Instances whose root disk is on a pool without copy-on-write. A stopped one can be moved to
      * the CoW pool in place (a full copy, once); a running one cannot, so it is only listed.
      */
-    static List<Finding> checkInstancesOffCowPool(IncusClient incus, String cowPool,
+    private List<Finding> checkInstancesOffCowPool(IncusClient incus, String cowPool,
                                                    Map<String, String> pools) {
-        var roots = incus.listInstanceRoots();
+        List<IncusClient.InstanceRoot> roots;
+        try {
+            roots = IncusClient.instanceRoots(instanceListing());
+        } catch (RuntimeException e) {
+            // This check's own finding: the other pool checks do not need the listing
+            return List.of(Finding.warn("Instances on CoW pool '" + cowPool + "'",
+                    "(could not check: " + e.getMessage() + ")", null));
+        }
+        return checkInstancesOffCowPool(incus, cowPool, pools, roots);
+    }
+
+    static List<Finding> checkInstancesOffCowPool(IncusClient incus, String cowPool,
+                                                   Map<String, String> pools,
+                                                   List<IncusClient.InstanceRoot> roots) {
         var instancePools = new LinkedHashMap<String, String>();
         var running = new HashSet<String>();
         for (var r : roots) {
@@ -2004,20 +2017,23 @@ public class DoctorCommand extends BaseCommand {
 
     // ---- Layer 4: Proxy ----
 
+    private ProxyHealthCheck.CheckResult proxyHealth;
+
     private List<Finding> checkProxy() {
         var incus = incus();
         var findings = new ArrayList<Finding>();
-        findings.add(checkProxyRunning(incus));
-        ProxyHealthCheck.ProxyInfo info;
+        ProxyHealthCheck.CheckResult checked = null;
         boolean infoFailed = false;
-        String address = null;
         try {
-            address = ProxyHealthCheck.healthAddress(incus);
-            info = ProxyHealthCheck.fetchProxyInfo(address);
+            checked = ProxyHealthCheck.checkWithInfo(incus);
+            proxyHealth = checked;
+            findings.add(proxyRunningFinding(checked.status()));
         } catch (Exception e) {
-            info = null;
             infoFailed = true;
+            findings.add(Finding.warn("Proxy running", "(could not check: " + e.getMessage() + ")", null));
         }
+        var info = checked == null ? null : checked.info();
+        var address = checked == null ? null : checked.address();
         var holder = ProxyService.isInstalled() ? ProxyService.foreignHolder(info) : null;
         var holderFinding = holderFinding(holder);
         if (holderFinding != null) findings.add(holderFinding);
@@ -2290,13 +2306,7 @@ public class DoctorCommand extends BaseCommand {
         return findings;
     }
 
-    private Finding checkProxyRunning(IncusClient incus) {
-        ProxyHealthCheck.ProxyStatus status;
-        try {
-            status = ProxyHealthCheck.check(incus);
-        } catch (Exception e) {
-            return Finding.warn("Proxy running", "(could not check: " + e.getMessage() + ")", null);
-        }
+    private Finding proxyRunningFinding(ProxyHealthCheck.ProxyStatus status) {
         return switch (status) {
             case RUNNING -> Finding.ok("Proxy running", "");
             case WAITING_FOR_DNS -> Finding.warn("Proxy running", "(waiting for DNS configuration)", null);
@@ -2479,7 +2489,8 @@ public class DoctorCommand extends BaseCommand {
             config = spawnConfig();
             allDomains = ProxyConfig.bridgeDnsDomains(config);
             status = ProxyConfig.bridgeDnsStatus(incus, config);
-            proxy = ProxyHealthCheck.check(incus);
+            // The proxy check's own answer, so the two findings never disagree about the proxy
+            proxy = proxyHealth != null ? proxyHealth.status() : ProxyHealthCheck.check(incus);
         } catch (Exception e) {
             return Finding.warn("Bridge DNS overrides", "(could not check: " + e.getMessage() + ")", null);
         }
@@ -3277,7 +3288,8 @@ public class DoctorCommand extends BaseCommand {
         SupportBundle material;
         try {
             config = spawnConfig();
-            material = SupportBundle.collect(config, formatFindings(findings, false), findingsToJson(findings));
+            material = SupportBundle.collect(config, formatFindings(findings, false), findingsToJson(findings),
+                    instanceListing, proxyHealth);
         } catch (Exception e) {
             BuildOutput.error(format("could not collect the support material: %s", lines(failure(e))));
             return false;
