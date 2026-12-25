@@ -593,6 +593,28 @@ class WorkshopLaunchTest {
         assertEquals("tpl-java-web", meantBy("tpl-java-web", "tpl-java"));
     }
 
+    @Test
+    void everyEquallyCloseTemplateIsOffered() {
+        var definitions = new LinkedHashMap<String, ImageDef>();
+        for (var name : List.of("tpl-dev", "tpl-des", "tpl-java")) definitions.put(name, new ImageDef());
+
+        var answers = List.of("1", "2", "3");
+        assertEquals(List.of("tpl-des", "tpl-dev", "tpl-dex"), answers.stream()
+                .map(answer -> launch(ScriptedPrompts.lines(answer)).askWhichTemplate("tpl-dex", definitions)).toList());
+        // An answer past the last choice is asked again
+        assertEquals("tpl-dev", launch(ScriptedPrompts.lines("4", "2")).askWhichTemplate("tpl-dex", definitions));
+    }
+
+    /** The prefix is a convention, so two templates may differ in it alone. */
+    @Test
+    void templatesThatDifferOnlyInThePrefixAreBothOffered() {
+        var definitions = new LinkedHashMap<String, ImageDef>();
+        for (var name : List.of("tpl-dev", "dev")) definitions.put(name, new ImageDef());
+
+        assertEquals(List.of("dev", "tpl-dev", "tpl-dve"), List.of("1", "2", "3").stream()
+                .map(answer -> launch(ScriptedPrompts.lines(answer)).askWhichTemplate("tpl-dve", definitions)).toList());
+    }
+
     /** What {@code named} is taken for beside {@code existing}, the template asked about being the answer: itself when none is. */
     private String meantBy(String named, String... existing) {
         var definitions = new LinkedHashMap<String, ImageDef>();

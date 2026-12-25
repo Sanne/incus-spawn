@@ -137,21 +137,23 @@ public abstract class MappedDefinition {
      * another tool's own: only a key of five letters or more, one or two letters off, is matched.
      */
     static String closest(String key, Collection<String> known, boolean words) {
-        return nearest(key, known, (typed, name) -> {
+        var close = nearest(key, known, (typed, name) -> {
             int score = distance(typed, name);
             int shorter = Math.min(typed.length(), name.length());
             if (score <= (shorter >= 5 ? 2 : shorter >= 3 && words ? 1 : 0)) return score;
             return words && shorter >= 3 && (aWordOf(typed, name) || aWordOf(name, typed)) ? 3 : NOT_CLOSE;
         });
+        return close.isEmpty() ? null : close.getFirst();
     }
 
     /**
-     * The known name a person most likely meant by {@code name}, or null, for a caller that asks
-     * them: a wrong guess then costs one answer, so a short name is matched too (#3601). One letter
-     * off is close, two when both have five letters or more; between two names of two letters
-     * ({@code js}, {@code ts}) one letter off is another name.
+     * The known names a person most likely meant by {@code name}, all those equally close in the
+     * order of {@code known}, or none. It is for a caller that asks the person: a wrong guess then
+     * costs one answer, so a short name is matched too (#3601). One letter off is close, two when
+     * both have five letters or more; between two names of two letters ({@code js}, {@code ts})
+     * one letter off is another name.
      */
-    public static String closestName(String name, Collection<String> known) {
+    public static List<String> closestNames(String name, Collection<String> known) {
         return nearest(name, known, (typed, other) -> {
             int score = distance(typed, other);
             int allowed = Math.min(typed.length(), other.length()) >= 5 ? 2
@@ -162,17 +164,18 @@ public abstract class MappedDefinition {
 
     private static final int NOT_CLOSE = Integer.MAX_VALUE;
 
-    /** The first of {@code known} with the lowest {@code score} against {@code key}, both normalized; null when none is close. */
-    private static String nearest(String key, Collection<String> known, ToIntBiFunction<String, String> score) {
+    /** Those of {@code known} with the lowest {@code score} against {@code key}, both normalized, in their order; empty when none is close. */
+    private static List<String> nearest(String key, Collection<String> known, ToIntBiFunction<String, String> score) {
         var typed = normalized(key);
-        String best = null;
+        var best = new ArrayList<String>();
         int bestScore = NOT_CLOSE;
         for (var candidate : known) {
             int its = score.applyAsInt(typed, normalized(candidate));
             if (its < bestScore) {
-                best = candidate;
+                best.clear();
                 bestScore = its;
             }
+            if (its == bestScore && its != NOT_CLOSE) best.add(candidate);
         }
         return best;
     }
