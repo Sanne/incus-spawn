@@ -240,7 +240,14 @@ class UnixSocketTransport implements IncusTransport {
                                           String contentType, Map<String, String> extraHeaders,
                                           byte[] body, int requestTimeout) throws IOException {
         var pool = ConnectionPool.global();
+        boolean mayRunTwice = "GET".equals(method) || "HEAD".equals(method);
         var conn = pool.borrow(socketPath);
+        // A change is not sent again once it was sent whole, so it must not go out on a connection
+        // Incus closed while it was idle. A read is simply retried, and skips the check.
+        while (conn != null && !mayRunTwice && !conn.stillOpen()) {
+            conn.close();
+            conn = pool.borrow(socketPath);
+        }
         boolean reused = conn != null;
         if (conn == null) conn = KeepAliveConnection.open(socketPath, requestTimeout);
         try {
@@ -249,9 +256,9 @@ class UnixSocketTransport implements IncusTransport {
             return resp;
         } catch (KeepAliveConnection.StaleConnectionException stale) {
             conn.close();
-            // A request sent whole on a new connection may have run before the connection closed
-            // (a daemon restart, a tunnel drop), so only a read is then sent again.
-            if (stale.sentWhole() && !reused && !"GET".equals(method) && !"HEAD".equals(method)) {
+            // A request sent whole may have run before the connection closed (a daemon restart, a
+            // tunnel drop), so only one that may run twice is then sent again.
+            if (stale.sentWhole() && !mayRunTwice) {
                 throw stale;
             }
             // Expected keep-alive hygiene: diagnoseable in the file log, never surfaced to the

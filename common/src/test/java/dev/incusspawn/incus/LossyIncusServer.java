@@ -177,6 +177,8 @@ final class LossyIncusServer implements AutoCloseable {
     private final List<WsPeer> eventPeers = new CopyOnWriteArrayList<>();
 
     final AtomicInteger connectionsAccepted = new AtomicInteger();
+    /** Connections the server ended itself after serving plain requests, counted once closed. */
+    final AtomicInteger connectionsEnded = new AtomicInteger();
     /** "METHOD path" of every plain request that reached the server, in arrival order. */
     final List<String> requests = new CopyOnWriteArrayList<>();
     /** Operation /wait long-polls answered. */
@@ -267,6 +269,7 @@ final class LossyIncusServer implements AutoCloseable {
                 if (!servePlain(conn, in, out, req)) break;
             }
             conn.close();
+            connectionsEnded.incrementAndGet();
         } catch (IOException ignored) {
             try { conn.close(); } catch (IOException e) { /* already gone */ }
         }
