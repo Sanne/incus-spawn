@@ -224,19 +224,7 @@ $(src_describe "$top" 2>/dev/null || true)" "$(item "$i" judgement design)"
                     "$(item "$i" judgement design)"
             fi
         fi
-        if declare -F src_extra_issues > /dev/null; then
-            while IFS=$'\t' read -r title body; do
-                [[ -n "$title" ]] && issue_file "$out" "$i" extra "$title" "$body" "$(item "$i" judgement design)"
-            done < <(src_extra_issues)
-        fi
-        if declare -F src_stale_issues > /dev/null; then
-            while IFS=$'\t' read -r pattern keep comment; do
-                # A sibling's pattern and kept title are its own issues': prefix scopes them, so
-                # they never close one of this repository's issues.
-                [[ -n "$pattern" ]] && jq -n --arg p "$pattern" --arg k "${keep:+$(issue_title "$keep")}" --arg c "$comment" \
-                    --arg x "$(issue_prefix)" '{pattern: $p, keep: $k, comment: $c, prefix: $x}' > "$out/issues/$i.close"
-            done < <(src_stale_issues)
-        fi
+        plan_source_issues "$out" "$i"
         cand="$(newest ${cands:-$cur})"
         if ! is_newer "$cand" "$cur"; then
             printf '%s\tnone\t%s\tcurrent\n' "$i" "$cur" >> "$out/plan.tsv"
@@ -274,8 +262,7 @@ plan_findings_isolated() {
     rc=$?
     set -e
     (( rc != 0 )) || return 0
-    # Only a bounded line of plain characters goes into the issue: the message may quote a vendor's page.
-    why="$(grep -v '^$' "$out/$i.err" | tail -1 | tr -cd 'A-Za-z0-9 .,:;/_()=-' | cut -c1-300 || true)"
+    why="$(failure_line "$out/$i.err")"
     log "$i: the findings source failed, so this item alone is skipped: $why"
     rm -f "$out/issues/$i-"*.json
     issue_file "$out" "$i" source-failed "[upstream] $i: the watch cannot read its source" \
@@ -304,6 +291,47 @@ plan_findings() {
     (( n > 0 )) || printf '%s\tnone\t-\tno finding\n' "$i" >> "$out/plan.tsv"
 }
 
+# plan_source_issues <out> <item>: the issues a source opens beside its bumps (src_extra_issues) and the
+# ones it says are done (src_stale_issues), such as the kernel series' end of life. Both are read whole
+# before anything is written, in a subshell with errexit on, since errexit does not see a process
+# substitution fail (#3634). A read that fails is an issue of its own, never "nothing to report", and
+# holds back no bump, this item's included; the next run that can read them closes that issue.
+plan_source_issues() {
+    local out="$1" i="$2" rc=0 why title body pattern keep comment
+    declare -F src_extra_issues > /dev/null || declare -F src_stale_issues > /dev/null || return 0
+    set +e
+    (
+        set -e
+        : > "$out/$i.extra"; : > "$out/$i.stale"
+        if declare -F src_extra_issues > /dev/null; then src_extra_issues > "$out/$i.extra"; fi
+        if declare -F src_stale_issues > /dev/null; then src_stale_issues > "$out/$i.stale"; fi
+    ) 2> "$out/$i.err"
+    rc=$?
+    set -e
+    if (( rc != 0 )); then
+        why="$(failure_line "$out/$i.err")"
+        log "$i: cannot read what else its publisher says, so only its bump is planned: $why"
+        issue_file "$out" "$i" source-failed "[upstream] $i: the watch cannot read its source" \
+            "The watch could not read what the publisher of \`$i\` says besides its releases, such as the end of a series' support: \`$why\`
+
+Until it can, the watch does not report such a change. Bumps of \`$i\` and of every other item are planned as usual. If the publisher was only down, the next run that reads it closes this issue; if its format changed, a box fixes the reader that \`upstream/engine/source-$(item_source_type "$i").sh\` calls (#3634)." "$(item "$i" judgement design)"
+        return 0
+    fi
+    close_file "$out" "$i-source-failed" "^\\[upstream\\] $i: the watch cannot read its source\$" "" "The watch reads this source again."
+    while IFS=$'\t' read -r title body; do
+        [[ -n "$title" ]] || continue
+        issue_file "$out" "$i" extra "$title" "$body" "$(item "$i" judgement design)"
+    done < "$out/$i.extra"
+    while IFS=$'\t' read -r pattern keep comment; do
+        [[ -n "$pattern" ]] || continue
+        close_file "$out" "$i" "$pattern" "$keep" "$comment"
+    done < "$out/$i.stale"
+}
+
+# failure_line <stderr file>: its last line, bounded and of plain characters only, for an issue: the
+# message may quote a vendor's page.
+failure_line() { grep -v '^$' "$1" | tail -1 | tr -cd 'A-Za-z0-9 .,:;/_()=-' | cut -c1-300 || true; }
+
 # open_pr_carries <item> <version>: this repository's open PR on upstream/<item> names <version>
 # (its marker, not pending). A read with whatever token the step has; an error reads as "no".
 open_pr_carries() {
@@ -330,6 +358,14 @@ issue_file() {
     t="$(issue_title "$4")"
     ! sibling || b="In \`$(manifest_repo)\`: $b"
     jq -n --arg t "$t" --arg b "$b" --arg l "go:$6" '{title: $t, body: $b, labels: [$l]}' > "$f"
+}
+
+# close_file <out> <name> <title regex> <title to keep> <comment>: open issues the issues step closes.
+# A sibling's pattern and kept title are its own issues': prefix scopes them, so they never close one
+# of this repository's issues.
+close_file() {
+    jq -n --arg p "$3" --arg k "${4:+$(issue_title "$4")}" --arg c "$5" --arg x "$(issue_prefix)" \
+        '{pattern: $p, keep: $k, comment: $c, prefix: $x}' > "$1/issues/$2.close"
 }
 
 # prepare_commit <out> <item> <current> <version>: a worktree of the engine's HEAD at <out>/<item>
