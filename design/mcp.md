@@ -315,6 +315,7 @@ The end line is written once per run, by whichever read first sees the run no lo
 It carries the time `isx mcp` saw it, so a call between the run's real end and that moment is booked to the run.
 It gives up that precision for no guest timestamp in the log: no other run of the task starts before that moment, and no other agent of the session in that instance.
 A session that adopts an instance writes the end of a run it found running; the start line, which another session wrote, is what names its activity.
+A session that takes back an instance another session held also writes the end of its own run that ended meanwhile, since the other session may not have looked; when both write one, the reader takes the earlier.
 A run that ends unseen, because the session died or nobody asked, has no end line.
 The reader books each model call to the run whose start and end enclose it, by instance name and time and by incarnation when both lines carry one (`TaskRuns`, read with the rest of the log by `EventLogReader`).
 A start line from a fresh instance carries no incarnation, since its create returned none, so the run takes the one its first call names.

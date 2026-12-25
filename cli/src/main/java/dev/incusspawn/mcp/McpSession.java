@@ -72,9 +72,16 @@ final class McpSession {
     /** What this session's caller may use of the config: {@link McpScope}. */
     private final java.util.function.Function<McpConfig, McpScope> scope;
     private final Predicate<SessionId> alive;
+    static final int MAX_LET_GO = 1024;
+
     private final Map<String, Owned> owned = new LinkedHashMap<>();
     /** Why each instance this session held was let go of: what {@link #hold} says once it is. */
-    private final Map<String, Hold> letGo = new java.util.HashMap<>();
+    private final Map<String, Hold> letGo = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Hold> eldest) {
+            return size() > MAX_LET_GO;
+        }
+    };
     /** Whether {@link #resume} ran to the end in this process; until it has, each call tries it again. */
     private boolean resumed;
     /** Attempts at {@link #resume} that failed, and how the last one did: shared with the calls that waited on it. */
@@ -397,6 +404,10 @@ final class McpSession {
      */
     synchronized Hold whyNotHeld(String name) {
         return owned.containsKey(name) ? Hold.HELD : letGo.getOrDefault(name, Hold.RELEASED);
+    }
+
+    synchronized int letGoCount() {
+        return letGo.size();
     }
 
     synchronized List<Owned> instances() {
