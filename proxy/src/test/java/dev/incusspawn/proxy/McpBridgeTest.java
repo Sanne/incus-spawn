@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.IncusClient;
@@ -13,6 +14,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.SocketAddress;
@@ -526,6 +528,30 @@ class McpBridgeTest {
         var fast = post(session, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}");
         assertEquals(8, fast.messages().getFirst().path("id").asInt(0));
         assertEquals(7, slow.get(10, TimeUnit.SECONDS).messages().getFirst().path("id").asInt(0));
+    }
+
+    /**
+     * An answer takes the session's lock before it ends the response, and Vert.x throws when a close
+     * handler is set on one that ended. Checked by the lock, since which comes first is a race.
+     */
+    @Test
+    void theCloseHandlerIsSetBeforeAnAnswerCanEndTheResponse() throws Exception {
+        var bridge = new McpBridge(vertx, () -> null, inst -> List.of("cat"));
+        try {
+            var session = bridge.startSession("probe");
+            var lockHeld = new ArrayList<Boolean>();
+            var resp = (HttpServerResponse) java.lang.reflect.Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[] {HttpServerResponse.class}, (self, method, args) -> {
+                        if (method.getName().equals("closeHandler")) lockHeld.add(Thread.holdsLock(session));
+                        if (method.getReturnType() == boolean.class) return false;
+                        return method.getReturnType().isInstance(self) ? self : null;
+                    });
+            var message = (JqObject) JqValues.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}");
+            assertNull(session.request(message, resp, false));
+            assertEquals(List.of(true), lockHeld);
+        } finally {
+            bridge.stop();
+        }
     }
 
     @Test
