@@ -820,6 +820,8 @@ The other blocking waits, the TUI's global lock and a sign-in session's, pause a
 The pause's cap is low for fairness, not only speed.
 `fcntl` keeps no queue, so whoever asks first after a release wins, and a waiter backed off to half a second kept losing to newcomers polling every 10 ms until it timed out.
 The in-process lock is keyed by the lock file's real path, since `fcntl` locks a file rather than a path spelling.
+It is counted by its holders and waiters and dropped with the last of them, so a long-lived process (the proxy, the TUI, `isx mcp`) keeps no entry for an instance that is gone.
+Dropping it any earlier would give the next thread a lock of its own for a file this process still holds.
 
 **Emptying the cache while isx works in it (#3616).**
 The locks above are in the cache directory, which `isx clean cache`, `isx clean all` and `isx reset` delete.

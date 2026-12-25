@@ -11,9 +11,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -52,11 +52,31 @@ public final class HostLock implements AutoCloseable {
         final ReentrantReadWriteLock threads = new ReentrantReadWriteLock();
         /** Guards the rest, and is held while the first shared holder waits for the file. */
         final ReentrantLock guard = new ReentrantLock();
+        /** Active holders and waiters on this entry; guarded by {@link #IN_PROCESS} compute. */
+        int refs;
         int sharedHolders;
         FileChannel sharedChannel;
         FileLock sharedLock;
     }
 
+    private static InProcess retain(Path path) {
+        return IN_PROCESS.compute(path, (p, existing) -> {
+            var entry = existing != null ? existing : new InProcess();
+            entry.refs++;
+            return entry;
+        });
+    }
+
+    private static void releaseRef(Path path) {
+        IN_PROCESS.computeIfPresent(path, (p, existing) -> --existing.refs == 0 ? null : existing);
+    }
+
+    /** Number of lock files currently tracked in {@link #IN_PROCESS} (for tests). */
+    static int inProcessEntries() {
+        return IN_PROCESS.size();
+    }
+
+    private final Path keyPath;
     private final Lock inProcess;
     private final FileChannel channel;
     private final FileLock lock;
@@ -65,7 +85,8 @@ public final class HostLock implements AutoCloseable {
     private final boolean waited;
     private boolean closed;
 
-    private HostLock(Lock inProcess, FileChannel channel, FileLock lock, InProcess shared, boolean waited) {
+    private HostLock(Path keyPath, Lock inProcess, FileChannel channel, FileLock lock, InProcess shared, boolean waited) {
+        this.keyPath = keyPath;
         this.inProcess = inProcess;
         this.channel = channel;
         this.lock = lock;
@@ -133,41 +154,54 @@ public final class HostLock implements AutoCloseable {
     public static HostLock acquireShared(Path lockFile, String activity, Consumer<String> log,
                                          Consumer<String> warn, Duration timeout) {
         var key = key(lockFile);
-        var inProcess = IN_PROCESS.computeIfAbsent(key.path(), p -> new InProcess());
-        // A downgrade would open a second channel, whose close drops the exclusive fcntl lock
-        if (inProcess.threads.isWriteLockedByCurrentThread()) {
-            throw new IllegalStateException("Lock " + lockFile + " is already held by this thread");
-        }
-        long deadline = System.nanoTime() + timeout.toNanos();
-        var readLock = inProcess.threads.readLock();
-        var waited = lockInProcess(readLock, timeout, activity, log);
-        if (key.unusable() != null) return degraded(readLock, lockFile, activity, warn, key.unusable(), waited);
+        var inProcess = retain(key.path());
+        boolean handedOff = false;
         try {
-            // Bounded by the same deadline: another thread may be waiting for the file under it
-            waited |= lockInProcess(inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
-        } catch (RuntimeException e) {
-            readLock.unlock();
-            throw e;
-        }
-        try {
-            if (inProcess.sharedHolders == 0) {
-                try {
-                    var locked = open(key.path(), true, activity, log, deadline);
-                    inProcess.sharedChannel = locked.channel();
-                    inProcess.sharedLock = locked.lock();
-                    waited |= locked.waited();
-                } catch (IOException e) {
-                    return degraded(readLock, lockFile, activity, warn, e, waited);
-                } catch (RuntimeException e) {
-                    readLock.unlock();
-                    throw e;
-                }
+            // A downgrade would open a second channel, whose close drops the exclusive fcntl lock
+            if (inProcess.threads.isWriteLockedByCurrentThread()) {
+                throw new IllegalStateException("Lock " + lockFile + " is already held by this thread");
             }
-            inProcess.sharedHolders++;
+            long deadline = System.nanoTime() + timeout.toNanos();
+            var readLock = inProcess.threads.readLock();
+            var waited = lockInProcess(readLock, timeout, activity, log);
+            if (key.unusable() != null) {
+                var lock = degraded(key.path(), readLock, lockFile, activity, warn, key.unusable(), waited);
+                handedOff = true;
+                return lock;
+            }
+            try {
+                // Bounded by the same deadline: another thread may be waiting for the file under it
+                waited |= lockInProcess(inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
+            } catch (RuntimeException e) {
+                readLock.unlock();
+                throw e;
+            }
+            try {
+                if (inProcess.sharedHolders == 0) {
+                    try {
+                        var locked = open(key.path(), true, activity, log, deadline);
+                        inProcess.sharedChannel = locked.channel();
+                        inProcess.sharedLock = locked.lock();
+                        waited |= locked.waited();
+                    } catch (IOException e) {
+                        var lock = degraded(key.path(), readLock, lockFile, activity, warn, e, waited);
+                        handedOff = true;
+                        return lock;
+                    } catch (RuntimeException e) {
+                        readLock.unlock();
+                        throw e;
+                    }
+                }
+                inProcess.sharedHolders++;
+            } finally {
+                inProcess.guard.unlock();
+            }
+            var lock = new HostLock(key.path(), readLock, null, null, inProcess, waited);
+            handedOff = true;
+            return lock;
         } finally {
-            inProcess.guard.unlock();
+            if (!handedOff) releaseRef(key.path());
         }
-        return new HostLock(readLock, null, null, inProcess, waited);
     }
 
     /**
@@ -248,39 +282,74 @@ public final class HostLock implements AutoCloseable {
         if (unusable != null && !degrade) {
             throw new HostLockException("Failed to lock " + lockFile + ": " + unusable.getMessage(), unusable);
         }
-        var threads = IN_PROCESS.computeIfAbsent(key.path(), p -> new InProcess()).threads;
-        if (threads.isWriteLockedByCurrentThread() || threads.getReadHoldCount() > 0) {
-            throw new IllegalStateException("Lock " + lockFile + " is already held by this thread");
-        }
-        long deadline = System.nanoTime() + timeout.toNanos();
-        var inProcess = threads.writeLock();
-        var waited = lockInProcess(inProcess, timeout, activity, log);
-        if (unusable != null) return degraded(inProcess, lockFile, activity, degradeWarn, unusable, waited);
+        var threads = retain(key.path()).threads;
+        boolean handedOff = false;
         try {
-            var locked = open(key.path(), false, activity, log, deadline);
-            return new HostLock(inProcess, locked.channel(), locked.lock(), null, waited || locked.waited());
-        } catch (IOException e) {
-            if (degrade) return degraded(inProcess, lockFile, activity, degradeWarn, e, waited);
-            inProcess.unlock();
-            throw new HostLockException("Failed to lock " + lockFile + ": " + e.getMessage(), e);
-        } catch (RuntimeException e) {
-            inProcess.unlock();
-            throw e;
+            if (threads.isWriteLockedByCurrentThread() || threads.getReadHoldCount() > 0) {
+                throw new IllegalStateException("Lock " + lockFile + " is already held by this thread");
+            }
+            long deadline = System.nanoTime() + timeout.toNanos();
+            var inProcess = threads.writeLock();
+            var waited = lockInProcess(inProcess, timeout, activity, log);
+            if (unusable != null) {
+                var lock = degraded(key.path(), inProcess, lockFile, activity, degradeWarn, unusable, waited);
+                handedOff = true;
+                return lock;
+            }
+            try {
+                var locked = open(key.path(), false, activity, log, deadline);
+                var lock = new HostLock(key.path(), inProcess, locked.channel(), locked.lock(), null, waited || locked.waited());
+                handedOff = true;
+                return lock;
+            } catch (IOException e) {
+                if (degrade) {
+                    var lock = degraded(key.path(), inProcess, lockFile, activity, degradeWarn, e, waited);
+                    handedOff = true;
+                    return lock;
+                }
+                inProcess.unlock();
+                throw new HostLockException("Failed to lock " + lockFile + ": " + e.getMessage(), e);
+            } catch (RuntimeException e) {
+                inProcess.unlock();
+                throw e;
+            }
+        } finally {
+            if (!handedOff) releaseRef(key.path());
         }
     }
 
-    private static final Set<Path> WARNED_UNUSABLE = ConcurrentHashMap.newKeySet();
+    static final int MAX_WARNED_UNUSABLE = 256;
 
-    private static HostLock degraded(Lock inProcess, Path lockFile, String activity,
+    private static final Map<Path, Boolean> WARNED_UNUSABLE =
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Path, Boolean> eldest) {
+                    return size() > MAX_WARNED_UNUSABLE;
+                }
+            };
+
+    private static boolean recordWarnedUnusable(Path path) {
+        synchronized (WARNED_UNUSABLE) {
+            return WARNED_UNUSABLE.put(path, Boolean.TRUE) == null;
+        }
+    }
+
+    static int warnedUnusableCount() {
+        synchronized (WARNED_UNUSABLE) {
+            return WARNED_UNUSABLE.size();
+        }
+    }
+
+    private static HostLock degraded(Path keyPath, Lock inProcess, Path lockFile, String activity,
                                      Consumer<String> warn, IOException cause, boolean waited) {
-        // Once per file and process: a TUI would otherwise repeat it on every action
-        if (WARNED_UNUSABLE.add(lockFile.toAbsolutePath().normalize())) {
+        // Once per file and process (bounded LRU): a TUI would otherwise repeat it on every action
+        if (recordWarnedUnusable(lockFile.toAbsolutePath().normalize())) {
             warn.accept("Cannot lock " + lockFile + " (" + cause.getMessage()
                     + "); going on without it, so isx processes " + activity
                     + " at the same time are not held off each other.");
         }
         // A degraded shared holder holds no file lock, so it has nothing to leave to the others
-        return new HostLock(inProcess, null, null, null, waited);
+        return new HostLock(keyPath, inProcess, null, null, null, waited);
     }
 
     private record Locked(FileChannel channel, FileLock lock, boolean waited) {}
@@ -420,7 +489,11 @@ public final class HostLock implements AutoCloseable {
             // Both null when degraded to the in-process lock alone, or shared
             release(lock, channel);
         } finally {
-            inProcess.unlock();
+            try {
+                inProcess.unlock();
+            } finally {
+                releaseRef(keyPath);
+            }
         }
     }
 
