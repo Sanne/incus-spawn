@@ -155,6 +155,7 @@ Poll with `TaskScripts.states()` (one cheap exec per instance), not `status()`, 
 An `unknown` answer (systemd not reachable) never changes a task's recorded state, and an instance that cannot be probed only loses its tasks once it is gone (`Tasks.forgetInstance`, also called by `destroy_instance`).
 "gone" means a 404 (`InstanceBackend.metadata()` throws on any other failure).
 A stale task must neither free a slot early nor block every later task.
+A state is recorded with the run it was read of (`Tasks.markStates`), so a reading that arrives after the task's next run was launched is dropped.
 A status read must exit 0 even before the run has written anything.
 A run is finished when its `exit-<n>` file exists, so it is always written aside and renamed into place (`recordExit`), never seen empty.
 A unit that is inactive with no exit file is `lost` -- except while `cancel` sweeps it.
