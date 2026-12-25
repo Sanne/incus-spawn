@@ -227,8 +227,22 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse requestPooled(String method, String path,
                                      String contentType, Map<String, String> extraHeaders,
                                      byte[] body, int requestTimeout) throws IOException {
+        boolean read = "GET".equals(method) || "HEAD".equals(method);
+        return requestPooled(method, path, contentType, extraHeaders, body, requestTimeout, read);
+    }
+
+    @Override
+    public RawResponse requestReplayable(String method, String path,
+                                         String contentType, Map<String, String> extraHeaders,
+                                         byte[] body) throws IOException {
+        return requestPooled(method, path, contentType, extraHeaders, body, timeoutSeconds, true);
+    }
+
+    private RawResponse requestPooled(String method, String path,
+                                      String contentType, Map<String, String> extraHeaders,
+                                      byte[] body, int requestTimeout, boolean mayRunTwice) throws IOException {
         try {
-            return requestPooledOnce(method, path, contentType, extraHeaders, body, requestTimeout);
+            return requestPooledOnce(method, path, contentType, extraHeaders, body, requestTimeout, mayRunTwice);
         } catch (ClosedByInterruptException e) {
             // The same report as the one-shot path's, never a bare exception without a message.
             throw interrupted(path, e);
@@ -237,12 +251,12 @@ class UnixSocketTransport implements IncusTransport {
 
     private RawResponse requestPooledOnce(String method, String path,
                                           String contentType, Map<String, String> extraHeaders,
-                                          byte[] body, int requestTimeout) throws IOException {
+                                          byte[] body, int requestTimeout,
+                                          boolean mayRunTwice) throws IOException {
         var pool = ConnectionPool.global();
-        boolean mayRunTwice = "GET".equals(method) || "HEAD".equals(method);
         var conn = pool.borrow(socketPath);
         // A change is not sent again once it was sent whole, so it must not go out on a connection
-        // Incus closed while it was idle. A read is simply retried, and skips the check.
+        // Incus closed while it was idle. What may run twice is simply retried, and skips the check.
         while (conn != null && !mayRunTwice && !conn.stillOpen()) {
             conn.close();
             conn = pool.borrow(socketPath);

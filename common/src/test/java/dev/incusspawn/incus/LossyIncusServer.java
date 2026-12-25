@@ -57,6 +57,10 @@ final class LossyIncusServer implements AutoCloseable {
         CLOSE_BEFORE_RESPONSE,
         /** Close the first connection after one byte of its request; serve the later ones. */
         CLOSE_FIRST_MID_REQUEST,
+        /** Read the first exec's POST, then close without answering; serve everything else. */
+        LOSE_FIRST_EXEC_ANSWER,
+        /** Read the first change of an instance's state, then close without answering; serve everything else. */
+        LOSE_FIRST_STATE_ANSWER,
         /** Refuse WebSocket upgrades with 403. */
         REJECT_UPGRADE
     }
@@ -280,10 +284,13 @@ final class LossyIncusServer implements AutoCloseable {
         }
         requests.add(req.method() + " " + req.path());
         if (req.method().equals("POST") && req.path().endsWith("/exec")) {
+            if (fault == Fault.LOSE_FIRST_EXEC_ANSWER && requestCount("POST " + req.path()) == 1) return false;
             startOperation();
             respond(out, 202, interactive ? INTERACTIVE_EXEC_BODY : execBody(), Framing.LENGTH, req.close());
             return !req.close();
         }
+        if (fault == Fault.LOSE_FIRST_STATE_ANSWER && req.method().equals("PUT") && req.path().endsWith("/state")
+                && requestCount("PUT " + req.path()) == 1) return false;
         if (req.method().equals("GET") && req.path().startsWith(INSTANCES)
                 && req.path().indexOf('/', INSTANCES.length()) < 0) {
             if (instanceStallMillis > 0) {

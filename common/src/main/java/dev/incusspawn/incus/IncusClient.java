@@ -2218,8 +2218,10 @@ public class IncusClient {
             var http = http();
             if (force && !"Stopped".equalsIgnoreCase(meta.pathText("status", ""))) {
                 try {
-                    http.requestAndWait("PUT", "/1.0/instances/" + name + "/state",
-                            Map.of("action", "stop", "timeout", 30, "force", true));
+                    // Sent again if its answer was lost: a failure here is ignored, and Incus
+                    // refuses to delete an instance that still runs.
+                    http.requestReplayableAndWait("PUT", "/1.0/instances/" + name + "/state",
+                            FORCE_STOP_STATE_BODY);
                 } catch (Exception ignored) {
                     // May already be stopped — proceed to delete.
                 }

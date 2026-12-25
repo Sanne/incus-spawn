@@ -56,6 +56,13 @@ final class UiThreadCheckedTransport implements IncusTransport {
     }
 
     @Override
+    public RawResponse requestReplayable(String method, String path, String contentType,
+                                         Map<String, String> extraHeaders, byte[] body) throws IOException {
+        UiThread.check(SEAM, method + " " + path);
+        return delegate.requestReplayable(method, path, contentType, extraHeaders, body);
+    }
+
+    @Override
     public RawResponse request(String method, String path, String contentType,
                                Map<String, String> extraHeaders, Path bodyFile) throws IOException {
         UiThread.check(SEAM, method + " " + path);

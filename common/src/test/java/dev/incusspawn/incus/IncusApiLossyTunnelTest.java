@@ -92,6 +92,26 @@ class IncusApiLossyTunnelTest {
 
     @Test
     @Timeout(10)
+    void anExecWhosePostGotNoAnswerIsPostedAgain() {
+        server.fault = LossyIncusServer.Fault.LOSE_FIRST_EXEC_ANSWER;
+        server.stdout = "out";
+        assertEquals(new IncusClient.ExecResult(0, "out", ""), exec(api()));
+        assertEquals(2, server.requestCount("POST " + EXEC_PATH));
+    }
+
+    @Test
+    @Timeout(10)
+    void aForcedDeleteWhoseStopGotNoAnswerStopsAgainBeforeItDeletes() {
+        server.fault = LossyIncusServer.Fault.LOSE_FIRST_STATE_ANSWER;
+        server.instanceStatus = "Running";
+        new IncusClient(api()).delete("c1", true);
+        var changes = server.requests.stream().filter(r -> !r.startsWith("GET ")).toList();
+        assertEquals(List.of("PUT /1.0/instances/c1/state", "PUT /1.0/instances/c1/state",
+                "DELETE /1.0/instances/c1"), changes);
+    }
+
+    @Test
+    @Timeout(10)
     void execCompletesFromWaitWhenNoCloseFrameEverArrives() {
         server.sendCloseFrames = false; // as under vfkit: the fds stay open and silent forever
         server.stdout = "hello";
