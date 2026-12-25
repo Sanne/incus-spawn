@@ -2398,7 +2398,7 @@ public class Tui {
                 if (newName == null && outcome.purposeFailed() != null) throw new IllegalStateException(outcome.purposeFailed());
             } finally {
                 backgroundTasks.releaseClaim(source);
-                needsRepaint.set(true);
+                landed();
             }
         });
         // A runner that ran it already, as the tests' does, is shown now
@@ -2482,7 +2482,7 @@ public class Tui {
     /** The instances this TUI is renaming: the old name going away is no news to announce. */
     private final java.util.Set<String> renaming = new java.util.HashSet<>();
 
-    /** What a background task left for the UI thread to do, run by the tick in order. */
+    /** What a background task left for the UI thread to do, run in order as soon as {@link #landed} wakes it. */
     private final java.util.concurrent.ConcurrentLinkedQueue<Runnable> onUiThread =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
 
@@ -3550,7 +3550,7 @@ public class Tui {
                 // A dialog closed meanwhile asked for nothing more
                 if (mode == Mode.ACCOUNTS && accountsModal == dialog) applyAccountChange(dialog, changes, checked);
             });
-            needsRepaint.set(true);
+            landed();
         });
         // A reader that ran it already, as the tests' does, checks it now
         runUiTasks();
@@ -3643,7 +3643,7 @@ public class Tui {
     /**
      * The host checkout F3 on a template links {@code cloneUrl} to, empty when the host has none,
      * or null while a read off the UI thread looks for it: config.yaml and the host's git
-     * checkouts. Its answer is shown by the tick.
+     * checkouts. Its answer is shown as soon as it lands.
      */
     private Optional<java.nio.file.Path> lookForHostRepo(String cloneUrl) {
         long session = templateDetailSession;
@@ -3661,7 +3661,7 @@ public class Tui {
                             (held, read) -> read.session() >= held.session() ? read : held);
                     // The view keeps the lines it drew while it looked
                     onUiThread.add(templateDetail::invalidate);
-                    needsRepaint.set(true);
+                    landed();
                 }
             }));
         }
@@ -4972,7 +4972,7 @@ public class Tui {
                 }
                 if (mode == Mode.WORKSHOP) workshopModal.update(summary);
             });
-        }, () -> needsRepaint.set(true));
+        }, this::landed);
     }
 
     /** The {@code v} dialog, over what the last poll found; the next tick polls again at once. */
@@ -5000,7 +5000,7 @@ public class Tui {
                 done.accept(new WorkshopModal.End(why, renamedTo.get(), destroyed.get(), sessionKept.get()));
                 workshopPolledAt = Long.MIN_VALUE / 2;
             });
-            needsRepaint.set(true);
+            landed();
         };
         Runnable removeSession = () -> {
             try {
@@ -5087,7 +5087,7 @@ public class Tui {
                     removeSession.run();
                 }, afterDestroy);
             });
-            needsRepaint.set(true);
+            landed();
         }));
     }
 
@@ -5101,7 +5101,7 @@ public class Tui {
                         }
                         @Override public void onUi(Runnable task) {
                             onUiThread.add(task);
-                            needsRepaint.set(true);
+                            landed();
                         }
                         @Override public void definitionsChanged() {
                             refreshDataAfterChange(instanceTableState);
