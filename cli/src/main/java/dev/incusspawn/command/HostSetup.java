@@ -1559,7 +1559,7 @@ class HostSetup {
     }
 
     static String configFile() {
-        return Environment.configDir().resolve("config.yaml").toString();
+        return InitCommand.configFile();
     }
 
     /** Whether the PREROUTING redirect was written and applied. */

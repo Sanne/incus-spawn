@@ -1972,7 +1972,7 @@ public class BuildCommand extends BaseCommand {
         // which would drop isx's words before it
         errorLine = errorLine == null ? null : scrubbed(errorLine.replace("\r\n", "\n").replace('\r', '\n'));
         // A missing virtiofsd is said with its fix, and the VM's state would only bury it (#3480)
-        boolean virtiofsdRefused = errorLine != null && NO_VIRTIOFSD_REFUSAL.matcher(errorLine).find() && Platform.isLinux();
+        boolean virtiofsdRefused = Platform.isLinux() && errorLine != null && NO_VIRTIOFSD_REFUSAL.matcher(errorLine).find();
         boolean noVirtiofsd = virtiofsdRefused && hostLacksVirtiofsd();
         if (noVirtiofsd) reportNoVirtiofsd(canonicalName);
         else if (virtiofsdRefused) errorOfLines(errorLine, RESTART_FOR_VIRTIOFSD);

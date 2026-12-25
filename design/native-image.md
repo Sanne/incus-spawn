@@ -483,6 +483,9 @@ The guards above see only what analysis and the heap show, and a lookup at run t
 
 `Platform` stays initialized at build time and caches `IS_MAC_OS` and `IS_LINUX` as `static final boolean` primitives derived from `OS_NAME`.
 So GraalVM points-to analysis constant-folds every `Platform.isMacOS()` and `Platform.isLinux()` guard and prunes dead OS-specific classes, such as `VmManager` and `java.net.http` on Linux `isx-proxy`.
+Production entry points in `InitCommand` branch directly on `Platform.isMacOS()` into macOS-only and Linux-only helpers instead of passing a boolean through a shared non-inlined method, so GraalVM prunes `HostSetup`, `UfwScript` and `HostWriteTuningCheck` from the macOS CLI binary while keeping the boolean-parameterized helpers for cross-platform unit tests.
+A platform branch calls a method of its own rather than reading a `static final` object of the other platform's class in place, such as `HostSetup.CONTAINER_MARKERS`.
+GraalVM folds such a field while it parses the method, before it drops the dead branch, and the fold alone makes the class reachable.
 
 ## Java deserialization is not compiled in
 

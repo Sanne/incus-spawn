@@ -190,7 +190,7 @@ public class InitCommand extends BaseCommand {
      */
     static final int BRIDGE_DNS_ATTEMPTS = 3;
 
-    private HostSetup host;
+    private Object host;
     private int totalSteps;
     /** Whether {@link #totalSteps} is final: until Credential Setup, the credentials chosen may still add to it. */
     private boolean totalKnown = true;
@@ -606,7 +606,7 @@ public class InitCommand extends BaseCommand {
                         + OutputFormat.oneLine(only) + "' does not ask");
             }
             checkAnswers();
-            return CommandResult.valueOf(runOne(only));
+            return CommandResult.valueOf(Platform.isMacOS() ? runOneMacOs(only) : runOne(only));
         }
         if (plan) {
             if (all) throw new IllegalArgumentException("--plan already reads every step; run it without --all");
@@ -705,7 +705,7 @@ public class InitCommand extends BaseCommand {
         // client that failed to connect keeps failing: it is made then, and null until it is
         if (!(firstRun && Platform.isMacOS())) this.incus = RuntimeServices.incus();
         if (Platform.isMacOS()) {
-            return firstRun ? runFirstRun(true) : doMacOsInit();
+            return firstRun ? runMacOsFirstRun() : doMacOsInit();
         }
         if (!requireLinux()) {
             return CommandResult.valueOf(1);
@@ -715,7 +715,7 @@ public class InitCommand extends BaseCommand {
             var waiting = privilegedStepsLeft();
             if (waiting != null) return waiting;
         }
-        if (firstRun) return runFirstRun(false);
+        if (firstRun) return runLinuxFirstRun();
         return runLinuxAgain(continued);
     }
 
@@ -1100,8 +1100,8 @@ public class InitCommand extends BaseCommand {
         printSetupBanner("About 2 minutes.", null);
         var servicesInstalled = new AtomicBoolean();
 
-        runSteps(macOsSetup(), finalSteps(macOsServicesStep(servicesInstalled), true));
-        offerMenu();
+        runSteps(macOsSetup(), macOsFinalSteps(macOsServicesStep(servicesInstalled)));
+        offerMacOsMenu();
 
         printCompletionBox(macOsClosingSteps(servicesInstalled.get()));
         return CommandResult.SUCCESS;
@@ -1337,16 +1337,23 @@ public class InitCommand extends BaseCommand {
     /** Whether {@link #requireInit} started this run for another command, which then carries on: no menu. */
     boolean automatic;
 
-    /** The step of {@link #DEFERRED} named {@code id}. */
-    InitStep deferredStep(String id) {
+    /** The macOS subset of {@link #DEFERRED}: no {@code podman}, so macOS binaries prune {@code HostSetup}. */
+    private static final List<String> DEFERRED_MACOS = List.of("credentials", "search-paths", "code-directories", "mcp");
+
+    /** The step of {@link #DEFERRED_MACOS} named {@code id}. */
+    InitStep deferredStepMacOs(String id) {
         return switch (id) {
             case "credentials" -> credentialSetup();
             case "mcp" -> mcpStep();
             case "search-paths" -> searchPathsStep();
             case "code-directories" -> codeDirectoriesStep();
-            case "podman" -> podmanStep();
             default -> throw new IllegalArgumentException(id);
         };
+    }
+
+    /** The step of {@link #DEFERRED} named {@code id}. */
+    InitStep deferredStep(String id) {
+        return id.equals("podman") ? podmanStep() : deferredStepMacOs(id);
     }
 
     /**
@@ -1356,10 +1363,18 @@ public class InitCommand extends BaseCommand {
      * @return the exit code
      */
     int runOne(String id) throws Exception {
+        return runOne(id, deferred(), this::deferredStep);
+    }
+
+    private int runOneMacOs(String id) throws Exception {
+        return runOne(id, DEFERRED_MACOS, this::deferredStepMacOs);
+    }
+
+    private int runOne(String id, List<String> allowed, java.util.function.Function<String, InitStep> lookup) throws Exception {
         alone = true;
-        if (!deferred().contains(id)) {
+        if (!allowed.contains(id)) {
             BuildOutput.error(format("'%s' is not a step that runs alone.", line(id)),
-                    literal("These steps run alone:"), format("%s.", line(String.join(", ", deferred()))));
+                    literal("These steps run alone:"), format("%s.", line(String.join(", ", allowed))));
             return 1;
         }
         if (id.equals("credentials")) {
@@ -1377,28 +1392,41 @@ public class InitCommand extends BaseCommand {
         currentStep = 0;
         totalSteps = 1;
         totalKnown = true;
-        begin(deferredStep(id));
+        begin(lookup.apply(id));
         return 0;
+    }
+
+    @FunctionalInterface
+    private interface StepRunner {
+        int run(String id) throws Exception;
     }
 
     /** The menu of {@link #DEFERRED} on a re-run at a terminal, until the person presses Enter. */
     void offerMenu() throws Exception {
+        offerMenu(deferred(), this::deferredStep, this::runOne);
+    }
+
+    private void offerMacOsMenu() throws Exception {
+        offerMenu(DEFERRED_MACOS, this::deferredStepMacOs, this::runOneMacOs);
+    }
+
+    private void offerMenu(List<String> allowed, java.util.function.Function<String, InitStep> lookup, StepRunner runner) throws Exception {
         if (!rerun || automatic) return;
         var prompts = prompts();
         if (prompts == null) return;
         while (true) {
-            var entries = planEntries(deferred().stream().map(this::deferredStep).toList());
+            var entries = planEntries(allowed.stream().map(lookup).toList());
             try (var ignored = BuildOutput.section("More setup, each step also run alone as 'isx init <step>'")) {
                 for (int i = 0; i < entries.size(); i++) menuLines(i + 1, entries.get(i)).forEach(prompts::say);
                 var answer = readInput(prompts.ask("Step to run, by number or name, or Enter to finish: "));
                 if (answer.isEmpty()) return;
-                var id = menuChoice(answer, deferred());
+                var id = menuChoice(answer, allowed);
                 if (id == null) {
                     prompts.say("Type a number from 1 to " + entries.size() + ", or a step's name.");
                     continue;
                 }
                 try {
-                    runOne(id);
+                    runner.run(id);
                 } catch (Exception e) {
                     // One step failing leaves init done and the menu open for the others
                     BuildOutput.error(lines(failure(e)));
@@ -1632,7 +1660,30 @@ public class InitCommand extends BaseCommand {
      * is a setting to config.yaml and passed the rest in {@link #ANSWERS_ENV}.
      */
     CommandResult runFirstRun(boolean macOs) throws Exception {
-        macOsRun = macOs;
+        return macOs ? runMacOsFirstRun() : runLinuxFirstRun();
+    }
+
+    private CommandResult runMacOsFirstRun() throws Exception {
+        macOsRun = true;
+        try {
+            printFirstRunIntro(true, false);
+            // Before the pause: the base image comes down while the person reads the welcome
+            startDownloadsAhead(null);
+            if (!waitToBegin()) return CommandResult.valueOf(0);
+            askFirstRunQuestions(() -> {});
+            printQuestionsDone(true);
+            if (!startIncusVm()) return CommandResult.valueOf(1);
+            var servicesInstalled = new AtomicBoolean();
+            var waiting = runFirstRunPlumbing(macOsFirstRunPlumbing(servicesInstalled), 0);
+            if (waiting != null) return waiting;
+            return finishFirstRun(true, servicesInstalled.get(), false);
+        } finally {
+            downloadsAhead.forEach(BackgroundDownloads::close);
+        }
+    }
+
+    private CommandResult runLinuxFirstRun() throws Exception {
+        macOsRun = false;
         var continued = continuedInGroup();
         try {
             if (continued) {
@@ -1642,58 +1693,63 @@ public class InitCommand extends BaseCommand {
                 // The provider its parent asked for, which the first template it writes names (#2536)
                 agentParams = answers.agentParams();
             } else {
-                printFirstRunIntro(macOs);
+                printFirstRunIntro(false, asksAboutPodman());
                 // Before the pause: the base image comes down while the person reads the welcome
                 startDownloadsAhead(null);
                 if (!waitToBegin()) return CommandResult.valueOf(0);
-                askFirstRunQuestions();
-                printQuestionsDone(macOs);
-                if (macOs && !startIncusVm()) return CommandResult.valueOf(1);
-                if (!macOs && !noSudo) {
+                askFirstRunQuestions(this::offerUserNamespaces);
+                printQuestionsDone(false);
+                if (!noSudo) {
                     // The one sudo prompt the intro promised, said before it asks (#2528)
                     BuildOutput.gap();
                     if (!sudoFirst()) return CommandResult.valueOf(1);
                 }
             }
             var servicesInstalled = new AtomicBoolean();
-            // The plumbing's gateway save stops on a config.yaml that does not parse, but only after earlier
-            // steps ran: check here first, since a continuation under sg, or a file edited while sudo and
-            // the install ran, was never read strictly
-            firstRunConfig();
-            try {
-                // A continuation starts after Incus Installation, which its parent ran
-                // The dependencies open the block of setup, which a continuation enters after Incus Installation
-                var steps = firstRunPlumbing(macOs, servicesInstalled);
-                if (!macOs && !noSudo && !continued) steps.addFirst(dependencies());
-                runPlumbing(steps, !macOs && continued ? 1 : 0);
-                // The paths and settings the steps wrote are in the log, not on the screen (#2528)
-                var log = Environment.clientLogFile().toString();
-                var home = System.getProperty("user.home");
-                BuildOutput.note("Details of this setup are in its log:");
-                BuildOutput.step(line(log.startsWith(home + "/") ? "~" + log.substring(home.length()) : log));
-            } catch (WaitingOnPerson waiting) {
-                return handOver(waiting.changes);
-            } catch (Exception e) {
-                // The failure is reported by the command; what to do about a run that stopped half way is said here
-                BuildOutput.step("Setup stopped before it finished.");
-                // Only what this run kept is named: an account counts when one was given or was there (#2528)
-                var accounts = answers != null && (!answers.noGitHub() || chosenAgent != null && !answers.noCredential());
-                var restart = "Fix the error below, then run 'isx init' again.";
-                if (chosenAgent != null && accounts) {
-                    Lines.step("Your agent and your accounts are saved. " + restart
-                            + " Enter keeps your agent, and it asks only for the accounts you skipped.");
-                } else if (chosenAgent != null) {
-                    Lines.step("Your agent is saved. " + restart + " Enter keeps your agent.");
-                } else if (accounts) {
-                    Lines.step("Your accounts are saved. " + restart + " It asks its questions again, and keeps those accounts.");
-                } else {
-                    Lines.step(restart + " It asks its questions again.");
-                }
-                throw e;
-            }
-            return finishFirstRun(macOs, servicesInstalled.get(), continued);
+            // A continuation starts after Incus Installation, which its parent ran
+            // The dependencies open the block of setup, which a continuation enters after Incus Installation
+            var steps = linuxFirstRunPlumbing(servicesInstalled);
+            if (!noSudo && !continued) steps.addFirst(dependencies());
+            var waiting = runFirstRunPlumbing(steps, continued ? 1 : 0);
+            if (waiting != null) return waiting;
+            return finishFirstRun(false, servicesInstalled.get(), continued);
         } finally {
             downloadsAhead.forEach(BackgroundDownloads::close);
+        }
+    }
+
+    private CommandResult runFirstRunPlumbing(List<InitStep> steps, int done) throws Exception {
+        // The plumbing's gateway save stops on a config.yaml that does not parse, but only after earlier
+        // steps ran: check here first, since a continuation under sg, or a file edited while sudo and
+        // the install ran, was never read strictly
+        firstRunConfig();
+        try {
+            runPlumbing(steps, done);
+            // The paths and settings the steps wrote are in the log, not on the screen (#2528)
+            var log = Environment.clientLogFile().toString();
+            var home = System.getProperty("user.home");
+            BuildOutput.note("Details of this setup are in its log:");
+            BuildOutput.step(line(log.startsWith(home + "/") ? "~" + log.substring(home.length()) : log));
+            return null;
+        } catch (WaitingOnPerson waiting) {
+            return handOver(waiting.changes);
+        } catch (Exception e) {
+            // The failure is reported by the command; what to do about a run that stopped half way is said here
+            BuildOutput.step("Setup stopped before it finished.");
+            // Only what this run kept is named: an account counts when one was given or was there (#2528)
+            var accounts = answers != null && (!answers.noGitHub() || chosenAgent != null && !answers.noCredential());
+            var restart = "Fix the error below, then run 'isx init' again.";
+            if (chosenAgent != null && accounts) {
+                Lines.step("Your agent and your accounts are saved. " + restart
+                        + " Enter keeps your agent, and it asks only for the accounts you skipped.");
+            } else if (chosenAgent != null) {
+                Lines.step("Your agent is saved. " + restart + " Enter keeps your agent.");
+            } else if (accounts) {
+                Lines.step("Your accounts are saved. " + restart + " It asks its questions again, and keeps those accounts.");
+            } else {
+                Lines.step(restart + " It asks its questions again.");
+            }
+            throw e;
         }
     }
 
@@ -1712,6 +1768,11 @@ public class InitCommand extends BaseCommand {
      * banner.
      */
     void printFirstRunIntro(boolean macOs) {
+        macOsRun = macOs;
+        printFirstRunIntro(macOs, !macOs && asksAboutPodman());
+    }
+
+    private void printFirstRunIntro(boolean macOs, boolean askPodman) {
         macOsRun = macOs;
         // Only a computer where init completed is a re-run: a config.yaml written by 'isx account
         // add', or by a first run that stopped, still gets the map
@@ -1734,7 +1795,7 @@ public class InitCommand extends BaseCommand {
             out.add(boxLine(concat(literal(INTRO_INDENT), row)));
         }
         out.add(boxLine());
-        var stages = List.of(introQuestions(questions, asksAboutPodman(), asksAboutVmMemory()), introSetup(macOs, noSudo),
+        var stages = List.of(introQuestions(questions, askPodman, asksAboutVmMemory()), introSetup(macOs, noSudo),
                 "Your agent is ready to open in an instance: its own isolated Linux system.");
         for (int n = 0; n < stages.size(); n++) {
             var lines = Lines.wrap(stages.get(n), BOX_WIDTH - 2 * INTRO_INDENT.length() - INTRO_INDENT.length());
@@ -1961,6 +2022,10 @@ public class InitCommand extends BaseCommand {
      * later follow, and a step whose answer flag was given runs with that answer.
      */
     void askFirstRunQuestions() throws Exception {
+        askFirstRunQuestions(this::offerUserNamespaces);
+    }
+
+    private void askFirstRunQuestions(Runnable offerPodman) throws Exception {
         currentStep = 0;
         // Its questions use the first run's words, and leave some questions to later (#2528)
         firstRun = true;
@@ -2095,7 +2160,7 @@ public class InitCommand extends BaseCommand {
                 }
                 totalKnown = true;
             }
-            offerUserNamespaces();
+            offerPodman.run();
             if (askVmMemory) begin(vmMemoryStep());
             for (var step : later) begin(step);
             if (askServices) {
@@ -2981,8 +3046,18 @@ public class InitCommand extends BaseCommand {
      * that asks nothing. DNS is among them, since no step before it adds a search path.
      */
     List<InitStep> firstRunPlumbing(boolean macOs, AtomicBoolean installed) {
-        var steps = new ArrayList<>(macOs ? macOsSetup() : linuxSetup());
-        steps.addAll(List.of(gitRemoteHelper(), dnsStep(), macOs ? macOsServicesStep(installed) : proxyServiceStep(installed)));
+        return macOs ? macOsFirstRunPlumbing(installed) : linuxFirstRunPlumbing(installed);
+    }
+
+    private List<InitStep> macOsFirstRunPlumbing(AtomicBoolean installed) {
+        var steps = new ArrayList<>(macOsSetup());
+        steps.addAll(List.of(gitRemoteHelper(), dnsStep(), macOsServicesStep(installed)));
+        return steps;
+    }
+
+    private List<InitStep> linuxFirstRunPlumbing(AtomicBoolean installed) {
+        var steps = new ArrayList<>(linuxSetup());
+        steps.addAll(List.of(gitRemoteHelper(), dnsStep(), proxyServiceStep(installed)));
         return steps;
     }
 
@@ -3645,16 +3720,20 @@ public class InitCommand extends BaseCommand {
 
     /** The steps both platforms end with, the last being {@code service}. */
     List<InitStep> finalSteps(InitStep service) {
-        return finalSteps(service, false);
+        return linuxFinalSteps(service);
     }
 
     /** {@link #finalSteps(InitStep)} on {@code macOs}'s platform, whose walk has no Podman step. */
     List<InitStep> finalSteps(InitStep service, boolean macOs) {
-        var steps = new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep()));
-        if (!macOs) steps.add(podmanStep());
-        steps.add(dnsStep());
-        steps.add(service);
-        return steps;
+        return macOs ? macOsFinalSteps(service) : linuxFinalSteps(service);
+    }
+
+    private List<InitStep> macOsFinalSteps(InitStep service) {
+        return new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep(), dnsStep(), service));
+    }
+
+    private List<InitStep> linuxFinalSteps(InitStep service) {
+        return new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep(), podmanStep(), dnsStep(), service));
     }
 
     InitStep dnsStep() {
@@ -3963,7 +4042,7 @@ public class InitCommand extends BaseCommand {
     /** The Linux host configuration steps; they read this init's Incus client when they run. */
     HostSetup host() {
         if (host == null) host = new HostSetup(this);
-        return host;
+        return (HostSetup) host;
     }
 
     /** {@code isx doctor}'s remedy for a bridge subnet conflict (#1203); see {@link #moveBridgeOff}. */
@@ -4966,22 +5045,30 @@ public class InitCommand extends BaseCommand {
      * credentials and the last steps.
      */
     List<InitStep> planSteps() {
-        return planSteps(Platform.isMacOS());
+        return Platform.isMacOS() ? macOsPlanSteps() : linuxPlanSteps();
     }
 
     List<InitStep> planSteps(boolean macOS) {
+        return macOS ? macOsPlanSteps() : linuxPlanSteps();
+    }
+
+    private List<InitStep> macOsPlanSteps() {
         var steps = new ArrayList<InitStep>();
-        if (macOS) {
-            steps.add(incusVm());
-            steps.addAll(macOsSetup());
-        } else {
-            steps.add(dependencies());
-            steps.addAll(linuxSetup());
-        }
+        steps.add(incusVm());
+        steps.addAll(macOsSetup());
         steps.add(credentialSetup());
         steps.add(gitRemoteHelper());
-        steps.addAll(finalSteps(macOS ? macOsServicesStep(new AtomicBoolean())
-                : proxyServiceStep(new AtomicBoolean()), macOS));
+        steps.addAll(macOsFinalSteps(macOsServicesStep(new AtomicBoolean())));
+        return steps;
+    }
+
+    private List<InitStep> linuxPlanSteps() {
+        var steps = new ArrayList<InitStep>();
+        steps.add(dependencies());
+        steps.addAll(linuxSetup());
+        steps.add(credentialSetup());
+        steps.add(gitRemoteHelper());
+        steps.addAll(linuxFinalSteps(proxyServiceStep(new AtomicBoolean())));
         return steps;
     }
 
@@ -5076,13 +5163,18 @@ public class InitCommand extends BaseCommand {
         return InitPlan.Assessment.of(changes);
     }
 
+    /** Where config.yaml is, as a plan names it. */
+    static String configFile() {
+        return Environment.configDir().resolve("config.yaml").toString();
+    }
+
     /**
      * What a step that asks for directories would offer: adding some when there are none, and
      * {@code offers} besides. Nothing needs it, so a step with something to offer is optional.
      */
     private static InitPlan.Assessment planPathList(List<String> paths, List<InitPlan.Change> offers, String what) {
         var changes = new ArrayList<>(offers);
-        if (paths.isEmpty()) changes.add(InitPlan.Change.write("Add the " + what + " you name", InitPlan.Who.NONE, HostSetup.configFile()));
+        if (paths.isEmpty()) changes.add(InitPlan.Change.write("Add the " + what + " you name", InitPlan.Who.NONE, configFile()));
         var state = changes.isEmpty() ? InitPlan.State.DONE : InitPlan.State.OPTIONAL;
         return new InitPlan.Assessment(state, true, changes, null);
     }
@@ -5266,7 +5358,7 @@ public class InitCommand extends BaseCommand {
         var changes = new ArrayList<InitPlan.Change>();
         String note = null;
         if (incus == null) {
-            changes.add(InitPlan.Change.write("Record the bridge's gateway", InitPlan.Who.NONE, HostSetup.configFile()));
+            changes.add(InitPlan.Change.write("Record the bridge's gateway", InitPlan.Who.NONE, configFile()));
             note = "The VM is not running, so what Incus holds is read once it is.";
         } else {
             if (!incus.networkExists(dev.incusspawn.incus.BridgeAddress.BRIDGE)) {
@@ -5274,7 +5366,7 @@ public class InitCommand extends BaseCommand {
             }
             var gatewayIp = ProxyConfig.resolveGatewayIp(incus);
             if (!gatewayIp.equals(SpawnConfig.load().getIncusBridgeGateway())) {
-                changes.add(InitPlan.Change.write("Record the bridge's gateway " + gatewayIp, InitPlan.Who.NONE, HostSetup.configFile()));
+                changes.add(InitPlan.Change.write("Record the bridge's gateway " + gatewayIp, InitPlan.Who.NONE, configFile()));
             }
         }
         if (!CertificateAuthority.exists()) {
