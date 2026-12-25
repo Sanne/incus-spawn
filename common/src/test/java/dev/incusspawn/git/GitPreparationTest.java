@@ -534,6 +534,46 @@ class GitPreparationTest {
         assertEquals(List.of(), PreparationGit.children(cache.resolve("work")));
     }
 
+    @Execution(CONCURRENT) @Test void aStaleCacheMissWithoutConcurrentPublicationSkipsSecondLsRemote() throws Exception {
+        start();
+        var url = server.url(remote);
+        try (var first = prepare(host, null)) { }
+        commitBinary(remote, "advances remote past cached snapshot");
+        var phases = new ArrayList<String>();
+        var refs = preparation.readRemote(url, null, phases::add);
+        phases.clear();
+        try (var next = preparation.prepare(new GitPreparation.Request(url, null, null), refs, phases::add)) {
+            assertEquals("incremental clean snapshot", next.strategy());
+            sameObjects(remote, next.repository());
+        }
+        assertFalse(phases.contains("Reading remote refs"),
+                "no concurrent publication occurred after readRemote, so prepare should not run a second ls-remote: " + phases);
+    }
+
+    @Execution(CONCURRENT) @Test void aDefaultBranchRenamedAfterTheEarlyReadIsStillPrepared() throws Exception {
+        start();
+        var url = server.url(remote);
+        try (var first = prepare(host, null)) { }
+        commitBinary(remote, "makes the early read miss");
+        var refs = preparation.readRemote(url, null, s -> {});
+        git(remote, "branch", "-m", "main", "renamed");
+        try (var next = preparation.prepare(new GitPreparation.Request(url, null, null), refs, s -> {})) {
+            assertTrue(next.matchesAdvertisement(guestReading(null)));
+        }
+    }
+
+    @Execution(CONCURRENT) @Test void anEarlyReadThatNamedNoBranchIsReadAgain() throws Exception {
+        start();
+        var url = server.url(remote);
+        try (var first = prepare(host, null)) { }
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/unborn");
+        var refs = preparation.readRemote(url, null, s -> {});
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/main");
+        try (var next = preparation.prepare(new GitPreparation.Request(url, null, null), refs, s -> {})) {
+            assertEquals("cached clean snapshot", next.strategy());
+        }
+    }
+
     @Execution(CONCURRENT) @Test void anUnchangedRemoteWithAnotherRefEndingInHeadIsACacheHit() throws Exception {
         // ls-remote's HEAD pattern also matches refs/remotes/origin/HEAD, which mirrors advertise.
         git(remote, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/stable");

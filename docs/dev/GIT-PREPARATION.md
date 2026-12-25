@@ -142,9 +142,14 @@ Each pin has a snapshot of its own; templates asking for the same ref of the sam
 Unborn or detached HEAD advertisements cannot produce a snapshot without a pin, since they name no branch.
 A remote failure does not authorize an offline snapshot.
 The early advertisement only decides a cache hit, so a hit costs one `ls-remote` however long the guest's check and the limiter took.
-On a miss with a snapshot to refresh, the host reads the advertisement again under the cache entry's writer lock before it fetches.
-A concurrent build's publication of that advertisement still hits.
-A push after the early read costs this build an incremental refresh, never a full host clone.
+On a miss with a snapshot to refresh, the host reads the advertisement again only when another build published a snapshot of this entry after the early reading, or when that reading named no ref to fetch.
+It does so under the cache entry's writer lock, before it fetches, so a concurrent build's publication of what the remote shows now still hits.
+Any other miss goes straight to the fetch, which saves a round trip to the remote.
+A push after the early read still costs this build an incremental refresh, never a full host clone, since the fetch names the ref and not the ID that was read.
+When that fetch fails, the host reads the advertisement again before it rebuilds, so a default branch renamed after the early reading is prepared under its new name.
+What this gives up is a default branch that the remote switches after the early reading while the old one still exists, when the template requests no branch.
+The host then prepares the old default branch, the guest's reading names the new one, and the guest clones from the network.
+The clone is correct but slower, and the next preparation reads the new default branch.
 A cold fetch or a host refresh may observe a newer remote state than the preceding advertisement; its snapshot records its actual repository bytes, never the earlier advertisement.
 
 The snapshot carries a SHA-256 seal over its entire file inventory and contents, bound to its URL/policy key.
