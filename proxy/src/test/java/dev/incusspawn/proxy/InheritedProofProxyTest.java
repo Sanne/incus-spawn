@@ -42,6 +42,7 @@ class InheritedProofProxyTest {
 
     private static final String API = "api.github.com";
     private static final String GIT = "github.com";
+    private static final String CLAUDE = "api.anthropic.com";
     /** The secret the outer isx gave the machine this proxy runs on. */
     private static final String PARENT_SECRET = "11".repeat(32);
     /** The secret this proxy's own isx gave the instance that asks. */
@@ -79,10 +80,13 @@ class InheritedProofProxyTest {
         System.setProperty(InheritedProof.SECRET_FILE_PROPERTY, secretFile.toString());
 
         vertx = Vertx.vertx(new VertxOptions().setAddressResolverOptions(new AddressResolverOptions()
-                .setHostsValue(Buffer.buffer("127.0.0.1 " + API + "\n"))));
+                .setHostsValue(Buffer.buffer("127.0.0.1 " + API + " " + CLAUDE + "\n"))));
         var ca = CertificateAuthority.loadOrCreate();
         apiUpstream = upstream(ca, API);
         apiUpstream.webSocketHandler(ws -> {
+            var key = ws.headers().get("x-api-key");
+            if (key != null) received.put("ws:" + ws.path() + "#x-api-key", key);
+            // Last: openSocket waits for this entry
             var auth = ws.headers().get("Authorization");
             received.put("ws:" + ws.path(), auth == null ? "" : auth);
             ws.close();
@@ -142,6 +146,7 @@ class InheritedProofProxyTest {
         ContainerTls.startInBackground(proxy);
         proxy.overrideUpstream(API, "127.0.0.1", apiPort);
         proxy.overrideUpstream(GIT, "127.0.0.1", gitPort);
+        proxy.overrideUpstream(CLAUDE, "127.0.0.1", apiPort);
         var registry = new InstanceRegistry(new IncusClient() {
             @Override
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
@@ -354,9 +359,26 @@ class InheritedProofProxyTest {
     void aWebSocketPresentsTheParentsProofToo() throws Exception {
         serve(INNER_ACCOUNT, pinned("inherit"));
 
+        openSocket(API, "Authorization", "token " + INSTANCE_PROOF);
+
+        assertEquals("token " + PARENT_PROOF, received.get("ws:/socket"));
+    }
+
+    /** Removed from {@code x-api-key} for an account with no credential (#3629), but never when inherited. */
+    @Test
+    void aClaudeWebSocketPresentsTheParentsProofInItsKeyHeader() throws Exception {
+        serve("claude:\n  default: inherit\n", "");
+
+        openSocket(CLAUDE, "x-api-key", "sk-ant-isx_" + ProofToken.derive(INSTANCE_SECRET, "claude"));
+
+        assertEquals("sk-ant-isx_" + ProofToken.derive(PARENT_SECRET, "claude"), received.get("ws:/socket#x-api-key"));
+    }
+
+    /** Opens a WebSocket to {@code host} through the proxy and waits until upstream has its headers. */
+    private void openSocket(String host, String header, String value) throws Exception {
         var options = new WebSocketConnectOptions()
-                .setHost(API).setPort(proxy.mitmPort()).setSsl(true).setURI("/socket")
-                .addHeader("Authorization", "token " + INSTANCE_PROOF);
+                .setHost(host).setPort(proxy.mitmPort()).setSsl(true).setURI("/socket")
+                .addHeader(header, value);
         var wsClient = vertx.createWebSocketClient(new WebSocketClientOptions().setSsl(true).setTrustAll(true).setVerifyHost(false));
         try {
             wsClient.connect(options).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
@@ -364,8 +386,6 @@ class InheritedProofProxyTest {
         } finally {
             wsClient.close();
         }
-
-        assertEquals("token " + PARENT_PROOF, received.get("ws:/socket"));
     }
 
     @Test

@@ -936,6 +936,14 @@ class CredentialProofProxyTest {
         }
     }
 
+    /** A Vertex account has nothing to put in {@code x-api-key}, so the proof that came in it goes no further (#3629). */
+    @Test void aWebSocketOnAVertexAccountDoesNotCarryTheProofUpstream() throws Exception {
+        serve(claude("vertex"));
+        assertNull(request(true, ANTHROPIC, "x-api-key", ProofTestSupport.token("claude", "sk-ant-")).key());
+        assertEquals("sk-ant-real-inner-account",
+                request(true, ANTHROPIC, "x-api-key", "sk-ant-real-inner-account").key(), "a key of the guest's own is its own");
+    }
+
     @Test void theGitBasicPasswordCarriesTheSameProof() throws Exception {
         serve(claude("api-key"));
         var basic = "Basic " + Base64.getEncoder().encodeToString(("x-access-token:"

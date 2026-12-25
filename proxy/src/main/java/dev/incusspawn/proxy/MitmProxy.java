@@ -2410,13 +2410,8 @@ public class MitmProxy {
             // Only model calls are served there (relayGeminiOnVertex); the proof never leaves either way
             options.removeHeader("x-goog-api-key");
         } else if (ANTHROPIC_DOMAINS.contains(domain)) {
-            if (!credentials.oauthToken().isBlank()) {
-                options.putHeader("Authorization", "Bearer " + credentials.oauthToken());
-                options.removeHeader("x-api-key");
-            } else if (!credentials.anthropicApiKey().isBlank()) {
-                options.putHeader("x-api-key", credentials.anthropicApiKey());
-                options.removeHeader("Authorization");
-            }
+            // Never null: an authorized request carried its proof in a header, copied here
+            injectAnthropicAuth(options.getHeaders(), credentials);
         } else {
             var tp = findToolProxy(ctx.routing(), domain, options.getURI());
             if (tp != null && provesOrWarn(ctx, tp)) {
@@ -3154,16 +3149,7 @@ public class MitmProxy {
                         return Future.succeededFuture(false);
                     });
         } else if (ANTHROPIC_DOMAINS.contains(domain)) {
-            if (!credentials.oauthToken().isBlank()) {
-                upReq.putHeader("Authorization", "Bearer " + credentials.oauthToken());
-                upReq.headers().remove("x-api-key");
-            } else if (!credentials.anthropicApiKey().isBlank()) {
-                upReq.putHeader("x-api-key", credentials.anthropicApiKey());
-                upReq.headers().remove("Authorization");
-            } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
-                // Inherited, it carries the proof presentInheritedProofs swaps
-                upReq.headers().remove("x-api-key");
-            }
+            injectAnthropicAuth(upReq.headers(), credentials);
         } else {
             var tp = findToolProxy(ctx.routing(), domain, upReq.getURI());
             if (tp != null && provesOrWarn(ctx, tp)) {
@@ -3175,6 +3161,20 @@ public class MitmProxy {
             }
         }
         return Future.succeededFuture(true);
+    }
+
+    /** The account's credential on an authorized call to Claude's own API, HTTP or WebSocket alike. */
+    private static void injectAnthropicAuth(io.vertx.core.MultiMap headers, ProxyCredentials credentials) {
+        if (!credentials.oauthToken().isBlank()) {
+            headers.set("Authorization", "Bearer " + credentials.oauthToken());
+            headers.remove("x-api-key");
+        } else if (!credentials.anthropicApiKey().isBlank()) {
+            headers.set("x-api-key", credentials.anthropicApiKey());
+            headers.remove("Authorization");
+        } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
+            // Inherited, it carries the proof presentInheritedProofs swaps
+            headers.remove("x-api-key");
+        }
     }
 
     /**
