@@ -47,25 +47,27 @@ class SupportBundleTest {
         assertTrue(policy.contains("tpl-java"), policy);
     }
 
-    /** Right after a rollover the bundle makes up a short client.log from the file before it, and only then. */
+    /** Right after a rollover the bundle makes up a short log from the file before it, and only then. */
     @Test
     @ExtendWith(IsolatedHome.class)
-    void aShortClientLogIsMadeUpFromTheOneBeforeIt() throws Exception {
-        var log = Environment.clientLogFile();
-        Files.createDirectories(log.getParent());
-        Files.writeString(RollingLog.older(log, 1), lines("old", SupportBundle.LOG_TAIL_LINES));
-        Files.writeString(log, lines("new", 3));
-        var bundle = new SupportBundle(Map.of());
-        bundle.addClientLog();
-        var previous = bundle.files().get("client.log.1");
-        assertEquals(SupportBundle.LOG_TAIL_LINES - 3, previous.lines().count(), "only the lines client.log lacks");
-        assertTrue(previous.endsWith("old " + SupportBundle.LOG_TAIL_LINES + "\n"), "the end of the older file");
-        assertEquals(List.of("client.log.1", "client.log"), List.copyOf(bundle.files().keySet()), "older lines first");
+    void aShortLogIsMadeUpFromTheOneBeforeIt() throws Exception {
+        for (var log : List.of(Environment.clientLogFile(), Environment.proxyLogFile())) {
+            var name = log.getFileName().toString();
+            Files.createDirectories(log.getParent());
+            Files.writeString(RollingLog.older(log, 1), lines("old", SupportBundle.LOG_TAIL_LINES));
+            Files.writeString(log, lines("new", 3));
+            var bundle = new SupportBundle(Map.of());
+            bundle.addRollingLog(log);
+            var previous = bundle.files().get(name + ".1");
+            assertEquals(SupportBundle.LOG_TAIL_LINES - 3, previous.lines().count(), "only the lines " + name + " lacks");
+            assertTrue(previous.endsWith("old " + SupportBundle.LOG_TAIL_LINES + "\n"), "the end of the older file");
+            assertEquals(List.of(name + ".1", name), List.copyOf(bundle.files().keySet()), "older lines first");
 
-        Files.writeString(log, lines("new", SupportBundle.LOG_TAIL_LINES));
-        bundle = new SupportBundle(Map.of());
-        bundle.addClientLog();
-        assertFalse(bundle.files().containsKey("client.log.1"), "a full tail needs no older file");
+            Files.writeString(log, lines("new", SupportBundle.LOG_TAIL_LINES));
+            bundle = new SupportBundle(Map.of());
+            bundle.addRollingLog(log);
+            assertFalse(bundle.files().containsKey(name + ".1"), "a full tail needs no older file");
+        }
     }
 
     @Test
@@ -79,7 +81,7 @@ class SupportBundleTest {
         Files.writeString(log, "https://bob:hun" + kept
                 + "x".repeat(SupportBundle.LOG_TAIL_BYTES - kept.length() - end.length()) + end);
         var bundle = new SupportBundle(Map.of());
-        bundle.addClientLog();
+        bundle.addRollingLog(log);
         assertEquals("last line\n", bundle.files().get("client.log"));
 
         // The cut line goes only after the scrub, which knows a private key by the header in it
@@ -88,7 +90,7 @@ class SupportBundleTest {
         Files.writeString(log, "https://bob:hun" + kept
                 + "x".repeat(SupportBundle.LOG_TAIL_BYTES - kept.length() - end.length()) + end);
         bundle = new SupportBundle(Map.of());
-        bundle.addClientLog();
+        bundle.addRollingLog(log);
         assertEquals("last line\n", bundle.files().get("client.log"));
     }
 
@@ -103,7 +105,7 @@ class SupportBundleTest {
             var body = "k".repeat(64) + "\n" + "k".repeat(64) + "\n" + armour + "END PRIVATE KEY" + armour + "\n";
             Files.writeString(log, "older\n" + header + "\n" + body + lines("new", SupportBundle.LOG_TAIL_LINES - 3));
             var bundle = new SupportBundle(Map.of());
-            bundle.addClientLog();
+            bundle.addRollingLog(log);
             var shown = bundle.files().get("client.log");
             assertFalse(shown.contains("kkk") || shown.contains("END"), shown.substring(0, 200));
             assertTrue(shown.endsWith("new " + (SupportBundle.LOG_TAIL_LINES - 3) + "\n") && shown.contains("new 1\n"), shown.substring(0, 200));

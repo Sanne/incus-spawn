@@ -2,16 +2,16 @@ package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.SecretRedactor;
+import dev.incusspawn.util.RollingLog;
 
 import java.io.IOException;
-import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.file.Files;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -129,6 +129,17 @@ public final class ProxyLog {
         stdout("  " + String.format("%-21s", flag) + " " + description);
     }
 
+    /** The size at which {@code proxy.log} rolls over, and how many older files it keeps ({@link RollingLog}). */
+    static final long CONSOLE_MAX_BYTES = 16L * 1024 * 1024;
+    static final int CONSOLE_KEPT = 2;
+    /** As above, for {@code proxy-lifecycle.log}. */
+    static final long LIFECYCLE_MAX_BYTES = 4L * 1024 * 1024;
+    static final int LIFECYCLE_KEPT = 2;
+
+    /** The sizes in use: a test sets small ones. */
+    static volatile long consoleMaxBytes = CONSOLE_MAX_BYTES;
+    static volatile long lifecycleMaxBytes = LIFECYCLE_MAX_BYTES;
+
     /**
      * From here on, everything the daemon writes to stdout and stderr also goes to {@code
      * logFile}: its whole console, which {@code isx proxy logs} follows. Warns, and goes on,
@@ -136,8 +147,8 @@ public final class ProxyLog {
      */
     public static void teeConsoleTo(Path logFile) {
         try {
-            Files.createDirectories(logFile.getParent());
-            OutputStream fileOut = new FileOutputStream(logFile.toFile(), true);
+            OutputStream fileOut = new RollingConsole(logFile);
+            fileOut.write(new byte[0]); // a file that cannot be written is said now, on the console
             var writer = asyncWriter;
             if (writer != null) {
                 fileOut = writer.asyncOutputStream(fileOut);
@@ -146,6 +157,29 @@ public final class ProxyLog {
             System.setErr(new PrintStream(new TeeOutputStream(System.err, fileOut), true));
         } catch (IOException e) {
             warn("Could not open log file " + logFile + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * The console's copy in {@code proxy.log}. Each write opens the file by name ({@link RollingLog#append}),
+     * so a write that fails costs that write alone, and one after another process rolled the file
+     * goes to the new one: a second proxy writes here too, before it finds its ports taken.
+     */
+    private static final class RollingConsole extends OutputStream {
+        private final Path file;
+
+        RollingConsole(Path file) {
+            this.file = file;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            write(new byte[]{(byte) b}, 0, 1);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            RollingLog.append(file, ByteBuffer.wrap(b, off, len), consoleMaxBytes, CONSOLE_KEPT);
         }
     }
 
@@ -249,23 +283,27 @@ public final class ProxyLog {
 
     private static void writeSync(Path path, String text) {
         try {
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, text,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (IOException ignored) {}
+            append(path, text);
+        } catch (IOException | RuntimeException ignored) {}
+    }
+
+    private static void append(Path path, String text) throws IOException {
+        RollingLog.append(path, ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)), lifecycleMaxBytes, LIFECYCLE_KEPT);
     }
 
     /**
      * Single background writer for both the lifecycle log and the console tee file: callers enqueue
      * without blocking on disk I/O, and bursts are coalesced into one write per drained batch.
      * What a full queue refuses is lost, and counted until a notice saying so is written to the
-     * file it was meant for: the lifecycle log for its lines, proxy.log for the console's.
+     * file it was meant for: the lifecycle log for its lines, proxy.log for the console's. A write
+     * to proxy.log that fails is counted the same way, and said once one succeeds again.
      */
     static final class AsyncWriter {
-        /** A file the console is copied to, with the writes to it the queue refused. */
+        /** A file the console is copied to, with the writes to it the queue refused and those that failed. */
         private static final class Tee {
             final OutputStream stream;
             final AtomicInteger dropped = new AtomicInteger();
+            final AtomicInteger failed = new AtomicInteger();
 
             Tee(OutputStream stream) {
                 this.stream = stream;
@@ -407,7 +445,9 @@ public final class ProxyLog {
                     try {
                         fc.tee().stream.write(fc.bytes());
                         pending.written.add(fc.tee());
-                    } catch (IOException ignored) {}
+                    } catch (IOException e) {
+                        fc.tee().failed.incrementAndGet();
+                    }
                 } else if (item instanceof CloseStream cs) {
                     tees.remove(cs.tee());
                     pending.written.remove(cs.tee());
@@ -447,18 +487,12 @@ public final class ProxyLog {
             pending.writeLines();
             // Read before the path, which enqueueLifecycle sets first; taken off only once written
             int lost = droppedLines.get();
-            if (lost > 0 && writeOk(droppedLinesPath, notice(lost, "log lines"))) {
+            if (lost > 0 && writeOk(droppedLinesPath, notice(lost, "log lines", QUEUE_FULL))) {
                 droppedLines.addAndGet(-lost);
             }
             for (var tee : tees) {
-                int chunks = tee.dropped.get();
-                if (chunks <= 0) continue;
-                try {
-                    tee.stream.write(notice(chunks, "writes of console output")
-                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    tee.dropped.addAndGet(-chunks);
-                    pending.written.add(tee);
-                } catch (IOException ignored) {}
+                writeNotice(tee, tee.dropped, QUEUE_FULL, pending);
+                writeNotice(tee, tee.failed, WRITE_FAILED, pending);
             }
             for (var tee : pending.written) {
                 try { tee.stream.flush(); } catch (IOException ignored) {}
@@ -466,18 +500,30 @@ public final class ProxyLog {
             pending.written.clear();
         }
 
-        private static String notice(int lost, String what) {
-            return now() + " [WARN] Dropped " + lost + " " + what
-                    + " while the log writer's queue was full" + System.lineSeparator();
+        /** Says in {@code tee}'s file how many writes {@code count} holds; they stay counted when that fails too. */
+        private static void writeNotice(Tee tee, AtomicInteger count, String why, Pending pending) {
+            int lost = count.get();
+            if (lost <= 0) return;
+            try {
+                tee.stream.write(notice(lost, "writes of console output", why).getBytes(StandardCharsets.UTF_8));
+                count.addAndGet(-lost);
+                pending.written.add(tee);
+            } catch (IOException ignored) {}
+        }
+
+        private static final String QUEUE_FULL = "while the log writer's queue was full";
+        private static final String WRITE_FAILED = "that could not be written to this file";
+
+        private static String notice(int lost, String what, String why) {
+            return now() + " [WARN] Dropped " + lost + " " + what + " " + why + System.lineSeparator();
         }
 
         private static boolean writeOk(Path path, String text) {
             if (path == null) return false;
             try {
-                Files.createDirectories(path.getParent());
-                Files.writeString(path, text, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                append(path, text);
                 return true;
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 return false;
             }
         }

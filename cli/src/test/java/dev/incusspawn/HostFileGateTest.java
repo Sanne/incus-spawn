@@ -68,7 +68,6 @@ class HostFileGateTest {
                     "hard-links a guest's socket, checks the new entry and renames it into place: an inode, not content (#1832)"),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ApiTrafficLog.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/SessionStore.java", LOCK),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyLog.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/LocalSkills.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", STAGING),

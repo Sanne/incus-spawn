@@ -645,7 +645,12 @@ public class ProxyCommand extends BaseCommand {
                     .print(out);
             out.println();
 
-            return LogFollower.follow(List.of("tail", "-f", logFile().toString()), "Failed to tail log file");
+            return LogFollower.follow(follower(logFile()), "Failed to tail log file");
+        }
+
+        /** Follows {@code log} by name ({@code -F}): it rolls over, and {@code -f} would stay on the renamed file. */
+        static List<String> follower(Path log) {
+            return List.of("tail", "-F", log.toString());
         }
 
         /**

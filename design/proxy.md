@@ -1678,6 +1678,14 @@ The proxy's lifecycle log and its `proxy.log` are not the event log, but they ar
 The queue is flushed on every exit the proxy makes itself, the forced one included, so the reason a proxy stopped reaches the proxy.log that `isx proxy start` shows.
 Console output leaves part of the queue free for lifecycle lines (`ProxyLog.AsyncWriter.keptForLines`), so a burst of `--debug` output does not push out a warning.
 A line or a console write the full queue refuses is lost, and a notice in the file it was meant for says how many were.
+Both files roll over by size through `RollingLog.append`, since a proxy runs for weeks and `--debug` writes a line per request.
+Their sizes and how many older files each keeps are constants of `ProxyLog` (`CONSOLE_MAX_BYTES` and `CONSOLE_KEPT` for `proxy.log`, `LIFECYCLE_MAX_BYTES` and `LIFECYCLE_KEPT` for the lifecycle log).
+This gives up the oldest lines: what is older than the last file kept is gone, sooner under `--debug`.
+Each write opens the file by name and closes it, on the writer thread, rather than keeping it open.
+A second proxy writes to the same `proxy.log` before it finds its ports taken, and may roll it, so a stream kept open would go on writing to the renamed file.
+A write that fails, on a full disk for example, costs that write alone, and the next one opens the file again.
+A notice in `proxy.log` then says how many console writes failed, since a proxy out of file descriptors cannot open the file to log that very error.
+The readers allow for a rollover: `isx proxy logs` follows the file by name, and `isx doctor --bundle` and the report of a foreground proxy's abnormal exit make up a short `proxy.log` from `proxy.log.1`.
 
 ## The socket transport: epoll on Linux
 On Linux the proxy runs Vert.x on Netty's native epoll transport, not Java NIO (#475).

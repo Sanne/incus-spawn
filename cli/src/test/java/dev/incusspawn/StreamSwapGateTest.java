@@ -40,6 +40,7 @@ class StreamSwapGateTest {
             Map.entry("common/src/test/java/dev/incusspawn/util/BuildOutputTest.java", "the terminal output's own rendering"),
             Map.entry("common/src/test/java/dev/incusspawn/util/OutputBindingTest.java", "that a binding writes no raw stream is what it tests"),
             Map.entry("common/src/test/java/dev/incusspawn/incus/IncusClientSmokeTest.java", "a guest's own output, passed through to the terminal"),
+            Map.entry("common/src/test/java/dev/incusspawn/proxy/ProxyLogTest.java", "that the daemon's raw streams are copied to proxy.log is what it tests"),
             Map.entry("proxy/src/test/java/dev/incusspawn/proxy/MitmTlsTest.java", PROXY_LOG),
             Map.entry("proxy/src/test/java/dev/incusspawn/proxy/VerifiedArtifactStoreTest.java", PROXY_LOG),
             Map.entry("proxy/src/test/java/dev/incusspawn/proxy/WebSocketProxyTest.java", PROXY_LOG));
