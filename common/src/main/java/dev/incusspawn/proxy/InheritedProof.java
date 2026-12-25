@@ -183,6 +183,6 @@ public final class InheritedProof {
                 + "[0-9a-f]{" + ProofToken.DIGEST_HEX_CHARS + "}(?![A-Za-z0-9._-])"));
     }
 
-    /** Compiled once per prefix: a swap is built for every request that inherits. */
+    /** Compiled once per prefix: every swap built, for any namespaces or seed, shares them. */
     private static final Map<String, Pattern> PATTERNS = new java.util.concurrent.ConcurrentHashMap<>();
 }

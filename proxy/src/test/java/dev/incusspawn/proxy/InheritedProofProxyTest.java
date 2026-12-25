@@ -228,6 +228,8 @@ class InheritedProofProxyTest {
     @Test
     void theParentsCurrentSecretIsTheOneProved() throws Exception {
         serve(INNER_ACCOUNT, pinned("inherit"));
+        assertEquals(200, send(API, "/before", "token " + INSTANCE_PROOF));
+        assertEquals("token " + PARENT_PROOF, received.get("/before"));
         // The parent was started again: a new secret, with this proxy still running
         var rotated = "33".repeat(32);
         Files.writeString(secretFile, rotated + "\n");
@@ -236,6 +238,20 @@ class InheritedProofProxyTest {
         assertEquals(200, send(API, "/user", "token " + INSTANCE_PROOF));
 
         assertEquals("token gho_isx_" + ProofToken.derive(rotated, "github"), received.get("/user"));
+        assertEquals(1, proxy.cachedInheritedSwaps(), "the superseded secret's swap is dropped");
+    }
+
+    /** Each namespace has a swap of its own: the first one's would leave the second's proof as it is. */
+    @Test
+    void anInstanceThatInheritsTwoNamespacesPresentsTheParentsProofForEach() throws Exception {
+        serve(INNER_ACCOUNT + "claude:\n  default: inherit\n", pinned("inherit"));
+
+        assertEquals(200, send(API, "/github", "token " + INSTANCE_PROOF));
+        assertEquals(200, send(CLAUDE, "/claude",
+                "Bearer sk-ant-oat01-isx_" + ProofToken.derive(INSTANCE_SECRET, "claude")));
+
+        assertEquals("token " + PARENT_PROOF, received.get("/github"));
+        assertEquals("Bearer sk-ant-oat01-isx_" + ProofToken.derive(PARENT_SECRET, "claude"), received.get("/claude"));
     }
 
     @Test

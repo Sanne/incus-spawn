@@ -241,6 +241,7 @@ Key design:
   A Claude build for `inherit` takes the API-key form (`ClaudeSetup.envEntries` with no account).
   `ProxyCredentials.inheritedNamespaces` carries the namespaces resolved to it.
   `MitmProxy.contextFor` builds an `InheritedProof.Swap` for those a request's domain spends (`namespacesForDomain`), from the parent's credential seed in `/run/isx/credential-secret`.
+  The swap is cached per config load under the seed and the namespaces, both of which its key must hold: a request given another namespace's swap leaves with its own instance's proof.
   The secret is read off the event loop: with every config read, every second by `refreshNesting()` on the config watcher's thread, and by `executeBlocking` when a request finds it more than a second old, so it does not depend on the watcher.
   None there is a 502 through `UnknownAccountException`, as for a missing account.
   `presentInheritedProofs` then replaces each whole `<prefix>isx_<32 hex>` of a declared prefix of that namespace with the parent's proof under the same prefix.
