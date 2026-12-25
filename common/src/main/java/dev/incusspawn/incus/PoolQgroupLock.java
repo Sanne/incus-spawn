@@ -69,8 +69,9 @@ public final class PoolQgroupLock {
             return Optional.empty();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            // The holder may still get the file: let it go at once
+            // Stop waiting for the file lock, and let it go at once if it was just taken
             released.countDown();
+            holder.interrupt();
             return Optional.empty();
         }
     }
