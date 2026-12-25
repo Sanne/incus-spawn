@@ -70,14 +70,14 @@ public class IncusSpawn {
             var topCommand = Platform.isMacOS()
                     ? IncusSpawnCommand.class
                     : IncusSpawnLinuxCommand.class;
+            // Colour only where aesh's own runner gives it: not piped, not under NO_COLOR
             if (isTopLevelHelp(args)) {
-                var help = LazyHelp.render(topCommand, args);
+                var help = LazyHelp.render(topCommand, args, BuildOutput.ansi());
                 if (help != null) {
                     BuildOutput.results().println(withLogo(filterHiddenCommands(help), System::getenv));
                     return 0;
                 }
             } else if (isSubcommandHelp(args)) {
-                // Colour only where aesh's own runner gave it: not piped, not under NO_COLOR
                 var help = LazyHelp.render(topCommand, args, BuildOutput.ansi());
                 if (help != null) {
                     BuildOutput.results().println(filterHiddenCommands(help));

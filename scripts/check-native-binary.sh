@@ -2,13 +2,15 @@
 # scripts/check-native-binary.sh — Verify a built Linux native isx CLI binary in a foreign
 # environment (different HOME, USER, /etc/passwd pw_dir, and working directory from the build host).
 #
-# Catches two classes of native-image regressions that tests on the build machine miss:
+# Catches three classes of native-image regressions that tests on the build machine miss:
 #   1. Baked build-machine paths: runs the copied binary inside a private mount namespace with a
 #      synthetic /etc/passwd whose home is a throwaway directory, proving that runtime user.home
 #      resolution (getpwuid on Linux) reads the foreign home and zero syscalls touch the builder's
 #      HOME or CWD.
 #   2. Short-lived fast-path & os.name regressions: asserts `--help` triggers no getcwd(), uname(),
 #      /etc/passwd read, or config.yaml read, and asserts none of the checked commands call uname().
+#   3. Escape codes in captured output: asserts `--help` holds none when piped, nor on a terminal
+#      under NO_COLOR, whose value must be read at run time rather than when the image was built.
 #
 # Usage:
 #   scripts/check-native-binary.sh <path-to-isx-binary> [builder-home] [builder-cwd]
@@ -174,6 +176,15 @@ run_traced() {
     esac
 }
 
+ESC=$'\033'
+check_no_escapes() {
+    local label="$1" out="$2"
+    if grep -F -- "$ESC" "$out" >/dev/null; then
+        fail "$label printed escape codes:"
+        grep -F -- "$ESC" "$out" | head -n 5 | cat -v | sed 's/^/  /' >&2
+    fi
+}
+
 # 1. Fast-path command: --help (LazyHelp, bypasses Aesh, zero host probes)
 trace="$WORK/traces/help.log"
 out="$WORK/out/help.out"
@@ -181,6 +192,7 @@ if ! run_traced "$trace" "$out" --help; then
     fail "isx --help exited non-zero"
     cat "$out" >&2
 else
+    check_no_escapes "isx --help, piped," "$out"
     if [ "$HAVE_STRACE" -eq 1 ]; then
         check_no_builder_paths "isx --help" "$trace"
         check_no_uname "isx --help" "$trace"
@@ -198,6 +210,34 @@ else
         fi
     fi
     echo "ok   isx --help (zero builder paths, zero getcwd/uname/passwd/config)"
+fi
+
+# On a terminal of its own, which script(1) gives it, --help is coloured unless NO_COLOR is set.
+# The coloured run shows that isx saw a terminal, so the other one is NO_COLOR's doing.
+help_on_terminal() {
+    env -i HOME="$WORK/home" PATH="/usr/bin:/bin" TERM=xterm-256color "$@" \
+        script -qec "$WORK/bin/isx --help" /dev/null </dev/null >"$out" 2>&1
+}
+if command -v script >/dev/null 2>&1; then
+    out="$WORK/out/help-terminal.out"
+    if ! help_on_terminal; then
+        fail "isx --help on a terminal exited non-zero"
+        cat "$out" >&2
+    elif ! grep -F -- "$ESC" "$out" >/dev/null; then
+        fail "isx --help on a terminal printed no colour, so the NO_COLOR check proves nothing"
+    fi
+    out="$WORK/out/help-no-color.out"
+    if ! help_on_terminal NO_COLOR=1; then
+        fail "NO_COLOR=1 isx --help on a terminal exited non-zero"
+        cat "$out" >&2
+    else
+        check_no_escapes "NO_COLOR=1 isx --help, on a terminal," "$out"
+    fi
+    echo "ok   isx --help (colour on a terminal only, none under NO_COLOR)"
+elif [ "${REQUIRE_STRACE:-0}" = "1" ]; then
+    fail "script(1) is not on PATH, so --help under NO_COLOR on a terminal was not checked"
+else
+    echo "Warning: script(1) not found; skipping the NO_COLOR check on a terminal" >&2
 fi
 
 # 2. Version command: --version (zero builder paths, zero uname, zero config.yaml)
