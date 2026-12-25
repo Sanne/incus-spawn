@@ -93,6 +93,8 @@ A query's answer (a status report, a table, `OutputFormat`'s records) is printed
 Printers take it as a `PrintStream`, and tests hand them a `RecordingOutput`'s `results()`, which records each line as a `RESULT`.
 Styled text anywhere, a command included, goes through the public `BuildOutput.styled(style, text)` with its colour constants; only paths that draw on an ANSI terminal alone (the live step, `TerminalProgress` line formatters, the shell status bar) append them directly.
 `TerminalLink.link()` asks the same gate (`BuildOutput.ansi()`) and prints the bare URL off a terminal.
+aesh colours by rules of its own, so take its runner and its rendered help from `Aesh` (`cli/.../command`) alone, which asks the gate; a command that only groups others returns `printHelp()` (#3648).
+`AnsiEscapeGateTest` fails any other class that asks aesh for either.
 An AI answer never reaches the terminal raw (#1413): `TerminalLink.plainText` turns what `OutputFormat.isControl` names into spaces, line feeds and tabs apart.
 `TerminalLink.parseSegments` and `linkify` pass the text around a link through it, and `isx ask` prints a chunk through it off a terminal.
 An AI request's error goes through `OutputFormat.oneLine`: `AiHelpClient` passes a provider's text through it, and AI Help every error it shows.

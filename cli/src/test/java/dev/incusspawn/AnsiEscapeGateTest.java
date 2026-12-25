@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -25,6 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (what {@code ShellStatusBar} writes and {@code EscapeSequenceParser} reads), are beyond a
  * source scan of literals; review catches those. Only the files
  * below are exempt as a whole.
+ *
+ * <p>An escape a library writes is in no source of isx's, so aesh's runner and its rendered help are
+ * taken from {@code Aesh} alone, which asks the same gate: a piped {@code isx --help} (#3630) and a
+ * piped {@code isx proxy} (#3648) were coloured.
  */
 class AnsiEscapeGateTest {
 
@@ -41,6 +46,10 @@ class AnsiEscapeGateTest {
                     + "|\\(\\s*char\\s*\\)" + ESC_NUMBER
                     + "|\\bCharacter\\s*\\.\\s*to(?:String|Chars)\\s*\\(" + ESC_NUMBER);
     private static final String MARKER = "raw ANSI:";
+
+    /** What prints or returns text aesh colours by its own rules. */
+    private static final Pattern AESH_TEXT = Pattern.compile("\\b(?:AeshRuntimeRunner|LazyHelp|getHelpInfo)\\b|\\.\\s*printHelp\\b");
+    private static final String AESH_GATE = "cli/src/main/java/dev/incusspawn/command/Aesh.java";
 
     /** Repository-relative paths, so a namesake elsewhere is scanned. */
     private static final Map<String, String> EXEMPT = Map.of(
@@ -60,6 +69,15 @@ class AnsiEscapeGateTest {
         assertEquals("", offenders.toString(),
                 "style through BuildOutput.styled() or link through TerminalLink.link(); a path that"
                         + " only ever draws on a terminal says why with a '// " + MARKER + "' comment");
+    }
+
+    @Test
+    void aeshIsAskedOnlyThroughItsGate() throws IOException {
+        var users = RawOutputGateTest.sources("src/main/java").entrySet().stream()
+                .filter(source -> AESH_TEXT.matcher(RawOutputGateTest.blankDecoded(
+                        RawOutputGateTest.unicodeDecoded(source.getValue()), false)).find())
+                .map(Map.Entry::getKey).toList();
+        assertEquals(List.of(AESH_GATE), users, "take aesh's runner and its help from Aesh, which colours as BuildOutput.ansi() says");
     }
 
     @Test

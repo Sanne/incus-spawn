@@ -52,8 +52,7 @@ public class VmCommand extends BaseCommand {
 
     @Override
     protected CommandResult doExecute() throws Exception {
-        BuildOutput.results().println(commandInvocation.getHelpInfo());
-        return CommandResult.SUCCESS;
+        return printHelp();
     }
 
     @CommandDefinition(

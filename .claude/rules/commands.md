@@ -72,7 +72,7 @@ See `.claude/rules/mcp.md`.
 
 **Hidden (internal) commands**: Some commands are plumbing not meant for direct user invocation: `git-remote-helper` (invoked by git), `ssh-proxy` (SSH ProxyCommand).
 These remain in `groupCommands` (so they're still executable) but are hidden from `isx --help` and shell tab-completion.
-`IncusSpawn.HIDDEN_COMMANDS` is the single source of truth for the help filter; `IncusSpawn.filterHiddenCommands()` intercepts `isx --help`/`-h` before aesh and strips matching lines from the rendered help via `LazyHelp.render()`.
+`IncusSpawn.HIDDEN_COMMANDS` is the single source of truth for the help filter; `IncusSpawn.filterHiddenCommands()` intercepts `isx --help`/`-h` before aesh and strips matching lines from the rendered help via `Aesh.help()`.
 Completion drops them through `IncusSpawn.NOT_COMPLETED`, which every script reaches through `Completers.answer`.
 `IncusSpawnCommandTreeTest.hiddenCommandsAreStillRegistered` asserts they stay in `groupCommands`; `CompletersTest.neverOffersTheHiddenCommandsOrCompletionItself` asserts that completion offers neither them nor `completion`.
 `completion` is listed in `isx --help`, the one place a user finds it before completion is installed, but the completion scripts do not offer it: nobody tab-completes the command that sets up tab completion (#1802).

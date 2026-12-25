@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.command.Aesh;
 import dev.incusspawn.command.BaseCommand;
 import dev.incusspawn.command.GuestRead;
 import dev.incusspawn.command.KeptReads;
@@ -1067,7 +1068,7 @@ public class Tui {
                             }
                             // The build's warnings reach the log through the released terminal's binding
                             // (a deprecated parent, #1195; dropped tools)
-                            var buildResult = org.aesh.AeshRuntimeRunner.builder().command(BuildCommand.class).args(args).execute();
+                            var buildResult = Aesh.runner().command(BuildCommand.class).args(args).execute();
                             int exitCode = buildResult != null ? buildResult.getResultValue() : 1;
                             statusMessage = buildStatusMessage(pendingBuildArgs, exitCode == 0, buildStart);
                             if (exitCode != 0) {

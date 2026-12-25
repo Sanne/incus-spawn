@@ -61,10 +61,14 @@ class IncusSpawnNameTest {
         }
     }
 
-    /** Help written to a pipe holds no escape code, as docs/CLI.md promises, and keeps its colour on a terminal (#3630). */
+    /**
+     * Help written to a pipe holds no escape code, as docs/CLI.md promises, and keeps its colour on a
+     * terminal: asked for (#3630), or printed by a command that only groups others (#3648).
+     */
     @Test
     void helpHoldsEscapesOnlyOnATerminal() {
-        for (var args : List.of(new String[] {"--help"}, new String[] {"-h"}, new String[] {"list", "--help"})) {
+        for (var args : List.of(new String[] {"--help"}, new String[] {"-h"}, new String[] {"list", "--help"},
+                new String[] {"proxy"}, new String[] {"clean"}, new String[] {"project"})) {
             var name = String.join(" ", args);
             var piped = help(args);
             assertTrue(piped.contains("Usage: isx"), name + ":\n" + piped);
