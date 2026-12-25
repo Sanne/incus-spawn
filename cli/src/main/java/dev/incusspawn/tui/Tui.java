@@ -4537,8 +4537,8 @@ public class Tui {
         try {
             readEachGuest(read, client, running, kept, setup, now, watched);
             worked("guests");
-        } catch (RuntimeException e) {
-            warnOnce("guests", "Could not read the instances' work: " + e.getMessage());
+        } catch (RuntimeException | Error e) {
+            warnOnce("guests", "Could not read the instances' work: " + BaseCommand.failure(e));
             // Read again when the overview is shown again, but a failure that lasts is not retried
             // by every watch: every guest of this read is marked read, not well
             // A later read may have read them well since, so only the latest read marks them
@@ -4625,8 +4625,8 @@ public class Tui {
                     });
                     mergePreviewed();
                 }
-            } catch (RuntimeException e) {
-                warnOnce(MERGE_FAILED + name, "Could not merge " + name + "'s sessions: " + e.getMessage());
+            } catch (RuntimeException | Error e) {
+                warnOnce(MERGE_FAILED + name, "Could not merge " + name + "'s sessions: " + BaseCommand.failure(e));
                 finishGuest(read, doneDroppingOwed);
             }
         });
@@ -4885,7 +4885,7 @@ public class Tui {
         Runnable removeSession = () -> {
             try {
                 sessionKept.set(!WorkshopDesk.endSession(store, id));
-            } catch (java.io.IOException | RuntimeException e) {
+            } catch (java.io.IOException | RuntimeException | Error e) {
                 Warnings.warn(drawing, format("The session of %s could not be removed: %s."
                         + " 'isx workshop review --discard %s' removes it.", line(instance), lines(BaseCommand.failure(e)),
                         line(dev.incusspawn.workshop.StagingStore.shortId(id))));
@@ -4908,11 +4908,14 @@ public class Tui {
             } catch (IllegalStateException refused) {
                 ended.accept(refused.getMessage());
                 return;
+            } catch (RuntimeException | Error e) {
+                ended.accept(BaseCommand.failure(e));
+                return;
             }
             String now;
             try {
                 now = WorkshopDesk.instanceNowOrThrow(incus, instance, id, recordedId);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 ended.accept("Incus could not say whether it still runs this workshop: " + BaseCommand.failure(e));
                 return;
             }
@@ -5361,7 +5364,7 @@ public class Tui {
             boolean exists;
             try {
                 exists = incus.exists(name);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 exists = true;
             }
             boolean found = exists;

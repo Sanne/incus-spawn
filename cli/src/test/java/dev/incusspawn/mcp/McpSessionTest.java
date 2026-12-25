@@ -576,6 +576,16 @@ class McpSessionTest {
         assertEquals(0, second.get(5, java.util.concurrent.TimeUnit.SECONDS), "the later count asks the instance again");
     }
 
+    /** Left unanswered, it would hold every task start for the whole time a count may take (#3663). */
+    @Test
+    void aCountThatDiesWithAnErrorIsAnswered() {
+        var tasks = tasksOf(session(8));
+        other("mcp-broken", DEAD, "alice");
+        backend.instanceResponder = (name, script) -> { throw new StackOverflowError("test"); };
+        var count = tasks.probeElsewhere("mcp-broken");
+        assertThrows(java.util.concurrent.ExecutionException.class, () -> count.get(5, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
     /** A session's tasks and its instance. */
     private record Held(Tasks tasks, String instance) {}
 

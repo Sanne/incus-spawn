@@ -48,7 +48,9 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
     }
 
     /** What a failed command says: the exception's message, or the exception's class when it has none. */
-    public static String failure(Exception e) {
+    public static String failure(Throwable e) {
+        // An Error's message alone, such as "Java heap space", does not say what happened
+        if (e instanceof Error) return e.toString();
         var message = e.getMessage();
         return message == null || message.isBlank() ? e.getClass().getName() : message;
     }

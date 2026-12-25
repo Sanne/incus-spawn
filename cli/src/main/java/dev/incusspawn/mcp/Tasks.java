@@ -811,7 +811,7 @@ final class Tasks {
         if (probe != null) return probe;
         Thread.ofVirtual().start(() -> {
             Long count = null;
-            RuntimeException failure = null;
+            Throwable failure = null;
             try {
                 var out = new ByteArrayOutputStream();
                 var began = System.nanoTime();
@@ -828,7 +828,7 @@ final class Tasks {
                 if (System.nanoTime() - began - queued > elsewhereTimeout.toNanos() / 2) {
                     quietUntil.put(name, System.nanoTime() + elsewhereCooldown.toNanos());
                 }
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 failure = e;
             } finally {
                 // Gone before anyone hears the answer: a caller it wakes may start the next count

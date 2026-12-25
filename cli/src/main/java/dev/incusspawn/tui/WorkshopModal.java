@@ -318,7 +318,7 @@ final class WorkshopModal {
                         else read = desk.read(id);
                     }
                 }
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) {
                 failed = "The session could not be read: " + BaseCommand.failure(e);
             }
             var shown = read;
@@ -370,7 +370,7 @@ final class WorkshopModal {
                 outcome = write.run();
             } catch (IllegalArgumentException refused) {
                 outcome = List.of(new Said(Kind.ERROR, BaseCommand.failure(refused)));
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) {
                 outcome = List.of(new Said(Kind.ERROR, "The session could not be written: " + BaseCommand.failure(e)));
             }
             var result = outcome;
@@ -569,7 +569,7 @@ final class WorkshopModal {
                                 + String.join(" ", written.build()) + "' from another directory to build the files you approved."));
                         // The end is not asked about then, so what still runs is said here
                         var now = host.instanceNow(shown.instance(), shown.id(), shown.instanceId());
-                        if (now != null) out.addAll(kept(shown.onInstance(now), desk.isOpen(shown.id())));
+                        if (now != null) out.addAll(kept(shown.onInstance(now), openElsewhere(shown.id())));
                     }
                     host.onUi(() -> {
                         host.definitionsChanged();
@@ -638,13 +638,23 @@ final class WorkshopModal {
         long shown = reading;
         busy = "Checking whether a terminal has the workshop open";
         host.work(() -> {
-            boolean open = desk.isOpen(kept.id());
+            boolean open = openElsewhere(kept.id());
             host.onUi(() -> {
                 if (shown != reading) return;
                 busy = null;
                 said.addAll(kept(kept, open));
             });
         });
+    }
+
+    /** Whether a terminal has the workshop open. Never throws: after a save, a failure here would say that nothing was written. */
+    private boolean openElsewhere(String id) {
+        try {
+            return desk.isOpen(id);
+        } catch (RuntimeException | Error e) {
+            // Said as not open: --resume refuses all the same while a terminal has it
+            return false;
+        }
     }
 
     /**
