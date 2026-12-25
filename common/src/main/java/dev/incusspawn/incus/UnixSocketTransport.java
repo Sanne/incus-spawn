@@ -13,11 +13,12 @@ import java.nio.ByteOrder;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -310,10 +311,14 @@ class UnixSocketTransport implements IncusTransport {
                 channel.connect(socketAddress);
                 var out = Channels.newOutputStream(channel);
                 var in  = socketInput(channel);
-                writeRequestFromFile(out, method, path, contentType, extraHeaders, bodyFile);
+                writeRequestFromFile(channel, out, watchdog, method, path, contentType, extraHeaders, bodyFile);
                 return readResponse(in);
             } catch (ClosedChannelException e) {
-                throw closedFailure(e, !watchdog.cancel(), path, timeoutSeconds);
+                if (!watchdog.cancel()) {
+                    throw new IOException("Request timed out: Incus took no more of the upload, or did not"
+                            + " answer it, for " + timeoutSeconds + "s (" + path + ") — " + timeoutHint, e);
+                }
+                throw closedFailure(e, false, path, timeoutSeconds);
             } finally {
                 watchdog.cancel();
             }
@@ -391,10 +396,39 @@ class UnixSocketTransport implements IncusTransport {
         writeHttpFrame(out, header.toString(), bodyBytes);
     }
 
-    private void writeRequestFromFile(OutputStream out, String method, String path,
+    /**
+     * How much of a file is sent between two renewals of the request's deadline. A daemon that
+     * takes less than this within the timeout is given up on, so it is small beside any usable rate.
+     */
+    private static final long UPLOAD_CHUNK = 1024 * 1024;
+
+    /**
+     * Streams the file, renewing {@code watchdog} after each chunk: an upload's time depends on its
+     * size and the host's speed, so only one that stops moving has failed (#3623). The last renewal
+     * leaves the daemon the whole timeout to answer.
+     */
+    private void writeRequestFromFile(SocketChannel channel, OutputStream out, Watchdog watchdog,
+                                      String method, String path,
                                       String contentType, Map<String, String> extraHeaders,
                                       Path bodyFile) throws IOException {
-        long fileSize = Files.size(bodyFile);
+        try (var file = FileChannel.open(bodyFile, StandardOpenOption.READ)) {
+            long fileSize = file.size();
+            out.write(uploadHead(method, path, contentType, extraHeaders, fileSize));
+            long sent = 0;
+            while (sent < fileSize) {
+                long n = file.transferTo(sent, Math.min(UPLOAD_CHUNK, fileSize - sent), channel);
+                if (n > 0) {
+                    sent += n;
+                    watchdog.renew();
+                } else if (file.size() <= sent) {
+                    throw new IOException(bodyFile + " became shorter while it was being uploaded");
+                }
+            }
+        }
+    }
+
+    private static byte[] uploadHead(String method, String path, String contentType,
+                                     Map<String, String> extraHeaders, long fileSize) {
         var header = new StringBuilder();
         header.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
         header.append("Host: localhost\r\n");
@@ -406,11 +440,7 @@ class UnixSocketTransport implements IncusTransport {
         }
         header.append("Content-Length: ").append(fileSize).append("\r\n");
         header.append("\r\n");
-        out.write(header.toString().getBytes(StandardCharsets.US_ASCII));
-        try (var fileIn = Files.newInputStream(bodyFile)) {
-            fileIn.transferTo(out);
-        }
-        out.flush();
+        return header.toString().getBytes(StandardCharsets.US_ASCII);
     }
 
     private static RawResponse readResponse(InputStream in) throws IOException {
@@ -792,12 +822,20 @@ class UnixSocketTransport implements IncusTransport {
      * closed one.
      */
     static final class Watchdog {
-        private final ScheduledFuture<?> future;
+        private final SocketChannel channel;
+        private final int timeoutSeconds;
+        private ScheduledFuture<?> future;
         private boolean cancelled;
         private boolean fired;
 
         Watchdog(SocketChannel channel, int timeoutSeconds) {
-            future = TransportTimer.shared().schedule(() -> {
+            this.channel = channel;
+            this.timeoutSeconds = timeoutSeconds;
+            future = schedule();
+        }
+
+        private ScheduledFuture<?> schedule() {
+            return TransportTimer.shared().schedule(() -> {
                 synchronized (this) {
                     if (cancelled) return;
                     fired = true;
@@ -806,6 +844,13 @@ class UnixSocketTransport implements IncusTransport {
                     channel.close();
                 } catch (IOException ignored) {}
             }, timeoutSeconds, TimeUnit.SECONDS);
+        }
+
+        /** Starts the timeout again from now, for a request that made progress; nothing once it has ended. */
+        synchronized void renew() {
+            if (cancelled || fired) return;
+            future.cancel(false);
+            future = schedule();
         }
 
         /** @return true if cancelled before the deadline fired. */
