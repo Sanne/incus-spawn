@@ -80,6 +80,20 @@ final class InterceptedCertOptions implements KeyCertOptions {
      */
     private static final String ONCE_A_WINDOW = "";
 
+    /**
+     * Held while a name is minted, so racing handshakes mint it once. Striped, so the locks stay a
+     * fixed number: two names on one stripe only wait for each other's first mint.
+     */
+    private static final Object[] MINT_LOCKS = new Object[64];
+
+    static {
+        java.util.Arrays.setAll(MINT_LOCKS, i -> new Object());
+    }
+
+    private static Object mintLock(String certName) {
+        return MINT_LOCKS[Math.floorMod(certName.hashCode(), MINT_LOCKS.length)];
+    }
+
     private final Map<Refusal, WarningWindow> refusalWarnings = new EnumMap<>(Refusal.class);
     private final LongSupplier clock;
     private final Consumer<String> warn;
@@ -178,9 +192,20 @@ final class InterceptedCertOptions implements KeyCertOptions {
                     + maxServedNames + " distinct names; reload the proxy to reset");
             return null;
         }
-        // A null from mint() is not stored, so a name refused at the cap stays refused and does
-        // not consume MAX_SERVED_NAMES quota.
-        var factory = factories.computeIfAbsent(certName, this::mint);
+        var factory = factories.get(certName);
+        if (factory == null) {
+            // Not computeIfAbsent: it holds a bin of the map for the whole mint, so a name already
+            // minted could wait for another's RSA key generation.
+            synchronized (mintLock(certName)) {
+                factory = factories.get(certName);
+                if (factory == null) {
+                    factory = mint(certName);
+                    // A null from mint() is not stored, so a name refused at the cap stays refused
+                    // and does not consume MAX_SERVED_NAMES quota.
+                    if (factory != null) factories.put(certName, factory);
+                }
+            }
+        }
         if (factory != null) {
             served.add(name);
         }
