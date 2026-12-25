@@ -12,13 +12,24 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.vm.VmManager;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Adapts a {@link ToolDef} (parsed from YAML) into a {@link ToolSetup}
@@ -572,7 +583,6 @@ public class YamlToolSetup implements ToolSetup {
         var mountPath = "/mnt/isx-download";
         try {
             extractOnHost(cached, extractDir);
-            ensureWorldReadable(extractDir);
 
             // Remove stale mount point from a previous tool's download so
             // waitForPath detects the new virtio-fs mount, not the leftover dir
@@ -596,7 +606,6 @@ public class YamlToolSetup implements ToolSetup {
         var extractDir = DownloadCache.stagingDirectory(cached, "extract");
         try {
             extractOnHost(cached, extractDir);
-            ensureWorldReadable(extractDir);
 
             container.exec("mkdir", "-p", "--", dl.getExtract())
                     .assertSuccess("Failed to create " + dl.getExtract() + " for " + def.getName());
@@ -611,20 +620,159 @@ public class YamlToolSetup implements ToolSetup {
         }
     }
 
+    /** The most files, directories and links isx unpacks from one archive on the host. */
+    static final int MAX_EXTRACTED_ENTRIES = 100_000;
+    /** The most bytes isx unpacks from one archive on the host. */
+    static final long MAX_EXTRACTED_BYTES = 8L << 30;
+    /** The pause between two counts of what an extraction has written so far. */
+    private static final Duration EXTRACTION_CHECK = Duration.ofMillis(250);
+
     private static void extractOnHost(Path archive, Path destDir) throws IOException {
+        extractOnHost(archive, destDir, MAX_EXTRACTED_ENTRIES, MAX_EXTRACTED_BYTES);
+    }
+
+    /**
+     * Unpacks {@code archive} into {@code destDir}, an empty directory of isx's own, and makes the
+     * result readable by everyone. The host's {@code tar} and {@code unzip} refuse what would be
+     * written outside {@code destDir}; isx adds the limits and the refusal of FIFOs and the like, both
+     * read from the files written, never from the archive's headers (design/templates.md "A tool
+     * archive is unpacked on the host within limits").
+     */
+    static void extractOnHost(Path archive, Path destDir, int maxEntries, long maxBytes) throws IOException {
         var name = archive.getFileName().toString().toLowerCase();
         var archivePath = archive.toString();
         var destPath = destDir.toString();
+        List<String> command;
         if (name.endsWith(".tar.gz") || name.endsWith(".tgz")) {
-            runProcess("Extraction of " + archive, "tar", "xzf", archivePath, "-C", destPath);
+            command = untar("-xzf", archivePath, destPath);
         } else if (name.endsWith(".tar.bz2")) {
-            runProcess("Extraction of " + archive, "tar", "xjf", archivePath, "-C", destPath);
+            command = untar("-xjf", archivePath, destPath);
         } else if (name.endsWith(".tar.xz")) {
-            runProcess("Extraction of " + archive, "tar", "xJf", archivePath, "-C", destPath);
+            command = untar("-xJf", archivePath, destPath);
         } else if (name.endsWith(".zip")) {
-            runProcess("Extraction of " + archive, "unzip", "-q", archivePath, "-d", destPath);
+            command = List.of("unzip", "-q", archivePath, "-d", destPath);
         } else {
             throw new IOException("Unsupported archive format: " + name);
+        }
+        try {
+            extractWithin(new ExtractedSize(maxEntries, maxBytes), command, archive, destDir);
+        } catch (IOException e) {
+            // tar can write paths too long for Java to delete, which would stay on the host's disk; chmod and rm can
+            hostProcess(List.of("chmod", "-R", "u+rwX", destPath)).run();
+            hostProcess(List.of("rm", "-rf", destPath)).run();
+            throw e;
+        }
+    }
+
+    private static void extractWithin(ExtractedSize size, List<String> command, Path archive, Path destDir)
+            throws IOException {
+        var outcome = hostProcess(command).watch(EXTRACTION_CHECK, process -> size.count(destDir)).run();
+        if (size.exceeded == null && size.uncounted == null) {
+            output("Extraction of " + archive, outcome);
+            // First, so that the last count can read every directory
+            ensureWorldReadable(destDir);
+            size.count(destDir);
+        }
+        if (size.exceeded != null) {
+            throw new IOException(archive.getFileName() + " unpacks to more than " + size.exceeded
+                    + ", the most isx unpacks on the host; download and unpack it in one of the tool's `run:` steps instead");
+        }
+        if (size.uncounted != null) {
+            throw new IOException(archive.getFileName() + " unpacks to files isx cannot count: " + size.uncounted);
+        }
+        if (size.special != null) {
+            throw new IOException(archive.getFileName() + " holds " + destDir.relativize(size.special)
+                    + ", which is neither a file, a directory nor a symlink");
+        }
+    }
+
+    /** Root's {@code tar} would otherwise give the files the archive's owners and setuid bits. */
+    private static List<String> untar(String flags, String archive, String destDir) {
+        return List.of("tar", "--no-same-owner", "--no-same-permissions", flags, archive, "-C", destDir);
+    }
+
+    /** Counts what an extraction has written, up to its limits; never follows a symlink. */
+    private static final class ExtractedSize extends SimpleFileVisitor<Path> {
+        private final int maxEntries;
+        private final long maxBytes;
+        private int entries;
+        private long bytes;
+        /** The limit that was passed, as the error names it, or null. */
+        String exceeded;
+        /** An entry that is no file, directory or symlink, or null. */
+        Path special;
+        /** Why an entry could not be counted, or null: it may be of any size, so the archive is refused. */
+        String uncounted;
+
+        ExtractedSize(int maxEntries, long maxBytes) {
+            this.maxEntries = maxEntries;
+            this.maxBytes = maxBytes;
+        }
+
+        /** Counts the tree at {@code root} afresh and says whether it is within the limits. */
+        boolean count(Path root) {
+            entries = -1; // the root itself
+            bytes = 0;
+            special = null;
+            uncounted = null;
+            try {
+                Files.walkFileTree(root, this);
+            } catch (IOException e) {
+                // The visitor throws nothing and handles each entry's own failure
+                throw new UncheckedIOException(e);
+            }
+            return exceeded == null && uncounted == null;
+        }
+
+        @Override
+        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+            // Listed but not searchable: what is in it could not be measured
+            if (!Files.isExecutable(dir)) FileTrees.giveOwnerAccess(dir);
+            return add(0);
+        }
+
+        @Override
+        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+            if (attrs.isOther()) special = file;
+            // A sparse file and each name of a hard link count whole, as the push into the instance sends them
+            return add(attrs.isRegularFile() ? attrs.size() : 0);
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+            // Gone since it was listed: tar replaces the placeholders it makes for some links
+            if (failure instanceof NoSuchFileException) return FileVisitResult.CONTINUE;
+            // An archive can close a directory to its owner, which must not hide what is in it
+            if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS) && FileTrees.giveOwnerAccess(file)) {
+                Files.walkFileTree(file, this);
+                return next();
+            }
+            // Closed by tar while it was read: the next count opens it, and the last one comes after the chmod
+            if (failure instanceof AccessDeniedException) return FileVisitResult.CONTINUE;
+            return cannotCount(failure);
+        }
+
+        @Override
+        public FileVisitResult postVisitDirectory(Path dir, IOException failure) {
+            return failure == null ? FileVisitResult.CONTINUE : cannotCount(failure);
+        }
+
+        /** Such as a path longer than the system takes, which {@code tar} can write relative to its directory. */
+        private FileVisitResult cannotCount(IOException failure) {
+            uncounted = failure instanceof FileSystemException f && f.getReason() != null
+                    ? f.getReason() : failure.getClass().getSimpleName();
+            return FileVisitResult.TERMINATE;
+        }
+
+        private FileVisitResult next() {
+            return exceeded == null && uncounted == null ? FileVisitResult.CONTINUE : FileVisitResult.TERMINATE;
+        }
+
+        private FileVisitResult add(long size) {
+            bytes += size;
+            if (++entries > maxEntries) exceeded = String.format(Locale.ROOT, "%,d files, directories and links", maxEntries);
+            else if (bytes > maxBytes) exceeded = VmManager.humanDiskSize(maxBytes);
+            return next();
         }
     }
 
@@ -654,15 +802,22 @@ public class YamlToolSetup implements ToolSetup {
 
     /** Runs a host command for tool setup and returns what it printed. */
     static String runProcess(String label, String... command) throws IOException {
+        return output(label, hostProcess(List.of(command)).run());
+    }
+
+    private static Subprocess.Ready hostProcess(List<String> command) {
         // Captured, not inherited: this runs under a live step line, which the child's own
         // terminal output would be drawn over. In a session of its own: a build's first Ctrl+C
         // may be a copy, and only isx may take it (#1425); an interrupt stops its whole tree.
-        var outcome = Subprocess.command(List.of(command))
+        return Subprocess.command(command)
                 .unbounded("extracts or changes a local file tree, which ends by itself; a limit would refuse a large tool")
                 .noInput()
                 .merged(OUTPUT_LIMIT)
-                .ownSession()
-                .run();
+                .ownSession();
+    }
+
+    /** What the process printed, or why it failed as an exception. */
+    private static String output(String label, Subprocess.Outcome outcome) throws IOException {
         return switch (outcome) {
             case Subprocess.Outcome.Exited e when e.code() == 0 -> e.out().stdout().forParsing().strip();
             case Subprocess.Outcome.Exited e -> {
@@ -671,7 +826,7 @@ public class YamlToolSetup implements ToolSetup {
             }
             case Subprocess.Outcome.FailedToStart f -> throw new IOException(label + " could not start: " + f.cause().getMessage(), f.cause());
             case Subprocess.Outcome.Interrupted i -> throw new IOException(label + " interrupted");
-            // Neither can happen without a limit or a cancel source
+            // Neither can happen: there is no limit, and an extraction its watch stopped is reported by its caller
             case Subprocess.Outcome.TimedOut t -> throw new IOException(label + " timed out");
             case Subprocess.Outcome.Cancelled c -> throw new IOException(label + " cancelled");
         };

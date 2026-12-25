@@ -6,18 +6,31 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.SessionProbe;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -828,5 +841,221 @@ class YamlToolSetupTest {
         SessionProbe.assumeSession();
         var printed = YamlToolSetup.runProcess("probe", SessionProbe.SH.toArray(String[]::new));
         assertTrue(SessionProbe.leadsItsGroup(printed), "shares the process group of isx, so Ctrl+C reaches it: " + printed);
+    }
+
+    @Test
+    void anArchiveUnpackingPastALimitIsRefusedInEveryFormat(@TempDir Path tempDir) throws Exception {
+        var tree = Files.createDirectories(tempDir.resolve("tree/tool"));
+        Files.write(tree.resolve("a"), new byte[4096]);
+        Files.write(tree.resolve("b"), new byte[4096]);
+        for (var archive : List.of(tar(tempDir, "tool.tar.gz", "-czf"), tar(tempDir, "tool.tar.xz", "-cJf"), zip(tempDir))) {
+            // Three entries of 8192 bytes: the tool directory and its two files
+            assertEquals(Set.of("a", "b"), names(extract(archive, 3, 8192).resolve("tool")), archive.toString());
+            var bytes = assertThrows(IOException.class, () -> extract(archive, 3, 8191));
+            assertTrue(bytes.getMessage().contains("unpacks to more than"), bytes.getMessage());
+            var entries = assertThrows(IOException.class, () -> extract(archive, 2, 8192));
+            assertTrue(entries.getMessage().contains("more than 2 files"), entries.getMessage());
+        }
+    }
+
+    /** The archive is a pipe that never ends, so only stopping tar while it runs ends the extraction. */
+    @Test
+    @Timeout(60)
+    void anExtractionPastTheLimitIsStoppedWhileItRuns(@TempDir Path tempDir) throws Exception {
+        var archive = tempDir.resolve("endless.tar.gz");
+        YamlToolSetup.runProcess("mkfifo", "mkfifo", archive.toString());
+        var random = new Random(1);
+        var writer = Thread.ofVirtual().start(() -> {
+            try (var out = new GZIPOutputStream(Files.newOutputStream(archive))) {
+                out.write(tarHeader("endless", (byte) '0', 8L << 30, ""));
+                var block = new byte[64 * 1024];
+                while (true) {
+                    random.nextBytes(block);
+                    out.write(block);
+                }
+            } catch (IOException tarWasStopped) {
+                // the pipe has no reader any more
+            }
+        });
+        var failure = assertThrows(IOException.class, () -> extract(archive, 10, 1024));
+        assertTrue(failure.getMessage().contains("unpacks to more than"), failure.getMessage());
+        writer.join();
+    }
+
+    /** GNU tar gives a directory its mode once it has left it, and the count while tar runs must still see its files. */
+    @ParameterizedTest
+    @ValueSource(strings = {"0000300", "0000600"})
+    @Timeout(60)
+    void aDirectoryClosedToItsOwnerDoesNotHideItsFilesFromTheCount(String mode, @TempDir Path tempDir) throws Exception {
+        var archive = tempDir.resolve("closed.tar.gz");
+        YamlToolSetup.runProcess("mkfifo", "mkfifo", archive.toString());
+        var random = new byte[4 << 20];
+        new Random(1).nextBytes(random);
+        var stopped = new CountDownLatch(1);
+        var writer = Thread.ofVirtual().start(() -> {
+            try (var out = new GZIPOutputStream(Files.newOutputStream(archive), true)) {
+                out.write(tarHeader("closed/", (byte) '5', 0, "", mode));
+                out.write(tarHeader("closed/file", (byte) '0', random.length, ""));
+                out.write(random);
+                // Within the limit alone, and enough for gzip and tar to pass on what is above
+                out.write(tarHeader("other", (byte) '0', random.length / 4, ""));
+                out.write(random, 0, random.length / 4);
+                out.flush();
+                stopped.await();
+            } catch (IOException | InterruptedException tarWasStopped) {
+                // closing the pipe fails once nothing reads it
+            }
+        });
+        try {
+            var failure = assertThrows(IOException.class, () -> extract(archive, 10, random.length / 2));
+            assertTrue(failure.getMessage().contains("unpacks to more than"), failure.getMessage());
+        } finally {
+            stopped.countDown();
+        }
+        writer.join();
+    }
+
+    @Test
+    void aDirectoryClosedToItsOwnerIsUnpacked(@TempDir Path tempDir) throws Exception {
+        var archive = tempDir.resolve("tool.tar.gz");
+        try (var out = new GZIPOutputStream(Files.newOutputStream(archive))) {
+            out.write(tarHeader("closed/", (byte) '5', 0, "", "0000300"));
+            out.write(tarHeader("closed/file", (byte) '0', 4096, ""));
+            out.write(new byte[4096 + 1024]);
+        }
+        assertEquals(4096, Files.size(extract(archive, 2, 4096).resolve("closed/file")));
+    }
+
+    /** tar writes relative to its directory, so it makes paths that are too long once that directory is before them. */
+    @Test
+    void aFileBelowAPathTooLongToCountIsRefusedAndDeleted(@TempDir Path tempDir) throws Exception {
+        var archive = tempDir.resolve("deep.tar.gz");
+        var path = ("d".repeat(200) + "/").repeat(20) + "file\0";
+        try (var out = new GZIPOutputStream(Files.newOutputStream(archive))) {
+            // A GNU long name: the next header's name is this entry's content
+            out.write(tarHeader("././@LongLink", (byte) 'L', path.length(), ""));
+            out.write(Arrays.copyOf(path.getBytes(StandardCharsets.US_ASCII), 4096));
+            out.write(tarHeader("file", (byte) '0', 4096, ""));
+            out.write(new byte[4096 + 1024]);
+        }
+        var dir = Files.createDirectory(tempDir.resolve("x".repeat(100)));
+        // Which step refuses it depends on the host's tar and chmod
+        assertThrows(IOException.class, () -> YamlToolSetup.extractOnHost(archive, dir, 100, 1024));
+        assertFalse(Files.exists(dir));
+    }
+
+    /** A JDK's cacerts links to the instance's own store: such a link is unpacked as it is. */
+    @Test
+    void whatTarUnpacksIsKept(@TempDir Path tempDir) throws Exception {
+        var tree = Files.createDirectories(tempDir.resolve("tree/tool"));
+        Files.createSymbolicLink(tree.resolve("cacerts"), Path.of("/etc/pki/java/cacerts"));
+        Files.createSymbolicLink(tree.resolve("up"), Path.of("../../elsewhere"));
+        Files.writeString(tree.resolve("dev-disk\\x2duuid.mount"), "unit");
+        // -b 512 pads the end with 256 KB of zeros
+        var tool = extract(tar(tempDir, "tool.tar.xz", "-b", "512", "-cJf"), 10, 1024).resolve("tool");
+        assertEquals("/etc/pki/java/cacerts", Files.readSymbolicLink(tool.resolve("cacerts")).toString());
+        assertEquals("../../elsewhere", Files.readSymbolicLink(tool.resolve("up")).toString());
+        assertEquals("unit", Files.readString(tool.resolve("dev-disk\\x2duuid.mount")));
+    }
+
+    @Test
+    void aZipsExecutableStaysExecutable(@TempDir Path tempDir) throws Exception {
+        var run = Files.createDirectories(tempDir.resolve("tree/tool")).resolve("run");
+        Files.writeString(run, "#!/bin/sh\n");
+        assertTrue(run.toFile().setExecutable(true));
+        assertTrue(Files.isExecutable(extract(zip(tempDir), 10, 1024).resolve("tool/run")));
+    }
+
+    @Test
+    void aFifoInAnArchiveIsRefused(@TempDir Path tempDir) throws Exception {
+        var tree = Files.createDirectories(tempDir.resolve("tree/tool"));
+        YamlToolSetup.runProcess("mkfifo", "mkfifo", tree.resolve("pipe").toString());
+        var archive = tar(tempDir, "tool.tar.gz", "-czf");
+        var failure = assertThrows(IOException.class, () -> extract(archive, 10, 1024));
+        assertTrue(failure.getMessage().contains("tool/pipe"), failure.getMessage());
+    }
+
+    /** Held by the host's tar, not by isx: this fails if a host's tar, or the options isx gives it, let one through. */
+    @Test
+    void aTarCannotWriteOutsideTheDirectory(@TempDir Path tempDir) throws Exception {
+        var outside = Files.createDirectory(tempDir.resolve("outside"));
+        var parent = tempDir.resolve("parent.tar.gz");
+        try (var out = new GZIPOutputStream(Files.newOutputStream(parent))) {
+            out.write(tarHeader("../escape", (byte) '0', 0, ""));
+            out.write(new byte[1024]);
+        }
+        var link = tempDir.resolve("link.tar.gz");
+        try (var out = new GZIPOutputStream(Files.newOutputStream(link))) {
+            out.write(tarHeader("link", (byte) '2', 0, outside.toString()));
+            out.write(tarHeader("link/escape", (byte) '0', 0, ""));
+            out.write(new byte[1024]);
+        }
+        assertThrows(IOException.class, () -> extract(parent, 10, 1024));
+        assertThrows(IOException.class, () -> extract(link, 10, 1024));
+        assertFalse(Files.exists(tempDir.resolve("escape")));
+        assertEquals(Set.of(), names(outside));
+    }
+
+    /** Unpacks {@code archive} into a new directory beside it, within the limits, and returns that directory. */
+    private static Path extract(Path archive, int maxEntries, long maxBytes) throws IOException {
+        var dir = Files.createTempDirectory(archive.getParent(), "extracted");
+        YamlToolSetup.extractOnHost(archive, dir, maxEntries, maxBytes);
+        return dir;
+    }
+
+    private static Set<String> names(Path dir) throws IOException {
+        try (var files = Files.list(dir)) {
+            return files.map(f -> f.getFileName().toString()).collect(Collectors.toSet());
+        }
+    }
+
+    /** {@code dir/tree} as a tar archive, by the host's tar; {@code options} end in the one that takes the file's name. */
+    private static Path tar(Path dir, String name, String... options) throws IOException {
+        var archive = dir.resolve(name);
+        var command = new ArrayList<>(List.of("tar"));
+        command.addAll(List.of(options));
+        command.addAll(List.of(archive.toString(), "-C", dir.resolve("tree").toString(), "tool"));
+        YamlToolSetup.runProcess("tar", command.toArray(String[]::new));
+        return archive;
+    }
+
+    /** {@code dir/tree} as a zip archive with POSIX modes, by the JDK, since not every host has {@code zip}. */
+    private static Path zip(Path dir) throws IOException {
+        var archive = dir.resolve("tool.zip");
+        var tree = dir.resolve("tree");
+        try (var zip = FileSystems.newFileSystem(archive, Map.of("create", "true", "enablePosixFileAttributes", "true"));
+             var files = Files.walk(tree)) {
+            for (var file : files.filter(f -> !f.equals(tree)).toList()) {
+                Files.copy(file, zip.getPath(tree.relativize(file).toString()), StandardCopyOption.COPY_ATTRIBUTES);
+            }
+        }
+        return archive;
+    }
+
+    private static byte[] tarHeader(String name, byte type, long size, String linkName) {
+        return tarHeader(name, type, size, linkName, "0000644");
+    }
+
+    private static byte[] tarHeader(String name, byte type, long size, String linkName, String mode) {
+        var header = new byte[512];
+        put(header, 0, name);
+        put(header, 100, mode);
+        put(header, 108, "0000000");
+        put(header, 116, "0000000");
+        put(header, 124, String.format("%011o", size));
+        put(header, 136, "00000000000");
+        put(header, 148, "        ");
+        header[156] = type;
+        put(header, 157, linkName);
+        put(header, 257, "ustar\00000");
+        int sum = 0;
+        for (byte b : header) sum += b;
+        put(header, 148, String.format("%06o\0", sum));
+        return header;
+    }
+
+    private static void put(byte[] header, int at, String value) {
+        var bytes = value.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(bytes, 0, header, at, bytes.length);
     }
 }
