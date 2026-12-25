@@ -79,6 +79,10 @@ public final class VmAgentFailure {
         return msg.append(pointer("Full boot log: ", savedLog)).toString();
     }
 
+    /** What a saved log holds when none of what the VM printed is shown. */
+    static final String NOTHING_TO_SHOW = "(isx shows nothing of this log: it leaves out a line the VM had not finished,"
+            + " which may hold part of a credential)\n";
+
     /**
      * Save VM {@code name}'s console log {@code log} on the host ({@link Environment#consoleLogFile})
      * for a message to point at, and return where; null when there is nothing to save or it cannot
@@ -89,6 +93,8 @@ public final class VmAgentFailure {
     public static Path save(String name, Printed log) {
         if (log.forParsing().isEmpty()) return null;
         var printed = log.scrubbed().text();
+        // A message points at this file, so it never says nothing
+        if (printed.isBlank() && !log.isBlank()) printed = NOTHING_TO_SHOW;
         try {
             var file = Environment.consoleLogFile(name);
             // What the guest printed is the user's alone, as it is through the Incus API: the

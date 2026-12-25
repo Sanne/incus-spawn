@@ -136,6 +136,47 @@ class VmAgentFailureTest {
         assertEquals(List.of(), VmAgentFailure.unrecoveredLines(null));
     }
 
+    /**
+     * QEMU's ring keeps a console's last 1 MiB between two reads, and Incus appends each read to one
+     * file, so a log that long may hold a line that lost its start, at its own start or after what
+     * an earlier read gave (#3597).
+     */
+    @Test
+    void aConsoleLogShowsNoLineItsRingMayHaveCut() {
+        var filler = "[    1.234567] a line the kernel printed\n";
+        var ring = "ter2secret@git.example/x\n" + filler.repeat(IncusClient.VM_CONSOLE_RING / filler.length());
+        ring = ring.substring(0, IncusClient.VM_CONSOLE_RING - 6) + "\nlast\n";
+        assertEquals(IncusClient.VM_CONSOLE_RING, ring.length());
+        for (var log : List.of(ring, "booting\nhttps://bob:hun" + ring)) {
+            var shown = IncusClient.vmConsole(log).toString();
+            assertFalse(shown.contains("secret") || shown.contains("bob:"), () -> shown.substring(0, 100));
+            assertTrue(shown.startsWith(filler) && shown.endsWith("\nlast"), () -> shown.substring(0, 100));
+        }
+        assertEquals("booting", IncusClient.vmConsole("booting\nhttps://bob:hun").toString(), "read while the VM prints");
+        assertEquals("booting\nvm1 login:", IncusClient.vmConsole("booting\nvm1 login: ").toString());
+    }
+
+    /** isx points a person at the file, so it says why it holds nothing (#3597). */
+    @Test
+    void aSavedLogOfOneUnfinishedLineSaysThatItWasLeftOut() throws Exception {
+        var saved = VmAgentFailure.save("vm4", IncusClient.vmConsole("BdsDxe: failed to load Boot0001: Not Found"));
+        assertEquals(VmAgentFailure.NOTHING_TO_SHOW, Files.readString(saved));
+    }
+
+    /** The failure decides whether isx restarts the VM, so it still counts when the VM printed more than a ring since. */
+    @Test
+    void anAgentFailureInTheDroppedStartOfALogStillCounts() {
+        var failed = "[FAILED] Failed to start incus-agent.service - Incus - agent.\n";
+        var started = "[  OK  ] Started incus-agent.service - Incus - agent.\n";
+        var rest = "a line the guest printed\n".repeat(IncusClient.VM_CONSOLE_RING / 20);
+        assertEquals(List.of(IncusClient.VM_CONSOLE_FAILURE_DROPPED.strip()),
+                VmAgentFailure.unrecoveredLines(IncusClient.vmConsole("https://bob:hun\n" + failed + rest)));
+        assertFalse(IncusClient.vmConsole("https://bob:hun\n" + failed + rest).toString().contains("bob"));
+        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(IncusClient.vmConsole(failed + started + rest)));
+        assertEquals(List.of(), VmAgentFailure.unrecoveredLines(IncusClient.vmConsole(failed + rest + started)));
+        assertEquals(List.of(failed.strip()), VmAgentFailure.unrecoveredLines(IncusClient.vmConsole(failed + rest + failed)));
+    }
+
     @Test
     void aSavedConsoleLogHoldsNoCredential() throws Exception {
         var saved = VmAgentFailure.save("vm3", Printed.of("cloning https://bob:hunter2secret@git.example/x\n"));

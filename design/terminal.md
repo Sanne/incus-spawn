@@ -706,6 +706,19 @@ No credential the scrub knows is cut there, since none but a private key holds b
 **Alternative:** leave out only its last word, as for a line that is too long.
 **Why not:** half a line reads as a whole one, and a control character that is shown as a space would split a password in two words.
 
+**A VM's console log may be cut anywhere before its last 1 MiB** (#3597).
+QEMU keeps the console in a ring of that size, each read empties the ring, and Incus appends what it read to one file.
+When the VM printed more than that between two reads, the file goes on with a line that lost its start, and nothing marks the place.
+So isx shows the last 1 MiB of a log at least that long, without its first line, since no such cut can fall later (`IncusClient.vmConsole`).
+When the part left out says that the VM's agent failed, a line of isx's own says so in its place, since isx does not restart such a VM.
+**What that gives up:** the start of a longer log, the boot messages included, though nothing may have been cut there.
+A private key whose `BEGIN` line is in the part left out, with no `END` line after it, may be partly shown: the three rests named above are.
+A scrub of the whole log knew that key by its `BEGIN` line, so here more is shown than before.
+**Alternative:** show the whole log without its first line only.
+**Why not:** isx reads the console repeatedly while it waits for a VM, so the cut is often not at the start.
+**What it does not cover:** output lost while a person was attached to the console, or after a NUL character, leaves a shorter log, which isx cannot tell from a whole one.
+A container's own console buffer keeps its last 128 KiB, and isx does not read it: `getLog` reads `lxc.log`, a file that is not cut.
+
 **`guest` takes only scrubbed output** (#3163).
 The saved copies of what a guest printed were scrubbed, while the warning on the screen showed the same output as it came, and each caller kept the order "scrub, then show" by hand.
 `SecretRedactor.scrubGuest` returns a `ScrubbedText`, which nothing else can make, and `TerminalText.guest` and `guestLines` take nothing else, so the compiler refuses output that was not scrubbed.
