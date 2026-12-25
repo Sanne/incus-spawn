@@ -321,6 +321,11 @@ PIDS+=($!)
 
 start=$(date +%s)
 until grep -q 'ISX READY' "$WORK/console.log" 2>/dev/null; do
+    if grep -q 'ISX INIT FAILED' "$WORK/console.log" 2>/dev/null; then
+        fail "incus-spawn-vm-init succeeded"
+        tail -20 "$WORK/console.log" | sed 's/^/  /'
+        summary
+    fi
     if ! kill -0 "${PIDS[-1]}" 2>/dev/null || [ $(( $(date +%s) - start )) -ge "$BOOT_DEADLINE" ]; then
         fail "appliance reached ISX READY"
         tail -20 "$WORK/console.log" | sed 's/^/  /'

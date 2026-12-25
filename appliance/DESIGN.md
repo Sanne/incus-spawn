@@ -169,10 +169,11 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 10. Start `dbus-daemon` (required by Incus)
 11. Start `lxcfs` (required by Incus for /proc virtualization)
 12. Start `incusd`, with the usual OOM score
-13. Run `incus-spawn-vm-init` (bridge, storage pool, iptables), which starts the control agent before it waits for `incusd`, so the agent answers even when Incus cannot start on a full data disk (#2555); its `forwarder-restart` answers `error: forwarder not started yet` until the Incus forwarder has started once, so a restart in that window cannot leave two forwarders on one port: `isx-start-vsock-forwarder` writes `/run/isx-forwarder-started` just before its `exec`. A boot whose wait for Incus gives up gets no forwarder at all, since vm-init never set up the bridge, the pool or the redirect to the proxy; a VM restart brings Incus back
+13. Run `incus-spawn-vm-init` (bridge, storage pool, iptables), which starts the control agent before it waits for `incusd`, so the agent answers even when Incus cannot start on a full data disk (#2555); its `forwarder-restart` answers `error: forwarder not started yet` until the Incus forwarder has started once, so a restart in that window cannot leave two forwarders on one port: `isx-start-vsock-forwarder` writes `/run/isx-forwarder-started` just before its `exec`. A boot whose wait for Incus gives up gets no forwarder at all, since vm-init never set up the bridge, the pool or the redirect to the proxy; a VM restart brings Incus back. When `incus-spawn-vm-init` fails, `rcS` logs its exit code and goes on, so the boot still reaches the diagnostics and the serial console
 14. Run smoke test if `isx.smoke_test` is on kernel cmdline
-15. Schedule diagnostics dump (30s delay, background)
-16. Echo `=== ISX READY ===` marker
+15. Dump diagnostics and power off if `isx.diag` is on kernel cmdline
+16. Start a getty on each serial console
+17. Echo the `=== ISX READY ===` marker, or `=== ISX INIT FAILED: ... ===` when `incus-spawn-vm-init` failed
 
 ### The daemons' memory
 
