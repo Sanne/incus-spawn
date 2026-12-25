@@ -111,11 +111,11 @@ That run has not been repeated on CR1.
   Netty 4.2 defaults to `AdaptiveByteBufAllocator`, and Quarkus 4 sets `io.netty.noUnsafe=true` in native (Q-7).
   A JVM-mode test, four 32 MB TLS relays, measured peak RSS of 625 MB on Vert.x 4, 533 MB on Vert.x 5 pooled and 448 MB on Vert.x 5 adaptive.
   The adaptive allocator kept 68 MB of direct memory after the burst, against 8 MB pooled.
-  The native proxy runs with `-R:MaxRAM=256m`.
+  The native proxy runs with `-R:MaxRAM=256m` on macOS (serial GC) and `-R:MaxHeapSize=256m` on Linux (G1, PR #2981).
   On CR1 the unprofiled native proxy peaked at 110 MB resident under the `maven` load and 113 MB under `npm`, as on Beta3, so nothing calls for pinning one yet.
   Quarkus means to enforce the adaptive allocator (quarkusio/quarkus#57860, open).
 - **D-4: `sendFile(FileChannel)`.**
-  New in Vert.x 5, it would close the stat-then-open window in `serveTrusted`, but it is marked unstable and HTTP/1-only.
+  Closed: `CachedFile.send` opens cached copies on a worker thread and serves them with Vert.x 5's `sendFile(FileChannel)`, closing the channel when the send completes.
 - **D-5: `InterceptedCertOptions.MAX_SERVED_NAMES`.**
   It was set on the belief that Vert.x caches an `SslContext` per SNI name forever, but both 4.5 and 5 keep a 16-entry LRU (`SslContextProvider.DEFAULT_SNI_CACHE_SIZE`).
   The cap bounds isx's own set of answered names and guards nothing on Vert.x's side, and with more than 16 hot names every miss rebuilds a context.

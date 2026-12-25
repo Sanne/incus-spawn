@@ -591,7 +591,7 @@ PROXY_PID=$!
 
 HEALTH_URL="http://$HEALTH_ADDR:18080/health"
 STARTUP_OK=false
-for i in $(seq 1 60); do
+for i in $(seq 1 750); do
     if curl -sf "$HEALTH_URL" &>/dev/null; then
         STARTUP_OK=true
         break
@@ -599,7 +599,7 @@ for i in $(seq 1 60); do
     if ! kill -0 "$PROXY_PID" 2>/dev/null; then
         die "Proxy failed to start"
     fi
-    sleep 0.25
+    sleep 0.02
 done
 
 if ! $STARTUP_OK; then

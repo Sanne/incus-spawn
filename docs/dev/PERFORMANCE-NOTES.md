@@ -129,80 +129,16 @@ practice. With AES the two collectors are still level (1,000 against 1,001 req/s
 so the verdict above does not depend on it; RSS after load is 95 MB for serial and 106 to
 124 MB for G1.
 
-## CLI `-Os` vs unprofiled `-O3` (GraalVM 25.3, superseded)
-
-Superseded: the CLI ships at `-O3` with a profile, which "Phase 2, measurement (2026-10-25)" below measured 17 to 20% faster to start than `-Os` at +0.66 MB.
-The verdict here holds only for an unprofiled `-O3`, which no release builds.
-
-Interleaved A/B/A/B, 60 pairs, so drift hits both variants equally:
-
-| | `-Os` | `-O3` |
-|---|---|---|
-| Binary | 31,525,880 B | 72,682,488 B (**+131%**) |
-| Startup median | 3,952 µs | 3,736 µs (**−5.5%**) |
-
-Unprofiled, `-O3` bought ~216 µs of startup for +41 MB, so it was rejected: a CLI invocation
-cannot perceive 216 µs, and 41 MB is a real download and disk cost for users.
-
 ## Profile-guided optimization (issue #1637)
 
 The plan is [PGO.md](PGO.md).
-Outcomes of each phase are recorded here as it runs.
-
-### Phase 0, finished 2026-10-24
-
-Linux x86_64 VM, 8 cores (AMD Ryzen 9 9950X3D2 host), Oracle GraalVM 25.4.4.1.1, commit `77c5f656`.
-
-| What | Result |
-|---|---|
-| Release builds today | proxy 99,290,400 B (`-O3`), CLI 37,948,488 B (`-Os`) |
-| Instrumented builds | proxy 148 MB in 91 s, CLI 132 MB in 94 s |
-| Proxy stopped with SIGTERM | dumps its profile (12 MB), as a clean exit does |
-| CLI profile, one process | 6.3 MB, 1.2 MB gzipped |
-
-The sizes the plan quotes (86 MB, 30 MB) predate this commit; today's are above.
-
-One thing the plan did not foresee: release builds pass `-H:-ParseRuntimeOptions`, so an
-instrumented binary ignores `-XX:ProfilesDumpFile` (the CLI even takes it for an argument) and
-every process writes `default.iprof` in its working directory, over the previous one. The
-instrumented builds therefore append `-H:+ParseRuntimeOptions`
-(`-Dquarkus.native.additional-build-args-append`, which lands after the property list). The
-optimized build keeps the release's `-H:-ParseRuntimeOptions`.
-
-### Phase 1, workloads (2026-10-24)
-
-`bench/pgo-collect.sh` runs them (bench/README.md, "PGO Profile Collection"): about six
-minutes on the host above, 5 proxy profiles (11 MB gzipped) and 111 CLI profiles (141 MB).
-The credential paths now have loads of their own, `--load=anthropic` and `--load=vertex`,
-which phase 2 measured, partly answering open question 1 below.
-
-A first look at what the profiles do, one optimized build each from that collection
-(`--pgo` over every file of a side, `-O3`), single runs, so indicative only until phase 2's
-interleaved A/B:
-
-| | Release build | PGO build |
-|---|---|---|
-| Proxy binary | 99,290,400 B | 42,077,472 B |
-| Proxy profile applicability / relevance | | 20.01% / 97.69% |
-| Proxy idle RSS, `--load=maven` | 60,340 KB | 35,964 KB |
-| Proxy peak RSS, `--load=maven` | 119,612 KB | 79,700 KB |
-| Proxy `--load=maven`, c008 | 290 req/s | 343 req/s |
-| Proxy `--load=anthropic`, c004 | 2,889 req/s | 4,050 req/s |
-| Proxy `--load=vertex`, c004 | 1,596 req/s | 2,682 req/s |
-| CLI binary | 37,948,488 B (`-Os`) | 38,603,848 B (`-O3` + PGO) |
-| CLI profile applicability / relevance | | 15.18% / 99.14% |
-| CLI `--help`, median of 60 interleaved | 3,682 µs | 2,921 µs |
-
-Low applicability is the point, not a defect: the code no workload reached is compiled for
-size, which is where the proxy's 57 MB went. It is also the risk phase 2 has to rule out, since
-a path the workloads miss now runs as cold code. The `maven` throughput on this VM is far below
-the 32-core figure above for both builds; only the comparison between them means anything here.
+Outcomes are recorded here as it runs.
+Instrumented builds append `-H:+ParseRuntimeOptions` so `-XX:ProfilesDumpFile` takes effect, while optimized release builds keep `-H:-ParseRuntimeOptions`.
 
 ### Phase 2, measurement (2026-10-25)
 
-Same host and toolchain as phase 0, builds of commit `77c5f656`, profiles from one
-`bench/pgo-collect.sh` run of that commit. Interleaved with `bench/ab.py`, three rounds, the
-order reversed every other round; every figure is the median of the three. The raw runs are in
+Measured on a Linux x86_64 VM (8 cores, AMD Ryzen 9 9950X3D2 host) with Oracle GraalVM 25.4.4.1.1, builds of commit `77c5f656`, and profiles from one `bench/pgo-collect.sh` run of that commit.
+Interleaved with `bench/ab.py`, three rounds, the order reversed every other round; every figure is the median of the three. The raw runs are in
 [pgo-ab-2026-10-25-proxy.json](../../bench/data/pgo-ab-2026-10-25-proxy.json) (25 minutes) and
 [pgo-ab-2026-10-24-cli.json](../../bench/data/pgo-ab-2026-10-24-cli.json) (4 minutes).
 The decision rules are the plan's, fixed before measuring.
@@ -315,7 +251,7 @@ Two earlier dispatches of this change (runs 40180623569 and 40183611322, before 
 The release profile left two proxy paths as cold code: the npm path (packument relay, version lookup, tarball cache) and the WebSocket relay Codex uses.
 `bench/pgo-coverage.py` on that profile (run 40186966586) counted calls into 1 of `ArtifactCacheHandler`'s 29 npm methods and none of `MitmProxy`'s 17 WebSocket methods.
 Two loads now drive them: `--load=npm` from the host, `--load=websocket` from `WsLoad.java` inside an instance.
-Same host and toolchain as phase 0.
+Same host and toolchain as Phase 2.
 
 **Weighting matters.**
 A collection's profile is weighted by the mix of its runs.
