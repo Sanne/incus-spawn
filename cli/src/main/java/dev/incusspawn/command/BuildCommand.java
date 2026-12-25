@@ -3117,7 +3117,7 @@ public class BuildCommand extends BaseCommand {
     }
 
     private void waitForNetwork(String container) {
-        BuildOutput.stepStart("Verifying DNS resolution");
+        BuildOutput.stepStart("Waiting for the Fedora mirror");
         requireNetwork(GuestNetwork.waitForMirror(incus, container));
     }
 

@@ -90,7 +90,8 @@ final class GuestNetwork {
                     + (result.stderr().showsNothing() ? "." : ":\n" + result.stderr());
         }
         var message = new StringBuilder(name + " cannot reach " + MIRROR
-                + ": DNS resolution is not working. Check your network setup.");
+                + ": the mirror did not give a successful answer. Check your network setup."
+                + " DNS resolution is one possible cause.");
         var subnet = BridgeSubnetCheck.detectConflictDiagnostic(incus);
         if (subnet != null) message.append("\n\n").append(subnet);
         var firewall = FirewallDetector.detectDiagnostic();
