@@ -233,7 +233,9 @@ The next delete's `btrfs-skip-drop-accounting` waits for it, since no rescan run
 The pool reads 0 throughout that wait, so the host asks the agent even then, and the agent's `ok <n>` names the threshold it found under its lock, the one that delete's settle puts back.
 Each answer comes within the host's 5 s reply timeout, so the agent waits two seconds for the lock and two for a running rescan, and answers busy when either is still held.
 The host asks again while it does: for five minutes while a settle holds the pool, as a Linux delete waits for another process, and for a minute while a rescan runs, as on Linux.
-A settle that cannot take the lock at once still answers, and its detached half waits for the lock, since a settle given up would leave the pool at 0 with nobody to put the threshold back.
+A settle that cannot take the lock at once still answers, and its detached half waits up to five minutes for the lock.
+If another settle still holds it then, the detached half puts the threshold back and stops, so the pool does not stay at 0 with nobody to put it back.
+It gives up its own commit and rescan, which without the lock could cross another delete's: drops still to come are traced, slowly but consistently, and accounting left inconsistent waits for the throttled repair.
 The settle runs once per batch of deletes (`IncusClient.deleteBatch`: `isx destroy --all-*`, the TUI's batch delete, `isx clean`), so a destroy of one instance pays it once, under 0.1 s of its 0.7 s here, and a batch of 70 about 2 s.
 The forced commit writes whatever the pool has not committed yet, so on a busy pool it can take longer.
 On macOS the appliance's `isx-agent` does the same through its `btrfs-skip-drop-accounting` and `btrfs-settle` verbs, the second detached so the host does not wait.

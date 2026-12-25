@@ -177,7 +177,11 @@ done
 echo "incus-spawn: incusd started ($(ts)s)"
 
 #-- First-boot initialization (bridge, storage pool, iptables) --#
-/usr/local/sbin/incus-spawn-vm-init
+init_rc=0
+/usr/local/sbin/incus-spawn-vm-init || init_rc=$?
+if [ "$init_rc" -ne 0 ]; then
+    echo "incus-spawn: incus-spawn-vm-init failed (exit $init_rc); continuing to diagnostics and console" >&2
+fi
 
 #-- Smoke test (if requested via kernel cmdline) --#
 if grep -q 'isx.smoke_test' /proc/cmdline; then
@@ -212,4 +216,9 @@ if [ -n "${GA_PID:-}" ]; then
         echo "incus-spawn: guest agent NOT running on vsock port $VSOCK_PORT: $(awk '/^--- boot /{b=""; next} {b=b $0 " "} END{print b}' /var/log/qemu-ga.log)"
     fi
 fi
-echo "=== ISX READY ($(ts)s) ==="
+# READY promises the network, bridge and storage pool; the boot tests stop at either marker.
+if [ "$init_rc" -eq 0 ]; then
+    echo "=== ISX READY ($(ts)s) ==="
+else
+    echo "=== ISX INIT FAILED: incus-spawn-vm-init exited $init_rc ($(ts)s) ==="
+fi

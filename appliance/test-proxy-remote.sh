@@ -148,6 +148,10 @@ QEMU_PID=$!
 
 start=$(date +%s)
 until grep -q 'ISX READY' "$CONSOLE_LOG" 2>/dev/null; do
+    if grep -q 'ISX INIT FAILED' "$CONSOLE_LOG" 2>/dev/null; then
+        fail "incus-spawn-vm-init succeeded"
+        summary
+    fi
     if ! kill -0 "$QEMU_PID" 2>/dev/null || [ $(( $(date +%s) - start )) -ge "$BOOT_DEADLINE" ]; then
         fail "appliance reached ISX READY"
         summary

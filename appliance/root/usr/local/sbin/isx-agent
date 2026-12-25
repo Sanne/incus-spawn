@@ -312,8 +312,9 @@ case "$verb" in
         # The pool's lock is taken here, before the reply, and the detached settle keeps it on the
         # fd it inherits until its rescan has started (#2436): the next delete's
         # btrfs-skip-drop-accounting waits for it, so its drop cannot cancel that rescan. A lock still
-        # held after 3 s, by another settle, is waited for by the detached settle instead, since a
-        # settle never given up leaves no threshold at 0 with nobody to put it back.
+        # held after 3 s, by another settle, is waited for by the detached settle instead. One that
+        # still cannot take it after 300 s only puts the threshold back, so the pool never stays at 0
+        # with nobody to do it: its commit and rescan, without the lock, could cross another delete's.
         valid_pool "$arg" || exit 0
         case "$opt" in
             ''|[0-8]) ;;
@@ -330,7 +331,7 @@ case "$verb" in
         fi
         # The rescan only when the accounting reads inconsistent, as on Linux; unconditionally when it
         # cannot be read. Only the settle's own shell holds fd 9: the commands it runs get none.
-        setsid sh -c '[ "$4" = 1 ] || flock -w 300 9; btrfs filesystem sync "$1" 9>&-; timeout 60 btrfs subvolume sync "$1" 9>&-; if [ -n "$3" ]; then echo "$3" > "$2/drop_subtree_threshold"; fi; timeout 60 btrfs quota rescan -W "$1" 9>&-; btrfs filesystem sync "$1" 9>&-; if [ ! -r "$2/inconsistent" ] || [ "$(cat "$2/inconsistent")" = 1 ]; then btrfs quota rescan "$1" 9>&-; fi' \
+        setsid sh -c 'if [ "$4" != 1 ] && ! flock -w 300 9; then if [ -n "$3" ]; then echo "$3" > "$2/drop_subtree_threshold"; fi; exit 1; fi; btrfs filesystem sync "$1" 9>&-; timeout 60 btrfs subvolume sync "$1" 9>&-; if [ -n "$3" ]; then echo "$3" > "$2/drop_subtree_threshold"; fi; timeout 60 btrfs quota rescan -W "$1" 9>&-; btrfs filesystem sync "$1" 9>&-; if [ ! -r "$2/inconsistent" ] || [ "$(cat "$2/inconsistent")" = 1 ]; then btrfs quota rescan "$1" 9>&-; fi' \
             sh "$mount" "$q" "$opt" "$locked" </dev/null >/dev/null 2>&1 &
         echo started
         ;;

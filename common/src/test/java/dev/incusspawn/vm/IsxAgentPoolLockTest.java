@@ -73,6 +73,50 @@ class IsxAgentPoolLockTest {
         assertEquals("error: no qgroups", ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous"));
     }
 
+    @Test
+    void aDetachedSettleThatCannotTakeTheLockOnlyPutsTheThresholdBack() throws Exception {
+        assumeTrue(hasUtilLinuxFlock(), "needs util-linux flock");
+        assumeFalse("root".equals(System.getProperty("user.name")), "not as root");
+        var lockDir = Files.createDirectories(dir.resolve("locks"));
+        // The lookup finds no filesystem UUID under the moved sysfs, so the UUID in the path is empty
+        var sysfs = dir.resolve("sysfs");
+        var threshold = Files.createDirectories(sysfs.resolve("qgroups")).resolve("drop_subtree_threshold");
+        Files.writeString(threshold, "0\n");
+        var agent = dir.resolve("isx-agent");
+        var script = Files.readString(AGENT)
+                .replace("/sys/fs/btrfs/", sysfs + "/")
+                .replace("POOL_MOUNT_PREFIX=/var/lib/incus/storage-pools\n", "POOL_MOUNT_PREFIX=" + dir.resolve("pools") + "\n")
+                .replace("LOCK_DIR=/run/isx-agent\n", "LOCK_DIR=" + lockDir + "\n")
+                .replace("flock -w 3 9", "flock -w 0.1 9")
+                .replace("flock -w 300 9", "flock -w 0.2 9");
+        assertTrue(script.contains("LOCK_DIR=" + lockDir), "the agent's LOCK_DIR line moved");
+        assertTrue(script.contains("flock -w 0.1 9"), "the agent's 3 s flock moved");
+        assertTrue(script.contains("flock -w 0.2 9"), "the agent's 300 s flock moved");
+        Files.writeString(agent, script);
+        var bin = Files.createDirectories(dir.resolve("bin"));
+        var log = dir.resolve("btrfs.log");
+        Files.writeString(bin.resolve("btrfs"), "#!/bin/sh\necho \"$*\" >> '" + log + "'\nexit 0\n");
+        Files.setPosixFilePermissions(bin.resolve("btrfs"), PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        // Another settle holds the pool's lock throughout
+        var lockFile = lockDir.resolve("btrfs-isx-test-pool.lock");
+        var holder = new ProcessBuilder("flock", lockFile.toString(), "sh", "-c", "echo held; exec sleep 60")
+                .start();
+        try {
+            assertEquals("held", holder.inputReader().readLine());
+            assertEquals("started", ask(agent, bin, "btrfs-settle isx-test-pool 3"));
+            dev.incusspawn.util.Eventually.await("the threshold put back",
+                    () -> Files.readString(threshold).equals("3\n"));
+            // A settle that went on after putting it back would run btrfs now
+            Thread.sleep(300);
+            assertTrue(Files.notExists(log), "btrfs-settle must not run btrfs unlocked after flock times out");
+        } finally {
+            holder.descendants().forEach(ProcessHandle::destroyForcibly);
+            holder.destroyForcibly();
+            holder.waitFor(5, TimeUnit.SECONDS);
+        }
+    }
+
     private String ask(Path agent, Path bin, String verb) throws IOException, InterruptedException {
         var pb = new ProcessBuilder("sh", agent.toString()).redirectErrorStream(true);
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
