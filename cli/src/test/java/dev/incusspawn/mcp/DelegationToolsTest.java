@@ -852,6 +852,20 @@ class DelegationToolsTest {
         assertTrue(text(call("task_status", "{\"task_id\":\"" + task + "\"}")).contains("permission_denials: 1"));
     }
 
+    /** {@code max_bytes} falls inside the last character, which is left out rather than returned broken. */
+    @Test
+    void aCutReportEndsAtAWholeCharacterAndSaysHowMuchItKept() throws Exception {
+        var task = delegateFresh();
+        taskState = "finished";
+        finishedEvents = """
+                {"type":"result","subtype":"success","is_error":false,"result":"%s","num_turns":3,"total_cost_usd":0.1}
+                """.formatted("r".repeat(255) + "✓");
+        var result = call("task_result", "{\"task_id\":\"" + task + "\",\"max_bytes\":256}");
+        assertEquals("r".repeat(255), structured(result).path("report").asText());
+        assertTrue(structured(result).path("truncated").asBoolean(false));
+        assertTrue(text(result).contains("(first 255 of 258 bytes"), text(result));
+    }
+
     /** A turn count that is not an int is left out, not wrapped (Jackson's canConvertToInt). */
     @Test
     void aTurnCountBeyondTheIntRangeIsLeftOut() throws Exception {

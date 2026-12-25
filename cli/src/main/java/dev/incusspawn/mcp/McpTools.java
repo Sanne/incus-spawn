@@ -1661,8 +1661,9 @@ final class McpTools {
         } else {
             sb.append("\n--- report");
             if (bytes.length > limit) {
-                report = new String(bytes, 0, limit, StandardCharsets.UTF_8);
-                sb.append(" (first ").append(limit).append(" of ").append(bytes.length)
+                var end = utf8PrefixLength(bytes, limit);
+                report = new String(bytes, 0, end, StandardCharsets.UTF_8);
+                sb.append(" (first ").append(end).append(" of ").append(bytes.length)
                         .append(" bytes; raise max_bytes, or set ask)");
             }
             sb.append(" ---\n").append(report).append("\n--- end of report ---");
@@ -1671,6 +1672,16 @@ final class McpTools {
         }
         sb.append("\nReview the changes with get_diff; continue with send_message.");
         return ToolResult.text(sb.toString(), node.build());
+    }
+
+    /** Largest prefix length {@code <= limit} that does not split a multi-byte UTF-8 sequence. */
+    static int utf8PrefixLength(byte[] utf8, int limit) {
+        if (limit <= 0) return 0;
+        if (limit >= utf8.length) return utf8.length;
+        if ((utf8[limit] & 0xC0) != 0x80) return limit;
+        int end = limit - 1;
+        while (end > 0 && (utf8[end] & 0xC0) == 0x80) end--;
+        return end;
     }
 
     private static String tailNote(long total, int limit) {
