@@ -1386,21 +1386,32 @@ class WorkshopLaunch {
     String askWhichTemplate(String named, Map<String, ImageDef> definitions) {
         if (definitions.containsKey(named)) return named;
         // Compared without the prefix they share, which would make any two short names close
-        var byStem = new java.util.TreeMap<String, String>();
-        for (var name : definitions.keySet()) byStem.put(stem(name), name);
-        var close = MappedDefinition.closestName(stem(named), byStem.keySet());
-        if (close == null) return named;
-        var meant = byStem.get(close);
-        BuildOutput.step(format("You have no template %s, but there is %s.", line(named), line(meant)));
-        while (true) {
-            var answer = prompts.chooseDefault("Which one is the workshop for?",
-                    List.of("Improve " + line(meant).text(), "Start a new template, " + line(named).text()), null, 1);
-            if (answer == null) return null;
-            switch (answer.strip()) {
-                case "", "1" -> { return meant; }
-                case "2" -> { return named; }
-                default -> prompts.say("Please answer 1 or 2.");
+        var byStem = new java.util.TreeMap<String, List<String>>();
+        for (var name : new java.util.TreeSet<>(definitions.keySet())) {
+            byStem.computeIfAbsent(stem(name), s -> new ArrayList<>()).add(name);
+        }
+        var close = MappedDefinition.closestNames(stem(named), byStem.keySet());
+        if (close.isEmpty()) return named;
+        // The answers in the order they are offered: each template equally close, then a new one
+        var names = new ArrayList<String>();
+        var options = new ArrayList<String>();
+        for (var stem : close) {
+            for (var name : byStem.get(stem)) {
+                names.add(name);
+                options.add("Improve " + line(name).text());
             }
+        }
+        BuildOutput.step(names.size() == 1
+                ? format("You have no template %s, but there is %s.", line(named), line(names.getFirst()))
+                : format("You have no template %s, but some names are close to it.", line(named)));
+        names.add(named);
+        options.add("Start a new template, " + line(named).text());
+        while (true) {
+            var answer = prompts.chooseDefault("Which one is the workshop for?", options, null, 1);
+            if (answer == null) return null;
+            var picked = answer.isBlank() ? 1 : WorkshopReview.parseNumber(answer, names.size());
+            if (picked >= 1) return names.get(picked - 1);
+            prompts.say(names.size() == 2 ? "Please answer 1 or 2." : "Please answer a number from 1 to " + names.size() + ".");
         }
     }
 
