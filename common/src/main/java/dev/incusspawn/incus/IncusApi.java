@@ -370,7 +370,6 @@ class IncusApi {
     // forever. Incus heartbeats its event listeners with a ping about every 10s (measured on
     // Incus 6.x; answered by UnixWsConnection, or Incus drops the listener), and our own pings
     // draw pongs, so silence for five heartbeats means the peer is gone.
-    static final long EVENTS_PING_INTERVAL_MS = 15_000;
     static final long EVENTS_SILENCE_LIMIT_MS = 50_000;
 
     /**
@@ -381,20 +380,9 @@ class IncusApi {
      */
     IncusEventStream openEvents(String types) throws IOException {
         var ws = transport.openWebSocket("/1.0/events?type=" + types);
-        var keepalive = Thread.ofVirtual().name("incus-events-keepalive").start(() -> {
-            try {
-                while (!Thread.currentThread().isInterrupted()) {
-                    Thread.sleep(EVENTS_PING_INTERVAL_MS);
-                    if (ws.millisSinceLastReceived() > EVENTS_SILENCE_LIMIT_MS) break;
-                    ws.sendPing();
-                }
-            } catch (IOException | InterruptedException ignored) {
-            } finally {
-                // Whatever ends the keepalive, the stream must end with it: a stream nobody is
-                // watching could block its reader forever while the subscriber believes it's live.
-                ws.close();
-            }
-        });
+        // Whatever ends the keepalive, the stream must end with it: a stream nobody is
+        // watching could block its reader forever while the subscriber believes it's live.
+        var keepalive = new Keepalive(ws, pingIntervalMs, EVENTS_SILENCE_LIMIT_MS, () -> {}, ws::close);
         return new IncusEventStream() {
             @Override
             public String next() throws IOException {
@@ -409,7 +397,7 @@ class IncusApi {
 
             @Override
             public void close() {
-                keepalive.interrupt();
+                keepalive.stop();
                 ws.close();
             }
         };
@@ -2025,11 +2013,12 @@ class IncusApi {
         private final long intervalMs;
         private final long silenceLimitMs;
         private final Runnable onSilence;
+        private final Runnable onEnded;
         private boolean stopped; // guarded by this
         private java.util.concurrent.ScheduledFuture<?> pending; // guarded by this
 
         Keepalive(IncusTransport.WsConnection ws, long intervalMs) {
-            this(ws, intervalMs, Long.MAX_VALUE, () -> {});
+            this(ws, intervalMs, Long.MAX_VALUE, () -> {}, () -> {});
         }
 
         /**
@@ -2038,17 +2027,47 @@ class IncusApi {
          * reader never blocks on anything but the socket, or a stalled reader reads as a dead link.
          */
         Keepalive(IncusTransport.WsConnection ws, long intervalMs, long silenceLimitMs, Runnable onSilence) {
+            this(ws, intervalMs, silenceLimitMs, onSilence, () -> {});
+        }
+
+        /**
+         * Also run {@code onEnded}, once, when the pings end other than by {@link #stop}: on
+         * silence (after {@code onSilence}), a failed ping, or any failure to start or schedule one.
+         * It may run on the shared timer's thread or in this constructor, so it must not block.
+         */
+        Keepalive(IncusTransport.WsConnection ws, long intervalMs, long silenceLimitMs,
+                  Runnable onSilence, Runnable onEnded) {
             this.ws = ws;
             this.intervalMs = intervalMs;
             this.silenceLimitMs = silenceLimitMs;
             this.onSilence = onSilence;
-            scheduleNext();
+            this.onEnded = onEnded;
+            endUnless(this::scheduleNext);
         }
 
-        private synchronized void scheduleNext() {
-            if (stopped) return;
+        /** Run a step that says whether the pings go on; when they do not, or it throws, they have ended. */
+        private void endUnless(java.util.function.BooleanSupplier step) {
+            boolean goesOn = false;
+            try {
+                goesOn = step.getAsBoolean();
+            } finally {
+                if (!goesOn) endedByItself();
+            }
+        }
+
+        private void endedByItself() {
+            synchronized (this) {
+                if (stopped) return;
+                stopped = true;
+            }
+            onEnded.run();
+        }
+
+        private synchronized boolean scheduleNext() {
+            if (stopped) return false;
             pending = TransportTimer.shared().schedule(
                     this::onTimer, intervalMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return true;
         }
 
         private void onTimer() {
@@ -2056,21 +2075,26 @@ class IncusApi {
                 if (stopped) return;
                 pending = null;
             }
-            Thread.ofVirtual().start(() -> {
-                synchronized (this) {
-                    if (stopped) return;
-                }
-                try {
-                    if (ws.millisSinceLastReceived() > silenceLimitMs) {
-                        onSilence.run();
-                        return;
-                    }
-                    ws.sendPing();
-                } catch (IOException ignored) {
-                    return;
-                }
-                scheduleNext();
+            endUnless(() -> {
+                Thread.ofVirtual().start(() -> endUnless(this::ping));
+                return true;
             });
+        }
+
+        private boolean ping() {
+            synchronized (this) {
+                if (stopped) return false;
+            }
+            try {
+                if (ws.millisSinceLastReceived() > silenceLimitMs) {
+                    onSilence.run();
+                    return false;
+                }
+                ws.sendPing();
+            } catch (IOException e) {
+                return false;
+            }
+            return scheduleNext();
         }
 
         /** Stop pinging. Returns at once: a ping already being written is left to finish. */

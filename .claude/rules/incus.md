@@ -114,7 +114,10 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   Incus pings its event listeners about every 10s and drops those that never answer, so `readMessage()` answers PINGs with PONGs (`ControlFrames`) and reassembles fragmented frames (one JSON document per message).
   **`readPayload()` -- the exec/shell path -- deliberately never writes**: it counts PINGs and PONGs as received but never answers them, because a PONG sent from the reader thread would queue behind a stdin write holding `writeLock`, and Incus, which pings every exec socket each 10 s, sets no read deadline and so never waits for the answer.
   Keep the two paths separate.
-  The event stream also pings every 15s (keeps the guest forwarder's inactivity backstop from reaping it) and its keepalive closes the stream after 50s with nothing received (`millisSinceLastReceived()`, fed by both reads) -- in a `finally`, so the stream ends whenever the keepalive does -- so a half-open vsock stream reads as end-of-stream instead of blocking forever.
+  The event stream also pings every 15s, which keeps the guest forwarder's inactivity backstop from reaping it.
+  Its `IncusApi.Keepalive` ends after 50s with nothing received (`millisSinceLastReceived()`, fed by both reads), on a failed ping, or on any failure to start or schedule one.
+  However it ends, other than by `stop()`, its `onEnded` closes the socket, so a half-open vsock stream reads as end-of-stream instead of blocking forever.
+  Exec and shell sockets pass no `onEnded`: closing one on a failed ping would discard output still unread in it.
   Reconnect policy (bounded; gives up for the session) lives in the TUI's `InstanceEventWatcher`.
 - **An interactive shell needs a terminal, and only a lost session is retried.**
   `IncusClient.interactiveShell()` throws `NoTerminalForShellException` (an `IncusException`) unless `IncusClient.hasTerminal()` (stdin and stdout a terminal), and `execPty` opens `/dev/tty` *before* posting the exec, so neither case starts a guest process.
