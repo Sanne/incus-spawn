@@ -3175,13 +3175,14 @@ public class MitmProxy {
             headers.remove("Authorization");
         } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
             // Inherited, they carry the proof presentInheritedProofs swaps
-            headers.remove("x-api-key");
-            // Only a value holding the proof: any other is a token of the guest's own (#3641)
-            var sent = headers.getAll("Authorization");
-            var own = sent.stream().filter(value -> !ctx.carriers().holdsProof(ctx.domain(), "Authorization", value)).toList();
-            if (own.size() < sent.size()) {
-                headers.remove("Authorization");
-                own.forEach(value -> headers.add("Authorization", value));
+            // Only a value holding the proof: any other is a credential of the guest's own (#3641)
+            for (var name : List.of("Authorization", "x-api-key")) {
+                var sent = headers.getAll(name);
+                var own = sent.stream().filter(value -> !ctx.carriers().holdsProof(ctx.domain(), name, value)).toList();
+                if (own.size() < sent.size()) {
+                    headers.remove(name);
+                    own.forEach(value -> headers.add(name, value));
+                }
             }
         }
     }
