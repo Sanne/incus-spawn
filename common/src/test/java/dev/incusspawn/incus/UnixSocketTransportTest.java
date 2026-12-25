@@ -220,6 +220,40 @@ class UnixSocketTransportTest {
 
     @Test
     @Timeout(10)
+    void freshConnectionNonIdempotentRequestClosedBeforeResponseIsNotRetried() {
+        server.fault = LossyIncusServer.Fault.CLOSE_BEFORE_RESPONSE;
+        assertThrows(IOException.class,
+                () -> transport.requestPooled("POST", "/mutate", "application/json", Map.of(), "{}".getBytes()));
+        assertEquals(1, server.requestCount("POST /mutate"),
+                "a non-idempotent request on a fresh socket that closed before responding must not be replayed");
+        assertEquals(1, server.connectionsAccepted.get());
+        assertEquals(0, ConnectionPool.global().idleCount(server.socketPath()));
+    }
+
+    @Test
+    @Timeout(10)
+    void aRequestThatCouldNotBeSentWholeIsRetriedOnce() throws IOException {
+        server.fault = LossyIncusServer.Fault.CLOSE_FIRST_MID_REQUEST;
+        var body = new byte[4 * 1024 * 1024]; // beyond any socket buffer, so the write itself fails
+        var resp = transport.requestPooled("POST", "/mutate", "application/octet-stream", Map.of(), body);
+        assertTrue(resp.isSuccess());
+        assertEquals(1, server.requestCount("POST /mutate"), "the server received one whole request");
+        assertEquals(2, server.connectionsAccepted.get());
+    }
+
+    @Test
+    @Timeout(10)
+    void freshConnectionIdempotentGetClosedBeforeResponseStillRetriesOnce() {
+        server.fault = LossyIncusServer.Fault.CLOSE_BEFORE_RESPONSE;
+        assertThrows(IOException.class,
+                () -> transport.requestPooled("GET", "/read", null, Map.of(), NO_BODY));
+        assertEquals(2, server.requestCount("GET /read"),
+                "an idempotent GET on a fresh socket still retries once");
+        assertEquals(2, server.connectionsAccepted.get());
+    }
+
+    @Test
+    @Timeout(10)
     void pooledRequestAgainstAStalledPeerTimesOutAndIsNotParked() {
         server.fault = LossyIncusServer.Fault.STALL_AFTER_REQUEST;
         var e = assertThrows(IOException.class,

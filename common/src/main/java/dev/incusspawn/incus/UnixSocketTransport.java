@@ -247,10 +247,14 @@ class UnixSocketTransport implements IncusTransport {
             pool.release(conn); // park warm, or close if full/unhealthy
             return resp;
         } catch (KeepAliveConnection.StaleConnectionException stale) {
-            // The request provably did not execute — recycle and retry once on a fresh
-            // connection. Expected keep-alive hygiene: diagnoseable in the file log, never
-            // surfaced to the user or the TUI (only a failed rollover of that log warns).
             conn.close();
+            // A request sent whole on a new connection may have run before the connection closed
+            // (a daemon restart, a tunnel drop), so only a read is then sent again.
+            if (stale.sentWhole() && !reused && !"GET".equals(method) && !"HEAD".equals(method)) {
+                throw stale;
+            }
+            // Expected keep-alive hygiene: diagnoseable in the file log, never surfaced to the
+            // user or the TUI (only a failed rollover of that log warns).
             dev.incusspawn.ClientLog.debug("recycled stale pooled connection ("
                     + (reused ? "reused" : "fresh") + ") for " + method + " " + path
                     + ": " + stale.getMessage());

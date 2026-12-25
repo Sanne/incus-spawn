@@ -24,11 +24,23 @@ final class KeepAliveConnection {
 
     enum State { IDLE, IN_USE, DEAD }
 
-    /** Signals the connection closed before any response byte — the request provably did not
-     *  execute, so the caller may safely retry it on a fresh connection. */
+    /**
+     * The connection closed before any response byte. That alone does not say the request was not
+     * run: only one that was not {@link #sentWhole} cannot have been.
+     */
     static final class StaleConnectionException extends IOException {
-        StaleConnectionException(String message) { super(message); }
-        StaleConnectionException(String message, Throwable cause) { super(message, cause); }
+        private final boolean sentWhole;
+
+        private StaleConnectionException(String message, Throwable cause, boolean sentWhole) {
+            super(message, cause);
+            this.sentWhole = sentWhole;
+        }
+
+        /**
+         * Whether the whole request was written, so Incus may have run it and a replay may run it
+         * twice. False when the write failed: Incus never received the end of the request.
+         */
+        boolean sentWhole() { return sentWhole; }
     }
 
     private final String socketPath;
@@ -98,8 +110,9 @@ final class KeepAliveConnection {
     /**
      * Send one request over this connection without closing it, and read the framed response.
      *
-     * @throws StaleConnectionException if the connection was closed before any response byte
-     *         (safe to retry on a fresh connection).
+     * @throws StaleConnectionException if the connection was closed before any response byte. The
+     *         request may have run if it was {@linkplain StaleConnectionException#sentWhole sent
+     *         whole}, so only one that may run twice is then retried.
      * @throws IOException on any other failure (connection is marked DEAD).
      */
     IncusTransport.RawResponse execute(String method, String path, String contentType,
@@ -158,9 +171,9 @@ final class KeepAliveConnection {
             // a retry would fail at once on the same interrupt.
             throw e;
         } catch (IOException e) {
-            // A write failure on a pooled connection almost always means the server closed the
-            // idle connection before our request landed — i.e. it did not execute.
-            throw new StaleConnectionException("write failed (connection likely closed while idle): " + e.getMessage(), e);
+            // The peer closed the connection before it took the end of the request: while the
+            // connection was idle, or, on a new one, the Mac's relay that could not reach the guest.
+            throw new StaleConnectionException("write failed (connection closed by its peer): " + e.getMessage(), e, false);
         }
     }
 
@@ -169,9 +182,9 @@ final class KeepAliveConnection {
         try {
             resp = HttpResponseReader.read(in);
         } catch (HttpResponseReader.NoResponseException e) {
-            // Closed or reset before any response byte: the request provably did not execute,
-            // so the caller may retry. EOF anywhere later is NOT retry-safe and propagates.
-            throw new StaleConnectionException(e.getMessage(), e);
+            // Closed or reset before any response byte: Incus may have run the request and gone
+            // before it answered. EOF anywhere later was an answer, and propagates.
+            throw new StaleConnectionException(e.getMessage(), e, true);
         }
         // Connection: close, or a body framed by close -- either way this socket is done.
         if (!resp.reusable()) serverWantsClose = true;
