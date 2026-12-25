@@ -13,6 +13,7 @@ import dev.incusspawn.proxy.GoogleAccounts;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.StallLimited;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 
@@ -28,8 +29,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public class AiHelpClient {
@@ -1412,7 +1411,7 @@ public class AiHelpClient {
     static InputStream sendStream(HttpRequest request) throws IOException {
         try {
             var response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
-            var body = new StallLimited(response.body(), request.timeout().orElse(HELP.timeout()));
+            var body = new StallLimited(response.body(), request.timeout().orElse(HELP.timeout()), "The AI provider");
             if (response.statusCode() >= 400) {
                 try (body) {
                     var bytes = errorBody(body);
@@ -1444,60 +1443,5 @@ public class AiHelpClient {
             // The status and what arrived before are reported
         }
         return arrived.toByteArray();
-    }
-
-    /**
-     * A response body whose read fails when nothing arrives within {@code limit} (#3622). Only the
-     * wait for the provider counts, never the time the caller takes between two reads.
-     */
-    private static final class StallLimited extends InputStream {
-        private final InputStream body;
-        private final Duration limit;
-
-        StallLimited(InputStream body, Duration limit) {
-            this.body = body;
-            this.limit = limit;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            var arrived = new CompletableFuture<Void>();
-            // Closing the body is what ends a read blocked on it
-            arrived.orTimeout(limit.toMillis(), TimeUnit.MILLISECONDS).whenComplete((v, stalled) -> {
-                if (stalled != null) closeQuietly();
-            });
-            int n;
-            try {
-                n = body.read(b, off, len);
-            } catch (IOException e) {
-                throw arrived.complete(null) ? e : stalled();
-            }
-            if (!arrived.complete(null)) throw stalled();
-            return n;
-        }
-
-        @Override
-        public int read() throws IOException {
-            var one = new byte[1];
-            return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
-        }
-
-        private IOException stalled() {
-            return new IOException("The AI provider sent nothing for " + limit.toSeconds()
-                    + " s, so isx stopped waiting for the rest of its answer");
-        }
-
-        private void closeQuietly() {
-            try {
-                body.close();
-            } catch (IOException ignored) {
-                // The read it was to end reports the stall
-            }
-        }
-
-        @Override
-        public void close() throws IOException {
-            body.close();
-        }
     }
 }

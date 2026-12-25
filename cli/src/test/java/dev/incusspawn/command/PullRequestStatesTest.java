@@ -126,11 +126,41 @@ class PullRequestStatesTest {
         });
         server.start();
         var github = PullRequestStates.api(java.net.URI.create(
-                "http://127.0.0.1:" + server.getAddress().getPort() + "/graphql"));
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/graphql"), java.time.Duration.ofSeconds(10));
         try {
             assertThrows(dev.incusspawn.util.BoundedRead.TooLargeException.class,
                     () -> github.ask("a-token", List.of(new PullRequest("o/r", 12))));
         } finally {
+            github.close();
+            server.stop(0);
+        }
+    }
+
+    /** The request's own timeout ends with the headers, so a server silent after them held the overview for good. */
+    @Test
+    void anAnswerThatStallsMidwayIsGivenUp() throws Exception {
+        var done = new java.util.concurrent.CountDownLatch(1);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(task -> Thread.ofVirtual().start(task));
+        server.createContext("/graphql", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            try {
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        var github = PullRequestStates.api(java.net.URI.create("http://127.0.0.1:" + server.getAddress().getPort()
+                + "/graphql"), java.time.Duration.ofSeconds(1));
+        try {
+            var failure = assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> assertThrows(
+                    java.io.IOException.class, () -> github.ask("a-token", List.of(new PullRequest("o/r", 12)))));
+            assertTrue(failure.getMessage().startsWith("GitHub sent nothing for 1 s"), failure.toString());
+        } finally {
+            done.countDown();
             github.close();
             server.stop(0);
         }

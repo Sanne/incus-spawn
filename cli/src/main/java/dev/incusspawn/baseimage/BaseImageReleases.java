@@ -3,6 +3,7 @@ package dev.incusspawn.baseimage;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.BoundedRead;
+import dev.incusspawn.util.StallLimited;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -45,6 +46,9 @@ public final class BaseImageReleases {
 
     private final String releasesApi;
 
+    /** The wait for an answer to start, and then for each next part of it. */
+    private final Duration limit;
+
     /** Shared lazy runtime client so constructing BaseImageReleases does not leak SelectorManager threads. */
     private static volatile HttpClient sharedClient;
 
@@ -65,8 +69,9 @@ public final class BaseImageReleases {
     }
 
     /** {@code releasesApi} is the URL that lists the releases; a test gives its own server's. */
-    BaseImageReleases(String releasesApi) {
+    BaseImageReleases(String releasesApi, Duration limit) {
         this.releasesApi = releasesApi;
+        this.limit = limit;
     }
 
     /**
@@ -78,7 +83,8 @@ public final class BaseImageReleases {
         if (imageUrl == null) return null;
         var m = GITHUB_RELEASE_URL.matcher(imageUrl);
         if (!m.find()) return null;
-        return new BaseImageReleases("https://api.github.com/repos/" + m.group(1) + "/" + m.group(2) + "/releases");
+        return new BaseImageReleases("https://api.github.com/repos/" + m.group(1) + "/" + m.group(2) + "/releases",
+                Duration.ofSeconds(15));
     }
 
     /** The architectures base images are published for. */
@@ -104,13 +110,14 @@ public final class BaseImageReleases {
 
     public List<Release> fetchReleases() throws IOException {
         var response = send(githubRequest(releasesApi)
-                .timeout(Duration.ofSeconds(15))
+                .timeout(limit)
                 .build(), HttpResponse.BodyHandlers.ofInputStream());
         try (var body = response.body()) {
             if (response.statusCode() != 200) {
                 throw new IOException("GitHub API returned " + response.statusCode());
             }
-            return parseReleases(BoundedRead.readAll(body, MAX_RELEASES_BYTES, "GitHub's release list"));
+            return parseReleases(BoundedRead.readAll(new StallLimited(body, limit, "GitHub"), MAX_RELEASES_BYTES,
+                    "GitHub's release list"));
         }
     }
 
@@ -180,11 +187,12 @@ public final class BaseImageReleases {
             throw new IOException("not a URL: " + url, e);
         }
         var response = send(HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(15))
+                .timeout(limit)
                 .GET().build(), HttpResponse.BodyHandlers.ofInputStream());
         try (var body = response.body()) {
             if (response.statusCode() != 200) return null;
-            return new String(BoundedRead.readAll(body, MAX_MANIFEST_BYTES, "it"), StandardCharsets.UTF_8);
+            return new String(BoundedRead.readAll(new StallLimited(body, limit, uri.getHost()), MAX_MANIFEST_BYTES, "it"),
+                    StandardCharsets.UTF_8);
         }
     }
 
