@@ -2,7 +2,7 @@ package dev.incusspawn.mcp;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -38,14 +38,17 @@ final class TaskWatcher {
         }
     }
 
+    static final int MAX_TOMBSTONES = 1024;
+
     private final Consumer<Boolean> poll;
     /**
      * What was last reported per task. A forgotten task keeps a tombstone (marked, since
      * {@code lost} is also an ordinary state a later run moves on from): a reading taken before
      * it, arriving after, would tell the client the session still has the task. Until
-     * {@link #revive}d.
+     * {@link #revive}d, or evicted once more than {@link #MAX_TOMBSTONES} tombstones accumulate.
      */
-    private final Map<String, Reported> last = new HashMap<>();
+    private final Map<String, Reported> last = new LinkedHashMap<>();
+    private int tombstoneCount;
     private volatile BiConsumer<String, JqValue> sink;
     private volatile boolean enabled;
     private Thread poller;
@@ -122,9 +125,12 @@ final class TaskWatcher {
      */
     synchronized void forget(String taskId, String instance, String reason) {
         if (!enabled) return;
-        var was = last.get(taskId);
+        var was = last.remove(taskId);
+        if (was != null && was.forgotten()) tombstoneCount--;
         var tombstone = new Reported(reason, was == null ? 0 : was.run(), null, true);
         last.put(taskId, tombstone);
+        tombstoneCount++;
+        evictOldestTombstones();
         if (was == null || was.forgotten()) return;
         if (RELEASED.equals(reason) || RUNNING.equals(was.state())) send(taskId, instance, tombstone);
     }
@@ -133,7 +139,25 @@ final class TaskWatcher {
     synchronized void revive(String taskId) {
         // Keep only the run, as a floor: a reading of an earlier one, taken before the forget, is
         // still stale, but whatever the task does now is news (and with no state it is polled).
-        last.computeIfPresent(taskId, (k, r) -> new Reported(null, r.run(), null));
+        last.computeIfPresent(taskId, (k, r) -> {
+            if (r.forgotten()) tombstoneCount--;
+            return new Reported(null, r.run(), null);
+        });
+    }
+
+    private void evictOldestTombstones() {
+        if (tombstoneCount <= MAX_TOMBSTONES) return;
+        var it = last.entrySet().iterator();
+        while (tombstoneCount > MAX_TOMBSTONES && it.hasNext()) {
+            if (it.next().getValue().forgotten()) {
+                it.remove();
+                tombstoneCount--;
+            }
+        }
+    }
+
+    synchronized int trackedCount() {
+        return last.size();
     }
 
     private void send(String taskId, String instance, Reported r) {

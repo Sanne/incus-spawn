@@ -1886,4 +1886,54 @@ class DelegationToolsTest {
         assertEquals("start " + task + "#1 command ", describe(start));
         assertEquals(backend.metadata(instance).get(InstanceBackend.CREATED_AT), start.pathText("incarnation", null));
     }
+
+    @Test
+    void anInstanceDestroyedWhileALaunchIsOutStillGetsTheRunsStartAndEnd() throws Exception {
+        var instance = instanceFor("a");
+        var usual = backend.responder;
+        var destroyed = new java.util.concurrent.atomic.AtomicReference<java.time.Instant>();
+        backend.responder = script -> {
+            if (script.contains("systemd-run")) {
+                destroyed.set(java.time.Instant.now());
+                tasks.forgetInstance(instance); // what destroy_instance does once the instance is gone
+            }
+            return usual.apply(script);
+        };
+        var task = structured(call("delegate", "{\"instruction\":\"x\",\"instance\":\"" + instance
+                + "\",\"activity\":\"implement\"}")).path("task_id").asText();
+        var lines = taskLines();
+        assertEquals(List.of("start " + task + "#1 agent implement", "end " + task + "#1 agent implement lost -1"),
+                lines.stream().map(DelegationToolsTest::describe).toList());
+        var start = java.time.Instant.parse(lines.getFirst().pathText("t", ""));
+        assertFalse(start.isAfter(destroyed.get()), "stamped when the launch was sent, not when it returned: " + start);
+    }
+
+    @Test
+    void aRunLetGoAndTakenBackGetsOneEndLine() throws Exception {
+        var task = delegateFresh();
+        var instance = instanceOf(task);
+        backend.stamp(instance, dev.incusspawn.incus.Metadata.MCP_SESSION, "8-8"); // forced adoption
+        assertEquals("not_held", code(call("exec", "{\"instance\":\"" + instance + "\",\"command\":\"ls\"}")));
+        assertEquals(List.of(), tasks.allRefreshed());
+        taskListing = task + " agent 1 running - - - /home/agentuser\n";
+        structured(call("adopt_instance", "{\"instance\":\"" + instance + "\"}"));
+        taskState = "finished";
+        call("task_status", "{\"task_id\":\"" + task + "\"}");
+        call("task_status", "{\"task_id\":\"" + task + "\"}");
+        assertEquals(List.of("start", "end"), taskLines().stream().map(l -> l.pathText("op", "")).toList());
+    }
+
+    @Test
+    void aRunThatEndedWhileAnotherSessionHeldItsInstanceGetsItsEndLineWhenTakenBack() throws Exception {
+        var task = delegateFresh();
+        var instance = instanceOf(task);
+        backend.stamp(instance, dev.incusspawn.incus.Metadata.MCP_SESSION, "8-8"); // forced adoption
+        assertEquals("not_held", code(call("exec", "{\"instance\":\"" + instance + "\",\"command\":\"ls\"}")));
+        assertEquals(List.of(), tasks.allRefreshed());
+        taskListing = task + " agent 1 done - - - /home/agentuser\n";
+        taskState = "finished";
+        structured(call("adopt_instance", "{\"instance\":\"" + instance + "\"}"));
+        call("task_status", "{\"task_id\":\"" + task + "\"}");
+        assertEquals(List.of("start", "end"), taskLines().stream().map(l -> l.pathText("op", "")).toList());
+    }
 }

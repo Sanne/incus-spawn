@@ -91,4 +91,43 @@ class TaskRunLogTest {
         assertEquals("lost", lines.getFirst().pathText("state", ""));
         assertEquals(2, lines.getFirst().path("run").asLong(0));
     }
+
+    @Test
+    void aReleasedRunsEndIsStillWrittenOnceWithWhatItsStartSaid() throws Exception {
+        for (var seenRunningAgain : List.of(false, true)) {
+            var log = new TaskRunLog();
+            log.started(TASK, "implement", "2026-11-20T08:00:00Z");
+            log.released(TASK);
+            if (seenRunningAgain) log.seen(TASK, 2, TaskWatcher.RUNNING, null);
+            log.seen(TASK, 2, "finished", 0);
+            log.seen(TASK, 2, "finished", 0);
+        }
+        var lines = lines();
+        assertEquals(List.of("start", "end", "start", "end"), lines.stream().map(l -> l.pathText("op", "")).toList());
+        for (var end : List.of(lines.get(1), lines.get(3))) {
+            assertEquals("implement", end.pathText("activity", ""));
+            assertEquals("2026-11-20T08:00:00Z", end.pathText("incarnation", ""));
+        }
+    }
+
+    @Test
+    void theReleasedRunsRememberedAreBounded() {
+        var log = new TaskRunLog();
+        for (int i = 1; i <= TaskRunLog.MAX_ENDED + 20; i++) {
+            var task = new Tasks.Task("t" + i, "box", Tasks.AGENT, "/", Tasks.Profile.NONE, 1, TaskWatcher.RUNNING, false, null);
+            log.seen(task, 1, TaskWatcher.RUNNING, null);
+            log.released(task);
+        }
+        assertEquals(TaskRunLog.MAX_ENDED, log.releasedCount());
+    }
+
+    @Test
+    void theRunsRememberedAsEndedAreBounded() {
+        var log = new TaskRunLog();
+        for (int i = 1; i <= TaskRunLog.MAX_ENDED + 20; i++) {
+            log.seen(TASK, i, TaskWatcher.RUNNING, null);
+            log.seen(TASK, i, "finished", 0);
+        }
+        assertEquals(TaskRunLog.MAX_ENDED, log.endedCount());
+    }
 }

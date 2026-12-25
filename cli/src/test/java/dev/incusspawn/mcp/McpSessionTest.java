@@ -748,4 +748,13 @@ class McpSessionTest {
         backend.stamp("mcp-dev-dead", Metadata.STATIC_IP, "10.0.0.5");
         assertEquals("mcp-dev-dead", s.keyed(s.listing(), "k1").getKey(), "finished, it is an orphan like any other");
     }
+
+    @Test
+    void letGoMapIsBoundedAcrossManyAbandonedInstances() {
+        var s = session(3);
+        for (int i = 0; i < McpSession.MAX_LET_GO + 50; i++) {
+            s.abandon("mcp-old-" + i, McpSession.Hold.GONE);
+        }
+        assertEquals(McpSession.MAX_LET_GO, s.letGoCount());
+    }
 }

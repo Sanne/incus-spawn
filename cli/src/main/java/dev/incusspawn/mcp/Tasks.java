@@ -917,7 +917,8 @@ final class Tasks {
         tasks.values().removeIf(t -> {
             if (!t.instance().equals(instance)) return false;
             // Gone with its instance, its run ended by now; one another session took is still going
-            if (TaskWatcher.LOST.equals(reason) && t.busy()) cut.add(t);
+            if (TaskWatcher.RELEASED.equals(reason)) runLog.released(t);
+            else if (t.busy()) cut.add(t);
             watcher.forget(t.id(), instance, reason);
             return true;
         });

@@ -95,4 +95,14 @@ class TaskWatcherTest {
         watcher.observe("t1", "i", 1, "running", null);
         assertEquals(List.of(), sent);
     }
+
+    @Test
+    void forgottenTombstonesAreBoundedWithoutEvictingActiveTasks() {
+        watcher.observe("active", "i", 1, "running", null);
+        for (int i = 0; i < TaskWatcher.MAX_TOMBSTONES + 30; i++) {
+            watcher.forget("gone-" + i, "i", TaskWatcher.LOST);
+        }
+        assertEquals("running", watcher.lastState("active"), "active task must never be evicted");
+        assertEquals(TaskWatcher.MAX_TOMBSTONES + 1, watcher.trackedCount());
+    }
 }

@@ -194,6 +194,7 @@ Grow it additively.
 `delegate` and `send_message` take an optional `activity` (`McpSession.checkActivity`, a name hint's shape), which belongs to that run alone and is never carried to a later turn.
 `Tasks.launch` writes a `kind: task` start line (`TaskRunLog.started`, stamped by `launching()` just before the launch exec) with it and the incarnation from the read the tool made (`Tasks.RunNote`), never an extra Incus request.
 Every path that learns a run's state (`status`, `observeWatch`, `probe`, `adopt`, `forgetLocked` for a gone instance) calls `TaskRunLog.seen`, which writes one end line per run this session saw running, whatever the watcher's opt-in.
+A run let go of with its instance (`TaskRunLog.released`) is set aside, never dropped, so taking the instance back still writes its end; only the newest `TaskRunLog.MAX_ENDED` are kept.
 The line is appended to the proxy's event log by `EventLogAppender` (`common`), in one write; the proxy is never asked, since its health server only reads.
 `TaskRuns` (`common`) is the reader's side, through `EventLogReader.Log.runs`.
 
@@ -205,6 +206,7 @@ The poller covers every other task last reported running or never reported (`ado
 `unknown` is never reported.
 Forgetting is `lost` (instance gone, reported only for a running task) or `released` (another session holds it, always reported), and is the last word.
 A forgotten id is tombstoned (a marked entry, not the `lost` state, which a later run moves on from), so a reading taken before and arriving after is dropped, until `Tasks.adopt` takes the task back (`revive`, which keeps the tombstone's run so a reading of an earlier one is still stale).
+Only the newest `TaskWatcher.MAX_TOMBSTONES` tombstones are kept, so a long session does not grow without bound; an entry of a task the session still has is never evicted.
 Which of the two comes from `McpSession.whyNotHeld()`/`hold()`.
 Every way out of the session's registry is `abandon(name, why)` (`destroy`, a 404 and a failed create are `GONE`, another session's stamp and `release()` are `RELEASED`), so a destroy racing a poll round is never reported as an adoption, and forgetting costs no request.
 `Tasks.forgetIfUnheld` decides and forgets under the lock `adopt` takes, and tells the watcher inside it, so an adoption completing meanwhile never has its tasks forgotten behind it.
