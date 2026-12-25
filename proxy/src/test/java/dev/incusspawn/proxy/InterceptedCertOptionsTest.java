@@ -19,6 +19,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static dev.incusspawn.proxy.ContainerTls.assertServerRefuses;
@@ -164,6 +166,50 @@ class InterceptedCertOptionsTest {
         // Failed mint also released its on-demand slot so a second distinct name still attempts minting
         assertNull(mapper.apply("b.other.githubusercontent.com"));
         assertEquals(2, attempts.get(), "both attempts reached mint() because the failed first mint released its slot");
+    }
+
+    /**
+     * The three wildcards have one {@code hashCode}, so they share a bin of any map whatever its size,
+     * and the one looked up is not the bin's first, which {@code computeIfAbsent} finds without a lock.
+     */
+    @Test
+    void aMintedNameIsServedWhileAnothersMintIsBlocked() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var minting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var store = new CertStore(ca) {
+            @Override
+            public CertificateAuthority.CertEntry get(String domain) {
+                if (domain.equals("*.apc2.githubusercontent.com")) {
+                    minting.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return super.get(domain);
+            }
+        };
+        assertEquals("*.apap.githubusercontent.com".hashCode(), "*.c2ap.githubusercontent.com".hashCode());
+        assertEquals("*.apap.githubusercontent.com".hashCode(), "*.apc2.githubusercontent.com".hashCode());
+        var opts = new InterceptedCertOptions(ca, store, Set.of("githubusercontent.com"),
+                InterceptedCertOptions.MAX_ON_DEMAND_CERTS, InterceptedCertOptions.MAX_SERVED_NAMES);
+        var mapper = opts.keyManagerFactoryMapper(null);
+        assertNotNull(mapper.apply("x.apap.githubusercontent.com"));
+        var minted = mapper.apply("x.c2ap.githubusercontent.com");
+        assertNotNull(minted);
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                var blocked = threads.submit(() -> mapper.apply("x.apc2.githubusercontent.com"));
+                assertTrue(minting.await(10, TimeUnit.SECONDS), "the third name's mint started");
+                assertSame(minted, threads.submit(() -> mapper.apply("x.c2ap.githubusercontent.com"))
+                        .get(10, TimeUnit.SECONDS));
+                assertFalse(blocked.isDone(), "the third name is still being minted");
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     private static Set<String> shippedInterceptedDomains() {

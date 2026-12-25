@@ -95,7 +95,7 @@ public class CertStore {
     /**
      * Return a leaf cert for {@code domain}, reusing the persisted one when it is
      * still usable, otherwise minting, persisting, and caching a fresh one.
-     * Safe to call concurrently for distinct domains.
+     * Safe to call concurrently; a domain already in memory never waits for another's mint.
      */
     public CertEntry get(String domain) {
         // Names can come from a container's SNI and become file names below: accept only a
@@ -104,7 +104,16 @@ public class CertStore {
         if (!isHostname(host)) {
             throw new IllegalArgumentException("Not a hostname: " + domain);
         }
-        return memory.computeIfAbsent(domain, this::loadOrMint);
+        var cached = memory.get(domain);
+        if (cached != null) return cached;
+        // Not computeIfAbsent: it holds a bin of the map, and every name in it, for the whole mint.
+        synchronized (persisting(fileName(domain))) {
+            cached = memory.get(domain);
+            if (cached != null) return cached;
+            var entry = loadOrMint(domain);
+            memory.put(domain, entry);
+            return entry;
+        }
     }
 
     /** Whether a cert for {@code name} is on disk, usable or not. */
@@ -158,7 +167,8 @@ public class CertStore {
         return labels >= 1;
     }
 
-    private CertEntry loadOrMint(String domain) {
+    /** Called with the file name's lock held. Package-private so that a test can block one name's mint. */
+    CertEntry loadOrMint(String domain) {
         var existing = tryLoad(domain);
         if (existing != null && isUsable(existing)) {
             return existing;
@@ -233,20 +243,18 @@ public class CertStore {
             }
             var certPem = DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded());
             var keyPem = DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded());
-            synchronized (persisting(fileName(domain))) {
-                // A crash's leftover copies hold a private key: gone before the write, best effort.
-                // The file name's lock is held, so no write of this process is under way.
-                for (var file : List.of(certFile, keyFile)) {
-                    try {
-                        HostFile.removeLeftovers(file);
-                    } catch (IOException leftover) {
-                        // tried again at the next mint
-                    }
+            // A crash's leftover copies hold a private key: gone before the write, best effort.
+            // get() holds the file name's lock, so no write of this process is under way.
+            for (var file : List.of(certFile, keyFile)) {
+                try {
+                    HostFile.removeLeftovers(file);
+                } catch (IOException leftover) {
+                    // tried again at the next mint
                 }
-                // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
-                HostFile.at(certFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(certPem);
-                HostFile.at(keyFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(keyPem);
             }
+            // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
+            HostFile.at(certFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(certPem);
+            HostFile.at(keyFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(keyPem);
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.

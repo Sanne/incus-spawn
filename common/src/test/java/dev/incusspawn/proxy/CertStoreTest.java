@@ -16,6 +16,9 @@ import java.security.SecureRandom;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static dev.incusspawn.DerEncoder.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -70,6 +73,44 @@ class CertStoreTest {
         assertFalse(Files.exists(key), "the key's copy goes");
         assertFalse(Files.exists(cert), "the certificate's copy goes");
         assertTrue(Files.exists(other), "another leaf's copy stays");
+    }
+
+    /**
+     * The three names have one {@code hashCode}, so they share a bin of any map whatever its size,
+     * and the one looked up is not the bin's first, which {@code computeIfAbsent} finds without a lock.
+     */
+    @Test
+    void aNameInMemoryIsServedWhileAnotherIsMinted() throws Exception {
+        var minting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var store = new CertStore(CertificateAuthority.loadOrCreate()) {
+            @Override
+            CertificateAuthority.CertEntry loadOrMint(String domain) {
+                if (domain.equals("apc2.example.com")) {
+                    minting.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return super.loadOrMint(domain);
+            }
+        };
+        assertEquals("apap.example.com".hashCode(), "c2ap.example.com".hashCode());
+        assertEquals("apap.example.com".hashCode(), "apc2.example.com".hashCode());
+        store.get("apap.example.com");
+        var minted = store.get("c2ap.example.com");
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                var blocked = threads.submit(() -> store.get("apc2.example.com"));
+                assertTrue(minting.await(10, TimeUnit.SECONDS), "the third name's mint started");
+                assertSame(minted, threads.submit(() -> store.get("c2ap.example.com")).get(10, TimeUnit.SECONDS));
+                assertFalse(blocked.isDone(), "the third name is still being minted");
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     @Test
