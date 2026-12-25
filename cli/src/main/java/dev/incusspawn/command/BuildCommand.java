@@ -3013,27 +3013,43 @@ public class BuildCommand extends BaseCommand {
                 "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
     }
 
-    private void prepareContainerForPackageInstall(Container container) {
-        container.sh(
-                "mkdir -p /etc/tmpfiles.d; " +
-                "for f in $(grep -rl '/dev/net/tun\\|/dev/fuse' /usr/lib/tmpfiles.d/ 2>/dev/null); do " +
-                "  test -f /etc/tmpfiles.d/$(basename \"$f\") || " +
-                "  printf '# container override\\n' > /etc/tmpfiles.d/$(basename \"$f\"); " +
+    static final String BUILD_NETWORK_CONFIG = "[Match]\nName=eth0\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDNS=no";
+
+    static String prepareContainerForPackageInstallScript(String root) {
+        return "mkdir -p " + root + "/etc/tmpfiles.d; " +
+                "tmpfiles_changed=0; " +
+                "for f in $(grep -rl '/dev/net/tun\\|/dev/fuse' " + root + "/usr/lib/tmpfiles.d/ 2>/dev/null); do " +
+                "  base=$(basename \"$f\"); " +
+                "  if [ ! -f \"" + root + "/etc/tmpfiles.d/$base\" ]; then " +
+                "    printf '# container override\\n' > \"" + root + "/etc/tmpfiles.d/$base\"; " +
+                "    tmpfiles_changed=1; " +
+                "  fi; " +
                 "done; " +
                 // The overrides take effect on the next boot; apply them now, since the build no
                 // longer reboots. Units that failed before they existed are cleared by
                 // clearFailedUnits once systemd has settled.
-                "systemd-tmpfiles --create 2>/dev/null; " +
-                "mkdir -p /usr/share/man/man{1,2,3,4,5,6,7,8,9}; " +
+                "[ \"$tmpfiles_changed\" = 1 ] && systemd-tmpfiles --create 2>/dev/null; " +
+                "mkdir -p " + root + "/usr/share/man/man{1,2,3,4,5,6,7,8,9}; " +
                 // Write a temporary DHCP network config for systemd-networkd to use during the build.
                 // Branches replace this with a static config at creation time. Containers only:
                 // Incus names a container's NIC eth0, a VM's keeps its own name (#997).
-                "mkdir -p /etc/systemd/network; " +
-                "printf '[Match]\\nName=eth0\\n\\n[Network]\\nDHCP=ipv4\\n\\n[DHCPv4]\\nUseDNS=no\\n' " +
-                "> /etc/systemd/network/10-eth0.network; " +
-                "systemctl enable systemd-networkd 2>/dev/null; " +
-                "systemctl restart systemd-networkd 2>/dev/null; " +
-                "true")
+                // On a child build whose parent already carries this file and an active networkd,
+                // skip the rewrite and restart so eth0 keeps its DHCP lease without re-negotiating.
+                "mkdir -p " + root + "/etc/systemd/network; " +
+                "net=" + root + "/etc/systemd/network/10-eth0.network; " +
+                "want='" + BUILD_NETWORK_CONFIG + "'; " +
+                "if [ ! -f \"$net\" ] || [ \"$(cat \"$net\" 2>/dev/null)\" != \"$want\" ]; then " +
+                "  printf '%s\\n' \"$want\" > \"$net\"; " +
+                "  systemctl enable systemd-networkd 2>/dev/null; " +
+                "  systemctl restart systemd-networkd 2>/dev/null; " +
+                "elif ! systemctl is-active --quiet systemd-networkd 2>/dev/null; then " +
+                "  systemctl enable --now systemd-networkd 2>/dev/null; " +
+                "fi; " +
+                "true";
+    }
+
+    private void prepareContainerForPackageInstall(Container container) {
+        container.sh(prepareContainerForPackageInstallScript(""))
                 .assertSuccess("Failed to prepare the build for installing packages");
     }
 
