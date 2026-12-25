@@ -96,8 +96,6 @@ class RepoCloner {
 
     /** How long a clone waits for its reference to be mounted in the guest (#1233). */
     static final int MOUNT_WAIT_SECONDS = 30;
-    /** The exit status of {@code timeout} when a reference was not mounted in time. */
-    private static final int MOUNT_TIMEOUT_EXIT = 124;
 
     /** The hotplug slots Incus gives a running VM; each attached reference takes one until detached. */
     static final int VM_HOTPLUG_SLOTS = 8;
@@ -960,7 +958,7 @@ class RepoCloner {
                     usedReference = last.success();
                 }
                 if (!usedReference) {
-                    var error = last.exitCode() == MOUNT_TIMEOUT_EXIT && last == clone
+                    var error = last.exitCode() == Container.WAIT_TIMED_OUT && last == clone
                             ? "not mounted in the guest within " + MOUNT_WAIT_SECONDS + "s" : gitError(last);
                     fallbackReason = "could not use the host reference" + (error.isEmpty() ? "" : ": " + error);
                     // Only what this attempt cloned: a checkout that was already there is not ours to remove.
@@ -1282,7 +1280,7 @@ class RepoCloner {
     }
 
     /**
-     * Shell that waits until {@code path} is a mount point, exiting {@link #MOUNT_TIMEOUT_EXIT} after
+     * Shell that waits until {@code path} is a mount point, exiting {@link Container#WAIT_TIMED_OUT} after
      * {@link #MOUNT_WAIT_SECONDS}. A VM's incus-agent mounts a hot-plugged share some time after
      * Incus has added the device, so a clone started at once found an empty directory (#1233); a
      * container's disk is mounted by the add, so there the loop ends at its first check. Run in the
@@ -1292,11 +1290,11 @@ class RepoCloner {
         return awaitMount(path, MOUNT_WAIT_SECONDS);
     }
 
-    /** As above; {@code timeout} (monotonic, and exiting 124) bounds the loop, and a guest without
-     *  {@code mountpoint} cannot be waited on, so it is not: the clone runs at once, as it always did. */
+    /** As above, with its limit given; a guest without {@code mountpoint} cannot be waited on,
+     *  so it is not: the clone runs at once, as it always did. */
     static String awaitMount(String path, int seconds) {
-        return "{ ! command -v mountpoint >/dev/null 2>&1 || timeout " + seconds
-                + " sh -c 'until mountpoint -q \"$1\"; do sleep 0.1; done' sh " + shellQuote(path) + "; }";
+        return "{ ! command -v mountpoint >/dev/null 2>&1 || "
+                + Container.waitUntil("mountpoint -q", path, seconds) + "; }";
     }
 
     /** Exit status of {@link #freshDestination} when the clone's destination already exists. */

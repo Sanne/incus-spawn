@@ -494,6 +494,11 @@ public class YamlToolSetup implements ToolSetup {
     private static void removeMount(Container container, String deviceName, String mountPath) {
         var interrupted = Thread.interrupted();
         try {
+            // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
+            // deviceRemove; unmount it in the guest first so rm -rf and the next download never
+            // hit a busy or stale mount point.
+            var quoted = Container.shellQuote(mountPath);
+            try { container.sh("mountpoint -q " + quoted + " && umount " + quoted + "; true"); } catch (Exception ignored) {}
             try { container.removeDiskDevice(deviceName); } catch (Exception ignored) {}
             try { container.exec("rm", "-rf", mountPath); } catch (Exception ignored) {}
         } finally {
