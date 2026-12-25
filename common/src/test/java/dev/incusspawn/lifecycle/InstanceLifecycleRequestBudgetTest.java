@@ -6,6 +6,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
 
 import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.incus.FakeIncusDaemon;
@@ -265,12 +266,13 @@ class InstanceLifecycleRequestBudgetTest {
             BranchFlow.proxyHealthCheck = original;
         }
 
-        // Between the copy and the start: configureBranch's read and the start's prefetch. The copy
-        // holds no device for the resource, so none is removed, which would read the copy again
+        // Between the copy and the start: configureBranch's one read, reused by the start's
+        // prefetch after overlaying the branch's config writes. The copy holds no device for the
+        // resource, so none is removed, which would read the copy again
         var requests = daemon.requests();
         var beforeStart = requests.subList(requests.indexOf("POST /1.0/instances"),
                 requests.indexOf("PUT /1.0/instances/" + NAME + "/state"));
-        assertEquals(2, beforeStart.stream().filter(("GET /1.0/instances/" + NAME)::equals).count(),
+        assertEquals(1, beforeStart.stream().filter(("GET /1.0/instances/" + NAME)::equals).count(),
                 () -> String.join("\n", requests));
         // and the host resource that read holds is still applied from it, in the one write
         assertEquals(1, beforeStart.stream().filter(("PATCH /1.0/instances/" + NAME)::equals).count(),
@@ -363,7 +365,7 @@ class InstanceLifecycleRequestBudgetTest {
         // The source and the free name, the pool's free space, the bridge (the health check's on
         // Linux, which every later step takes), the pools for the copy, the copy and its wait,
         // the new machine-id, configureBranch's read, the addresses taken, the .network file and
-        // the one write, the start's prefetch, then the start and its wait
+        // the one write (reused by the start's prefetch), then the start and its wait
         var expected = List.of(
                 "GET /1.0/instances/dev-0", "GET " + instance,
                 "GET /1.0/storage-pools/default/resources", bridge, "GET /1.0/storage-pools?recursion=1",
@@ -371,7 +373,7 @@ class InstanceLifecycleRequestBudgetTest {
                 "POST " + instance + "/files?path=%2Fetc%2Fmachine-id",
                 "GET " + instance, "GET /1.0/instances?recursion=1",
                 "POST " + instance + "/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network",
-                "PATCH " + instance, "GET " + instance,
+                "PATCH " + instance,
                 "PUT " + instance + "/state", "GET /1.0/operations/op-2/wait?timeout=120");
         java.util.function.Supplier<String> listed = () -> "a branch through its start:\n  "
                 + String.join("\n  ", requests)
@@ -603,7 +605,8 @@ class InstanceLifecycleRequestBudgetTest {
         var stillReading = new java.util.concurrent.CompletableFuture<String>();
         // Bounded: a start that waited for the read would never return, since nothing completes it
         var prefetched = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> RuntimeSetup.prefetchAndStart(
-                daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER, null, true, stillReading),
+                daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER, null, true, stillReading,
+                daemon.instance(NAME)),
                 "the start waited for the host's terminfo");
         assertEquals("PUT /1.0/instances/" + NAME + "/state", daemon.requests().get(daemon.requests().size() - 2));
 
@@ -616,10 +619,11 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void branchStartPushesNothingIntoTheStoppedInstance() {
         // Incus stops its forkfile file server on start, and one still finishing a push makes
-        // the start wait a full second. The config read, the bridge lookup, then the start.
+        // the start wait a full second. The bridge lookup, then the start.
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
-        RuntimeSetup.prefetchAndStart(daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER);
-        assertBudget(3 + BRIDGE_LOOKUP, daemon, "prefetchAndStart");
+        RuntimeSetup.prefetchAndStart(daemon.client(), InstanceName.of(NAME), dev.incusspawn.incus.MachineType.CONTAINER,
+                daemon.instance(NAME));
+        assertBudget(2 + BRIDGE_LOOKUP, daemon, "prefetchAndStart");
 
         var requests = daemon.requests();
         assertTrue(requests.stream().noneMatch(r -> r.contains("/files")),
@@ -1117,6 +1121,21 @@ class InstanceLifecycleRequestBudgetTest {
         var fwd = daemon.instance(NAME).path("expanded_devices").path("fwd");
         assertEquals("proxy", fwd.path("type").asText());
         assertEquals("tcp:192.0.2.1:80", fwd.path("connect").asText());
+    }
+
+    /**
+     * The start and the steps after it trust the returned config instead of reading the instance:
+     * a removed key left in it, such as the source's airgap, would mislead them without an error.
+     */
+    @Test
+    void theConfigureBranchResultHoldsTheConfigIncusThenHolds() {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(
+                Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name(), Metadata.MCP_PURPOSE, "the source's"));
+        var returned = InstanceLifecycle.configureBranch(daemon.client(), InstanceName.of(NAME),
+                branch(NetworkMode.FULL, Map.of()), BridgeRead.of(daemon.client()));
+
+        assertFalse(returned.path("config").has(Metadata.NETWORK_MODE), "the source's airgap is gone");
+        assertEquals(daemon.instance(NAME).path("config"), returned.path("config"));
     }
 
     @Test

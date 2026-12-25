@@ -47,31 +47,27 @@ public final class RuntimeSetup {
     private RuntimeSetup() {}
 
     /**
-     * Read what {@link #setupRuntime} needs while the new instance is still stopped, then
-     * start it. Used by {@link BranchFlow}, behind both {@code isx branch} and the TUI.
+     * Take what {@link #setupRuntime} needs from {@code configured}, the new instance as
+     * {@link InstanceLifecycle#configureBranch} returned it, then start it. Used by
+     * {@link BranchFlow}, behind both {@code isx branch} and the TUI.
      *
      * <p>Nothing is pushed into the instance between the two: Incus stops its forkfile file
      * server on start, and one still finishing a push makes the start wait a full second.
      * Anything the instance needs goes into the post-start setup script instead -- its secret
      * included.
      */
-    public static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType) {
-        return prefetchAndStart(incus, name, machineType, null, false);
+    public static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
+                                                 JqValue configured) {
+        return prefetchAndStart(incus, name, machineType, null, false, hostTerminfo(), configured);
     }
 
     /**
-     * As {@link #prefetchAndStart(IncusClient, InstanceName, MachineType)}, reusing a subnet conflict
-     * diagnostic that {@link BranchFlow#preflight} already computed so it is not probed twice.
+     * As {@link #prefetchAndStart(IncusClient, InstanceName, MachineType, JqValue)}, reusing a subnet
+     * conflict diagnostic that {@link BranchFlow#preflight} already computed so it is not probed twice.
      */
     public static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
-                                                 String prefetchedSubnetDiagnostic) {
-        return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, true);
-    }
-
-    private static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
-                                                  String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
-        return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, hasSubnetDiag,
-                Terminfo.fromHost(System.getenv("TERM")));
+                                                 String prefetchedSubnetDiagnostic, JqValue configured) {
+        return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, true, hostTerminfo(), configured);
     }
 
     /**
@@ -81,8 +77,8 @@ public final class RuntimeSetup {
      */
     static RuntimeConfig prefetchAndStart(IncusClient incus, InstanceName name, MachineType machineType,
                                           String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
-                                          CompletableFuture<String> terminfo) {
-        var prefetched = prefetchRuntimeConfig(incus, name.value(), prefetchedSubnetDiagnostic, hasSubnetDiag, terminfo);
+                                          CompletableFuture<String> terminfo, JqValue configured) {
+        var prefetched = runtimeConfig(incus, configured, prefetchedSubnetDiagnostic, hasSubnetDiag, terminfo);
         BuildOutput.stepStart(machineType == MachineType.VM ? "Starting VM" : "Starting container");
         // The bound output, like the rest of BranchFlow's: the TUI branches on the released terminal
         // and copies its warnings into its log, since the shell after it draws over them.
@@ -97,16 +93,18 @@ public final class RuntimeSetup {
      * contention with the seccomp_notify handler that activates on start.
      */
     public static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name) {
-        return prefetchRuntimeConfig(incus, name, null, false, Terminfo.fromHost(System.getenv("TERM")));
-    }
-
-    private static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name,
-                                                       String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
-                                                       CompletableFuture<String> terminfo) {
-        // One read for all four keys: configGet is a full instance GET per key. Kept, for the
-        // account reconcile once the instance is up.
         var instance = incus.instanceMetadataOrThrow(name);
         if (instance == null) throw new IncusException("Failed to read config from " + name);
+        return runtimeConfig(incus, instance, null, false, hostTerminfo());
+    }
+
+    private static CompletableFuture<String> hostTerminfo() {
+        return Terminfo.fromHost(System.getenv("TERM"));
+    }
+
+    private static RuntimeConfig runtimeConfig(IncusClient incus, JqValue instance,
+                                               String prefetchedSubnetDiagnostic, boolean hasSubnetDiag,
+                                               CompletableFuture<String> terminfo) {
         var config = IncusClient.configByPrefix(instance, "");
         var buildSourceJson = config.getOrDefault(Metadata.BUILD_SOURCE, "");
         var hasSshKeys = hasSshCapability(config.getOrDefault(Metadata.SSH_SETUP, ""), buildSourceJson);
