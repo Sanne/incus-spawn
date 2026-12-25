@@ -4,6 +4,7 @@ import dev.incusspawn.tui.Logo;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.ForcedAnsi;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.RecordingOutput;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +59,25 @@ class IncusSpawnNameTest {
             var other = "Usage: isx branch\nOptions:";
             assertSame(other, IncusSpawn.withLogo(other, name -> null));
         }
+    }
+
+    /** Help written to a pipe holds no escape code, as docs/CLI.md promises, and keeps its colour on a terminal (#3630). */
+    @Test
+    void helpHoldsEscapesOnlyOnATerminal() {
+        for (var args : List.of(new String[] {"--help"}, new String[] {"-h"}, new String[] {"list", "--help"})) {
+            var name = String.join(" ", args);
+            var piped = help(args);
+            assertTrue(piped.contains("Usage: isx"), name + ":\n" + piped);
+            assertFalse(piped.contains("\u001b"), name + ":\n" + piped);
+            try (var ansi = ForcedAnsi.on()) {
+                assertTrue(help(args).contains("\u001b"), name + " must keep its colour on a terminal");
+            }
+        }
+    }
+
+    private static String help(String... args) {
+        var recorded = RecordingOutput.during(() -> assertEquals(0, new IncusSpawn().run(args)));
+        return String.join("\n", recorded.resultLines());
     }
 
     /**
