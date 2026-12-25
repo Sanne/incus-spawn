@@ -2,6 +2,8 @@ package dev.incusspawn.proxy;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Locale;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ProxyMainEarlyInitTest {
@@ -24,6 +26,20 @@ class ProxyMainEarlyInitTest {
         } finally {
             restore(POLLER_PROPERTY, prevPoller);
             restore(HOST_PROPERTY, prevHost);
+        }
+    }
+
+    /** Text a program reads must not carry the digits of the user's locale (#3631). */
+    @Test
+    void mainFormatsIndependentlyOfTheUsersLocale() {
+        var before = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("ar-EG"));
+        try {
+            ProxyMain.main(new String[]{"--version"});
+
+            assertEquals("8454913", "%d".formatted(8454913));
+        } finally {
+            Locale.setDefault(before);
         }
     }
 

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static dev.incusspawn.git.GitTestUtils.runGit;
@@ -132,6 +133,19 @@ class GitRemoteUtilsTest {
     @Test
     void normalizeCaseInsensitive() {
         assertEquals("github.com/org/repo", GitRemoteUtils.normalizeGitUrl("https://GitHub.COM/Org/Repo.git"));
+    }
+
+    /** Turkish lower-cases {@code I} to a dotless i, which matches no other spelling of the URL (#3631). */
+    @Test
+    void normalizeIgnoresTheLocale() {
+        var before = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            assertEquals("github.com/infinispan/infinispan",
+                    GitRemoteUtils.normalizeGitUrl("https://github.com/Infinispan/infinispan"));
+        } finally {
+            Locale.setDefault(before);
+        }
     }
 
     @Test

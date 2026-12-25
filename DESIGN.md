@@ -100,6 +100,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Regular expressions are compiled once
   - Socket wakeups come from platform threads
   - Log records never look up the host name
+  - The user's locale does not change what isx writes
   - jjq rather than Jackson
   - Considered and deferred
 - [Host setup: the first run of `isx init`](design/init.md)

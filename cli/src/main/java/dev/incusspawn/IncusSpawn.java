@@ -10,6 +10,7 @@ import org.aesh.command.option.Option;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -27,7 +28,9 @@ import dev.incusspawn.util.VirtualThreadPollers;
 public class IncusSpawn {
 
     public static void main(String[] args) {
-        // First, as in run(): the poller mode is read once (#2129)
+        // First, before a class builds a script in a static field: the user's locale must not change text programs read (#3631)
+        Locale.setDefault(Locale.ROOT);
+        // As in run(): the poller mode is read once (#2129)
         VirtualThreadPollers.usePlatformThreads();
         // Before any thread logs: a native image cannot look the name up on a virtual thread (#3030)
         LogHostName.set();
