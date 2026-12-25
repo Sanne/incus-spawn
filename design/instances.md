@@ -821,6 +821,18 @@ The pause's cap is low for fairness, not only speed.
 `fcntl` keeps no queue, so whoever asks first after a release wins, and a waiter backed off to half a second kept losing to newcomers polling every 10 ms until it timed out.
 The in-process lock is keyed by the lock file's real path, since `fcntl` locks a file rather than a path spelling.
 
+**Emptying the cache while isx works in it (#3616).**
+The locks above are in the cache directory, which `isx clean cache`, `isx clean all` and `isx reset` delete.
+Deleting a lock file does not release its lock: the holder keeps a lock on a file nobody can find any more, and the next process locks a new file of the same name.
+A second build of a template then took the first one's `-rebuilding` instance for a leftover and deleted it.
+So these commands always leave the lock files and the directories they go in, and count a cache holding only them as clean (`CacheUse`).
+That holds for a lock directory that is not there yet too, since a build that starts during the delete makes it.
+They also refuse while a template's build lock, a Git preparation lease or a download's lock is held, since that work reads the files they delete.
+Skipping only the files in use was the alternative, but a build does not record which cached files it will still read.
+They ask before the question, so nobody answers in vain, and again after it, since it can stand for minutes.
+A build that starts during the delete itself is not held off, and may fail for a cached file that is gone; its locks still work, so it is run again.
+Holding it off would take a lock on the cache that every build, download and Git preparation shares, for a window of seconds.
+
 **Replacing a template that others copy from (#1212).**
 A rebuild (`isx build`, `isx project create`) builds under `<name>-rebuilding` and swaps it in only on success, so a failed rebuild keeps the previous template.
 Incus cannot rename onto an existing name, and has no atomic swap: the swap is a delete and a rename, and between the two the template does not exist.

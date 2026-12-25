@@ -1281,6 +1281,10 @@ Run `isx init` afterwards: the VM needs the appliance again before it boots on t
 
 On Linux, `isx clean state` and `isx clean all` keep the zmx sessions directory of each running instance, so you can still open a shell in it.
 
+`isx clean cache` and `isx clean all` refuse to run while isx builds or updates a template or downloads a file, because that work needs the cache.
+Run them again once it is done.
+They keep isx's lock files in `~/.cache/incus-spawn/`, which take almost no space.
+
 `isx clean pool --base-images` also removes the downloaded base images, which the next build downloads again.
 
 `isx clean all` does not delete any Incus template or instance unless you pass `--delete-instances`, which on macOS also deletes the VM's data disk.
@@ -1296,6 +1300,8 @@ Run `isx init` afterwards to set up again.
 It keeps what you wrote, and backs up the configuration it deletes, as `isx clean config` does.
 A Git checkout in `~/.config/incus-spawn/` and a directory that `searchPaths` names both stay.
 The backup is written to the current directory before anything is destroyed, and a reset that cannot write it removes nothing.
+
+Like `isx clean cache`, it refuses to run while isx builds or updates a template or downloads a file, and keeps isx's lock files.
 
 ```shell
 isx reset

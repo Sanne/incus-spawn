@@ -202,7 +202,7 @@ class CleanKeepsWhatAPersonWroteTest {
 
         RecordingOutput.during(() -> CleanCommand.All.clean(null, false, false, question -> true, true));
 
-        assertFalse(Files.exists(Environment.cacheDir()));
+        assertFalse(Files.exists(prepared));
         assertEquals(List.of(), IsolatedHome.backups());
     }
 
@@ -296,6 +296,6 @@ class CleanKeepsWhatAPersonWroteTest {
                 CleanCommand.All.clean(null, false, false, question -> true, true)).lines());
 
         assertFalse(out.contains("SSH keys"), out);
-        assertFalse(Files.exists(Environment.cacheDir()), out);
+        assertFalse(Files.exists(Environment.cacheDir().resolve("x")), out);
     }
 }

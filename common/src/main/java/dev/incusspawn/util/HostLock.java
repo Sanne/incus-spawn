@@ -5,9 +5,13 @@ import dev.incusspawn.OwnDirectory;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -165,6 +169,33 @@ public final class HostLock implements AutoCloseable {
         }
         return new HostLock(readLock, null, null, inProcess, waited);
     }
+
+    /**
+     * The names, without {@code .lock}, of the lock files directly in {@code directory} that are
+     * held right now, by this process or another. Each free one is taken for an instant to tell, so
+     * whoever asks for it without waiting in that instant finds it held. A file that cannot be
+     * locked at all counts as free.
+     */
+    public static List<String> heldIn(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) return List.of();
+        var held = new ArrayList<String>();
+        try (var files = Files.newDirectoryStream(directory, "*" + SUFFIX)) {
+            for (var file : files) {
+                var name = file.getFileName().toString();
+                try (var ignored = acquireOrDegrade(file, "using " + name, waiting -> {}, unusable -> {}, Duration.ZERO)) {
+                    // Free
+                } catch (HostLockException | IllegalStateException e) {
+                    held.add(name.substring(0, name.length() - SUFFIX.length()));
+                }
+            }
+        } catch (DirectoryIteratorException e) {
+            throw e.getCause();
+        }
+        held.sort(null);
+        return held;
+    }
+
+    private static final String SUFFIX = ".lock";
 
     private record Key(Path path, IOException unusable) {}
 

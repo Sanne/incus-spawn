@@ -159,6 +159,10 @@ A caller about to delete the disks stops with `stopToDelete()`, which does not w
 `stopLocked` asks the guest first, through the agent's `shutdown` verb (`VmAgentClient.shutdown()`), and waits up to 30 s for the launcher to exit by itself: the launcher's own stop cuts the disks off, so without the verb every stop is a hard power-off that loses up to five minutes of btrfs changes (`commit=300`; appliance/DESIGN.md "Stop sequence").
 A stop that failed exits 1 with or without the flag; exit 4 is opt-in so `isx vm stop && ...` keeps working.
 
+**Emptying the cache keeps the lock files and refuses while it is in use (#3616).**
+A command that deletes `Environment.cacheDir()` keeps `CacheUse.lockFiles` and calls `CacheUse.refuseWhileInUse` before its question and again after the answer.
+A new `HostLock` in the cache directory lives under `Environment.lockDir()` or is added to `CacheUse.lockFiles` (design/instances.md "Emptying the cache while isx works in it").
+
 **Removing isx's directories never takes what a person wrote (#2666).**
 `isx init` offers `~/.config/incus-spawn/incus-spawn-templates` for the templates checkout, so deleting the config directory whole deleted uncommitted work.
 `isx reset`, `isx clean config` and `isx clean all` keep a configured search path inside any directory they remove and a Git checkout inside the config directory (`KeptPaths`), and say which.

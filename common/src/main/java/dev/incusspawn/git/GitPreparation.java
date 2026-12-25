@@ -51,7 +51,21 @@ public final class GitPreparation {
     private final GitTransferConfig transfer;
 
     public GitPreparation(GitCacheConfig policy, GitTransferConfig transfer) throws IOException {
-        this(Environment.cacheDir().resolve("git"), policy, transfer);
+        this(defaultRoot(), policy, transfer);
+    }
+
+    private static Path defaultRoot() {
+        return Environment.cacheDir().resolve("git");
+    }
+
+    /** The lock files of the host's Git cache, which a clean of it leaves: see {@link PreparationCache#lockFiles}. */
+    public static List<Path> lockFiles() {
+        return PreparationCache.lockFiles(defaultRoot());
+    }
+
+    /** Whether a process is preparing a repository in the host's Git cache, or a guest still reads one. */
+    public static boolean inUse() throws IOException {
+        return PreparationCache.leased(defaultRoot());
     }
 
     /** {@code transfer} bounds the network commands (ls-remote, clone, fetch); local ones keep {@link PreparationGit#LOCAL}. */

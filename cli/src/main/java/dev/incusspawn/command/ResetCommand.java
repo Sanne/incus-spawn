@@ -80,7 +80,8 @@ public class ResetCommand extends BaseCommand {
                 Environment.configDir());
         // What a person wrote in them stays, and the rest of the config directory is archived first (#2666)
         var kept = KeptPaths.in(hostDirs);
-        var keep = KeptPaths.paths(kept);
+        var keep = new ArrayList<>(KeptPaths.paths(kept));
+        keep.addAll(CacheUse.lockFiles(hostDirs));
         var hostDirInfos = CleanCommand.collectInfo(hostDirs, keep);
         // Planned before the plan is shown, so a directory that cannot take it stops the reset unasked
         var archive = noBackup || hostDirInfos.isEmpty() ? null : ConfigBackup.plan(hostDirs, keep);
@@ -93,6 +94,9 @@ public class ResetCommand extends BaseCommand {
             BuildOutput.step("Nothing to reset — no incus-spawn data found.");
             return CommandResult.SUCCESS;
         }
+
+        // Before the plan: the reset would destroy the templates being built as well as their cache
+        CacheUse.refuseWhileInUse(hostDirs);
 
         // --- Show the plan ---
 
@@ -152,6 +156,9 @@ public class ResetCommand extends BaseCommand {
             }
 
             // --- Execute ---
+
+            // A build may have started while the question stood
+            CacheUse.refuseWhileInUse(hostDirs);
 
             // Before anything is destroyed: a backup that could not be written whole stops the reset here
             if (archive != null) archive.write();

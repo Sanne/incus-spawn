@@ -84,6 +84,18 @@ class PreparationCacheTest {
         }
     }
 
+    @Test void aCacheIsLeasedOnlyWhileALiveProcessWorksInIt() throws Exception {
+        assertFalse(PreparationCache.leased(root.resolve("none")));
+        assertFalse(Files.exists(root.resolve("none")), "asking makes no cache");
+        var cache = new PreparationCache(root, GitCacheConfig.DEFAULT);
+        try (var lease = cache.lease()) {
+            assertTrue(PreparationCache.leased(root));
+        }
+        // What a killed process leaves
+        Files.writeString(Files.createDirectories(root.resolve("work/dead")).resolve("lease"), "");
+        assertFalse(PreparationCache.leased(root));
+    }
+
     @Test void expiryAndAnAliasedCachePathCannotReapALiveLease() throws Exception {
         var cache = new PreparationCache(root, GitCacheConfig.DEFAULT);
         try (var lease = cache.lease()) {

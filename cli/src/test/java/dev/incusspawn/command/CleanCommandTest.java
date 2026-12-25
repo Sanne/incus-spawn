@@ -5,6 +5,9 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.lifecycle.TemplateLock;
+import dev.incusspawn.tool.DownloadCache;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
@@ -615,6 +618,91 @@ class CleanCommandTest {
 
         assertFalse(out.contains("SSH keys"), out);
         verify(incus).deleteStorageVolume("cow", GuestProvisioning.DNF_CACHE_VOLUME);
+    }
+
+    /** Deleted while held, a lock file lets a second process lock another of its name (#3616). */
+    @Test
+    void aCleanedCacheKeepsItsLockFilesAndNothingElse() throws Exception {
+        var git = Environment.cacheDir().resolve("git");
+        TemplateLock.building("tpl-x").orElseThrow().close();
+        HostLock.acquire(DownloadCache.lockDir().resolve("file.lock"), "testing", s -> {}).close();
+        HostLock.acquire(git.resolve("catalogue.lock"), "testing", s -> {}).close();
+        HostLock.acquire(git.resolve("locks/key.lock"), "testing", s -> {}).close();
+        Files.createDirectories(git.resolve("snapshots/key-family-1"));
+        Files.writeString(Environment.downloadCacheDir().resolve("file"), "cached");
+
+        capture(() -> CleanCommand.All.clean(null, false, false, q -> true));
+
+        try (var left = Files.walk(Environment.cacheDir())) {
+            assertEquals(List.of("downloads/locks/file.lock", "git/catalogue.lock", "git/locks/key.lock",
+                            "locks/template-builds/tpl-x.lock"),
+                    left.filter(Files::isRegularFile).map(f -> Environment.cacheDir().relativize(f).toString())
+                            .sorted().toList());
+        }
+        assertFalse(Files.exists(git.resolve("snapshots")));
+        assertTrue(runCache(null, false, true).contains("Nothing to clean"), "lock files are nothing to clean");
+    }
+
+    @Test
+    void aCleanOfTheCacheIsRefusedUnaskedDuringABuild() throws Exception {
+        Files.createDirectories(Environment.cacheDir());
+        var blob = Files.writeString(Environment.cacheDir().resolve("blob"), "cached");
+
+        try (var build = TemplateLock.building("tpl-x").orElseThrow()) {
+            var refused = assertThrows(IllegalStateException.class,
+                    () -> CleanCommand.Cache.clean(null, false, q -> { throw new AssertionError("asked: " + q); }));
+            assertTrue(refused.getMessage().contains("building or updating tpl-x"), refused.getMessage());
+        }
+
+        assertTrue(Files.exists(blob));
+    }
+
+    @Test
+    void aBuildStartedWhileTheQuestionStandsStopsTheClean() throws Exception {
+        Files.createDirectories(Environment.cacheDir());
+        var blob = Files.writeString(Environment.cacheDir().resolve("blob"), "cached");
+        var build = new java.util.concurrent.atomic.AtomicReference<TemplateLock.Held>();
+        try {
+            assertThrows(IllegalStateException.class, () -> CleanCommand.Cache.clean(null, false, q -> {
+                build.set(TemplateLock.building("tpl-x").orElseThrow());
+                return true;
+            }));
+        } finally {
+            build.get().close();
+        }
+        assertTrue(Files.exists(blob));
+    }
+
+    /** The cache has no lock directory yet, as after a clean by an isx that deleted it. */
+    @Test
+    void aBuildStartedDuringTheDeleteKeepsItsLockFile() throws Exception {
+        Files.createDirectories(Environment.cacheDir());
+        var blob = Files.writeString(Environment.cacheDir().resolve("blob"), "cached");
+        var incus = withDnfCacheVolume();
+        var build = new java.util.concurrent.atomic.AtomicReference<TemplateLock.Held>();
+        when(incus.deleteStorageVolume(anyString(), anyString())).thenAnswer(call -> {
+            build.set(TemplateLock.building("tpl-x").orElseThrow());
+            return true;
+        });
+
+        runCache(incus, false, true);
+
+        try (var held = build.get()) {
+            assertFalse(Files.exists(blob));
+            assertTrue(Files.exists(Environment.lockDir().resolve("template-builds/tpl-x.lock")));
+        }
+    }
+
+    @Test
+    void aCleanOfTheCacheIsRefusedDuringADownload() throws Exception {
+        Files.createDirectories(Environment.cacheDir());
+        var blob = Files.writeString(Environment.cacheDir().resolve("blob"), "cached");
+
+        try (var download = HostLock.acquire(DownloadCache.lockDir().resolve("file.lock"), "testing", s -> {})) {
+            assertThrows(IllegalStateException.class, () -> CleanCommand.Cache.clean(null, false, q -> true));
+        }
+
+        assertTrue(Files.exists(blob));
     }
 
     /**

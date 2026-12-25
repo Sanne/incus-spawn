@@ -206,6 +206,8 @@ public class CleanCommand extends BaseCommand {
      * As above, with {@code dnfCache} (if not null) listed and confirmed with the directories and
      * deleted before them: it is never deleted on an answer that kept them (#1627).
      *
+     * <p>The cache is not deleted while a build uses it, and its lock files always stay ({@link CacheUse}).
+     *
      * <p>What a person wrote in the directories stays ({@link KeptPaths}), and with {@code backup}
      * what is deleted from the config directory is first archived ({@link ConfigBackup}, #2666).
      */
@@ -224,12 +226,15 @@ public class CleanCommand extends BaseCommand {
         kept.addAll(zmxInUse(dirs, incus));
         var keep = new java.util.LinkedHashSet<>(KeptPaths.paths(kept));
         if (holdsDisk && !deleteInstances) keep.add(disk);
+        // Not named as kept: a person has no use for them, and a cache holding only them is a clean one
+        keep.addAll(CacheUse.lockFiles(dirs));
         var infos = collectInfo(dirs, keep);
         if (infos.isEmpty() && dnfCache == null) {
             BuildOutput.step(format("Nothing to clean — no %s data found.", line(category)));
             return false;
         }
 
+        if (!dryRun) CacheUse.refuseWhileInUse(dirs);
         printSummary(dryRun ? "Would delete" : header, infos, dnfCache);
         if (holdsDisk) {
             if (deleteInstances) {
@@ -249,6 +254,8 @@ public class CleanCommand extends BaseCommand {
         caveats.run();
 
         if (!confirm.test(question)) return false;
+        // A build may have started while the question stood
+        CacheUse.refuseWhileInUse(dirs);
 
         try (var block = BuildOutput.header(format("Cleaning %s", line(category)))) {
             // Before any delete: a backup that could not be written whole deletes nothing
