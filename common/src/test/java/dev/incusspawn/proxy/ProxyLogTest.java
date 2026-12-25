@@ -1,11 +1,14 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.util.RollingLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -34,6 +37,8 @@ class ProxyLogTest {
 
     @AfterEach
     void restore() {
+        ProxyLog.lifecycleMaxBytes = ProxyLog.LIFECYCLE_MAX_BYTES;
+        ProxyLog.consoleMaxBytes = ProxyLog.CONSOLE_MAX_BYTES;
         ProxyLog.setSuppressStderr(savedSuppress);
         System.setProperty("user.home", savedHome);
     }
@@ -114,6 +119,33 @@ class ProxyLogTest {
         assertEquals(2, console.toString(java.nio.charset.StandardCharsets.UTF_8).lines().count());
     }
 
+    /** A console write the file refused, as with no free file descriptor, is said there once a write succeeds. */
+    @Test
+    void aConsoleWriteThatFailedIsNoticedOnceTheFileTakesOne() throws Exception {
+        var writer = new ProxyLog.AsyncWriter(8, false);
+        var refuses = new boolean[]{true};
+        var console = new java.io.ByteArrayOutputStream();
+        var tee = writer.asyncOutputStream(new OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                if (refuses[0]) throw new java.io.IOException("Too many open files");
+                console.write(b);
+            }
+        });
+
+        tee.write("lost\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        writer.drainOnce();
+        refuses[0] = false;
+        tee.write("kept\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        writer.drainOnce();
+        writer.drainOnce();
+
+        var out = console.toString(java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+        assertEquals(2, out.size(), out::toString);
+        assertEquals("kept", out.get(0));
+        assertTrue(out.get(1).endsWith("[WARN] Dropped 1 writes of console output that could not be written to this file"), out.get(1));
+    }
+
     /** Console output leaves a quarter of the queue to lifecycle lines, so a burst of it drops no warning. */
     @Test
     void consoleOutputLeavesRoomForLifecycleLines() throws Exception {
@@ -143,5 +175,77 @@ class ProxyLogTest {
         var written = Files.readString(Environment.proxyLifecycleLogFile());
         assertTrue(written.contains("https://bob:<isx:redacted:url-credentials>@git.example/x"), written);
         assertTrue(!written.contains("hunter2secret"), written);
+    }
+
+    @Test
+    void theLifecycleLogRollsOverAtItsSize() throws Exception {
+        ProxyLog.lifecycleMaxBytes = 120;
+        for (int i = 0; i < 20; i++) ProxyLog.info("entry-" + i + "-" + "x".repeat(40));
+        assertRolled(Environment.proxyLifecycleLogFile(), ProxyLog.LIFECYCLE_KEPT, "entry-19-");
+    }
+
+    @Test
+    void theConsoleCopyRollsOverAtItsSize() throws Exception {
+        ProxyLog.consoleMaxBytes = 120;
+        withConsoleCopied(() -> {
+            for (int i = 0; i < 20; i++) System.out.println("line-" + i + "-" + "y".repeat(60));
+        });
+        assertRolled(Environment.proxyLogFile(), ProxyLog.CONSOLE_KEPT, "line-19-");
+    }
+
+    /** A second proxy, one that then finds its ports taken, rolls the file the running one writes to. */
+    @Test
+    void theConsoleCopyFollowsAFileAnotherProcessRolled() throws Exception {
+        var log = Environment.proxyLogFile();
+        withConsoleCopied(() -> {
+            System.out.println("before");
+            Files.move(log, RollingLog.older(log, 1));
+            System.out.println("after");
+        });
+        assertEquals(List.of("before"), Files.readAllLines(RollingLog.older(log, 1)));
+        assertEquals(List.of("after"), Files.readAllLines(log));
+    }
+
+    /** A write that fails, as with no free file descriptor, costs that write and no later one. */
+    @Test
+    void theConsoleCopyGoesOnAfterAWriteThatFailed() throws Exception {
+        var log = Environment.proxyLogFile();
+        var aside = log.resolveSibling("aside.log");
+        withConsoleCopied(() -> {
+            System.out.println("before");
+            Files.move(log, aside);
+            Files.createDirectory(log); // a directory cannot be opened to write
+            System.out.println("lost");
+            Files.delete(log);
+            Files.move(aside, log);
+            System.out.println("after");
+        });
+        assertEquals(List.of("before", "after"), Files.readAllLines(log));
+    }
+
+    private static void assertRolled(Path log, int kept, String last) throws Exception {
+        assertTrue(Files.readString(log).contains(last), "the newest line is in the file itself");
+        for (int n = 1; n <= kept; n++) assertTrue(Files.exists(RollingLog.older(log, n)), "older file " + n);
+        assertTrue(Files.notExists(RollingLog.older(log, kept + 1)), "more older files than are kept");
+    }
+
+    @FunctionalInterface
+    private interface Printing {
+        void run() throws Exception;
+    }
+
+    /** Runs {@code printing} with the console copied to {@code proxy.log}, as the daemon's is, and quiet itself. */
+    private static void withConsoleCopied(Printing printing) throws Exception {
+        var out = System.out;
+        var err = System.err;
+        System.setOut(new PrintStream(OutputStream.nullOutputStream()));
+        System.setErr(new PrintStream(OutputStream.nullOutputStream()));
+        try {
+            ProxyLog.teeConsoleTo(Environment.proxyLogFile());
+            printing.run();
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
     }
 }

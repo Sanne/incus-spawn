@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.RollingLog;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Environment;
@@ -238,46 +239,46 @@ public class ProxyStartCommand extends BaseCommand {
     private static final String LOG_INDENT = "  ";
 
     /**
-     * The last {@link #LOG_TAIL_LINES} lines of the log via {@code tail} (O(1) seek), scrubbed whole
-     * since a line can quote what a request carried, or why there are none.
+     * The last {@link #LOG_TAIL_LINES} lines of the log, or why there are none. Right after a
+     * rollover the file holds a few lines, so the one before it makes up the rest. Scrubbed whole
+     * before they are cut into lines, since a line can quote what a request carried.
      */
     private static List<TerminalText> logTail(Path logFile) {
         if (!Files.exists(logFile)) return List.of(literal("(no log file found)"));
-        var lines = runTail(logFile);
-        return lines != null ? lines : readTailFallback(logFile);
-    }
-
-    private static List<TerminalText> runTail(Path logFile) {
-        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES + 1), logFile.toString()))
-                .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
-        if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 && !exited.out().stdout().isBlank()) {
-            // Kept from its end: Printed leaves out a first line that the cut fell in
-            return shown(exited.out().stdout());
+        try {
+            // One line more than is shown says whether the log is longer
+            var tail = lastLines(logFile, LOG_TAIL_LINES + 1);
+            int missing = LOG_TAIL_LINES + 1 - (int) tail.forParsing().lines().count();
+            var previous = RollingLog.older(logFile, 1);
+            // A file longer than what is captured lacks no lines: they are only long
+            if (missing > 0 && Files.size(logFile) < LOG_TAIL_BYTES && Files.exists(previous)) {
+                tail = Printed.join(lastLines(previous, missing), tail);
+            }
+            return tail.asLastLines(LOG_TAIL_LINES).scrubbed().lines().stream().map(TerminalText::guest).toList();
+        } catch (IOException e) {
+            return List.of(format("(could not read log file: %s)", line(e.getMessage())));
         }
-        return null;
     }
 
     /** More than {@link #LOG_TAIL_LINES} lines of the log take, kept from their end. */
     private static final int LOG_TAIL_BYTES = 64 * 1024;
 
-    /** The log's last {@link #LOG_TAIL_LINES} lines, from those and the one before, scrubbed whole before they are cut into lines. */
-    private static List<TerminalText> shown(Printed tail) {
-        return tail.asLastLines(LOG_TAIL_LINES).scrubbed().lines().stream().map(TerminalText::guest).toList();
-    }
-
-    private static List<TerminalText> readTailFallback(Path logFile) {
-        var tail = new ArrayDeque<String>(LOG_TAIL_LINES + 1);
-        try (var reader = Files.newBufferedReader(logFile)) {
+    /** The last {@code count} lines of {@code file} via {@code tail}, which seeks, or read whole without it. */
+    private static Printed lastLines(Path file, int count) throws IOException {
+        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(count), file.toString()))
+                .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
+        // Kept from its end: Printed leaves out a first line that the cut fell in
+        if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0) return exited.out().stdout();
+        var tail = new ArrayDeque<String>(count);
+        try (var reader = Files.newBufferedReader(file)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (tail.size() == LOG_TAIL_LINES + 1) tail.removeFirst();
+                if (tail.size() == count) tail.removeFirst();
                 tail.addLast(line);
             }
-        } catch (IOException e) {
-            return List.of(format("(could not read log file: %s)", line(e.getMessage())));
         }
         // Each line ended, so that a blank last one counts as a line
-        return shown(Printed.of(tail.isEmpty() ? "" : String.join("\n", tail) + "\n"));
+        return Printed.of(tail.isEmpty() ? "" : String.join("\n", tail) + "\n");
     }
 
     private boolean hasNonDefaultOptions() {

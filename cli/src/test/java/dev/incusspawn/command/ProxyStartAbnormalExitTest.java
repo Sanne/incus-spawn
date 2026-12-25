@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.proxy.ProxyService;
+import dev.incusspawn.util.RollingLog;
 import dev.incusspawn.util.TerminalText;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +35,19 @@ class ProxyStartAbnormalExitTest {
         assertEquals("  line 3", lines.get(2), "the last ten lines, under what introduces them");
         assertEquals("  line 12", lines.get(11));
         assertTrue(lines.getLast().contains("isx proxy install"), lines::toString);
+    }
+
+    /** Right after a rollover the lines that explain the exit are in the file before. */
+    @Test
+    void aShortLogIsMadeUpFromTheOneBeforeIt() throws Exception {
+        var log = dir.resolve("proxy.log");
+        Files.write(RollingLog.older(log, 1), IntStream.rangeClosed(1, 12).mapToObj(i -> "old " + i).toList());
+        Files.write(log, List.of("new 1", "new 2"));
+
+        var lines = List.of(TerminalText.texts(ProxyStartCommand.abnormalExitLines(137, log)));
+
+        assertEquals(List.of("  old 5", "  old 6", "  old 7", "  old 8", "  old 9", "  old 10", "  old 11", "  old 12",
+                "  new 1", "  new 2", ""), lines.subList(2, 13));
     }
 
     /** A key's last line has no shape of its own, so the tail is scrubbed before it is cut into lines (#3163). */

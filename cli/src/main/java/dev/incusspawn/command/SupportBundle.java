@@ -93,8 +93,8 @@ final class SupportBundle {
         bundle.add("findings.txt", findingsText);
         bundle.add("findings.json", findingsJson);
         bundle.add("versions.txt", collectVersions());
-        bundle.add("proxy.log", logTail(Environment.proxyLogFile()));
-        bundle.addClientLog();
+        bundle.addRollingLog(Environment.proxyLogFile());
+        bundle.addRollingLog(Environment.clientLogFile());
         if (Platform.isMacOS()) {
             bundle.add("vm.log", logTail(Environment.vmLogFile()));
             bundle.add("isx-vm.log", logTail(Environment.launcherLogFile()));
@@ -114,19 +114,19 @@ final class SupportBundle {
     }
 
     /**
-     * The client log's tail. Right after a rollover the current file holds a few lines, so the
-     * file before it makes up the rest, and only then: an older file's lines would otherwise ride
-     * along in every bundle and every {@code --explain} request.
+     * The tail of a log that rolls over, under its file's name. Right after a rollover the current
+     * file holds a few lines, so the file before it makes up the rest, and only then: an older
+     * file's lines would otherwise ride along in every bundle and every {@code --explain} request.
      */
-    void addClientLog() {
-        var current = logTail(Environment.clientLogFile());
+    void addRollingLog(Path log) {
+        var current = logTail(log);
         int missing = LOG_TAIL_LINES - (int) current.forParsing().lines().count();
-        var previous = RollingLog.older(Environment.clientLogFile(), 1);
+        var previous = RollingLog.older(log, 1);
         // The older lines first: --explain sends the files in this order, so the model reads them in time
         if (missing > 0 && Files.exists(previous)) {
-            add("client.log.1", logTail(previous, missing));
+            add(previous.getFileName().toString(), logTail(previous, missing));
         }
-        add("client.log", current);
+        add(log.getFileName().toString(), current);
     }
 
     /** The name of the archive's guide for a person, which {@code --explain} leaves out. */
@@ -231,6 +231,7 @@ final class SupportBundle {
                   findings.txt          doctor findings, as printed in the terminal
                   findings.json         the same findings, machine-readable
                   versions.txt          isx, Incus, OS and Java versions
+                  proxy.log.1           the proxy log before proxy.log, when that is short
                   proxy.log             tail of the MITM proxy log
                   client.log.1          the client log before client.log, when that is short
                   client.log            tail of the isx client log
@@ -323,11 +324,9 @@ final class SupportBundle {
     }
 
     /**
-     * Last {@value #LOG_TAIL_LINES} lines of a log. {@code proxy.log} is never rotated, so on
-     * a long-lived install it is an unbounded append log -- reading it whole to keep the last
-     * thousand lines costs hundreds of milliseconds per file and scales with uptime, exactly
-     * for the user most likely to be filing a bundle. {@code tail} seeks instead, and the
-     * archive already depends on {@code tar}; the in-process read stays as the fallback.
+     * Last {@value #LOG_TAIL_LINES} lines of a log. A log can hold many megabytes, so
+     * reading one whole to keep its end is slow. {@code tail} seeks instead, and the archive
+     * already depends on {@code tar}; the in-process read stays as the fallback.
      */
     private static Printed logTail(Path src) {
         return logTail(src, LOG_TAIL_LINES);

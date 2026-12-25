@@ -33,6 +33,12 @@ public final class RollingLog {
 
     /** Append {@code line} and a line break to {@code file}, rolling it over first once it is {@code maxBytes} or more. */
     public static void append(Path file, String line, long maxBytes, int kept) throws IOException {
+        // getBytes replaces what UTF-8 cannot encode (a lone surrogate), where writeString would throw and lose the line
+        append(file, ByteBuffer.wrap((line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8)), maxBytes, kept);
+    }
+
+    /** As above for {@code bytes} as they are, such as a daemon's console output; none only makes the file, or rolls a full one. */
+    public static void append(Path file, ByteBuffer bytes, long maxBytes, int kept) throws IOException {
         if (kept < 1) throw new IllegalArgumentException("kept must be at least 1, was " + kept);
         // A set interrupt would close the write's channel and lose the line: cleared for the whole
         // append, so no channel below sees it, and restored after
@@ -40,8 +46,6 @@ public final class RollingLog {
         try {
             // A check first: createDirectories on a directory that is there fails a mkdir and throws inside
             if (!Files.isDirectory(file.getParent())) Files.createDirectories(file.getParent());
-            // getBytes replaces what UTF-8 cannot encode (a lone surrogate), where writeString would throw and lose the line
-            var bytes = ByteBuffer.wrap((line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8));
             // The size is read from the open channel, with no second stat of the path. The channel is
             // never kept between lines: once another process rolls the file, it would write into <name>.1
             var channel = openForAppend(file);
