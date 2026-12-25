@@ -91,11 +91,18 @@ final class Tasks {
         }
         Task launchingRun(int n) { return new Task(id, instance, kind, cwd, profile, n, TaskWatcher.RUNNING, true, key, agent, adopted); }
         Task launched() { return new Task(id, instance, kind, cwd, profile, runs, TaskWatcher.RUNNING, false, key, agent, adopted); }
-        Task withState(String s) { return launching ? this : new Task(id, instance, kind, cwd, profile, runs, s, false, key, agent, adopted); }
+        /** With {@code read} applied, unless a later run than it is of was reserved or launched since. */
+        Task withReading(Reading read) { return isStale(read.run()) ? this : withState(read.state()); }
+        /** Whether what was read of {@code run} says nothing about the task as it is now. */
+        boolean isStale(int run) { return launching || run < runs; }
+        private Task withState(String s) { return new Task(id, instance, kind, cwd, profile, runs, s, false, key, agent, adopted); }
         Task withProfile(Profile p) { return new Task(id, instance, kind, cwd, p, runs, state, launching, key, agent, adopted); }
         boolean running() { return TaskWatcher.RUNNING.equals(state); }
         boolean busy() { return running() || launching; }
     }
+
+    /** The state an exec read of a task, and the run it read it of. */
+    private record Reading(int run, String state) {}
 
     /**
      * What the event log's start line of a run says besides the task (#2428): the caller's
@@ -544,10 +551,12 @@ final class Tasks {
     /** {@link #status(Task)} with this much of the end of the output. */
     Status status(Task task, int tailBytes) {
         var status = parse(run(task.instance(), TaskScripts.status(task.id(), tailBytes), null).forParsing());
-        // "unknown" says nothing about the task: keep what we last knew rather than free its slot.
-        if (!"unknown".equals(status.state())) markStates(Map.of(task.id(), status.state()));
+        // No run yet, as its first launch had not returned: it says nothing about that launch.
+        if (status.run() == 0 && task.launching()) return status;
         // A task whose directory is gone reads as run 0.
         var run = status.run() > 0 ? status.run() : task.runs();
+        // "unknown" says nothing about the task: keep what we last knew rather than free its slot.
+        if (!"unknown".equals(status.state())) markStates(Map.of(task.id(), new Reading(run, status.state())));
         runLog.seen(task, run, status.state(), status.exit());
         watcher.observe(task.id(), task.instance(), run, status.state(), status.exit());
         return status;
@@ -648,7 +657,8 @@ final class Tasks {
         var ids = list.stream().map(Task::id).toList();
         var watching = watcher.enabled();
         var out = run(instance, TaskScripts.cancelAll(ids, watching ? TaskScripts.watchBody(ids) : ""), null);
-        markStates(list.stream().collect(Collectors.toMap(Task::id, t -> t.running() ? "unknown" : t.state())));
+        markStates(list.stream().collect(Collectors.toMap(Task::id,
+                t -> new Reading(t.runs(), t.running() ? "unknown" : t.state()))));
         if (watching) observeWatch(instance, ids, out.forParsing());
     }
 
@@ -1055,7 +1065,7 @@ final class Tasks {
             }
         }
         var who = Presence.parse(presence);
-        var known = new HashMap<String, String>();
+        var known = new HashMap<String, Reading>();
         seen.forEach((id, task) -> {
             int runs;
             DelegateAgent agent;
@@ -1071,7 +1081,7 @@ final class Tasks {
             if (task.run == 0) task.run = runs;
             var state = task.state.equals("finished") && task.session != null
                     && who.holderOf(agent, task.session, task.cwd) != null ? "attached" : task.state;
-            if (!state.equals("unknown")) known.put(id, state);
+            if (!state.equals("unknown")) known.put(id, new Reading(task.run, state));
             runLog.seen(current, task.run, state, task.exit);
             watcher.observe(id, instance, task.run, state, task.exit);
         });
@@ -1118,7 +1128,7 @@ final class Tasks {
      */
     private Map<String, String> probe(String instance, List<String> ids) {
         var result = new HashMap<String, String>();
-        var known = new HashMap<String, String>();
+        var known = new HashMap<String, Reading>();
         var ended = new java.util.ArrayList<Map.Entry<Task, String>>();
         // The probe names no run: what it reads is of the run each task was at before the exec
         var runsBefore = new HashMap<String, Integer>();
@@ -1134,16 +1144,17 @@ final class Tasks {
             // As parse() does: anything else the guest wrote says nothing about the task.
             var state = List.of("running", "finished", "lost").contains(parts[1]) ? parts[1] : "unknown";
             result.put(parts[0], state.equals("finished") || state.equals(TaskWatcher.LOST) ? "done" : state);
-            if (!state.equals("unknown")) known.put(parts[0], state);
+            var run = runsBefore.get(parts[0]);
+            // Without a run, the task was launching: the probe could not see that run yet
+            if (run != null && !state.equals("unknown")) known.put(parts[0], new Reading(run, state));
         }
         synchronized (this) {
             // The probe does not look for a person, so it did not see one leave: finished keeps an attached.
-            known.entrySet().removeIf(e -> e.getValue().equals("finished") && tasks.containsKey(e.getKey())
+            known.entrySet().removeIf(e -> e.getValue().state().equals("finished") && tasks.containsKey(e.getKey())
                     && tasks.get(e.getKey()).state().equals("attached"));
-            // A launching run, or one launched while the exec was out, is not what it read
-            known.forEach((id, s) -> {
+            known.forEach((id, read) -> {
                 var t = tasks.get(id);
-                if (t != null && !t.launching() && Integer.valueOf(t.runs()).equals(runsBefore.get(id))) ended.add(Map.entry(t, s));
+                if (t != null && !t.isStale(read.run())) ended.add(Map.entry(t, read.state()));
             });
             markStates(known);
         }
@@ -1152,8 +1163,12 @@ final class Tasks {
         return result;
     }
 
-    private synchronized void markStates(Map<String, String> states) {
-        states.forEach((id, s) -> tasks.computeIfPresent(id, (k, t) -> t.withState(s)));
+    /**
+     * Record what was read of these tasks. A run reserved or launched while the exec was out is
+     * not what it read: marked with it, the new run's slot would be free while it works (#3633).
+     */
+    private synchronized void markStates(Map<String, Reading> readings) {
+        readings.forEach((id, read) -> tasks.computeIfPresent(id, (k, t) -> t.withReading(read)));
     }
 
     private String nextId() {
