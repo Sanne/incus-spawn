@@ -259,7 +259,8 @@ final class ConfirmedCacheHandler {
             // A copy is served as stored, so it is stored as sent
             ArtifactCacheHandler.askForStoredBytes(upReq.headers());
             if (etag != null) upReq.putHeader("If-None-Match", etag);
-            return upReq.send();
+            // As relayResponse reads it: a 404 that says when to ask again reaches the client as a 429
+            return upReq.send().onSuccess(resp -> upstream.throttles.answered(host, Upstream.status(resp)));
         });
     }
 
@@ -338,6 +339,7 @@ final class ConfirmedCacheHandler {
                 return;
             }
             var resp = ar.result();
+            upstream.throttles.answered(host, Upstream.status(resp));
             if (resp.statusCode() != 200 || !storable(resp)) {
                 filling.remove(object, token);
                 resp.request().reset();
