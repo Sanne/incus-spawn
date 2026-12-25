@@ -793,6 +793,7 @@ class TaskScriptsTest {
         var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t40-abc"));
         Files.writeString(task.resolve("kind"), "agent\n");
         Files.writeString(task.resolve("current"), "1\n");
+        Files.writeString(task.resolve("exit-1"), "1\n"); // ended by itself, so its last line is whole
         for (var log : List.of("stderr-1.log", "runner-1.log")) {
             Files.writeString(task.resolve(log), cutInsideThePassword(2000, "\nfatal: it broke\n"));
             var stderr = Tasks.parse(sh(TaskScripts.status("t40-abc", 1000), "")).stderr();
@@ -825,6 +826,7 @@ class TaskScriptsTest {
         var task = Files.createDirectories(home.resolve(".isx-mcp/tasks/t44-abc"));
         Files.writeString(task.resolve("kind"), "agent\n");
         Files.writeString(task.resolve("current"), "1\n");
+        Files.writeString(task.resolve("exit-1"), "1\n"); // ended by itself, so its last line is whole
         Files.writeString(task.resolve("stderr-1.log"), key + "agent said\n");
         Files.writeString(task.resolve("runner-1.log"), key + "runner said\n");
         assertEquals("<isx:redacted:private-key>\nagent said\n<isx:redacted:private-key>\nrunner said",
@@ -846,6 +848,11 @@ class TaskScriptsTest {
         Files.writeString(task.resolve("kind"), "command\n");
         Files.writeString(task.resolve("current"), "1\n");
         for (var file : List.of("stdout", "stderr")) Files.writeString(task.resolve(file), cutInsideThePassword(1000, "\nlast line"));
+        var running = Tasks.parse(sh(TaskScripts.status("t41-abc", 1000), ""));
+        for (var text : List.of(running.output(), running.stderr())) {
+            assertEquals(Printed.LINE_LEFT_OUT, text.toString(), "with no exit recorded its last line may be cut too (#3597)");
+        }
+        Files.writeString(task.resolve("exit-1"), "0\n");
         var status = Tasks.parse(sh(TaskScripts.status("t41-abc", 1000), ""));
         for (var text : List.of(status.output(), status.stderr())) {
             assertEquals("last line", text.toString());
