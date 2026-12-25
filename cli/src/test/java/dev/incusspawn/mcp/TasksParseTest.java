@@ -79,4 +79,28 @@ class TasksParseTest {
         assertEquals("out1\n---stderr\nout2", parsedMarker.output().forParsing());
         assertEquals("err1\n---stderr\nerr2\n", parsedMarker.stderr().forParsing());
     }
+
+    /** A line a task has not ended may be cut inside a credential, which nothing recognizes then (#3597). */
+    @Test
+    void theLastLineOfATaskThatDidNotEndByItselfIsShownOnlyWhole() {
+        for (var state : java.util.List.of("running", "lost", "unknown", "finished\nexit=143")) {
+            var cut = Tasks.parse(command(state, "one\nhttps://bob:hun", "two\nhttps://eve:sec"));
+            assertEquals("one", cut.output().toString(), state);
+            assertEquals("two", cut.stderr().toString(), state);
+            assertEquals("one\nhttps://bob:hun", cut.output().forParsing(), "handed on as printed");
+            var whole = Tasks.parse(command(state, "one\nlast\n", "two\nlast\n"));
+            assertEquals("one\nlast", whole.output().toString(), state);
+            assertEquals("one\nlast", whole.output().forParsing(), state);
+            assertEquals("two\nlast", whole.stderr().toString(), state);
+        }
+        var ended = Tasks.parse(command("finished\nexit=1", "one\nno line feed", "two\nno line feed"));
+        assertEquals("one\nno line feed", ended.output().toString(), "it said all of it");
+        assertEquals("two\nno line feed", ended.stderr().toString());
+        var agent = Tasks.parse("run=1\nkind=agent\nstate=running\nrunner_marker=---r\nstderr_marker=---e\n---\n{}\n\n\n---e\nsaid\nhttps://eve:sec\n---r\nhttps://bob:hun");
+        assertEquals("said", agent.stderr().toString());
+    }
+
+    private static String command(String state, String stdout, String stderr) {
+        return "run=1\nkind=command\nstate=" + state + "\nstderr_marker=---e\n---\n" + stdout + "\n---e\n" + stderr;
+    }
 }

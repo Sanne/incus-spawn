@@ -1231,24 +1231,30 @@ final class Tasks {
         var split = needle == null ? -1 : rest.lastIndexOf(needle);
         var output = split >= 0 ? rest.substring(0, split) : rest;
         var stderr = split >= 0 ? rest.substring(split + needle.length()) : "";
-        // An agent's is quoted alone, its CLI's stderr and then its runner's: each may have lost its start
-        var runnerMarker = header.get("runner_marker");
-        var runner = runnerMarker == null ? -1 : stderr.lastIndexOf("\n" + runnerMarker + "\n");
-        var why = runner < 0 ? printed(stderr, header.get("stderr_cut"))
-                : Printed.of((printed(stderr.substring(0, runner), header.get("stderr_cut")) + "\n"
-                        + printed(stderr.substring(runner + runnerMarker.length() + 2), header.get("runner_cut"))).strip());
-        Integer exit = parseExit(header.get("exit"));
         // Decided in the guest (TaskScripts.RUN_STATE); anything else says nothing about the task.
         var state = header.getOrDefault("state", "unknown");
         if (!List.of("running", "finished", "lost").contains(state)) state = "unknown";
+        Integer exit = parseExit(header.get("exit"));
+        // Still printing, gone, or killed by a signal, as a cancel does: its last lines may be cut
+        boolean unfinished = !state.equals("finished") || exit != null && exit > 128;
+        // An agent's is quoted alone, its CLI's stderr and then its runner's: each may have lost its start
+        var runnerMarker = header.get("runner_marker");
+        var runner = runnerMarker == null ? -1 : stderr.lastIndexOf("\n" + runnerMarker + "\n");
+        var why = runner < 0 ? printed(stderr, header.get("stderr_cut"), unfinished)
+                : Printed.of((printed(stderr.substring(0, runner), header.get("stderr_cut"), unfinished) + "\n"
+                        + printed(stderr.substring(runner + runnerMarker.length() + 2), header.get("runner_cut"), unfinished)).strip());
         var agent = AGENT.equals(header.get("kind"));
         var who = Presence.parse(presence);
         var attached = agent ? who.holderOf(recordedAgent(header.get("identity")), header.get("session_id"), header.get("cwd")) : null;
         if (attached != null && state.equals("finished")) state = "attached";
+        // An agent's is JSON that isx parses, its outcome last; a command's is shown.
+        // Marked before its last line feed goes: without that, a whole last line reads as an unfinished one
+        var shown = printed(output, header.get("stdout_cut"), unfinished && !agent);
+        if (output.endsWith("\n")) shown = shown.withoutLastLine();
         long outputBytes = parseLong(header.getOrDefault(agent ? "events_bytes" : "stdout_bytes", "0"));
         return new Status(state, (int) parseLong(header.getOrDefault("run", "0")), exit,
                 outputBytes, parseLong(header.getOrDefault("stderr_bytes", "0")),
-                printed(output.endsWith("\n") ? output.substring(0, output.length() - 1) : output, header.get("stdout_cut")),
+                shown,
                 why, attached,
                 epochSeconds(header.get("started")), epochSeconds(header.get("activity")),
                 SESSION_ID.matcher(header.getOrDefault("session_id", "")).matches() ? header.get("session_id") : null,
@@ -1256,9 +1262,10 @@ final class Tasks {
                 attached != null && who.onTerminal(attached), attached == null ? null : who.lastInput(attached));
     }
 
-    /** {@code cut} is "1" when the status script dropped the start of the text. */
-    private static Printed printed(String text, String cut) {
-        return "1".equals(cut) ? Printed.endOf(text) : Printed.of(text);
+    /** {@code cut} is "1" when the status script dropped the start of the text; {@code unfinished} when more may have followed it. */
+    private static Printed printed(String text, String cut, boolean unfinished) {
+        var printed = "1".equals(cut) ? Printed.endOf(text) : Printed.of(text);
+        return unfinished ? printed.unfinished() : printed;
     }
 
     /** A time the guest reported in seconds since the epoch; null if it reported none. */
