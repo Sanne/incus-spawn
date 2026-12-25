@@ -131,6 +131,18 @@ public final class Printed {
                 new Piece(end, First.CUT, false)));
     }
 
+    /**
+     * This, of a command that was stopped or whose output was lost before its end (#3597). Its last line may
+     * be part of a longer one, so what is shown leaves it out, unless it ends in blank space: then no word
+     * was cut, and it may be the prompt the command waited at ({@code "Password: "}).
+     */
+    public Printed unfinished() {
+        var last = pieces.getLast();
+        var text = last.raw();
+        if (last.first() == First.NOTE || text.isEmpty() || Character.isWhitespace(text.charAt(text.length() - 1))) return this;
+        return withPiece(pieces.size() - 1, new Piece(last.parts(), last.first(), true));
+    }
+
     /** {@code parts} one after the other, each still knowing where it was cut. */
     public static Printed join(Printed... parts) {
         var pieces = new ArrayList<Piece>();

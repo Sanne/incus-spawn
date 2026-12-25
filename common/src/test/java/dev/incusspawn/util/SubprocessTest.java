@@ -348,6 +348,20 @@ class SubprocessTest {
         assertEquals("started\n", assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome).partial().stdout().forParsing());
     }
 
+    /** Both streams of a stopped process know that their last line may be cut (#3597). */
+    @Test
+    void theLineAStopCutIsKeptButNotShown() {
+        var outcome = Subprocess.command(sh("printf 'one\\nhttps://bob:hun'; printf 'two\\nhttps://eve:sec' >&2; sleep 60"))
+                .timeout(Duration.ofSeconds(1)).noInput().capture(1024, 1024).run();
+        var partial = assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome).partial();
+        assertEquals("one", partial.stdout().toString());
+        assertEquals("two", partial.stderr().toString());
+        assertEquals("one\nhttps://bob:hun", partial.stdout().forParsing());
+        var ended = Subprocess.command(sh("printf 'one\\nno line feed'")).timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024).run();
+        assertEquals("one\nno line feed", assertInstanceOf(Subprocess.Outcome.Exited.class, ended).out().stdout().toString(),
+                "one that ended by itself said all of it");
+    }
+
     /** Whether {@code file} holds a whole line yet: echo writes it in one go, newline included. */
     private static boolean hasLine(Path file) {
         try {

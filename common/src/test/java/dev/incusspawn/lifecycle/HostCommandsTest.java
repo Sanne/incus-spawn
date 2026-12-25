@@ -57,6 +57,17 @@ class HostCommandsTest {
         assertTrue(result.output().endsWith("timed out after 1 seconds"), result.output());
     }
 
+    /** Its last line may be cut inside a credential, which nothing recognizes then (#3597); a prompt is not cut. */
+    @Test
+    void aTimeoutsUnfinishedLineIsQuotedOnlyAsAPrompt() {
+        var cut = HostCommands.SYSTEM.run(Duration.ofSeconds(1), List.of("sh", "-c",
+                "echo connecting; printf https://bob:hun; sleep 30"));
+        assertEquals("connecting\ntimed out after 1 seconds", cut.output());
+        var prompt = HostCommands.SYSTEM.run(Duration.ofSeconds(1), List.of("sh", "-c",
+                "echo connecting; printf 'Password: '; sleep 30"));
+        assertEquals("Password:\ntimed out after 1 seconds", prompt.output());
+    }
+
     /**
      * What a command prints while it is being killed is not what it said: on macOS the shell reports
      * its killed child ({@code Killed: 9}) before it is killed too (#2070). {@code Subprocess} keeps

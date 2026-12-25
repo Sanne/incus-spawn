@@ -308,7 +308,8 @@ public final class Subprocess {
      * What a process left in its output, as read up to the moment isx began stopping it: what the stop
      * makes a process print is not what it said (a shell reports its killed job, #2114). The cut is by
      * when it is read, so what the process wrote just before the stop, still unread in the pipe, is
-     * missing too. Empty for
+     * missing too, and a last line the stop may have cut is left out of what is shown
+     * ({@link Printed#unfinished}). Empty for
      * {@link OutputStage#discard} and for what went to a caller's stream, and stdout empty for
      * {@link OutputStage#toFile}. {@code cutShort}: reading stdout, or writing it to the caller's stream,
      * failed before the stop began, so stdout here or in a caller's stream may lack its end. A descendant still
@@ -834,11 +835,12 @@ public final class Subprocess {
             var err = stderrSink == null && (sink == Sink.CAPTURE || sink == Sink.FILE) ? new TailBuffer(stderrLimit) : null;
             var stopping = new AtomicBoolean();
             var stdoutFailed = new AtomicBoolean();
+            var stderrFailed = new AtomicBoolean();
             OutputStream outTo = out != null ? out : stdoutSink, errTo = err != null ? err : stderrSink;
             var readers = new Thread[] {
                     // A relay to the terminal passes on what the stop makes it print too: a TUI's or script's restore of the screen
                     outTo == null ? null : drain(process.getInputStream(), outTo, sink == Sink.RELAYED ? new AtomicBoolean() : stopping, stdoutFailed),
-                    errTo == null ? null : drain(process.getErrorStream(), errTo, stopping, new AtomicBoolean()),
+                    errTo == null ? null : drain(process.getErrorStream(), errTo, stopping, stderrFailed),
                     input == null ? null : feed(process.getOutputStream(), input)};
             var cancelled = new CompletableFuture<Void>();
             Outcome outcome;
@@ -867,12 +869,14 @@ public final class Subprocess {
                 interrupted |= OwnSession.stop(List.of(process));
             }
             interrupted |= join(readers);
-            // A daemon it left holds a pipe: give back this end's descriptors rather than keep them for its life
-            boolean cutShort = stdoutFailed.get();
+            // Read before the close below, which fails a reader still waiting on a daemon it left
+            boolean cutShort = stdoutFailed.get(), stderrCutShort = stderrFailed.get();
+            boolean stopped = !(outcome instanceof Outcome.Exited);
+            // That daemon holds a pipe: give back this end's descriptors rather than keep them for its life
             if (Arrays.stream(readers).anyMatch(t -> t != null && t.isAlive())) closeStreams(process);
             if (interrupted) Thread.currentThread().interrupt();
-            var output = out == null && err == null && !cutShort ? Output.NONE : new Output(out == null ? Printed.of("") : out.text(),
-                    err == null ? Printed.of("") : err.text(), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
+            var output = out == null && err == null && !cutShort ? Output.NONE : new Output(kept(out, stopped || cutShort),
+                    kept(err, stopped || stderrCutShort), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
                     (out != null && out.truncated()) || (err != null && err.truncated()), cutShort);
             return switch (outcome) {
                 case Outcome.Exited e -> new Outcome.Exited(e.code(), output);
@@ -881,6 +885,12 @@ public final class Subprocess {
                 case Outcome.Interrupted i -> new Outcome.Interrupted(output);
                 case Outcome.FailedToStart f -> f;
             };
+        }
+
+        /** What {@code buffer} kept; {@code unfinished} when the process may have had more to say on its last line. */
+        private static Printed kept(TailBuffer buffer, boolean unfinished) {
+            if (buffer == null) return Printed.of("");
+            return unfinished ? buffer.text().unfinished() : buffer.text();
         }
 
         /**

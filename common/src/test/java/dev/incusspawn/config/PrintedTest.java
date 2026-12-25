@@ -88,6 +88,20 @@ class PrintedTest {
         assertEquals("[a gap]\n 99%", printed.toString(), "the first line shows its last redraw, which was cut");
     }
 
+    /** A credential is not recognized by its start, so the last line a stop may have cut is not shown (#3597). */
+    @Test
+    void theLastLineOfAStoppedCommandIsLeftOutUnlessItIsAPrompt() {
+        assertEquals("cloning", Printed.of("cloning\nhttps://bob:hun").unfinished().toString());
+        assertEquals("", Printed.of("https://bob:hun").unfinished().toString());
+        assertEquals("cloning\nhttps://bob:hun", Printed.of("cloning\nhttps://bob:hun").unfinished().forParsing());
+        assertEquals("cloning", Printed.of("cloning\nhttps://bob:hun").unfinished().toScrub().strip());
+        for (var whole : List.of("cloning\nPassword: ", "cloning\nPassword:\t", "cloning\ndone\n", "")) {
+            assertEquals(whole.strip(), Printed.of(whole).unfinished().toString());
+            assertEquals(whole.strip(), Printed.of(whole).unfinished().strip().toString(), "still known as whole once stripped");
+        }
+        assertEquals("two", Printed.endOf("ne\ntwo\nhttps://bob:hun").unfinished().toString(), "cut on both sides");
+    }
+
     @Test
     void aGapInsideAKeyShowsNoneOfItAndKeepsTheRest() {
         var gap = "\n[a gap]\n";
