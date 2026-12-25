@@ -536,4 +536,25 @@ class ConfirmedCacheProxyTest {
         assertEquals(200, answer.status());
         assertEquals(List.of("200 null \"something-else\""), received);
     }
+
+    /**
+     * When a background fill hits a disk write error mid-stream, it must abort immediately and
+     * release its fill slot and in-flight budget rather than waiting until EOF or its deadline.
+     */
+    @Test
+    void backgroundFillDiskFailureReleasesSlotAndBudgetImmediately() throws Exception {
+        var defaultOptions = proxy.confirmedCache.openTempOptions;
+        try {
+            // Opening read-only makes AsyncFile.write fail on the very first chunk.
+            proxy.confirmedCache.openTempOptions = new io.vertx.core.file.OpenOptions().setRead(true).setWrite(false);
+            stallWhole = true;
+            assertEquals(206, getAt("/actions-results/disk-err", GOOD, Map.of("Range", "bytes=0-0")).status());
+            Eventually.await("the background fill started", Duration.ofSeconds(5),
+                    () -> wholePaths.contains("/actions-results/disk-err"));
+            Eventually.await("the failed background fill releases its slot and in-flight budget", Duration.ofSeconds(3),
+                    () -> proxy.confirmedCache.filling.isEmpty() && proxy.confirmedCache.inFlight.get() == 0);
+        } finally {
+            proxy.confirmedCache.openTempOptions = defaultOptions;
+        }
+    }
 }
