@@ -125,6 +125,11 @@ public class AntigravitySetup implements ToolSetup {
 
     /** Where {@code agy} keeps its Google sign-in when it has no keyring, as no instance has. */
     public static final String TOKEN_PATH = CLI_DIR + "/antigravity-oauth-token";
+
+    /** Removes the token file when it holds isx look-alikes; a real token stays. Exits 0 when there is nothing to remove. */
+    public static final String REMOVE_LOOK_ALIKES = "if [ -f " + TOKEN_PATH + " ] && grep -q '" + ProofToken.MARKER + "' "
+            + TOKEN_PATH + " 2>/dev/null; then rm -f " + TOKEN_PATH + "; fi";
+
     /**
      * The login script of the Google sign-in mode (#2443, the #1108 pattern): {@code agy} reads its
      * sign-in from a file, so each login derives that file from {@code GEMINI_API_KEY}'s proof. A
@@ -140,7 +145,7 @@ public class AntigravitySetup implements ToolSetup {
     static final String LOGIN_SCRIPT = """
             # isx: Antigravity CLI's Google sign-in stays on the host (#2443). Its token file holds
             # look-alikes carrying this instance's gemini proof; keep them current with GEMINI_API_KEY.
-            case "$GEMINI_API_KEY" in
+            case "${GEMINI_API_KEY:-}" in
               gemini-isx_*)
                 isx_agy_digest=${GEMINI_API_KEY#gemini-isx_}
                 isx_agy_token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
@@ -151,12 +156,17 @@ public class AntigravitySetup implements ToolSetup {
                       (umask 077 && printf '%s\n' "{\\"token\\":{\\"access_token\\":\\"ya29.isx_$isx_agy_digest\\",\\"token_type\\":\\"Bearer\\",\\"refresh_token\\":\\"1//isx_$isx_agy_digest\\",\\"expiry\\":\\"1970-01-01T00:00:00Z\\",\\"expires_in\\":0},\\"auth_method\\":\\"consumer\\",\\"id_token_email\\":\\"\\"}" > "$isx_agy_token") 2>/dev/null
                     elif grep -q 'isx_' "$isx_agy_token" 2>/dev/null && ! grep -q "isx_$isx_agy_digest" "$isx_agy_token"; then
                       # No sed -i: BSD sed reads the next word as its backup suffix, so the edit is a copy
-                      (umask 077 && sed -E "s/isx_[0-9a-f]{@DIGEST_HEX_CHARS@}/isx_$isx_agy_digest/g" "$isx_agy_token" > "$isx_agy_token.isx-new") 2>/dev/null \
-                        && mv -f "$isx_agy_token.isx-new" "$isx_agy_token" 2>/dev/null
+                      isx_agy_tmp="$isx_agy_token.isx-$$"
+                      if (umask 077 && sed -E "s/isx_[0-9a-f]{@DIGEST_HEX_CHARS@}/isx_$isx_agy_digest/g" "$isx_agy_token" > "$isx_agy_tmp") 2>/dev/null \
+                          && mv -f "$isx_agy_tmp" "$isx_agy_token" 2>/dev/null; then
+                        :
+                      else
+                        rm -f "$isx_agy_tmp" 2>/dev/null
+                      fi
                     fi
                     ;;
                 esac
-                unset isx_agy_digest isx_agy_token
+                unset isx_agy_digest isx_agy_token isx_agy_tmp
                 ;;
             esac
             """.replace("@DIGEST_HEX_CHARS@", String.valueOf(GooglePlaceholders.DIGEST_HEX_CHARS));
@@ -482,8 +492,7 @@ public class AntigravitySetup implements ToolSetup {
         if (googleSignIn) {
             c.writeFile(LOGIN_SCRIPT_PATH, LOGIN_SCRIPT);
         } else {
-            c.sh("rm -f " + LOGIN_SCRIPT_PATH + "; if grep -q '" + ProofToken.MARKER + "' " + TOKEN_PATH
-                            + " 2>/dev/null; then rm -f " + TOKEN_PATH + "; fi")
+            c.sh("rm -f " + LOGIN_SCRIPT_PATH + "; " + REMOVE_LOOK_ALIKES)
                     .assertSuccess("Failed to remove Antigravity CLI's sign-in script");
         }
         c.sh("[ -s " + ONBOARDING_PATH + " ] || { " + Container.heredoc("cat > " + ONBOARDING_PATH, ONBOARDING.strip())
