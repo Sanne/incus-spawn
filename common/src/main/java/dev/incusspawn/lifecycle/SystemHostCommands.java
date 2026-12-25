@@ -35,7 +35,8 @@ class SystemHostCommands implements HostCommands {
             case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().truncated() ->
                     new Result(-1, "printed more than " + OUTPUT_LIMIT + " bytes, more than isx reads");
             case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout().toScrub());
-            // What it said before it hung says why, often: its last line, read before the stop began
+            // What it said before it hung says why, often: its last line, read before the stop began,
+            // or the one before when the stop may have cut that (Printed.unfinished)
             case Subprocess.Outcome.TimedOut t -> {
                 // Taken from the scrubbed whole: the last line of a key alone has no shape left to redact
                 var last = t.partial().stdout().scrubbed().lastFilledLine();

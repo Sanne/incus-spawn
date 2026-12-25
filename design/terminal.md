@@ -697,6 +697,15 @@ Three rests of a key are still shown when its `BEGIN` line was dropped and no `E
 **Alternative:** a gate on `tail -c` and `head -c` in the guest's scripts.
 **Why not:** nearly all of them bound a value isx reads and never shows, so the gate would be a list of exceptions.
 
+**A command isx stopped may be cut in its last line** (#3597).
+`Subprocess` marks what a process printed as `Printed.unfinished` whenever the process did not exit by itself, or when reading its output failed, and `GitProcess` does the same for a Git it stopped.
+What is shown then leaves out a last line with no line feed, unless it ends in blank space.
+A prompt such as `Password: ` does, and it often says why the command hung.
+No credential the scrub knows is cut there, since none but a private key holds blank space, and a key is redacted from its `BEGIN` line on.
+**What that gives up:** a last line that ends in neither a line feed nor blank space, such as `Password:` or `Connecting to example.org`, is not quoted.
+**Alternative:** leave out only its last word, as for a line that is too long.
+**Why not:** half a line reads as a whole one, and a control character that is shown as a space would split a password in two words.
+
 **`guest` takes only scrubbed output** (#3163).
 The saved copies of what a guest printed were scrubbed, while the warning on the screen showed the same output as it came, and each caller kept the order "scrub, then show" by hand.
 `SecretRedactor.scrubGuest` returns a `ScrubbedText`, which nothing else can make, and `TerminalText.guest` and `guestLines` take nothing else, so the compiler refuses output that was not scrubbed.

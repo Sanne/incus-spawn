@@ -57,7 +57,7 @@ The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for i
 A command's `stdout` and `stderr` are each a `Printed` (`ExecResult`, `GuestExec`, `Subprocess.Output`, `TailBuffer.text`, a delegated task's `Tasks.Status`), as are Incus's logs of an instance (`IncusClient.getLog`, `consoleLog`), which is scrubbed text once joined to a message, so quote it as it is, and take a part, such as its last line, from its `scrubbed()`.
 Call `forParsing()` only to read a value or write the output back, never for a message, a log or an error, not even through a variable or a record of your own; `PrintedGateTest` holds the direct case (design/terminal.md "What a command printed is a type").
 Cut a text to a length only after its scrub, since a URL cut inside its password is not recognized.
-Where a text has to be cut first, make it a `Printed` that knows where: `Printed.endOf` when the start is dropped, `endsOf` when the middle is, `asLastLines` for a log's last lines, `join` to put two together.
+Where a text has to be cut first, make it a `Printed` that knows where: `Printed.endOf` when the start is dropped, `endsOf` when the middle is, `asLastLines` for a log's last lines, `unfinished` when the command was stopped, `join` to put two together.
 They drop the line the cut fell in after the scrub, never before, so a guest script sends the end as it is with whether it was cut.
 A scrub of your own takes `Printed.toScrub()`, never `forParsing()`, which still holds the part of a credential a cut left (`PrintedGateTest`).
 A text whose end is dropped loses the word the cut fell in (`cut` in `runner-io.cjs`, `LineOutputStream`).

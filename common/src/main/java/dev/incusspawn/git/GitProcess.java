@@ -110,16 +110,18 @@ final class GitProcess {
         if (scope == PreparationGit.SshScope.BUILD) ready.ownSession();
         return switch (ready.run()) {
             case Subprocess.Outcome.Exited exited -> {
-                tail.finish();
+                // Read to its end, a last line with no line feed is whole
+                boolean tailCut = command.stdoutSink() == null && exited.out().cutShort();
+                if (!tailCut) tail.finish();
                 // Stdout whose reading failed would be read as a shorter answer: a ref missing
                 if (command.stdoutSink() != null && exited.out().cutShort()) {
                     yield new Result(Status.FAILED, tail.text() + "\nisx could not read Git's output to its end",
                             null, ssh);
                 }
-                yield new Result(exited.code() == 0 ? Status.OK : Status.FAILED, tail.text(), null, ssh);
+                yield new Result(exited.code() == 0 ? Status.OK : Status.FAILED, tailCut ? tail.textSoFar() : tail.text(), null, ssh);
             }
             // What Git said up to the stop: Subprocess keeps nothing written after it began (#2114), and a
-            // line it left unended, such as a prompt it stalled on, is still part of it.
+            // prompt it stalled on, which has no line feed yet, is still part of it.
             case Subprocess.Outcome.TimedOut timedOut ->
                     new Result(Status.TIMED_OUT, tail.textSoFar(), "timed out after " + describe(timedOut.after()), ssh);
             case Subprocess.Outcome.Cancelled cancelled when watch.stalled -> new Result(Status.STALLED, tail.textSoFar(),
@@ -398,9 +400,15 @@ final class GitProcess {
             return String.join("\n", out);
         }
 
-        /** {@link #text()} as it would read if Git's output ended here: a line it has not ended counts. */
+        /**
+         * {@link #text()} for a Git that was stopped: a line it has not ended counts when it ends in blank
+         * space, as a prompt does. Any other may be cut inside a credential, which is then not recognized
+         * ({@link dev.incusspawn.config.Printed#unfinished}, #3597).
+         */
         synchronized String textSoFar() {
-            var partial = carriageReturn ? "" : clean(current.toString(StandardCharsets.UTF_8));
+            var unended = current.toString(StandardCharsets.UTF_8);
+            boolean cut = !unended.isEmpty() && !Character.isWhitespace(unended.charAt(unended.length() - 1));
+            var partial = carriageReturn || cut ? "" : clean(unended);
             if (partial.isEmpty()) return text();
             var out = new ArrayList<>(lines);
             out.add(partial);

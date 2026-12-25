@@ -96,6 +96,14 @@ class GitProcessTest {
         assertEquals("started\nPassword:", result.diagnostics());
     }
 
+    /** Any other unended line may be cut inside a credential, which nothing recognizes then (#3597). */
+    @Test
+    void anUnendedLineThatIsNoPromptIsNotReported() throws Exception {
+        var result = sh("echo started >&2; printf 'fatal: https://bob:hun' >&2; sleep 600 & wait", STALL_400MS, new CopyOnWriteArrayList<>());
+        assertEquals(GitProcess.Status.STALLED, result.status());
+        assertEquals("started", result.diagnostics());
+    }
+
     @Test
     void quietButBusyLocalWorkIsNotAStall() throws Exception {
         // The first start of the PATH's perl (on macOS not always OwnSession's /usr/bin/perl, which earlier
