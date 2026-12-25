@@ -1216,19 +1216,25 @@ class McpBridgeTest {
                         trapped.toString(), termed.toString(), exit.toString())
                 : List.of("sleep", "60"));
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(1)) {
-            var first = bridge.startSession("slow");
-            Eventually.await("the slow session's TERM trap is set", () -> Files.exists(trapped));
-            var restarting = pool.submit(() -> bridge.startSession("slow"));
-            // The restart now holds the slow instance's teardown, waiting for its process to exit
-            Eventually.await("the slow session is sent SIGTERM", () -> Files.exists(termed));
-            var startedAt = System.nanoTime();
-            var other = bridge.startSession("other-instance");
-            var elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
-            assertNotNull(other);
-            assertTrue(elapsedMs < 2000, "another instance must not wait behind slow teardown (" + elapsedMs + " ms)");
-            assertTrue(first.process.handle().isAlive(), "the slow session is still ending");
-            Files.createFile(exit);
-            bridge.stop();
+            McpBridge.Session first;
+            java.util.concurrent.Future<McpBridge.Session> restarting;
+            try {
+                first = bridge.startSession("slow");
+                Eventually.await("the slow session's TERM trap is set", () -> Files.exists(trapped));
+                restarting = pool.submit(() -> bridge.startSession("slow"));
+                // The restart now holds the slow instance's teardown, waiting for its process to exit
+                Eventually.await("the slow session is sent SIGTERM", () -> Files.exists(termed));
+                var startedAt = System.nanoTime();
+                var other = bridge.startSession("other-instance");
+                var elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+                assertNotNull(other);
+                assertTrue(elapsedMs < 2000, "another instance must not wait behind slow teardown (" + elapsedMs + " ms)");
+                assertTrue(first.process.handle().isAlive(), "the slow session is still ending");
+            } finally {
+                // On a failure too: a session left running holds Maven's output open, and the build hangs
+                Files.createFile(exit);
+                bridge.stop();
+            }
             try {
                 restarting.get(15, TimeUnit.SECONDS);
             } catch (java.util.concurrent.ExecutionException expected) {
