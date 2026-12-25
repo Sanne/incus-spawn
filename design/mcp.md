@@ -661,7 +661,7 @@ The pieces, and why each is the way it is:
   A process the bridge already ended, by a `DELETE`, a lost `mcp-caller` stamp or a client that left its `initialize`, may still be releasing its instances, so the next waits for it to exit too.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
   What it gives up: an `initialize` after an ended session can wait the grace and a few seconds more before it is answered.
-  That wait holds only a lock of the instance's own, so other instances' `initialize` and the proxy's stop do not wait behind it.
+  That wait holds up only the instance's own starts: other instances' `initialize` and the proxy's stop do not wait behind it.
 - *One start at a time per instance, and one waiting* (#3628).
   A start holds a worker thread for as long as the previous process takes to end, and DNS lookups and cache disk work of every instance run on the same workers.
   So while an instance's `initialize` starts, its next one waits without a worker, and any further one is answered 429 with `Retry-After`.

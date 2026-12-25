@@ -180,15 +180,9 @@ final class McpBridge {
     private final Map<String, Session> ending = new ConcurrentHashMap<>();
     /**
      * Held while inserting into {@link #sessions} or shutting down. Stopping an instance's previous
-     * session runs outside this lock under {@link #instanceStartLock} so one slow exit never stalls
-     * other instances or {@link #stop()}.
+     * session runs outside this lock, so one slow exit never stalls other instances or {@link #stop()}.
      */
     private final Object startLock = new Object();
-    /**
-     * One lock per instance, so no two instances wait behind each other's teardown. Kept for the
-     * proxy's life: one small object per instance that ever sent an {@code initialize}.
-     */
-    private final Map<String, Object> instanceStartLocks = new ConcurrentHashMap<>();
     /**
      * Each instance with an {@code initialize} being started, and the one waiting for it to end, if
      * any. The one that waits holds no worker, so however many an instance sends, it holds at most
@@ -205,10 +199,6 @@ final class McpBridge {
      */
     private final Map<String, Long> inFlightBodyBytes = new ConcurrentHashMap<>();
     private volatile boolean stopped;
-
-    private Object instanceStartLock(String instance) {
-        return instanceStartLocks.computeIfAbsent(instance, k -> new Object());
-    }
 
     /** Counts {@code bytes} more as being read for {@code instance}, unless that would pass the bound. */
     private boolean reserveBodyBytes(String instance, long bytes) {
@@ -549,40 +539,38 @@ final class McpBridge {
 
     /**
      * End the instance's previous session, if any, and start its process, bound to
-     * {@code admission} ({@link Route#admission}). Blocks.
+     * {@code admission} ({@link Route#admission}). Blocks, for this instance alone: another's start
+     * and {@link #stop()} do not wait for the previous session to end. Takes no lock of the
+     * instance's, so never call it twice at once for one instance: {@link #initialize} sees to that.
      */
     Session startSession(String instance, String admission) throws IOException {
-        // Serialized per instance (not globally) so tearing down one slow session never blocks
-        // another instance's initialize or stop().
-        synchronized (instanceStartLock(instance)) {
+        if (stopped) throw new IOException("MCP bridge stopped");
+        // Gone before the next one starts: both would hold the same instances.
+        var previous = sessions.remove(instance);
+        if (previous != null) previous.process.stop(RELEASE_GRACE);
+        // Already sent SIGTERM, and killed after its grace by stopProcess: waited for, and
+        // killed here only if it outlived that too. An interrupted wait leaves it to stopProcess,
+        // and back in ending, so the next session still waits for it.
+        var ended = ending.remove(instance);
+        var gone = ended == null || ended.process.exitWithin(ENDED_WAIT).isPresent();
+        if (!gone) {
+            if (!Thread.currentThread().isInterrupted()) ended.process.stop(Duration.ZERO);
+            else if (ended.process.handle().isAlive()) ending.putIfAbsent(instance, ended);
+        }
+        if (previous != null || ended != null) {
+            if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted while ending the previous session");
             if (stopped) throw new IOException("MCP bridge stopped");
-            // Gone before the next one starts: both would hold the same instances.
-            var previous = sessions.remove(instance);
-            if (previous != null) previous.process.stop(RELEASE_GRACE);
-            // Already sent SIGTERM, and killed after its grace by stopProcess: waited for, and
-            // killed here only if it outlived that too. An interrupted wait leaves it to stopProcess,
-            // and back in ending, so the next session still waits for it.
-            var ended = ending.remove(instance);
-            var gone = ended == null || ended.process.exitWithin(ENDED_WAIT).isPresent();
-            if (!gone) {
-                if (!Thread.currentThread().isInterrupted()) ended.process.stop(Duration.ZERO);
-                else if (ended.process.handle().isAlive()) ending.putIfAbsent(instance, ended);
-            }
-            if (previous != null || ended != null) {
-                if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted while ending the previous session");
-                if (stopped) throw new IOException("MCP bridge stopped");
-            }
-            synchronized (startLock) {
-                if (stopped) throw new IOException("MCP bridge stopped");
-                var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
-                // Random and unguessable, though it is only valid from the instance that opened it.
-                var session = new Session(instance, InstanceSecret.generate(), admission, process);
-                sessions.put(instance, session);
-                session.startPumps();
-                ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
-                sessionStarted.accept(session);
-                return session;
-            }
+        }
+        synchronized (startLock) {
+            if (stopped) throw new IOException("MCP bridge stopped");
+            var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
+            // Random and unguessable, though it is only valid from the instance that opened it.
+            var session = new Session(instance, InstanceSecret.generate(), admission, process);
+            sessions.put(instance, session);
+            session.startPumps();
+            ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
+            sessionStarted.accept(session);
+            return session;
         }
     }
 
