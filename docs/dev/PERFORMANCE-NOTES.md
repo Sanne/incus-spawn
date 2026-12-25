@@ -3280,3 +3280,17 @@ Why isx carries the exclude, and when it can go, is design/testing.md "Testing".
 - The key schedule loop is the reproducer of oracle/graal#14599, one JVM pinned to each CPU.
 - The x86_64 rows ran the x86_64 builds under QEMU's user emulation on the aarch64 machine, where excluding the method also cleared 25.5.5.0.3 (0 of 9).
 - Not measured: a real x86_64 machine, and the key schedule loop on x86_64.
+
+## Terminal setup on a JVM (PR #3715)
+
+Measured 2026-12-26 on Linux: two size reads, one settings read and raw mode, in a fresh JVM, 20 runs each, medians.
+The harness was a small standalone program kept outside the repository.
+
+| | native calls | `stty` through `Subprocess` |
+|---|---|---|
+| isx has already started a process | 35 ms | 4 ms |
+| first process isx starts | 47 ms | 81 ms |
+
+The native calls' cost is linking them, once per process; the `stty` column's second row includes what starting a first process costs a JVM.
+A whole `isx shell` on a JVM on Linux aarch64, to a usable prompt, 30 interleaved runs each: 362 ms median (p90 398) with `stty`, 374 ms (p90 448) with the native calls, which is within the noise.
+So a JVM install keeps `stty` (design/terminal.md "Interactive shell resize and status bar rendering").

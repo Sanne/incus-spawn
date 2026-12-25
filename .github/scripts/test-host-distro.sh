@@ -275,9 +275,28 @@ print(f"  prompt after {ms:.0f} ms")
 EOF
 }
 
+# isx sets the terminal up itself, and goes back to stty without a word when its native calls are
+# missing from the image. Only the settings count: progress output still asks stty for the size.
+shell_without_stty() {
+    local dir real rc=0
+    dir=$(mktemp -d)
+    real=$(command -v stty)
+    printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec "%s" "$@"\n' "$dir" "$real" > "$dir/stty"
+    chmod +x "$dir/stty"
+    : > "$dir/calls"
+    PATH="$dir:$PATH" to_prompt isx shell "$INSTANCE" || rc=1
+    if grep -v '^size$' "$dir/calls"; then
+        echo "  isx shell ran the stty commands above"
+        rc=1
+    fi
+    rm -rf "$dir"
+    return "$rc"
+}
+
 shell() {
     echo "=== isx shell to the prompt ==="
     check "isx shell reaches a prompt" to_prompt isx shell "$INSTANCE"
+    check "isx shell sets the terminal up without stty" shell_without_stty
     finish
 }
 

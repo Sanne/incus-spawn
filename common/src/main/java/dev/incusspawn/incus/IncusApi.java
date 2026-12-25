@@ -1614,7 +1614,7 @@ class IncusApi {
                     restoreTerminal(savedTerminal);
                 });
                 Runtime.getRuntime().addShutdownHook(terminalHook);
-                setRawTerminal();
+                setRawTerminal(savedTerminal);
                 if (statusBar != null) {
                     statusBar.setup(width, height, clearScreen);
                 } else if (clearScreen && canClearScreen(term)) {
@@ -2589,15 +2589,22 @@ class IncusApi {
         }
     }
 
-    private static void setRawTerminal() {
+    /** Captured host terminal attributes: {@code termios} bytes in the native binary, {@code stty -g} text on a JVM. */
+    private record SavedTerminal(byte[] nativeTermios, String sttySettings) {}
+
+    private static void setRawTerminal(SavedTerminal saved) {
+        if (NativeTerminal.setRaw(saved == null ? null : saved.nativeTermios())) return;
         stty("raw", "-echo");
     }
 
-    /** The terminal's settings as {@code stty -g} prints them, or null when they cannot be read. */
-    private static String readTerminalSettings() {
+    /** Reads the terminal's settings with {@link NativeTerminal}, or {@code stty -g} on a JVM or when that fails. */
+    private static SavedTerminal readTerminalSettings() {
+        var nativeTermios = NativeTerminal.readTermios();
+        if (nativeTermios != null) return new SavedTerminal(nativeTermios, null);
         var outcome = Subprocess.interactive(List.of("stty", "-g")).timeout(STTY_LIMIT).keyboard().capture(STTY_OUTPUT, 0).run();
         if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0) return null;
-        return parseSttySettings(exited.out().stdout().forParsing());
+        var parsed = parseSttySettings(exited.out().stdout().forParsing());
+        return parsed == null ? null : new SavedTerminal(null, parsed);
     }
 
     /** Only what {@code stty -g} writes (colon/hex/equals tokens), never an option flag or error text. */
@@ -2610,8 +2617,13 @@ class IncusApi {
                 ? settings : null;
     }
 
-    private static void restoreTerminal(String savedSettings) {
-        stty(savedSettings != null ? savedSettings : "sane");
+    private static void restoreTerminal(SavedTerminal saved) {
+        if (saved != null && saved.nativeTermios() != null) {
+            // Again after a failure, which a signal can cause: "sane" would replace the person's own settings
+            if (NativeTerminal.restoreTermios(saved.nativeTermios())
+                    || NativeTerminal.restoreTermios(saved.nativeTermios())) return;
+        }
+        stty(saved != null && saved.sttySettings() != null ? saved.sttySettings() : "sane");
     }
 
     /** How long {@code stty} may take to change or read the terminal: it answers at once, or never will. */
@@ -2629,10 +2641,12 @@ class IncusApi {
     private static final int STTY_OUTPUT = 4096;
 
     /**
-     * Query current terminal dimensions from stty.
+     * Query current terminal dimensions with {@link NativeTerminal}, or {@code stty size} on a JVM or when that fails.
      * Returns {width, height}, defaulting to {80, 24} on failure.
      */
     static int[] terminalSize() {
+        var nativeSize = NativeTerminal.terminalSize();
+        if (nativeSize != null) return nativeSize;
         // On stdin alone: stty reads the size of the terminal it is given there
         if (Subprocess.interactive(List.of("stty", "size")).timeout(STTY_LIMIT).keyboard().merged(STTY_OUTPUT).run()
                 instanceof Subprocess.Outcome.Exited exited && exited.code() == 0) {
