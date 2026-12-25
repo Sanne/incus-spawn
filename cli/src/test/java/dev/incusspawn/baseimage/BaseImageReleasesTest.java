@@ -208,9 +208,44 @@ class BaseImageReleasesTest {
     void anOversizedReleaseListIsRefused() throws Exception {
         var server = serve(Map.of("/releases", "[]" + " ".repeat(BaseImageReleases.MAX_RELEASES_BYTES)));
         try {
-            var releases = new BaseImageReleases("http://127.0.0.1:" + server.getAddress().getPort() + "/releases");
+            var releases = new BaseImageReleases("http://127.0.0.1:" + server.getAddress().getPort() + "/releases",
+                    java.time.Duration.ofSeconds(15));
             assertThrows(dev.incusspawn.util.BoundedRead.TooLargeException.class, releases::fetchReleases);
         } finally {
+            server.stop(0);
+        }
+    }
+
+    /** The request's own timeout ends with the headers, so a server silent after them held the command for good. */
+    @Test
+    void anAnswerThatStallsMidwayIsGivenUp() throws Exception {
+        var done = new java.util.concurrent.CountDownLatch(1);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(task -> Thread.ofVirtual().start(task));
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write('[');
+            exchange.getResponseBody().flush();
+            try {
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var releases = new BaseImageReleases(base + "/releases", java.time.Duration.ofSeconds(1));
+            var release = new BaseImageReleases.Release(TAG, "2026-10-20", base + "/SHA256SUMS", null);
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+                var list = assertThrows(java.io.IOException.class, releases::fetchReleases);
+                assertTrue(list.getMessage().startsWith("GitHub sent nothing for 1 s"), list.toString());
+                var sums = assertThrows(java.io.IOException.class,
+                        () -> releases.fetchChecksums(release, CONTAINER, STOCK_VM));
+                assertTrue(sums.getMessage().startsWith("127.0.0.1 sent nothing for 1 s"), sums.toString());
+            });
+        } finally {
+            done.countDown();
             server.stop(0);
         }
     }

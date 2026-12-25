@@ -9,6 +9,7 @@ import dev.incusspawn.proxy.EventLogReader;
 import dev.incusspawn.proxy.EventLogReader.PullRequest;
 import dev.incusspawn.tool.GhSetup;
 import dev.incusspawn.util.BoundedRead;
+import dev.incusspawn.util.StallLimited;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -257,11 +258,14 @@ public final class PullRequestStates {
      * for one TLS setup and not one per request.
      */
     public static GitHub api() {
-        return api(URI.create("https://api.github.com/graphql"));
+        return api(URI.create("https://api.github.com/graphql"), Duration.ofSeconds(10));
     }
 
-    /** {@link #api()} at {@code endpoint}, which a test points at its own server. */
-    static GitHub api(URI endpoint) {
+    /**
+     * {@link #api()} at {@code endpoint}, which a test points at its own server. {@code limit} is
+     * the wait for an answer to start, and then for each next part of it.
+     */
+    static GitHub api(URI endpoint, Duration limit) {
         var shared = new java.util.concurrent.atomic.AtomicReference<HttpClient>();
         return new GitHub() {
             @Override
@@ -276,7 +280,7 @@ public final class PullRequestStates {
                 var request = HttpRequest.newBuilder(endpoint)
                         .header("Authorization", "Bearer " + token)
                         .header("Content-Type", "application/json")
-                        .timeout(Duration.ofSeconds(10))
+                        .timeout(limit)
                         .POST(HttpRequest.BodyPublishers.ofString(body(pulls)))
                         .build();
                 HttpResponse<InputStream> response;
@@ -286,7 +290,7 @@ public final class PullRequestStates {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");
                 }
-                try (var in = response.body()) {
+                try (var in = new StallLimited(response.body(), limit, "GitHub")) {
                     if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
                     return parse(pulls, Jjq.parseForeign(BoundedRead.readAll(in, MAX_RESPONSE_BYTES, "GitHub's answer"),
                             "GitHub's answer"));
