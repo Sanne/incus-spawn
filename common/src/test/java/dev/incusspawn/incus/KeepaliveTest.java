@@ -3,12 +3,18 @@ package dev.incusspawn.incus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link IncusApi.Keepalive} stops without touching a ping in flight. Interrupting it would
@@ -46,7 +52,8 @@ class KeepaliveTest {
     @Timeout(10)
     void stoppingDuringAStuckPingReturnsAtOnceWithoutInterruptingIt() throws Exception {
         var socket = new Socket();
-        var keepalive = new IncusApi.Keepalive(socket, 1);
+        var ended = new AtomicInteger();
+        var keepalive = new IncusApi.Keepalive(socket, 1, Long.MAX_VALUE, () -> {}, ended::incrementAndGet);
         assertTrue(socket.pinging.await(5, TimeUnit.SECONDS));
 
         // The ping is stuck, as one queued behind a stdin write the guest stopped reading would be.
@@ -56,5 +63,39 @@ class KeepaliveTest {
         assertFalse(socket.interruptedDuringPing.get(5, TimeUnit.SECONDS), "the ping's write was interrupted");
         Thread.sleep(50);
         assertEquals(1, socket.pings.get(), "no ping may follow stop");
+        assertEquals(0, ended.get(), "a stopped keepalive did not end by itself");
+    }
+
+    /** An event stream nobody pings any more could block its reader forever, so it ends with its keepalive. */
+    @Test
+    @Timeout(10)
+    void anEventStreamEndsWhenAPingFails() throws Exception {
+        assertEventStreamEndsWhenPingThrows(new IOException("broken pipe"));
+    }
+
+    @Test
+    @Timeout(10)
+    void anEventStreamEndsWhenAPingFailsUnchecked() throws Exception {
+        assertEventStreamEndsWhenPingThrows(new IllegalStateException("not an I/O failure"));
+    }
+
+    private static void assertEventStreamEndsWhenPingThrows(Exception failure) throws Exception {
+        var closed = new CountDownLatch(1);
+        var ws = mock(IncusTransport.WsConnection.class);
+        doThrow(failure).when(ws).sendPing();
+        doAnswer(call -> {
+            closed.countDown();
+            return null;
+        }).when(ws).close();
+        when(ws.readMessage()).thenAnswer(call -> {
+            closed.await(); // a half-open link: nothing arrives until this side closes
+            return null;
+        });
+        var transport = mock(IncusTransport.class);
+        when(transport.openWebSocket(anyString())).thenReturn(ws);
+
+        try (var events = new IncusApi(transport, 1).openEvents("lifecycle")) {
+            assertNull(events.next());
+        }
     }
 }
