@@ -1566,9 +1566,10 @@ class IncusApi {
                         }
                     } catch (IOException ignored) {}
                 });
+                var savedTerminal = readTerminalSettings();
                 var terminalHook = new Thread(() -> {
                     if (statusBar != null) statusBar.cleanup();
-                    restoreTerminal();
+                    restoreTerminal(savedTerminal);
                 });
                 Runtime.getRuntime().addShutdownHook(terminalHook);
                 setRawTerminal();
@@ -1630,7 +1631,7 @@ class IncusApi {
                     if (statusBar != null) {
                         statusBar.cleanup();
                     }
-                    restoreTerminal();
+                    restoreTerminal(savedTerminal);
                     try { Runtime.getRuntime().removeShutdownHook(terminalHook); } catch (IllegalStateException ignored) {}
                 }
             }
@@ -2547,8 +2548,25 @@ class IncusApi {
         stty("raw", "-echo");
     }
 
-    private static void restoreTerminal() {
-        stty("sane");
+    /** The terminal's settings as {@code stty -g} prints them, or null when they cannot be read. */
+    private static String readTerminalSettings() {
+        var outcome = Subprocess.interactive(List.of("stty", "-g")).timeout(STTY_LIMIT).keyboard().capture(STTY_OUTPUT, 0).run();
+        if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0) return null;
+        return parseSttySettings(exited.out().stdout().forParsing());
+    }
+
+    /** Only what {@code stty -g} writes (colon/hex/equals tokens), never an option flag or error text. */
+    static String parseSttySettings(String raw) {
+        if (raw == null) return null;
+        var settings = raw.strip();
+        return !settings.isEmpty()
+                && !settings.startsWith("-")
+                && settings.chars().allMatch(c -> c == ':' || c == '=' || Character.isLetterOrDigit(c))
+                ? settings : null;
+    }
+
+    private static void restoreTerminal(String savedSettings) {
+        stty(savedSettings != null ? savedSettings : "sane");
     }
 
     /** How long {@code stty} may take to change or read the terminal: it answers at once, or never will. */

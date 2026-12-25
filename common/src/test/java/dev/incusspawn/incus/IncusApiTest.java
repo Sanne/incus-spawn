@@ -619,4 +619,16 @@ class IncusApiTest {
         assertEquals("virtual-machine", json.path("type").asText());
     }
 
+    @Test
+    void parseSttySettingsAcceptsLinuxAndMacFormatsAndRejectsFlagsOrErrors() {
+        assertEquals("500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0",
+                IncusApi.parseSttySettings("500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n"));
+        assertEquals("gfmt1:cflag=4b00:iflag=2b02:lflag=200005cb:oflag=3",
+                IncusApi.parseSttySettings("gfmt1:cflag=4b00:iflag=2b02:lflag=200005cb:oflag=3\n"));
+        assertNull(IncusApi.parseSttySettings(null));
+        assertNull(IncusApi.parseSttySettings("   \n"));
+        assertNull(IncusApi.parseSttySettings("-raw"));
+        assertNull(IncusApi.parseSttySettings("stty: 'standard input': Inappropriate ioctl for device"));
+    }
+
 }
