@@ -359,6 +359,15 @@ public final class InstanceLifecycle {
         return reconcileAccountIdentities(incus, name, instance, SpawnConfig.load(), null, out);
     }
 
+    /**
+     * As above, reusing a {@link SpawnConfig} the caller already loaded so interactive prep reads
+     * {@code config.yaml} once.
+     */
+    public static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, JqValue instance,
+                                                          SpawnConfig config, Output out) {
+        return reconcileAccountIdentities(incus, name, instance, config, null, out);
+    }
+
     static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, SpawnConfig config,
                                                    Map<String, dev.incusspawn.tool.ToolSetup> knownSetups,
                                                    Output out) {

@@ -716,7 +716,17 @@ public class CertificateAuthority {
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
                                                  Consumer<String> warn) {
-        return fixContainerCaIfNeeded(incus, container, instance, (TrustAnchors) null, warn);
+        return fixContainerCaIfNeeded(incus, container, instance, (TrustAnchors) null, null, warn);
+    }
+
+    /**
+     * {@link #fixContainerCaIfNeeded(IncusClient, String, JqValue, Consumer)}, reusing a
+     * {@link SpawnConfig} the caller already loaded for the unlocked check when {@code current} is
+     * not provided. Under the lock a mismatch still collects afresh from disk.
+     */
+    public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
+                                                 SpawnConfig config, Consumer<String> warn) {
+        return fixContainerCaIfNeeded(incus, container, instance, null, config, warn);
     }
 
     /**
@@ -727,6 +737,12 @@ public class CertificateAuthority {
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
                                                  TrustAnchors current, Consumer<String> warn) {
+        return fixContainerCaIfNeeded(incus, container, instance, current, null, warn);
+    }
+
+    private static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
+                                                  TrustAnchors current, SpawnConfig config,
+                                                  Consumer<String> warn) {
         try {
             // Unlocked, and from the caller's read when it has one: a stamp is written only once the
             // guest holds its set, and marked pending before anything there changes, so a match means
@@ -735,7 +751,7 @@ public class CertificateAuthority {
                     ? instance.getField("config").pathText(Metadata.CA_FINGERPRINT, "")
                     : incus.configGet(container, Metadata.CA_FINGERPRINT);
             if (storedFp.isEmpty()) return false;
-            if (current == null) current = collectTrustAnchors();
+            if (current == null) current = config != null ? collectTrustAnchors(config) : collectTrustAnchors();
             if (current.stamp().equals(storedFp)) return false;
 
             try (var lock = lockTrust(container)) {

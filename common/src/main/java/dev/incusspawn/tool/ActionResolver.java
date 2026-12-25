@@ -27,8 +27,9 @@ public class ActionResolver {
     private final IncusClient incus;
     private final ToolDefLoader toolDefLoader;
     private final List<ToolSetup> cdiTools;
-    private final Map<String, ImageDef> imageDefs;
-    /** Loaded on the first feature check, once per resolver. */
+    private final Supplier<Map<String, ImageDef>> imageDefsSupplier;
+    private Map<String, ImageDef> imageDefs;
+    /** Loaded on the first feature check, once per resolver (or handed in by the caller). */
     private SpawnConfig config;
 
     /**
@@ -37,10 +38,32 @@ public class ActionResolver {
      */
     public ActionResolver(IncusClient incus, ToolDefLoader toolDefLoader,
                           List<ToolSetup> cdiTools, Map<String, ImageDef> imageDefs) {
+        this(incus, toolDefLoader, cdiTools, () -> imageDefs, null);
+        this.imageDefs = imageDefs;
+    }
+
+    /**
+     * {@link #ActionResolver(IncusClient, ToolDefLoader, List, Map)} with lazy template loading
+     * and an optional pre-loaded {@link SpawnConfig}. A clone carrying its {@link Metadata#BUILD_SOURCE}
+     * stamp resolves its tools and repositories from that stamp alone, so {@code imageDefsSupplier}
+     * is never invoked on {@code isx shell} or {@code isx run --action}.
+     */
+    public ActionResolver(IncusClient incus, ToolDefLoader toolDefLoader,
+                          List<ToolSetup> cdiTools, Supplier<Map<String, ImageDef>> imageDefsSupplier,
+                          SpawnConfig config) {
         this.incus = incus;
         this.toolDefLoader = toolDefLoader;
         this.cdiTools = cdiTools == null ? List.of() : cdiTools;
-        this.imageDefs = imageDefs;
+        this.imageDefsSupplier = imageDefsSupplier;
+        this.config = config;
+    }
+
+    private Map<String, ImageDef> imageDefs() {
+        if (imageDefs == null) {
+            var loaded = imageDefsSupplier.get();
+            imageDefs = loaded == null ? Map.of() : loaded;
+        }
+        return imageDefs;
     }
 
     /**
@@ -307,70 +330,52 @@ public class ActionResolver {
     }
 
     /**
-     * Build an ActionContext for executing an action on an instance.
+     * The context to run an action in, from an instance its caller already read and the tools and
+     * repositories collected from it. The address is the {@link Metadata#STATIC_IP} stamp, which
+     * every isx instance with a network carries; {@code /state} is asked only without one, and only
+     * where a guest can hold an address, so neither {@code isx run} nor a shell adds a round trip.
      */
-    public ActionContext buildActionContext(String instanceName, String parentTemplate) {
-        // One instance read for status, type and every config key (configGet is a full instance
-        // GET per key), plus /state only where a guest can hold an address (#979).
-        return buildActionContext(instanceName, readInstance(instanceName), parentTemplate);
-    }
-
-    /** {@link #buildActionContext(String, String)} from an instance its caller already read. */
-    public ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate) {
-        return buildActionContext(instanceName, instance, parentTemplate, false);
-    }
-
-    /**
-     * @param stampFirst take the {@link Metadata#STATIC_IP} stamp in {@code instance} as the
-     *        address, asking {@code /state} only when it is empty: the shell menu's way, so the
-     *        status bar every shell has adds no round trip
-     */
-    private ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate,
-                                             boolean stampFirst) {
+    public ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate,
+                                            Set<String> installedTools, List<ActionContext.RepoInfo> repos) {
         var config = instance.getField("config");
         var status = instance.pathText("status", "");
-        var stamped = config.pathText(Metadata.STATIC_IP, "");
-        var ipv4 = stampFirst ? stamped : "";
-        // An airgapped instance has no network device, so the menu has no address to ask for
-        var lookUp = !stampFirst || !NetworkMode.isAirgapped(instance);
+        var ipv4 = config.pathText(Metadata.STATIC_IP, "");
+        // An airgapped instance has no network device, so there is no address to ask for.
         // A frozen guest is paused, not stopped, and still holds its address.
-        if (lookUp && ipv4.isEmpty() && ("Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status))) {
+        if (ipv4.isEmpty() && !NetworkMode.isAirgapped(instance)
+                && ("Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status))) {
             var extracted = incus.getContainerIpv4(instanceName);
             if (extracted != null) {
                 ipv4 = extracted;
             }
         }
-        if (ipv4.isEmpty()) {
-            ipv4 = stamped;
-        }
-        var networkMode = config.pathText(Metadata.NETWORK_MODE, "");
-        var installedTools = collectInstalledTools(instance, parentTemplate);
-        var repos = collectRepos(instance, parentTemplate);
-
         return new ActionContext(
                 instanceName,
                 IncusClient.machineType(instance),
                 installedTools,
                 repos,
-                new ActionContext.InstanceState(ipv4, status, parentTemplate, networkMode)
+                new ActionContext.InstanceState(ipv4, status, parentTemplate, config.pathText(Metadata.NETWORK_MODE, ""))
         );
     }
 
     /**
      * The shell status bar's F12 menu for an instance its caller already read, or
-     * {@link ShellMenu#NONE} when the instance has no template. It makes no Incus request of its
-     * own while the instance carries its {@link Metadata#STATIC_IP} stamp, which every isx
-     * instance with a network does, or is airgapped; otherwise it asks {@code /state} for a
-     * running instance's address. The menu's actions come from the context it builds, so tools
-     * and repos are collected once.
+     * {@link ShellMenu#NONE} when the instance has no template. Its only Incus request is the one
+     * {@link #buildActionContext} makes for an instance without its address stamp.
      */
     public ShellMenu shellMenu(String instanceName, JqValue instance, String templateName, String workdir) {
         if (templateName == null || templateName.isBlank()) {
             return ShellMenu.NONE;
         }
-        var context = buildActionContext(instanceName, instance, templateName, true);
-        var actions = resolveActionsForInstance(instanceName, templateName,
-                context.installedTools(), context.repos());
+        return shellMenu(instanceName, instance, templateName, workdir,
+                collectInstalledTools(instance, templateName), collectRepos(instance, templateName));
+    }
+
+    /** {@link #shellMenu(String, JqValue, String, String)} from the tools and repos the caller already collected. */
+    public ShellMenu shellMenu(String instanceName, JqValue instance, String templateName, String workdir,
+                               Set<String> installedTools, List<ActionContext.RepoInfo> repos) {
+        var context = buildActionContext(instanceName, instance, templateName, installedTools, repos);
+        var actions = resolveActionsForInstance(instanceName, templateName, installedTools, repos);
         return ShellMenu.of(actions, workdir, context);
     }
 
@@ -437,7 +442,7 @@ public class ActionResolver {
     private boolean layerGone(List<ImageDef> chain) {
         if (chain.isEmpty()) return true;
         var parent = chain.getFirst().getParent();
-        return parent != null && !parent.isBlank() && !"-".equals(parent) && !imageDefs.containsKey(parent);
+        return parent != null && !parent.isBlank() && !"-".equals(parent) && !imageDefs().containsKey(parent);
     }
 
     private record ActionRef(String toolName, String actionId) {}
@@ -512,10 +517,10 @@ public class ActionResolver {
                 // A record that lacks an ancestor (built while it was missing) leaves the rest to the YAML.
                 if (def == null) {
                     fromRecord = false;
-                    def = imageDefs.get(current);
+                    def = imageDefs().get(current);
                 }
             } else {
-                def = imageDefs.get(current);
+                def = imageDefs().get(current);
                 if (def == null && stored == null && buildSourceJson != null && !buildSourceJson.isBlank()) {
                     stored = recordedDefinitions(buildSourceJson);
                     def = stored.get(current);

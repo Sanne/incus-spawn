@@ -23,7 +23,6 @@ import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.mcp.WorkshopPlaybook;
 import dev.incusspawn.proxy.McpClientRegistration;
-import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
@@ -306,8 +305,7 @@ class WorkshopLaunch {
         Terminfo.fromHost(System.getenv("TERM"));
         var prepared = InstancePrep.prepareInstanceWithMetadata(incus, instance.value());
         if (prepared == null) return false;
-        var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(), RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));
-        var prep = prepared.shell(resolver, instance.value()).prep().withCommandOnly(command);
+        var prep = prepared.shell(prepared.resolver(incus), instance.value()).prep().withCommandOnly(command);
         setupOver();
         BuildOutput.step(format("Connecting to %s", instance));
         ZmxSocketForward.interactiveShell(incus, instance, "agentuser", prep, ShellMenu.NONE);
