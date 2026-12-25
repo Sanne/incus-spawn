@@ -539,8 +539,9 @@ final class Tasks {
     void checkCapacityForNewAgent() {
         var elsewhere = busyElsewhere();
         refreshStates();
+        var max = config.get().maxConcurrentTasks();
         synchronized (this) {
-            checkLimit(elsewhere);
+            checkLimit(elsewhere, max);
         }
     }
 
@@ -695,6 +696,7 @@ final class Tasks {
      * sees the profile it starts with.
      */
     private Task reserveNow(String continuing, Profile override, Task fresh, Map<String, Long> elsewhere) {
+        var max = config.get().maxConcurrentTasks();
         synchronized (this) {
             if (continuing != null) {
                 var task = tasks.get(continuing);
@@ -707,7 +709,7 @@ final class Tasks {
                     throw new ToolError(ToolError.Code.WRONG_STATE, "task " + continuing + " is still running; wait for it (task_status "
                             + "with wait_seconds) or cancel_task it first.");
                 }
-                checkLimit(elsewhere);
+                checkLimit(elsewhere, max);
                 var next = task.launchingRun(task.runs() + 1).withProfile(task.profile().with(override));
                 tasks.put(continuing, next);
                 return next;
@@ -725,21 +727,20 @@ final class Tasks {
                     }
                 }
             }
-            checkLimit(elsewhere);
+            checkLimit(elsewhere, max);
             tasks.put(fresh.id(), fresh);
             return fresh;
         }
     }
 
     /**
-     * Refuse a new run when as many as {@code max-concurrent-tasks} in {@code mcp.yaml} are busy, counting what
-     * is busy in this user's other sessions and orphans. Holds the lock.
+     * Refuse a new run when as many as {@code max} ({@code max-concurrent-tasks} in {@code mcp.yaml})
+     * are busy, counting what is busy in this user's other sessions and orphans. Holds the lock.
      */
-    private void checkLimit(Map<String, Long> elsewhere) {
+    private void checkLimit(Map<String, Long> elsewhere, int max) {
         var mine = tasks.values().stream().filter(Task::busy).count();
         var others = elsewhere.values().stream().mapToLong(Long::longValue).sum();
         var busy = mine + others;
-        var max = config.get().maxConcurrentTasks();
         if (busy >= max) {
             throw new ToolError(ToolError.Code.LIMIT, Report.count(busy, "task") + (busy == 1 ? " is" : " are") + " running (" + mine + " in this session, " + others
                     + " in other sessions or orphaned instances" + (others > 0 ? ": " + elsewhere.entrySet().stream()

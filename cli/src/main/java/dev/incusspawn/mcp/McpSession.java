@@ -11,8 +11,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
@@ -232,8 +234,8 @@ final class McpSession {
         if (listing == null) listing = listing();
         var instances = listing.instances();
         var elsewhere = others(instances).keySet();
+        var max = config.get().maxInstances();
         synchronized (this) {
-            var max = config.get().maxInstances();
             // A held instance deleted behind the session's back (from the TUI, say) is let go.
             listing.readyBefore().stream().filter(n -> owned.containsKey(n) && !instances.containsKey(n))
                     .forEach(n -> abandon(n, Hold.GONE));
@@ -467,7 +469,12 @@ final class McpSession {
         backend.giveSecretIfMissing(name, metadata);
     }
 
-    record Adoption(Owned instance, boolean airgapped) {}
+    /**
+     * What {@link #adopt} took over: {@code template} gives what its template is, empty when no trusted
+     * definition has it any more. The adoption's own read, or for an instance already held one made when
+     * asked, so that a read that fails does not keep the caller from waking the instance first.
+     */
+    record Adoption(Owned instance, boolean airgapped, Supplier<Optional<InstanceBackend.TemplateInfo>> template) {}
 
     /**
      * Take over one of this host user's instances from the session that held it. Refused for an
@@ -492,7 +499,8 @@ final class McpSession {
         if (held != null && !held.ready()) throw new ToolError(ToolError.Code.WRONG_STATE, "'" + name + "' is still being created.");
         if (held != null) {
             // Outside the lock: a round trip to Incus must not hold up every other call.
-            return new Adoption(held, "airgap".equals(networkModeOf(requireOwned(name))));
+            return new Adoption(held, "airgap".equals(networkModeOf(requireOwned(name))),
+                    () -> backend.template(held.template()));
         }
         var metadata = backend.metadata(name);
         if (metadata == null) throw new ToolError(ToolError.Code.NOT_FOUND, "'" + name + "' does not exist.");
@@ -526,9 +534,11 @@ final class McpSession {
         var after = backend.metadata(name);
         if (after == null || !ours(after)) throw new ToolError(ToolError.Code.NOT_HELD, "another session adopted '" + name + "' first.");
         after = settled(name, after);
-        var adopted = register(name, template, supportsDelegate(template), after);
+        var templateInfo = backend.template(template);
+        var adopted = register(name, template,
+                templateInfo.map(InstanceBackend.TemplateInfo::supportsDelegate).orElse(false), after);
         if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(after))) throw stillStopping(name, tool);
-        return new Adoption(adopted, "airgap".equals(networkModeOf(after)));
+        return new Adoption(adopted, "airgap".equals(networkModeOf(after)), () -> templateInfo);
     }
 
     private static ToolError stillStopping(String name, String tool) {
@@ -574,10 +584,6 @@ final class McpSession {
 
     /** What {@link #wakeIfDormant} found: it started the instance, or it was running, or not running and not dormant. */
     enum Wake { STARTED, RUNNING, STOPPED }
-
-    private boolean supportsDelegate(String template) {
-        return backend.template(template).map(InstanceBackend.TemplateInfo::supportsDelegate).orElse(false);
-    }
 
     static String networkModeOf(Map<String, String> config) {
         if (config == null) return "unknown";
@@ -774,9 +780,10 @@ final class McpSession {
         var resumed = new LinkedHashMap<String, Map<String, String>>();
         var scoped = scope.apply(config.get());
         var approved = scoped.templates();
-        // Workers mostly share a template; each lookup loads definitions and asks Incus.
-        var delegates = new HashMap<String, Boolean>();
-        backend.mcpInstances().forEach((name, config) -> {
+        var pendingTemplates = new LinkedHashSet<String>();
+        var pendingEntries = new ArrayList<Map.Entry<String, Map<String, String>>>();
+        var every = backend.instances();
+        InstanceBackend.mcpPart(every).forEach((name, config) -> {
             if (!owner.equals(config.get(Metadata.MCP_OWNER)) || !ours(config)
                     || config.containsKey(Metadata.MCP_KEPT) || Orphans.releasedByHolder(config)) return;
             var template = templateOf(config);
@@ -791,9 +798,19 @@ final class McpSession {
                 McpLog.log("released " + name + ": " + scoped.explain(template));
                 return;
             }
-            register(name, template, delegates.computeIfAbsent(template, this::supportsDelegate), config);
-            resumed.put(name, config);
+            pendingTemplates.add(template);
+            pendingEntries.add(Map.entry(name, config));
         });
+        // From the listing just read: the definitions are loaded once and Incus is asked nothing more.
+        var templates = backend.templates(pendingTemplates, every);
+        for (var entry : pendingEntries) {
+            var name = entry.getKey();
+            var config = entry.getValue();
+            var template = templateOf(config);
+            var info = templates.get(template);
+            register(name, template, info != null && info.supportsDelegate(), config);
+            resumed.put(name, config);
+        }
         return resumed;
     }
 
