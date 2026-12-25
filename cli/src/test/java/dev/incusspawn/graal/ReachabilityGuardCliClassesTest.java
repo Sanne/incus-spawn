@@ -19,4 +19,11 @@ class ReachabilityGuardCliClassesTest {
             assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
         }
     }
+
+    @Test
+    void everyLinuxOnlyCliClassTheGuardNamesIsOnTheCliClassPath() throws Exception {
+        for (var className : ReachabilityGuardFeature.CLI_MACOS_FORBIDDEN_CLASSES) {
+            assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
+        }
+    }
 }

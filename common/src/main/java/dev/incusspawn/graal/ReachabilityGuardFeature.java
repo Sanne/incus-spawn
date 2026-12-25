@@ -93,6 +93,12 @@ public class ReachabilityGuardFeature implements Feature {
             "dev.incusspawn.vm.VmManager",
             "java.net.http.HttpClient");
 
+    /** Linux-only classes in {@code cli} that constant-folding {@code Platform.IS_LINUX} / {@code Platform.IS_MAC_OS} must prune from macOS CLI binaries. */
+    static final List<String> CLI_MACOS_FORBIDDEN_CLASSES = List.of(
+            "dev.incusspawn.command.HostSetup",
+            "dev.incusspawn.command.HostWriteTuningCheck",
+            "dev.incusspawn.command.UfwScript");
+
     /**
      * Windows-only library classes that must stay out of the CLI binary on every OS. tamboui's
      * {@code PanamaBackend.createPlatformTerminal()} constructs {@code WindowsTerminal} when
@@ -140,6 +146,9 @@ public class ReachabilityGuardFeature implements Feature {
             for (var name : MACOS_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "Linux-only", violations);
         }
         if (isCli) checkCliClasses(access, violations);
+        if (isCli && macOs) {
+            for (var name : CLI_MACOS_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "Linux-only", violations);
+        }
         if (isProxy) {
             for (var name : PROXY_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI/build-only", violations);
             for (var target : PROXY_FORBIDDEN_METHODS) checkMethodUnreachable(access, target, "CLI/build-only", violations);

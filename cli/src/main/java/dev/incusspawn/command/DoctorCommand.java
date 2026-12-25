@@ -551,12 +551,7 @@ public class DoctorCommand extends BaseCommand {
             // With no config.yaml, checkConfigFile already says to run 'isx init', which asks each of them
             if (Files.exists(SpawnConfig.file())) {
                 var config = SpawnConfig.loadStrict();
-                var userNamespaces = Platform.isLinux()
-                        ? HostSetup.userNamespaces(Path.of(HostSetup.USERNS_RESTRICTION),
-                                Path.of(HostSetup.USERNS_CONF), Path.of(HostSetup.UID_MAP),
-                                HostSetup.CONTAINER_MARKERS.stream().map(Path::of).toArray(Path[]::new))
-                        : HostSetup.UserNamespaces.FREE;
-                findings.addAll(notSetUp(config, userNamespaces));
+                findings.addAll(Platform.isLinux() ? notSetUpOnLinux(config) : notSetUp(config));
                 findings.addAll(searchPathFindings(config));
             }
         } catch (IOException e) {
@@ -575,7 +570,7 @@ public class DoctorCommand extends BaseCommand {
      * An unreadable {@code mcp.yaml} is not noted here: approvals it may hold are not missing,
      * and {@link #mcpClientFindings} reports it where a coordinator depends on it.
      */
-    static List<Finding> notSetUp(SpawnConfig config, HostSetup.UserNamespaces userNamespaces) {
+    static List<Finding> notSetUp(SpawnConfig config) {
         var findings = new ArrayList<Finding>();
         if (config.getSearchPaths().isEmpty()) {
             findings.add(Finding.note("Template search paths", "(not set up: 'isx init search-paths' adds a directory of your templates)"));
@@ -590,6 +585,21 @@ public class DoctorCommand extends BaseCommand {
         } catch (McpConfig.Invalid e) {
             // Said by the MCP checks
         }
+        return findings;
+    }
+
+    /**
+     * {@link #notSetUp(SpawnConfig, HostSetup.UserNamespaces)} for this host. A method of its own, so the
+     * macOS binary drops {@code HostSetup} (design/native-image.md "Build-time initialization must not capture host paths").
+     */
+    private static List<Finding> notSetUpOnLinux(SpawnConfig config) {
+        return notSetUp(config, HostSetup.userNamespaces(Path.of(HostSetup.USERNS_RESTRICTION),
+                Path.of(HostSetup.USERNS_CONF), Path.of(HostSetup.UID_MAP),
+                HostSetup.CONTAINER_MARKERS.stream().map(Path::of).toArray(Path[]::new)));
+    }
+
+    static List<Finding> notSetUp(SpawnConfig config, HostSetup.UserNamespaces userNamespaces) {
+        var findings = notSetUp(config);
         switch (userNamespaces) {
             case ASKS -> findings.add(Finding.note("Podman and Docker in instances", "(not set up: 'isx init podman' asks whether to lift"
                     + " AppArmor's user namespace restriction, which they need)"));
