@@ -572,14 +572,17 @@ final class McpTools {
         var failed = status.exit() == null || status.exit() != 0 || summary.isError();
         node.put("outcome", failed ? "error" : "success");
         node.put("is_error", failed);
+        // 3 bytes past the limit hold the whole of a character that crosses it, so the cut below is made on intact text
         var report = tasks.run(task.instance(), TaskScripts.ifFile(TaskScripts.dir(task.id()) + "/result-" + status.run() + ".txt",
-                "head -c " + (question == null ? limit : AskScript.INPUT_LIMIT)) + "; exit 0", null).forParsing();
+                "head -c " + (question == null ? limit + 3 : AskScript.INPUT_LIMIT)) + "; exit 0", null).forParsing();
         var reportBytes = Jjq.longOr(result.getField("report_bytes"), 0);
         node.put("report_bytes", reportBytes);
         if (question == null) {
-            node.put("report", report);
+            var bytes = report.getBytes(StandardCharsets.UTF_8);
+            var end = utf8PrefixLength(bytes, limit);
+            node.put("report", new String(bytes, 0, end, StandardCharsets.UTF_8));
             node.put("truncated", JsonRpc.bool(result, "report_truncated", false)
-                    || reportBytes > report.getBytes(StandardCharsets.UTF_8).length);
+                    || end < bytes.length || reportBytes > end);
         } else node.put("answer", answer(ask(task.instance(), "cat", false, report, question)));
         if (events) node.put("recent", strings(summary.recent()));
         // Pi, opencode and agy count their turns, Pi and opencode price their calls; Codex reports neither, so they stay out.

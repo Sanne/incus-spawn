@@ -48,6 +48,8 @@ class DelegationToolsTest {
     private volatile String reclaimAnswer = "reclaimed 77";
     /** When set, the events a finished agent's status reports instead of {@link #EVENTS}. */
     private volatile String finishedEvents;
+    /** The report a runner's task left in the guest, read through the script's own {@code head -c}. */
+    private volatile String runnerReport = "Codex completed the task";
     /** What the tasks listing of an adopted instance answers. */
     private volatile String taskListing = "";
     private volatile String savedSession;
@@ -132,7 +134,7 @@ class DelegationToolsTest {
                 return taskListing;
             }
             if (script.startsWith("f=$(mktemp)")) return "exit=0\nsummarised=12 lines, 345 bytes\n---\nIt touches A.java only.\n";
-            if (script.contains("/result-1.txt")) return "Codex completed the task";
+            if (script.contains("/result-1.txt")) return headBytes(runnerReport, script);
             if (script.contains("tr ':.' '--'") && script.endsWith("echo ok")) return piSession + "\n";
             if (script.startsWith("node -e ") && script.contains(" recover ")) return recoveredSession + "\n";
             if (script.contains("--numstat")) {
@@ -175,6 +177,14 @@ class DelegationToolsTest {
         var result = call("task_result", "{\"task_id\":\"" + id + "\"}");
         assertTrue(result.path("isError").asBoolean(false));
         assertTrue(text(result).contains(redacted), text(result));
+    }
+
+    /** What the script's {@code head -c} leaves of the text, decoded as {@link Tasks#run} decodes it. */
+    private static String headBytes(String text, String script) {
+        var head = java.util.regex.Pattern.compile("head -c ([0-9]+)").matcher(script);
+        assertTrue(head.find(), script);
+        var bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return new String(bytes, 0, Math.min(bytes.length, Integer.parseInt(head.group(1))), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static boolean isStateProbe(String script) {
@@ -1596,6 +1606,28 @@ class DelegationToolsTest {
         var continued = structured(call("send_message", "{\"task_id\":\"" + id + "\",\"message\":\"continue\"}"));
         assertEquals("codex", continued.path("agent").asText());
         assertEquals(2, continued.path("run").asInt(0));
+    }
+
+    /** The guest cuts a runner's report by bytes, so the cut may fall inside a character (1 to 3 bytes into it). */
+    @Test
+    void aRunnersCutReportEndsAtAWholeCharacterAndSaysItWasCut() throws Exception {
+        addCodexTemplates();
+        var task = structured(call("delegate", "{\"template\":\"tpl-codex\",\"instruction\":\"go\"}")).path("task_id").asText();
+        taskState = "finished";
+        savedSession = "codex-thread-123";
+        for (int inside = 1; inside <= 3; inside++) {
+            var whole = "r".repeat(256 - inside);
+            runnerReport = whole + "😀";
+            finishedEvents = "{\"type\":\"isx.codex.result\",\"success\":true,\"report_bytes\":" + (whole.length() + 4) + "}\n";
+            var cut = structured(call("task_result", "{\"task_id\":\"" + task + "\",\"max_bytes\":256}"));
+            assertEquals(whole, cut.path("report").asText());
+            assertTrue(cut.path("truncated").asBoolean(false), inside + " bytes into the character");
+        }
+        runnerReport = "r".repeat(252) + "😀"; // exactly max_bytes
+        finishedEvents = "{\"type\":\"isx.codex.result\",\"success\":true,\"report_bytes\":256}\n";
+        var full = structured(call("task_result", "{\"task_id\":\"" + task + "\",\"max_bytes\":256}"));
+        assertEquals(runnerReport, full.path("report").asText());
+        assertFalse(full.path("truncated").asBoolean(true));
     }
 
     @Test
