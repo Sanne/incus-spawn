@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -586,6 +587,94 @@ class McpBridgeTest {
         } finally {
             proxy.observeMcpSessions(session -> {});
         }
+    }
+
+    /**
+     * However many {@code initialize} requests an instance sends, one starts and one waits, holding no
+     * worker: every instance's DNS lookups and cache disk work run on the same pool (#3628).
+     */
+    @Test
+    void aBurstOfInitializesHoldsOneWorkerAndIsRefusedPastTheOneThatWaits() throws Exception {
+        var gate = new StartGate(new CountDownLatch(1), new CountDownLatch(1));
+        var others = io.vertx.core.VertxOptions.DEFAULT_WORKER_POOL_SIZE - 1;
+        var othersRunning = new CountDownLatch(others);
+        var othersEnd = new CountDownLatch(1);
+        startGate = gate;
+        try {
+            var first = postInBackground(client);
+            assertTrue(gate.entered().await(10, TimeUnit.SECONDS), "the first one starts");
+            var answered = new java.util.concurrent.LinkedBlockingQueue<Reply>();
+            var burst = new ArrayList<CompletableFuture<Reply>>();
+            for (int i = 0; i < 4; i++) burst.add(postInBackground(client));
+            burst.forEach(reply -> reply.thenAccept(answered::add));
+            for (int i = 0; i < 3; i++) {
+                var refused = answered.poll(10, TimeUnit.SECONDS);
+                assertNotNull(refused, "all but the one that waits are refused at once");
+                assertEquals(429, refused.status(), refused.body());
+                assertTrue(refused.body().contains(McpBridge.STARTING), refused.body());
+                assertEquals(McpBridge.RETRY_AFTER_SECONDS, refused.headers().get("Retry-After"));
+            }
+            for (int i = 0; i < others; i++) {
+                vertx.executeBlocking(() -> {
+                    othersRunning.countDown();
+                    return othersEnd.await(20, TimeUnit.SECONDS);
+                }, false);
+            }
+            assertTrue(othersRunning.await(10, TimeUnit.SECONDS), "every worker but the start's own is free");
+            othersEnd.countDown();
+            gate.release().countDown();
+            assertEquals(200, first.get(15, TimeUnit.SECONDS).status());
+            var waited = answered.poll(15, TimeUnit.SECONDS);
+            assertNotNull(waited, "the one that waited is started next");
+            assertEquals(200, waited.status(), waited.body());
+        } finally {
+            startGate = null;
+            othersEnd.countDown();
+            gate.release().countDown();
+        }
+        initialize(); // and the instance's place is free again
+    }
+
+    @Test
+    void anInitializeWhoseClientLeftWhileItWaitedGivesUpItsPlace() throws Exception {
+        var gate = new StartGate(new CountDownLatch(1), new CountDownLatch(1));
+        var sessions = new java.util.concurrent.atomic.AtomicInteger();
+        startGate = gate;
+        proxy.observeMcpSessions(session -> sessions.incrementAndGet());
+        try {
+            var first = postInBackground(client);
+            assertTrue(gate.entered().await(10, TimeUnit.SECONDS), "the first one starts");
+            var leaving = ownClient();
+            // One of the two waits, and the refusal of the other says so
+            CompletableFuture.anyOf(postInBackground(leaving), postInBackground(leaving)).get(10, TimeUnit.SECONDS);
+            onClient(leaving::close).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            // One at a time, refused at once until the proxy has seen the client leave, and then left waiting
+            var later = Eventually.poll("a later one takes its place", () -> {
+                var sent = postInBackground(client);
+                try {
+                    assertEquals(429, sent.get(1, TimeUnit.SECONDS).status());
+                    return null;
+                } catch (java.util.concurrent.TimeoutException e) {
+                    return sent;
+                }
+            });
+            gate.release().countDown();
+            assertEquals(200, first.get(15, TimeUnit.SECONDS).status());
+            assertEquals(200, later.get(15, TimeUnit.SECONDS).status(), "the later one is served");
+            assertEquals(2, sessions.get(), "nothing starts for the client that left");
+        } finally {
+            startGate = null;
+            gate.release().countDown();
+            proxy.observeMcpSessions(session -> {});
+        }
+    }
+
+    /** An {@code initialize} sent through {@code through}, not waited for. */
+    private static CompletableFuture<Reply> postInBackground(HttpClient through) {
+        return onClient(() -> through.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, null))
+                .compose(req -> req.send(Buffer.buffer(INITIALIZE)))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))))
+                .toCompletionStage().toCompletableFuture();
     }
 
     /**
