@@ -112,4 +112,27 @@ class PullRequestStatesTest {
         assertEquals(java.util.Set.of("alice-token [o/r#13]", "bob-token [o/r#12]"), java.util.Set.copyOf(asked),
                 "only the open one again, and another account is asked for itself");
     }
+
+    @Test
+    void anOversizedAnswerIsRefused() throws Exception {
+        var answer = "{\"data\":{}}" + " ".repeat(PullRequestStates.MAX_RESPONSE_BYTES);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/graphql", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, answer.length());
+            try (var out = exchange.getResponseBody()) {
+                out.write(answer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+        var github = PullRequestStates.api(java.net.URI.create(
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/graphql"));
+        try {
+            assertThrows(dev.incusspawn.util.BoundedRead.TooLargeException.class,
+                    () -> github.ask("a-token", List.of(new PullRequest("o/r", 12))));
+        } finally {
+            github.close();
+            server.stop(0);
+        }
+    }
 }

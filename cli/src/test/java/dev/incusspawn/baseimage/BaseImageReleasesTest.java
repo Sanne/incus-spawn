@@ -172,4 +172,46 @@ class BaseImageReleasesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> BaseImageReleases.namesFor(none, "fedora-44-20261101", "fedora-45-20261201"));
     }
+
+    /** Serves each path its body with a 200; the caller stops it. */
+    private static com.sun.net.httpserver.HttpServer serve(Map<String, String> bodies) throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        // One context, since a context answers every longer path too: /SHA256SUMS would take /SHA256SUMS.v2
+        server.createContext("/", exchange -> {
+            var body = bodies.get(exchange.getRequestURI().getPath()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        return server;
+    }
+
+    /** A v2 that is too long is a broken release: SHA256SUMS would leave out the -vm-direct image without a word. */
+    @Test
+    void anOversizedV2IsReportedAndNotReadAround() throws Exception {
+        // Blank lines are tolerated, so only the length is wrong with it
+        var oversized = SUMS_V2 + "\n".repeat(BaseImageReleases.MAX_MANIFEST_BYTES);
+        var server = serve(Map.of("/SHA256SUMS", SUMS, "/SHA256SUMS.v2", oversized));
+        try {
+            var base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var release = new BaseImageReleases.Release(TAG, "2026-10-20", base + "/SHA256SUMS", base + "/SHA256SUMS.v2");
+            var error = assertThrows(java.io.IOException.class,
+                    () -> BaseImageReleases.fromImageUrl(CONTAINER).fetchChecksums(release, CONTAINER, DIRECT_VM));
+            assertEquals("unreadable checksum manifest in " + TAG + ": it is longer than "
+                    + BaseImageReleases.MAX_MANIFEST_BYTES + " bytes", error.getMessage());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void anOversizedReleaseListIsRefused() throws Exception {
+        var server = serve(Map.of("/releases", "[]" + " ".repeat(BaseImageReleases.MAX_RELEASES_BYTES)));
+        try {
+            var releases = new BaseImageReleases("http://127.0.0.1:" + server.getAddress().getPort() + "/releases");
+            assertThrows(dev.incusspawn.util.BoundedRead.TooLargeException.class, releases::fetchReleases);
+        } finally {
+            server.stop(0);
+        }
+    }
 }

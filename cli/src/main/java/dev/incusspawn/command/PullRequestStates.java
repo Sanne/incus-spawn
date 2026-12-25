@@ -8,11 +8,13 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.EventLogReader;
 import dev.incusspawn.proxy.EventLogReader.PullRequest;
 import dev.incusspawn.tool.GhSetup;
+import dev.incusspawn.util.BoundedRead;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -247,12 +249,19 @@ public final class PullRequestStates {
         return states;
     }
 
+    static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
     /**
      * GitHub itself, through isx's HTTPS stack and the host's trust. Its one client is made at the
      * first request and serves every request after it, across accounts, so a TUI session pays
      * for one TLS setup and not one per request.
      */
     public static GitHub api() {
+        return api(URI.create("https://api.github.com/graphql"));
+    }
+
+    /** {@link #api()} at {@code endpoint}, which a test points at its own server. */
+    static GitHub api(URI endpoint) {
         var shared = new java.util.concurrent.atomic.AtomicReference<HttpClient>();
         return new GitHub() {
             @Override
@@ -264,21 +273,24 @@ public final class PullRequestStates {
                     if (client == null) client = made;
                     else made.close();
                 }
-                var request = HttpRequest.newBuilder(URI.create("https://api.github.com/graphql"))
+                var request = HttpRequest.newBuilder(endpoint)
                         .header("Authorization", "Bearer " + token)
                         .header("Content-Type", "application/json")
                         .timeout(Duration.ofSeconds(10))
                         .POST(HttpRequest.BodyPublishers.ofString(body(pulls)))
                         .build();
-                HttpResponse<byte[]> response;
+                HttpResponse<InputStream> response;
                 try {
-                    response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");
                 }
-                if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
-                return parse(pulls, Jjq.parseForeign(response.body(), "GitHub's answer"));
+                try (var in = response.body()) {
+                    if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
+                    return parse(pulls, Jjq.parseForeign(BoundedRead.readAll(in, MAX_RESPONSE_BYTES, "GitHub's answer"),
+                            "GitHub's answer"));
+                }
             }
 
             @Override
