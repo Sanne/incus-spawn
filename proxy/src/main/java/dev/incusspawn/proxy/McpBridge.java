@@ -836,13 +836,20 @@ final class McpBridge {
          * bounds is no more than isx mcp asked. A response to anything else is accepted and dropped:
          * isx mcp reads no response it did not ask for.
          */
-        synchronized boolean respond(JqObject message) {
+        boolean respond(JqObject message) {
             var id = detached(message.getField("id"));
             var key = id.toJsonString();
-            if (ended || !asked.remove(key)) return true;
-            if (write(Jjq.toJsonLine(message), true)) return true;
-            enqueue(error(id, "the client's response was refused by the isx proxy: isx mcp had not yet read"
-                    + " the messages sent before it"));
+            synchronized (this) {
+                if (ended || !asked.contains(key)) return true;
+            }
+            // Serialized outside the lock, which isx mcp's pumps take too: a response may be megabytes
+            var line = Jjq.toJsonLine(message);
+            synchronized (this) {
+                if (ended || !asked.remove(key)) return true;
+                if (write(line, true)) return true;
+                enqueue(error(id, "the client's response was refused by the isx proxy: isx mcp had not yet read"
+                        + " the messages sent before it"));
+            }
             ProxyLog.warn("The response of " + instance + "'s client to isx mcp's request " + shortId(key)
                     + " was refused: too many messages wait for isx mcp to read them; isx mcp was sent an error");
             return false;
@@ -859,42 +866,65 @@ final class McpBridge {
          * A request whose client leaves before its answer is cancelled in isx mcp, as its client would.
          * An {@code initialize} whose client leaves before it learns the session's id ends the session.
          */
-        synchronized String request(JqObject message, HttpServerResponse resp, boolean initialize) {
+        String request(JqObject message, HttpServerResponse resp, boolean initialize) {
             var id = detached(message.getField("id"));
-            if (ended) {
-                answer(resp, error(id, "isx mcp has ended; initialize again"));
-                return null;
-            }
-            // Gone already: its close handler would never run, so nothing would free the slot.
-            if (resp.closed()) return null;
             var key = id.toJsonString();
-            if (pending.containsKey(key)) return ID_IN_USE;
-            if (pending.size() >= MAX_PENDING) return WAITING;
-            var bridgeId = lastBridgeId + 1;
-            if (!write(Jjq.toJsonLine(message.with("id", JqNumber.of(bridgeId))), false)) return UNREAD;
-            lastBridgeId = bridgeId;
-            beginEventStream(resp);
-            var waiting = new Pending(id, key, bridgeId, resp);
-            pending.put(key, waiting);
-            clientIds.put(bridgeId, key);
-            // A client that left frees its slot, and isx mcp is told, as the client would have
-            // told it: an exec nobody waits for must not run on.
-            resp.closeHandler(v -> {
-                synchronized (Session.this) {
-                    if (pending.get(key) == waiting) {
-                        forget(waiting);
-                        // MCP never cancels an initialize; ending the session below ends it.
-                        if (!initialize && !ended && !write(cancellation(bridgeId), true)) {
-                            ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(key)
-                                    + " was abandoned: too many messages wait for it to read them");
+            long bridgeId;
+            synchronized (this) {
+                if (answeredOrGone(id, resp)) return null;
+                var refusal = refusal(key);
+                if (refusal != null) return refusal;
+                bridgeId = ++lastBridgeId;
+            }
+            // Serialized outside the lock, which isx mcp's pumps take too: a request may be megabytes
+            var line = Jjq.toJsonLine(message.with("id", JqNumber.of(bridgeId)));
+            synchronized (this) {
+                // Asked again: isx mcp may have ended meanwhile. No cancellation of this request can have
+                // come: every message of a client is handled on the listener's one event loop, this one's.
+                if (answeredOrGone(id, resp)) return null;
+                var refusal = refusal(key);
+                if (refusal != null) return refusal;
+                if (!write(line, false)) return UNREAD;
+                beginEventStream(resp);
+                var waiting = new Pending(id, key, bridgeId, resp);
+                pending.put(key, waiting);
+                clientIds.put(bridgeId, key);
+                // A client that left frees its slot, and isx mcp is told, as the client would have
+                // told it: an exec nobody waits for must not run on. Set under the lock: once it is
+                // released the answer may end the response, which then takes no handler.
+                resp.closeHandler(v -> {
+                    synchronized (Session.this) {
+                        if (pending.get(key) == waiting) {
+                            forget(waiting);
+                            // MCP never cancels an initialize; ending the session below ends it.
+                            if (!initialize && !ended && !write(cancellation(bridgeId), true)) {
+                                ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(key)
+                                        + " was abandoned: too many messages wait for it to read them");
+                            }
                         }
                     }
-                }
-                // An initialize whose client left before the head, and with it the session's id,
-                // was written: nothing could use or end the process.
-                if (initialize && !resp.headWritten()) end(this);
-            });
+                    // An initialize whose client left before the head, and with it the session's id,
+                    // was written: nothing could use or end the process.
+                    if (initialize && !resp.headWritten()) end(this);
+                });
+            }
             return null;
+        }
+
+        /** Whether a request needs nothing sent: isx mcp has ended, which {@code resp} is told, or its client left. */
+        private boolean answeredOrGone(JqValue id, HttpServerResponse resp) {
+            if (ended) {
+                answer(resp, error(id, "isx mcp has ended; initialize again"));
+                return true;
+            }
+            // Gone already: its close handler would never run, so nothing would free the slot.
+            return resp.closed();
+        }
+
+        /** Why a request whose id is {@code key} cannot wait beside those that do, or null. */
+        private String refusal(String key) {
+            if (pending.containsKey(key)) return ID_IN_USE;
+            return pending.size() >= MAX_PENDING ? WAITING : null;
         }
 
         /** {@code waiting} no longer waits: its answer, should one come, goes nowhere. */
@@ -911,15 +941,21 @@ final class McpBridge {
          * under the id it was sent the request with. A cancellation of a request that no longer
          * waits is not passed on: the client's id could be one isx mcp was sent for another request.
          */
-        synchronized void cancelled(JqObject message) {
+        void cancelled(JqObject message) {
             var params = message.path("params");
             var requestId = params.path("requestId");
-            var waiting = requestId.isNull() ? null : pending.get(detached(requestId).toJsonString());
-            if (waiting == null || !(params instanceof JqObject paramsObj)) return;
-            forget(waiting);
-            send(waiting.resp(), null, true);
-            if (!write(Jjq.toJsonLine(message.with("params",
-                    paramsObj.with("requestId", JqNumber.of(waiting.bridgeId())))), true)) {
+            if (requestId.isNull() || !(params instanceof JqObject paramsObj)) return;
+            var key = detached(requestId).toJsonString();
+            Pending waiting;
+            synchronized (this) {
+                waiting = pending.get(key);
+                if (waiting == null) return;
+                forget(waiting);
+                send(waiting.resp(), null, true);
+            }
+            var line = Jjq.toJsonLine(message.with("params",
+                    paramsObj.with("requestId", JqNumber.of(waiting.bridgeId()))));
+            if (!write(line, true)) {
                 ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(waiting.key())
                         + " was cancelled: too many messages wait for it to read them");
             }
