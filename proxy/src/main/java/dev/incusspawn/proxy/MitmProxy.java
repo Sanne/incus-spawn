@@ -2416,6 +2416,10 @@ public class MitmProxy {
             } else if (!credentials.anthropicApiKey().isBlank()) {
                 options.putHeader("x-api-key", credentials.anthropicApiKey());
                 options.removeHeader("Authorization");
+            } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
+                // Inherited, it carries the proof presentInheritedProofs swaps
+                options.removeHeader("x-api-key");
+                options.removeHeader("Authorization");
             }
         } else {
             var tp = findToolProxy(ctx.routing(), domain, options.getURI());
@@ -3163,6 +3167,7 @@ public class MitmProxy {
             } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
                 // Inherited, it carries the proof presentInheritedProofs swaps
                 upReq.headers().remove("x-api-key");
+                upReq.headers().remove("Authorization");
             }
         } else {
             var tp = findToolProxy(ctx.routing(), domain, upReq.getURI());

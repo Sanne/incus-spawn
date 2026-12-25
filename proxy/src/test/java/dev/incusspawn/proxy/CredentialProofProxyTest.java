@@ -936,6 +936,30 @@ class CredentialProofProxyTest {
         }
     }
 
+    /**
+     * A Vertex account has no Anthropic API key or OAuth token, so any proven request or WebSocket
+     * relayed to {@code api.anthropic.com} must still strip the instance's proof from both headers
+     * rather than forwarding it upstream.
+     */
+    @Test void vertexAccountStripsProvenAnthropicHeadersOnNonMessagesHttpAndWebSockets() throws Exception {
+        serve(claude("vertex"));
+        var vertexToken = ProofTestSupport.token("claude", "ya29.");
+        assertEquals(200, http(HttpMethod.GET, ANTHROPIC, "/v1/models", "Authorization", "Bearer " + vertexToken));
+        var gotHttpAuth = received.get(10, TimeUnit.SECONDS);
+        assertNull(gotHttpAuth.authorization(), "Vertex proof must not leave in Authorization");
+        assertNull(gotHttpAuth.key());
+
+        var apiKeyProof = ProofTestSupport.token("claude", "sk-ant-");
+        var gotWsAuth = request(true, ANTHROPIC, "Authorization", "Bearer " + vertexToken);
+        assertNull(gotWsAuth.authorization(), "Vertex proof must not leave in WebSocket Authorization");
+        assertNull(gotWsAuth.key());
+
+        var gotWsKey = request(true, ANTHROPIC, "x-api-key", apiKeyProof);
+        assertNull(gotWsKey.key(), "Claude proof must not leave in WebSocket x-api-key");
+        assertNull(gotWsKey.authorization());
+        assertEquals(0, tokenFetches.get());
+    }
+
     @Test void theGitBasicPasswordCarriesTheSameProof() throws Exception {
         serve(claude("api-key"));
         var basic = "Basic " + Base64.getEncoder().encodeToString(("x-access-token:"
