@@ -170,6 +170,12 @@ public final class ProofCarriers {
         return new Presented(result == null ? Map.of() : result, claimsProof);
     }
 
+    /** Whether {@code value}, sent to {@code domain} in {@code header}, holds a proof a carrier there reads. */
+    public boolean holdsProof(String domain, String header, String value) {
+        return read(domain, name -> name.equalsIgnoreCase(header) ? List.of(value) : List.of())
+                .digests().values().stream().anyMatch(found -> !found.isEmpty());
+    }
+
     private static String asciiLower(String s) {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);

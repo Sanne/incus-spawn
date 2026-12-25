@@ -330,11 +330,12 @@ public class MitmProxy {
      *               null where nothing counts it
      * @param proven the namespaces whose proofs the request carried and verified; an entry is
      *               injected only when they include all of its own (#1423)
+     * @param carriers what those proofs were read with; null where none was looked for
      */
     record RequestContext(String domain, InstanceRegistry.Caller caller,
                           ProxyCredentials creds, ToolProxyRouting routing,
                           boolean usesDefaultCredentials, ApiActivity.Flow flow,
-                          InheritedProof.Swap inherited, Set<String> proven) {
+                          InheritedProof.Swap inherited, Set<String> proven, ProofCarriers carriers) {
 
         boolean authorized() {
             return !proven.isEmpty();
@@ -536,7 +537,7 @@ public class MitmProxy {
         }
         if (instance == null || instance.usesDefaults()) {
             return new RequestContext(domain, caller, state.credentials(), state.routing(), true, flow,
-                    inheritedProofs(state, state.credentials(), domain, proven), proven);
+                    inheritedProofs(state, state.credentials(), domain, proven), proven, state.proofCarriers());
         }
         var selection = instance.accountsByNamespace();
         // Plain get() first: this runs on the event loop for every intercepted request, and
@@ -554,7 +555,7 @@ public class MitmProxy {
         }
         if (bundle.unknown() != null) throw bundle.unknown();
         return new RequestContext(domain, caller, bundle.creds(), bundle.routing(), false, flow,
-                inheritedProofs(state, bundle.creds(), domain, proven), proven);
+                inheritedProofs(state, bundle.creds(), domain, proven), proven, state.proofCarriers());
     }
 
     /**
@@ -2210,7 +2211,7 @@ public class MitmProxy {
 
     private RequestContext passthroughContext(String domain, InstanceRegistry.Caller caller, ApiActivity.Flow flow) {
         return new RequestContext(domain, caller, EMPTY_CREDENTIALS,
-                EMPTY_ROUTING, false, flow, null, Set.of());
+                EMPTY_ROUTING, false, flow, null, Set.of(), null);
     }
 
     /**
@@ -2411,7 +2412,7 @@ public class MitmProxy {
             options.removeHeader("x-goog-api-key");
         } else if (ANTHROPIC_DOMAINS.contains(domain)) {
             // Never null: an authorized request carried its proof in a header, copied here
-            injectAnthropicAuth(options.getHeaders(), credentials);
+            injectAnthropicAuth(options.getHeaders(), ctx);
         } else {
             var tp = findToolProxy(ctx.routing(), domain, options.getURI());
             if (tp != null && provesOrWarn(ctx, tp)) {
@@ -3149,7 +3150,7 @@ public class MitmProxy {
                         return Future.succeededFuture(false);
                     });
         } else if (ANTHROPIC_DOMAINS.contains(domain)) {
-            injectAnthropicAuth(upReq.headers(), credentials);
+            injectAnthropicAuth(upReq.headers(), ctx);
         } else {
             var tp = findToolProxy(ctx.routing(), domain, upReq.getURI());
             if (tp != null && provesOrWarn(ctx, tp)) {
@@ -3164,7 +3165,8 @@ public class MitmProxy {
     }
 
     /** The account's credential on an authorized call to Claude's own API, HTTP or WebSocket alike. */
-    private static void injectAnthropicAuth(io.vertx.core.MultiMap headers, ProxyCredentials credentials) {
+    private static void injectAnthropicAuth(io.vertx.core.MultiMap headers, RequestContext ctx) {
+        var credentials = ctx.creds();
         if (!credentials.oauthToken().isBlank()) {
             headers.set("Authorization", "Bearer " + credentials.oauthToken());
             headers.remove("x-api-key");
@@ -3172,8 +3174,15 @@ public class MitmProxy {
             headers.set("x-api-key", credentials.anthropicApiKey());
             headers.remove("Authorization");
         } else if (!credentials.inheritedNamespaces().contains(dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE)) {
-            // Inherited, it carries the proof presentInheritedProofs swaps
+            // Inherited, they carry the proof presentInheritedProofs swaps
             headers.remove("x-api-key");
+            // Only a value holding the proof: any other is a token of the guest's own (#3641)
+            var sent = headers.getAll("Authorization");
+            var own = sent.stream().filter(value -> !ctx.carriers().holdsProof(ctx.domain(), "Authorization", value)).toList();
+            if (own.size() < sent.size()) {
+                headers.remove("Authorization");
+                own.forEach(value -> headers.add("Authorization", value));
+            }
         }
     }
 

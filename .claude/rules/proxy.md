@@ -248,7 +248,7 @@ Key design:
   The carrier stays the instance's own, so Claude's API-key, OAuth and Vertex forms all work without the inner isx knowing the parent's mode.
   A prefix two swapped namespaces declare is left alone.
   The swap is constructed only after the instance's own proof passes verification.
-  A static placeholder or a caller's own token is never swapped, and the Anthropic path does not strip an inherited `x-api-key`.
+  A static placeholder or a caller's own token is never swapped, and the Anthropic path does not strip an inherited `x-api-key` or `Authorization`.
   Inside an isx instance (`InheritedProof.nested()`: the secret file exists), `resolveAcrossAccounts` adds the domains of every tool declaring a placeholder, credential-free, since a pin is not known when the intercepted domains are decided.
   `ConfigWatcher` asks `MitmProxy.refreshNesting()` every second and reloads when it turns true, as at boot, when the proxy starts before the parent's isx delivers its secret.
   It stays true until a reload completes (`nestingReloadDue`), so the watcher retries every 30 s while reloads fail.
