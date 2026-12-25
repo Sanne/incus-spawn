@@ -38,6 +38,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static dev.incusspawn.tool.ClaudeSetup.CLAUDE_JSON_PATH;
 import static dev.incusspawn.command.BuildProgress.dnfCommand;
@@ -61,13 +63,24 @@ public class GuestProvisioning {
     }
 
     static void removePackages(Container container, ImageDef imageDef) {
-        var pkgs = imageDef.getRemovePackages();
-        if (pkgs.isEmpty()) return;
+        var quoted = quotedNames(imageDef.getRemovePackages());
+        if (quoted.isEmpty()) return;
         BuildOutput.stepStart("Removing unnecessary packages");
         container.sh(
-                "dnf remove -y --setopt=clean_requirements_on_remove=True " +
-                String.join(" ", pkgs) + " 2>/dev/null; true");
+                "dnf remove -y --setopt=clean_requirements_on_remove=True -- " + quoted + " 2>/dev/null; true");
         BuildOutput.stepDone();
+    }
+
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
+    /**
+     * The names as shell words, an item such as {@code "a b"} giving two: as one word it would name
+     * nothing, and dnf and systemctl would skip it unseen. Blank ones are left out, since a single
+     * '' makes {@code systemctl mask} mask nothing.
+     */
+    private static String quotedNames(List<String> names) {
+        return names.stream().flatMap(WHITESPACE::splitAsStream).filter(name -> !name.isEmpty())
+                .map(Container::shellQuote).collect(Collectors.joining(" "));
     }
 
     static final String SELINUX_CONFIG = "/etc/selinux/config";
@@ -117,11 +130,11 @@ public class GuestProvisioning {
     }
 
     static void maskServices(Container container, ImageDef imageDef) {
-        var services = imageDef.getMaskServices();
-        if (services.isEmpty()) return;
+        var quoted = quotedNames(imageDef.getMaskServices());
+        if (quoted.isEmpty()) return;
         BuildOutput.stepStart("Masking unnecessary services");
         container.sh(
-                "systemctl mask " + String.join(" ", services) + " 2>/dev/null; true");
+                "systemctl mask -- " + quoted + " 2>/dev/null; true");
         BuildOutput.stepDone();
     }
 

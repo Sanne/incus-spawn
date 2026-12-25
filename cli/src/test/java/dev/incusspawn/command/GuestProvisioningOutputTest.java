@@ -78,6 +78,72 @@ class GuestProvisioningOutputTest {
                 new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null)), recorded.events());
     }
 
+    @Test
+    void removePackagesAndMaskServicesShellQuoteArguments() {
+        var incus = mock(IncusClient.class, call ->
+                call.getMethod().getReturnType() == IncusClient.ExecResult.class ? OK : null);
+        var imageDef = new ImageDef();
+        imageDef.setRemovePackages(List.of("nano", "foo;touch /pwn"));
+        imageDef.setMaskServices(List.of("dnf-makecache.timer", "bad$(id).service"));
+
+        RecordingOutput.during(() -> {
+            GuestProvisioning.removePackages(Container.forBuildSteps(incus, "test"), imageDef);
+            GuestProvisioning.maskServices(Container.forBuildSteps(incus, "test"), imageDef);
+        });
+
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("dnf remove -y --setopt=clean_requirements_on_remove=True -- 'nano' 'foo;touch' '/pwn' 2>/dev/null; true"));
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("systemctl mask -- 'dnf-makecache.timer' 'bad$(id).service' 2>/dev/null; true"));
+    }
+
+    /** One empty name makes systemctl mask nothing at all, and its message goes to /dev/null. */
+    @Test
+    void blankNamesAreLeftOutOfRemovalsAndMasks() {
+        var incus = mock(IncusClient.class, call ->
+                call.getMethod().getReturnType() == IncusClient.ExecResult.class ? OK : null);
+        var some = new ImageDef();
+        some.setRemovePackages(List.of("", "nano"));
+        some.setMaskServices(List.of("tmp.mount", " "));
+        var none = new ImageDef();
+        none.setRemovePackages(List.of(""));
+        none.setMaskServices(List.of(" "));
+
+        var recorded = RecordingOutput.during(() -> {
+            for (var imageDef : List.of(some, none)) {
+                GuestProvisioning.removePackages(Container.forBuildSteps(incus, "test"), imageDef);
+                GuestProvisioning.maskServices(Container.forBuildSteps(incus, "test"), imageDef);
+            }
+        });
+
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("dnf remove -y --setopt=clean_requirements_on_remove=True -- 'nano' 2>/dev/null; true"));
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("systemctl mask -- 'tmp.mount' 2>/dev/null; true"));
+        assertEquals(2, recorded.events(RecordingOutput.Kind.STEP_START).size(),
+                "a list of blank names alone is no step");
+    }
+
+    /** Quoted as one word, "a b" names no package or unit, and the tools' complaint is not shown. */
+    @Test
+    void anItemHoldingSeveralNamesStillMeansEachOfThem() {
+        var incus = mock(IncusClient.class, call ->
+                call.getMethod().getReturnType() == IncusClient.ExecResult.class ? OK : null);
+        var imageDef = new ImageDef();
+        imageDef.setRemovePackages(List.of("nano vim-minimal"));
+        imageDef.setMaskServices(List.of(" tmp.mount  dnf-makecache.timer "));
+
+        RecordingOutput.during(() -> {
+            GuestProvisioning.removePackages(Container.forBuildSteps(incus, "test"), imageDef);
+            GuestProvisioning.maskServices(Container.forBuildSteps(incus, "test"), imageDef);
+        });
+
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("dnf remove -y --setopt=clean_requirements_on_remove=True -- 'nano' 'vim-minimal' 2>/dev/null; true"));
+        org.mockito.Mockito.verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"),
+                eq("systemctl mask -- 'tmp.mount' 'dnf-makecache.timer' 2>/dev/null; true"));
+    }
+
     /**
      * A login lookup that fails leaves the {github.login} remote's URL unfilled and warns: the remote is
      * optional, and a lookup the build does not need for its identity never fails it (#343, #2396).
