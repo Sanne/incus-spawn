@@ -9,6 +9,7 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
+import io.vertx.core.Context;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
@@ -55,8 +56,9 @@ import java.util.function.Supplier;
  * {@code initialize}: a request is answered as {@code text/event-stream} carrying its one
  * response, with comment lines meanwhile so that a tool running for an hour does not trip the
  * proxy's idle timeout; a notification or response is answered 202. A message is answered 429, and not queued, for
- * one of two reasons: its process has not read the ones before it ({@link #UNREAD}, with
- * {@code Retry-After}), or {@link #MAX_PENDING} requests wait for answers already ({@link #WAITING},
+ * one of three reasons: its process has not read the ones before it ({@link #UNREAD}, with
+ * {@code Retry-After}), it is an {@code initialize} while one of its instance's starts and another waits
+ * ({@link #STARTING}, with it too), or {@link #MAX_PENDING} requests wait for answers already ({@link #WAITING},
  * without one, since a slot frees only when an answer comes, its client leaves or it is cancelled). A request reusing
  * the id of one still waiting is answered 409 ({@link #ID_IN_USE}), and a request whose client leaves is cancelled in
  * {@code isx mcp} as the client would have cancelled it. Each request reaches {@code isx mcp} under an id of the
@@ -187,6 +189,16 @@ final class McpBridge {
      * proxy's life: one small object per instance that ever sent an {@code initialize}.
      */
     private final Map<String, Object> instanceStartLocks = new ConcurrentHashMap<>();
+    /**
+     * Each instance with an {@code initialize} being started, and the one waiting for it to end, if
+     * any. The one that waits holds no worker, so however many an instance sends, it holds at most
+     * one of the pool that every instance's DNS lookups and cache disk work share (#3628). Its own lock.
+     */
+    private final Map<String, java.util.Optional<Initialize>> initializing = new HashMap<>();
+
+    /** An {@code initialize} to answer, on the context it arrived on. */
+    private record Initialize(HttpServerRequest req, String instance, String admission, JqObject message, Context context) {}
+
     /**
      * Bytes of POST bodies still being read, per instance, at most {@link #MAX_QUEUED_BYTES}. An
      * instance's entry is added to and taken from only inside {@code compute}, and removed there at zero.
@@ -448,23 +460,7 @@ final class McpBridge {
         }
         var isRequest = !message.path("method").isNull() && message.has("id");
         if (isRequest && "initialize".equals(message.pathText("method", ""))) {
-            vertx.executeBlocking(() -> startSession(instance, admission), false).onComplete(ar -> {
-                if (ar.failed()) {
-                    ProxyLog.warn("Could not start isx mcp for " + instance + ": " + ar.cause().getMessage());
-                    refuse(req, 502, "could not start isx mcp on the host: " + ar.cause().getMessage());
-                    return;
-                }
-                var session = ar.result();
-                if (req.response().closed()) {
-                    // Its client left while the process started, so it never learns the session's id:
-                    // nothing could use or end the process, which would stay up until the next initialize.
-                    end(session);
-                    return;
-                }
-                req.response().putHeader(SESSION_HEADER, session.id);
-                var refusal = session.request(message, req.response(), true);
-                if (refusal != null) refuseRequest(req, refusal);
-            });
+            initialize(new Initialize(req, instance, admission, message, vertx.getOrCreateContext()));
             return;
         }
         var session = sessionOf(req, instance, admission);
@@ -483,6 +479,67 @@ final class McpBridge {
             if (cancel || session.write(Jjq.toJsonLine(message), isReserved(message))) req.response().setStatusCode(202).end();
             else tooMany(req, UNREAD);
         }
+    }
+
+    /**
+     * Start {@code asked}'s session, or keep it for when the instance's start under way ends. Refused
+     * when another waits already, unless that one's client has left.
+     */
+    private void initialize(Initialize asked) {
+        boolean start;
+        synchronized (initializing) {
+            var waiting = initializing.get(asked.instance());
+            start = waiting == null;
+            if (start) {
+                initializing.put(asked.instance(), java.util.Optional.empty());
+            } else if (waiting.isEmpty() || waiting.get().req().response().closed()) {
+                initializing.put(asked.instance(), java.util.Optional.of(asked));
+                return;
+            }
+        }
+        if (start) startAndAnswer(asked);
+        else tooMany(asked.req(), STARTING);
+    }
+
+    /** The instance's start under way has ended: start the one that waited for it, if its client is still there. */
+    private void startNext(String instance) {
+        Initialize next;
+        synchronized (initializing) {
+            next = initializing.get(instance).filter(waiting -> !waiting.req().response().closed()).orElse(null);
+            if (next == null) initializing.remove(instance);
+            else initializing.put(instance, java.util.Optional.empty());
+        }
+        if (next != null) next.context().runOnContext(v -> startAndAnswer(next));
+    }
+
+    /** On the request's own context, which its answer is written on too. */
+    private void startAndAnswer(Initialize asked) {
+        vertx.executeBlocking(() -> startSession(asked.instance(), asked.admission()), false).onComplete(ar -> {
+            try {
+                if (ar.succeeded()) {
+                    opened(asked, ar.result());
+                } else {
+                    ProxyLog.warn("Could not start isx mcp for " + asked.instance() + ": " + ar.cause().getMessage());
+                    refuse(asked.req(), 502, "could not start isx mcp on the host: " + ar.cause().getMessage());
+                }
+            } finally {
+                startNext(asked.instance()); // whatever happened, or the instance could never initialize again
+            }
+        });
+    }
+
+    /** Pass {@code asked} on to the {@code session} started for it. */
+    private void opened(Initialize asked, Session session) {
+        var resp = asked.req().response();
+        if (resp.closed()) {
+            // Its client left while the process started, so it never learns the session's id:
+            // nothing could use or end the process, which would stay up until the next initialize.
+            end(session);
+            return;
+        }
+        resp.putHeader(SESSION_HEADER, session.id);
+        var refusal = session.request(asked.message(), resp, true);
+        if (refusal != null) refuseRequest(asked.req(), refusal);
     }
 
     /** As below, for a session nothing but the instance's name binds. */
@@ -598,6 +655,9 @@ final class McpBridge {
      */
     static final String RESPONSE_REFUSED = "isx mcp has not yet read the messages sent before this response,"
             + " so it was not sent; isx mcp was told its request failed";
+    /** Why an {@code initialize} is refused while one of its instance's starts and another waits. */
+    static final String STARTING = "isx mcp is already starting for this instance and another initialize waits for it;"
+            + " send it again shortly";
     /** Why a request past {@link #MAX_PENDING} is refused, though isx mcp may have read every message. */
     static final String WAITING = "too many requests are waiting for answers from isx mcp; send it again once one is answered";
 
@@ -615,12 +675,13 @@ final class McpBridge {
     }
 
     /**
-     * A message the session has no room for, {@code why}. Only {@link #UNREAD} says when to send it
-     * again: the process reads within moments, while a waiting request may hold its slot for hours.
+     * A message the session has no room for, {@code why}. All but {@link #WAITING} say when to send
+     * it again: the process reads within moments and a start is bounded, while a waiting request may
+     * hold its slot for hours.
      */
     private static void tooMany(HttpServerRequest req, String why) {
         var resp = req.response();
-        if (UNREAD.equals(why) && !resp.ended() && !resp.closed()) resp.putHeader("Retry-After", RETRY_AFTER_SECONDS);
+        if (!WAITING.equals(why) && !resp.ended() && !resp.closed()) resp.putHeader("Retry-After", RETRY_AFTER_SECONDS);
         refuse(req, 429, why);
     }
 

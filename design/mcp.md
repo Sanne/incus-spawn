@@ -632,7 +632,7 @@ The pieces, and why each is the way it is:
   A POST whose body would pass that bound is answered 429 with `Retry-After` before its message is read, whatever the message is.
   What it gives up: a response to a request of `isx mcp` refused there is never seen as one, so `isx mcp` is not sent the error `RESPONSE_REFUSED` sends.
   `isx mcp` sends its client no requests today, so no tool call waits on one; one that did would wait until the session ends.
-  Only a backlog the process has not read adds `Retry-After`, since a request waiting for its answer may hold its slot for as long as its tool runs.
+  A backlog the process has not read adds `Retry-After` and too many waiting requests do not, since a request waiting for its answer may hold its slot for as long as its tool runs.
   A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since each frees what waits rather than adding to it.
   A `notifications/cancelled` whose body was read is always answered 202 and frees its request's slot, since sent again it would find no request waiting.
   One the reserve has no room for is logged and never reaches `isx mcp`, so that request's tool runs on until it ends.
@@ -662,6 +662,11 @@ The pieces, and why each is the way it is:
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
   What it gives up: an `initialize` after an ended session can wait the grace and a few seconds more before it is answered.
   That wait holds only a lock of the instance's own, so other instances' `initialize` and the proxy's stop do not wait behind it.
+- *One start at a time per instance, and one waiting* (#3628).
+  A start holds a worker thread for as long as the previous process takes to end, and DNS lookups and cache disk work of every instance run on the same workers.
+  So while an instance's `initialize` starts, its next one waits without a worker, and any further one is answered 429 with `Retry-After`.
+  One that waits loses its place when its client leaves, so a client that gave up and tries again is not refused because of its own earlier request.
+  What it gives up: when three or more agents in one instance connect at the same moment, some must send their `initialize` again.
 - *The session is the instance -- this one, not its name.*
   `mcp-caller` holds a random grant id (`Metadata.newMcpCallerGrant()`, 128 bits), and `SessionId.ofInstance()` stamps `instance:<name>:<grant>` as the holder.
   The name alone would let a coordinator destroyed and recreated under the same name take over its predecessor's workers: hold them again, stop their orphan clocks and count them against its cap.
