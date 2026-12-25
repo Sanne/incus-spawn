@@ -73,20 +73,28 @@ public class BakedHostStateFeature implements Feature {
     /**
      * Runtime-only host-state types of {@code common} that must never exist as live objects in the
      * image heap. Matched by class name so checking them never loads or pulls optional platform
-     * classes in.
+     * classes in. The name is the object's own class, so an abstract class matches nothing: list
+     * its subclasses.
      */
     static final Set<String> COMMON_FORBIDDEN_HEAP_TYPES = Set.of(
             "dev.incusspawn.incus.IncusClient",
             "dev.incusspawn.incus.IncusApi",
+            "dev.incusspawn.incus.KeepAliveConnection",
+            "dev.incusspawn.incus.OperationWatcher",
             "dev.incusspawn.incus.UnixSocketTransport",
             "dev.incusspawn.config.SpawnConfig",
             "dev.incusspawn.config.McpConfig",
             "dev.incusspawn.config.ProjectConfig",
             "dev.incusspawn.tool.DownloadCache",
+            "dev.incusspawn.tool.PinnedSkills",
             "dev.incusspawn.tool.SkillsCache",
+            "dev.incusspawn.tool.ToolDefLoader",
             "dev.incusspawn.proxy.CertificateAuthority",
             "dev.incusspawn.proxy.CertStore",
+            "dev.incusspawn.proxy.ChatGptSessionStore",
+            "dev.incusspawn.proxy.GoogleSessionStore",
             "dev.incusspawn.proxy.InstanceRegistry",
+            "dev.incusspawn.proxy.ProxyLog$AsyncWriter",
             "dev.incusspawn.util.HostLock");
 
     /**
@@ -98,8 +106,20 @@ public class BakedHostStateFeature implements Feature {
             "dev.incusspawn.tui.BackgroundTaskManager",
             "dev.incusspawn.tui.FlockInstanceLockManager");
 
-    static final Set<String> FORBIDDEN_HEAP_TYPES = Stream.concat(
-            COMMON_FORBIDDEN_HEAP_TYPES.stream(), CLI_FORBIDDEN_HEAP_TYPES.stream()).collect(Collectors.toUnmodifiableSet());
+    /**
+     * The proxy's runtime-only host-state types, resolved by {@code BakedHostStateProxyClassesTest}
+     * in {@code proxy}.
+     */
+    static final Set<String> PROXY_FORBIDDEN_HEAP_TYPES = Set.of(
+            "dev.incusspawn.proxy.MitmProxy",
+            "dev.incusspawn.proxy.McpBridge",
+            "dev.incusspawn.proxy.Upstream",
+            "dev.incusspawn.proxy.EventLog");
+
+    static final Set<String> FORBIDDEN_HEAP_TYPES = Stream.of(
+                    COMMON_FORBIDDEN_HEAP_TYPES, CLI_FORBIDDEN_HEAP_TYPES, PROXY_FORBIDDEN_HEAP_TYPES)
+            .flatMap(Set::stream)
+            .collect(Collectors.toUnmodifiableSet());
 
     private final String homeCanary;
     private final String userCanary;

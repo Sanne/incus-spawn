@@ -4,6 +4,7 @@ import dev.incusspawn.config.SpawnConfig;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
@@ -61,9 +62,11 @@ class BakedHostStateFeatureTest {
     }
 
     @Test
-    void everyCommonForbiddenHeapTypeExists() throws Exception {
+    void everyCommonForbiddenHeapTypeIsAConcreteClass() throws Exception {
         for (var className : BakedHostStateFeature.COMMON_FORBIDDEN_HEAP_TYPES) {
-            assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
+            var type = Class.forName(className, false, getClass().getClassLoader());
+            // The guard compares an object's own class name, which is never an abstract class's
+            assertFalse(Modifier.isAbstract(type.getModifiers()), className + " is abstract: list its subclasses");
         }
     }
 }
