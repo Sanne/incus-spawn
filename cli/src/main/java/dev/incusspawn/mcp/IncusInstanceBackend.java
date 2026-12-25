@@ -497,6 +497,12 @@ final class IncusInstanceBackend implements InstanceBackend {
         return incus.execProbe(name, AGENT_UID, AGENT_HOME, script, stdout, limit);
     }
 
+    @Override
+    public IncusClient.ExecResult endRun(String name, String script, Duration limit) {
+        return GuestExec.in(incus, name).within(limit).as(AGENT_UID, AGENT_UID, AGENT_HOME, "sh", "-c", script)
+                .stream(OutputStream.nullOutputStream(), OutputStream.nullOutputStream()).orThrow();
+    }
+
     /** Every instance's {@code user.incus-spawn.*} config, from one listing. */
     @Override
     public Map<String, Map<String, String>> instances() {

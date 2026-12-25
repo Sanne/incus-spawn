@@ -513,6 +513,8 @@ A call whose key already made something gets it back -- the original result shap
 **Exec has no server-imposed time limit.**
 How long a build may run is the controlling agent's call: `timeout_seconds` is optional with no default.
 What matters is that a command nobody waits for does not keep running: `exec` runs the command in its own session (`setsid`) and records the session id, and a cancelled call kills that session's process tree from a second exec.
+That second exec has a time limit and no login shell, so a login profile that hangs cannot keep the command alive.
+The run does have a login shell, whose profile may change `HOME`, so both are given one absolute directory for the pid file.
 Output is bounded to the tail (`TailBuffer`), which is about the size of a tool result, not about how long a command runs.
 
 **Tasks run as systemd units in the guest.**

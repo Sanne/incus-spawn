@@ -1386,4 +1386,45 @@ class McpToolsTest {
         assertEquals("aé✓", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 9), java.nio.charset.StandardCharsets.UTF_8));
         assertEquals("aé✓😀", new String(bytes, 0, McpTools.utf8PrefixLength(bytes, 10), java.nio.charset.StandardCharsets.UTF_8));
     }
+
+    @Test
+    void cancellingForegroundExecRunsItsKillBoundedInTheRunsOwnDirectory() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\"}");
+        var name = created.path("structuredContent").path("instance").asText();
+        var execStarted = new java.util.concurrent.CountDownLatch(1);
+        var killCalled = new java.util.concurrent.CountDownLatch(1);
+        backend.responder = script -> {
+            if (script.contains("k TERM")) {
+                killCalled.countDown();
+                return "";
+            }
+            execStarted.countDown();
+            try { killCalled.await(5, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            return "";
+        };
+        var execTool = new McpTools(session, backend, new TemplatePolicy(backend, () -> config),
+                new Tasks(session, backend, () -> config)).all().stream()
+                .filter(t -> "exec".equals(t.name())).findFirst().orElseThrow();
+        var ctx = new ToolContext(null);
+        var running = Thread.ofVirtual().start(() -> {
+            try {
+                execTool.handler().call(new McpTool.Args(
+                        (io.hyperfoil.tools.jjq.value.JqObject) JqValues.parseStrict(
+                                "{\"instance\":\"" + name + "\",\"command\":\"sleep 60\"}")), ctx);
+            } catch (Exception ignored) {}
+        });
+        assertTrue(execStarted.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        ctx.cancel();
+        assertTrue(killCalled.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        running.join(5_000);
+        assertEquals(List.of(McpTools.CANCEL_LIMIT), backend.endRunLimits,
+                "the kill is bounded and runs without a login shell");
+        // The login profile may change HOME for the run, never for the kill
+        var scripts = backend.scripts.stream().filter(s -> s.contains(".isx-mcp/run")).toList();
+        assertEquals(2, scripts.size(), scripts::toString);
+        for (var script : scripts) {
+            assertTrue(script.contains("\"/home/agentuser/.isx-mcp/run"), script);
+            assertFalse(script.contains("$HOME/.isx-mcp"), script);
+        }
+    }
 }

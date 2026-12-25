@@ -271,6 +271,31 @@ class ExecScriptTest {
     }
 
     @Test
+    void aKillWithAnotherHomeEndsTheRunWhenBothAreGivenTheRunDirectory(@TempDir Path profileHome) throws Exception {
+        // isx mcp's run is in a login shell, whose profile may change HOME; its kill is not
+        var runDir = ExecScript.runDir(home.toString());
+        var pb = new ProcessBuilder("bash", "-c",
+                ExecScript.build("exec-1-1", runDir, home.toString(), Map.of(), "sleep 300", null));
+        pb.environment().put("HOME", profileHome.toString());
+        pb.redirectErrorStream(true);
+        var p = pb.start();
+        try {
+            var pidFile = Path.of(runDir, "exec-1-1.pid");
+            waitFor(() -> Files.exists(pidFile) && !readQuietly(pidFile).isBlank());
+            var session = Long.parseLong(readQuietly(pidFile).strip());
+
+            assertEquals(0, run(ExecScript.kill("exec-1-1", runDir)).exit());
+
+            assertTrue(p.waitFor(15, TimeUnit.SECONDS), "the run did not end");
+            waitFor(() -> countInSession(session) == 0);
+            assertFalse(Files.exists(profileHome.resolve(".isx-mcp")), "the run directory followed the profile's HOME");
+        } finally {
+            p.descendants().forEach(ProcessHandle::destroyForcibly);
+            p.destroyForcibly();
+        }
+    }
+
+    @Test
     void killingARunThatAlreadyEndedIsHarmless() throws Exception {
         assertEquals(0, run(ExecScript.kill("exec-9-9")).exit());
     }

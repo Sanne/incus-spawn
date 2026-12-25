@@ -1035,6 +1035,21 @@ final class McpTools {
         return new ToolError(ToolError.Code.INVALID_ARGUMENT, e.getMessage());
     }
 
+    /**
+     * How long a cancelled exec's kill may take, one more try included. Incus gives up attaching
+     * a command after 30 s, and the kill is then run again within the same limit. The kill itself
+     * gets 30 s: its wait between TERM and KILL walks {@code /proc} each time, so it takes longer
+     * in a guest with many processes, and cut off before its KILL it leaves running what ignored
+     * the TERM.
+     */
+    static final Duration CANCEL_LIMIT = Duration.ofSeconds(65);
+
+    /**
+     * Where a foreground exec keeps its pid file. Absolute, since the exec runs in a login shell,
+     * whose profile may change {@code HOME}, and its kill does not.
+     */
+    private static final String RUN_DIR = ExecScript.runDir(IncusInstanceBackend.AGENT_HOME);
+
     private ToolResult exec(McpTool.Args args, ToolContext ctx) throws InterruptedException {
         var name = args.requireString("instance");
         var metadata = session.requireRunning(name);
@@ -1088,7 +1103,7 @@ final class McpTools {
         var runId = runPrefix + runs.incrementAndGet();
         String script;
         try {
-            script = ExecScript.build(runId, cwd, env, command, timeout);
+            script = ExecScript.build(runId, RUN_DIR, cwd, env, command, timeout);
         } catch (ExecScript.Refused e) {
             throw invalidArgument(e);
         }
@@ -1101,11 +1116,15 @@ final class McpTools {
 
         // The client gave up on this call: stop the command rather than leave it running
         // unowned. From a virtual thread, as it takes seconds and cancellation arrives on the
-        // protocol reader.
+        // protocol reader; bounded and without a login shell, so neither a hanging login profile nor a guest that never
+        // answers can hold that thread.
         ctx.onCancel(() -> Thread.startVirtualThread(() -> {
             try {
-                backend.exec(name, ExecScript.kill(runId), null, java.io.OutputStream.nullOutputStream(),
-                        java.io.OutputStream.nullOutputStream());
+                var ended = backend.endRun(name, ExecScript.kill(runId, RUN_DIR), CANCEL_LIMIT);
+                if (ended.exitCode() != 0) {
+                    McpLog.log("could not cancel exec in " + name + ": the kill "
+                            + (ended.noExit() != null ? "did not run to its end: " + ended.noExit() : "exited " + ended.exitCode()));
+                }
             } catch (RuntimeException e) {
                 McpLog.log("could not cancel exec in " + name + ": " + e.getMessage());
             }
