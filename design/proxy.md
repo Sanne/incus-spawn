@@ -718,6 +718,20 @@ What it gives up: Maven and Gradle once answered `500 Cache read error` for an u
 For them the fallback is a download, whose commit replaces the unreadable file when its directory is writable, so the next request is a hit again.
 An npm tarball is relayed uncached instead, so it, like a copy in a directory the proxy cannot write, is fetched from upstream on every request until someone repairs the file.
 
+**What unfinished downloads leave is swept twice** (`CacheTemps`, #3624).
+Each cache writes a download, and the small files beside it, to a temporary file next to the final one.
+A proxy that is killed leaves them there, an image layer's of several GB included, and the next proxy never writes to them again.
+So once it holds its ports, a proxy deletes on a worker the temporary files that nobody has written to for an hour, in the registry, Maven, Gradle and npm caches.
+The hour keeps the downloads of another proxy that shares the cache.
+A checksum file gets its artifact's confirmation time, which may be long past, before its rename, so for it the hour is also counted from its ctime.
+One sweep at the start is not enough: the service restarts a killed proxy within seconds, when what it left is younger than that.
+So it sweeps once more, a little over an hour after its start (`ArtifactCacheHandler.SECOND_SWEEP`).
+The names come from one list, `CacheTemps.Kind`, which the caches also create them from.
+**What it gives up:** each sweep walks all four caches.
+A download whose client reads nothing for an hour loses its temporary file at the second sweep: the client still gets every byte, but the file is not cached.
+A cached file that a repository itself names like a temporary one, such as `dl-1.tmp`, is deleted too, and downloaded again when next asked for.
+**Rejected:** one directory of temporary files per cache: a cache's directories may be links to other disks, and the rename that commits a download must stay on one.
+
 **Container image manifests** (#2306): Docker Hub counts a pull per manifest `GET`, never a `HEAD` and never a blob.
 Its limit is 100 pulls per 6 hours per IPv4 address or IPv6 /64 for anonymous pulls and 200 for a personal account, and a multi-arch image counts once per platform it fetches ([Docker's documentation](https://docs.docker.com/docker-hub/usage/pulls/), read 2026-11).
 A blob cache alone saves bandwidth but not one counted pull, and a throttled pull of a fully cached image still fails at its manifest.
