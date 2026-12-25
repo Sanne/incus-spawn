@@ -833,16 +833,7 @@ final class Rig: Sendable {
         return client
     }
 
-    func connect(_ client: Int32) -> Bool {
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
-        return withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Foundation.connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
-            }
-        }
-    }
+    func connect(_ client: Int32) -> Bool { connectSocket(client, to: path) }
 
     /// The test's end of the `index`-th connection the relay dialled, once it has.
     func guestEnd(_ index: Int) throws -> Int32 {
@@ -853,29 +844,11 @@ final class Rig: Sendable {
     }
 
     func close() {
-        // On Linux shutdown() ends serve()'s accept(). On macOS it does not, and close() waits
-        // for that accept() to return, which at times it did not do for over a minute: the hang
-        // of #2265. So the listener is closed on a thread of its own, and until that close
-        // returns, a connection every 50 ms makes the accept() return. The guest refuses every dial from
-        // here on, so a connection serve() accepts leaves no guest end open and no dial waiting.
+        // The guest refuses every dial from here on, so a connection serve() accepts while the
+        // listener closes leaves no guest end open and no dial waiting.
         guest.state.withLock { $0.answering = nil; $0.refuses = true }
-        shutdown(listener, Int32(SHUT_RDWR))
-        let closed = DispatchSemaphore(value: 0)
-        let listener = self.listener
-        Thread.detachNewThread {
-            _ = Foundation.close(listener)
-            closed.signal()
-        }
-        while closed.wait(timeout: .now() + 0.05) == .timedOut {
-            let poke = socket(AF_UNIX, sockStream, 0)
-            _ = connect(poke)
-            _ = Foundation.close(poke)
-        }
-        // Not before serve() has returned: where closing the listener ends accept() with an
-        // error serve() retries, it would accept on whatever socket takes this descriptor's
-        // number next, which is the next test's listener. Signalled again for whoever waits.
-        if served.wait(timeout: .now() + 2) == .success { served.signal() }
-        // Nor before every connection has ended: a relay thread closes its descriptors when its
+        _ = closeListener(listener, at: path, served: served)
+        // Every connection has to end too: a relay thread closes its descriptors when its
         // connection ends, and one that ends after this returns would close them during the next
         // test, which counts its own descriptors. One waiting for room stops within a second.
         _ = relay.dropAll()
@@ -883,6 +856,43 @@ final class Rig: Sendable {
         unlink(path)
         rmdir(directory)
     }
+}
+
+func connectSocket(_ client: Int32, to path: String) -> Bool {
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+    return withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+        }
+    }
+}
+
+/// Closes a listener whose serve() runs on another thread, which signals `served` when serve()
+/// returns, and waits for that. Returns whether it returned in time.
+func closeListener(_ listener: Int32, at path: String, served: DispatchSemaphore) -> Bool {
+    // On Linux shutdown() ends serve()'s accept(). On macOS it does not, and close() waits
+    // for that accept() to return, which at times it did not do for over a minute: the hang
+    // of #2265. So the listener is closed on a thread of its own, and until that close
+    // returns, a connection every 50 ms makes the accept() return.
+    shutdown(listener, Int32(SHUT_RDWR))
+    let closed = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        _ = close(listener)
+        closed.signal()
+    }
+    while closed.wait(timeout: .now() + 0.05) == .timedOut {
+        let poke = socket(AF_UNIX, sockStream, 0)
+        _ = connectSocket(poke, to: path)
+        _ = close(poke)
+    }
+    // Not before serve() has returned: where closing the listener ends accept() with an
+    // error serve() retries, it would accept on whatever socket takes this descriptor's
+    // number next, which is the next test's listener (#3708). Signalled again for whoever waits.
+    guard served.wait(timeout: .now() + 2) == .success else { return false }
+    served.signal()
+    return true
 }
 
 /// How long one test may take. The slowest passes in about 8 seconds on a macOS runner, so this
