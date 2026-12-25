@@ -33,7 +33,28 @@ class StartStopCommandTest {
         public synchronized Optional<LockHandle> tryAcquire(String instanceName, String operation) {
             if (!held.add(instanceName)) return Optional.empty();
             taken.add(instanceName + ":" + operation);
-            return Optional.of(() -> { synchronized (this) { held.remove(instanceName); } });
+            return Optional.of(() -> {
+                synchronized (this) {
+                    held.remove(instanceName);
+                    notifyAll();
+                }
+            });
+        }
+
+        @Override
+        public synchronized Optional<LockHandle> acquire(String instanceName, String operation, Duration timeout,
+                                                         Runnable onContended) throws InterruptedException {
+            var deadline = System.nanoTime() + timeout.toNanos();
+            var lock = tryAcquire(instanceName, operation);
+            if (lock.isPresent() || timeout.isZero()) return lock;
+            onContended.run();
+            while (lock.isEmpty()) {
+                var remaining = deadline - System.nanoTime();
+                if (remaining <= 0) return lock;
+                wait(remaining / 1_000_000 + 1);
+                lock = tryAcquire(instanceName, operation);
+            }
+            return lock;
         }
 
         @Override
