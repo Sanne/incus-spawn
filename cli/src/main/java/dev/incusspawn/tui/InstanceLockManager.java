@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.Optional;
 
 /**
@@ -20,6 +21,16 @@ public interface InstanceLockManager {
      * @throws UncheckedIOException if the lock could not be attempted due to an I/O error
      */
     Optional<LockHandle> tryAcquire(String instanceName, String operation);
+
+    /**
+     * Wait up to {@code timeout} to acquire an exclusive lock for {@code instanceName}, calling
+     * {@code onContended} once when another holder forces a wait. The instance is tried again when the
+     * wait ends, at the deadline too, so one that is free by then is acquired.
+     *
+     * @return a lock handle if acquired within {@code timeout}, or empty if still held
+     */
+    Optional<LockHandle> acquire(String instanceName, String operation, Duration timeout,
+                                 Runnable onContended) throws InterruptedException;
 
     /**
      * Check whether the lock is held by another process. Used for

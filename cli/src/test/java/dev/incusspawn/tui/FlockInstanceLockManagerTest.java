@@ -1,10 +1,17 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -190,6 +197,182 @@ class FlockInstanceLockManagerTest {
         assertFalse(Files.exists(absentDir), "read-only check must not create lockDir");
         assertFalse(Files.exists(absentDir.resolve(".global.lock")),
                 "read-only check must not create .global.lock");
+    }
+
+    @Test
+    void acquireWakesWhenInProcessHolderReleases() throws Exception {
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var held = mgr.tryAcquire("in-proc", "starting").orElseThrow();
+        var waiting = new java.util.concurrent.CountDownLatch(1);
+        var acquired = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return mgr.acquire("in-proc", "stopping", java.time.Duration.ofSeconds(5), waiting::countDown);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return java.util.Optional.<InstanceLockManager.LockHandle>empty();
+            }
+        });
+        assertTrue(waiting.await(5, java.util.concurrent.TimeUnit.SECONDS), "onContended should fire");
+        held.close();
+        var second = acquired.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(second.isPresent(), "waiter should acquire immediately on release");
+        second.get().close();
+    }
+
+    @Test
+    void acquireBlocksOnFcntlAcrossProcessesAndWakesOnRelease() throws Exception {
+        var javaCmd = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var lock = mgr.tryAcquire("cross-wait", "starting").orElseThrow();
+
+        var pb = new ProcessBuilder(javaCmd, "-cp",
+                System.getProperty("java.class.path"),
+                "dev.incusspawn.tui.FlockInstanceLockManagerTest$BlockingProbe",
+                lockDir.toString(), "cross-wait");
+        pb.redirectErrorStream(true);
+        var proc = pb.start();
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(proc.getInputStream()))) {
+            assertEquals("waiting", reader.readLine(), "child should enter blocking wait");
+            lock.close();
+            assertEquals("acquired", reader.readLine(), "child should wake and acquire after release");
+        }
+        assertEquals(0, proc.waitFor());
+    }
+
+    /** Counts the tries, which a wait that polls makes over and over. */
+    private static final class CountingLocks extends FlockInstanceLockManager {
+        final AtomicInteger tries = new AtomicInteger();
+
+        CountingLocks(Path lockDir) {
+            super(lockDir);
+        }
+
+        @Override
+        Optional<LockHandle> tryAcquireGated(String instanceName, String operation) {
+            tries.incrementAndGet();
+            return super.tryAcquireGated(instanceName, operation);
+        }
+    }
+
+    /** One try before the wait is announced, one before blocking, one at the deadline; a 50 ms poll makes about ten. */
+    private static void assertBlocksUntilTheDeadline(CountingLocks mgr, String name) throws Exception {
+        assertTrue(mgr.acquire(name, "waiting", Duration.ofMillis(500), () -> {}).isEmpty(), "still held");
+        assertTrue(mgr.tries.get() <= 4, "a wait must block, not poll, but tried " + mgr.tries.get() + " times");
+    }
+
+    @Test
+    void acquireDoesNotPollForAHolderInThisProcess() throws Exception {
+        var mgr = new CountingLocks(lockDir);
+        var held = mgr.tryAcquire("in-proc", "starting").orElseThrow();
+        mgr.tries.set(0);
+        assertBlocksUntilTheDeadline(mgr, "in-proc");
+        held.close();
+    }
+
+    @Test
+    void acquireDoesNotPollForAHolderInAnotherProcess() throws Exception {
+        var holder = startHolder("cross-proc");
+        try {
+            assertBlocksUntilTheDeadline(new CountingLocks(lockDir), "cross-proc");
+        } finally {
+            holder.destroyForcibly().waitFor();
+        }
+    }
+
+    /** As after a waiter was suspended past its deadline: the instance is free by then, so it is not "in use". */
+    @Test
+    void anInstanceFreedByTheDeadlineIsAcquired() throws Exception {
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var held = mgr.tryAcquire("late", "starting").orElseThrow();
+        var timeout = Duration.ofMillis(100);
+        var lock = mgr.acquire("late", "stopping", timeout, () -> {
+            try {
+                Thread.sleep(timeout.plusMillis(50));
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            held.close();
+        });
+        assertTrue(lock.isPresent(), "a free instance must not be refused because the deadline passed");
+        lock.get().close();
+    }
+
+    /**
+     * A killed holder leaves its file in place, so the lock the kernel grants the waiter is the
+     * instance's: letting it go to try again would offer the instance to every other process first.
+     */
+    @Test
+    void aWaiterKeepsTheLockAKilledHolderLeaves() throws Exception {
+        var mgr = new CountingLocks(lockDir);
+        var holder = startHolder("killed");
+        try {
+            var acquired = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return mgr.acquire("killed", "stopping", Duration.ofSeconds(30), () -> {});
+                } catch (InterruptedException e) {
+                    throw new CompletionException(e);
+                }
+            });
+            Eventually.await("the waiter to block", () -> Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(t -> t.getName().equals("instance-lock-wait")));
+            assertTrue(mgr.isHeldByOther("killed"), "another process holds it, though a thread here waits for it");
+
+            holder.destroyForcibly().waitFor();
+            var lock = acquired.get(10, TimeUnit.SECONDS).orElseThrow();
+            assertEquals(2, mgr.tries.get(), "the granted lock is kept, not released and tried for again");
+            assertFalse(mgr.isHeldByOther("killed"), "held by this process now");
+            assertEquals(1, probe("killed"), "the kept lock excludes other processes");
+            lock.close();
+            assertEquals(0, probe("killed"), "and is released");
+        } finally {
+            holder.destroyForcibly();
+        }
+    }
+
+    private Process startProbe(Class<?> main, String name) throws Exception {
+        return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                System.getProperty("java.class.path"), main.getName(), lockDir.toString(), name)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
+    private int probe(String name) throws Exception {
+        return startProbe(LockProbe.class, name).waitFor();
+    }
+
+    /** A process that holds {@code name} until it is killed. */
+    private Process startHolder(String name) throws Exception {
+        var holder = startProbe(HoldingProbe.class, name);
+        assertEquals("held", holder.inputReader().readLine());
+        return holder;
+    }
+
+    /** Helper main class that takes the lock and keeps it until the process is killed. */
+    public static class HoldingProbe {
+        public static void main(String[] args) throws Exception {
+            new FlockInstanceLockManager(Path.of(args[0])).tryAcquire(args[1], "holding").orElseThrow();
+            System.out.println("held");
+            System.out.flush();
+            // Ends with the test's process too, whose end of the pipe closes
+            System.in.read();
+        }
+    }
+
+    /** Helper main class for cross-process blocking acquire testing. */
+    public static class BlockingProbe {
+        public static void main(String[] args) throws Exception {
+            var dir = Path.of(args[0]);
+            var name = args[1];
+            var mgr = new FlockInstanceLockManager(dir);
+            var lock = mgr.acquire(name, "probe", java.time.Duration.ofSeconds(10), () -> {
+                System.out.println("waiting");
+                System.out.flush();
+            });
+            if (lock.isEmpty()) System.exit(1);
+            System.out.println("acquired");
+            System.out.flush();
+            lock.get().close();
+            System.exit(0);
+        }
     }
 
     /** Helper main class for cross-process lock testing. */

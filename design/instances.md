@@ -822,7 +822,10 @@ Where the kernel refuses to block, the waiter tries once after a pause, from 10 
 It does not poll on, since the kernel wakes the blocked waiters at a release and a waiter that only polled would lose every release to them.
 That is `EDEADLK`, which the kernel returns when it sees a cycle between processes, though another thread of one of them may be about to let go.
 Locks are kept per process, so a process with one thread blocked counts as waiting as a whole.
-The other blocking waits, the TUI's global lock and a sign-in session's, pause and block again on `EDEADLK` the same way, since a `HostLock` waiter can now close such a cycle where a poll never did.
+The other blocking waits, the TUI's global lock, `InstanceStart`'s per-instance wait (`FlockInstanceLockManager.acquire`) and a sign-in session's, pause and block again on `EDEADLK` the same way, since a `HostLock` waiter can now close such a cycle where a poll never did.
+That per-instance lock's file is deleted at a release, so a waiter granted the lock keeps it only when the path still names the file it waited on, as after a holder that was killed, and tries again otherwise.
+Letting go of a good one to try again would show the instance as in use to a process that tries once, for a holder that is only a waiter.
+Every wait ends with a try, the one the deadline ended included, so a waiter suspended past its deadline still takes a free instance.
 The pause's cap is low for fairness, not only speed.
 `fcntl` keeps no queue, so whoever asks first after a release wins, and a waiter backed off to half a second kept losing to newcomers polling every 10 ms until it timed out.
 The in-process lock is keyed by the lock file's real path, since `fcntl` locks a file rather than a path spelling.

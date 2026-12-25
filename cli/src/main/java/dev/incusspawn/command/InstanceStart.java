@@ -29,8 +29,6 @@ public final class InstanceStart {
 
     /** How long a start waits for another isx process holding the instance. */
     static final Duration WAIT = Duration.ofMinutes(2);
-    /** Each try costs about 0.1 ms, against the half poll a waiter loses on average after a start ends. */
-    private static final Duration POLL = Duration.ofMillis(50);
 
     /** The preparation itself; {@link InstancePrep#prepare} but in tests. */
     @FunctionalInterface
@@ -105,29 +103,22 @@ public final class InstanceStart {
     /** {@link #lock(InstanceLockManager, InstanceName, String, Output, Duration)}, setting {@code waited[0]} when it waited. */
     private static InstanceLockManager.LockHandle lock(InstanceLockManager locks, InstanceName name, String operation,
                                                        Output out, Duration wait, boolean[] waited) throws InterruptedException {
-        var deadline = System.nanoTime() + wait.toNanos();
-        var said = false;
+        var said = new boolean[1];
         try {
-            while (true) {
-                var lock = locks.tryAcquire(name.value(), operation);
-                if (lock.isPresent()) {
-                    if (said) out.stepDone();
-                    return lock.get();
-                }
-                if (System.nanoTime() >= deadline) {
-                    throw new InstancePrep.Refused("'" + name + "' is still in use by another isx process after "
-                            + span(wait) + ".\n" + BUSY_ADVICE, false);
-                }
-                if (!said) {
-                    out.stepStart(TerminalText.format("Waiting for another isx process using %s", name));
-                    said = true;
-                    waited[0] = true;
-                }
-                Thread.sleep(POLL.toMillis());
+            var lock = locks.acquire(name.value(), operation, wait, () -> {
+                out.stepStart(TerminalText.format("Waiting for another isx process using %s", name));
+                said[0] = true;
+                waited[0] = true;
+            });
+            if (lock.isPresent()) {
+                if (said[0]) out.stepDone();
+                return lock.get();
             }
+            throw new InstancePrep.Refused("'" + name + "' is still in use by another isx process after "
+                    + span(wait) + ".\n" + BUSY_ADVICE, false);
         } catch (InterruptedException | RuntimeException e) {
             // The wait ends with its ✗ however it ends, an interrupt included
-            if (said) out.abandonStep();
+            if (said[0]) out.abandonStep();
             throw e;
         }
     }
