@@ -235,7 +235,7 @@ public class Tui {
     final AtomicBoolean liveRefreshRequested = new AtomicBoolean(false);
     private final AtomicBoolean liveRefreshInFlight = new AtomicBoolean(false);
     private final AtomicReference<LiveSnapshot> pendingLiveSnapshot = new AtomicReference<>();
-    // A light refresh ended in an Error, so what it was asked to show is on screen only after the next listing
+    // A refresh failed, so what it was asked to show is on screen only after the next listing
     volatile boolean listingMissedRefresh;
     // The full reload of `r`, Ctrl+L or a clean: read off the UI thread, applied by the tick
     private final AtomicBoolean fullReloadInFlight = new AtomicBoolean(false);
@@ -5059,6 +5059,7 @@ public class Tui {
             } finally {
                 // Even an Error ends the reload, or every later `r` and light refresh would wait for it forever
                 if (done != null) pendingFullReload.set(done);
+                else listingMissedRefresh = true;
                 fullReloadInFlight.set(false);
                 needsRepaint.set(true);
             }
@@ -5087,6 +5088,7 @@ public class Tui {
             }
         }
         if (failure != null) {
+            listingMissedRefresh = true;
             var message = failure instanceof IncusException ? failure.getMessage() : BaseCommand.failure(failure);
             // Pressed on the table, it says so as it did; a dialog opened meanwhile is not taken away
             if (mode == Mode.BROWSE) {
@@ -5271,6 +5273,7 @@ public class Tui {
         // A full reload ran while this was in flight: its data is at least as new, keep it.
         if (snapshot.generation() != dataGeneration) return;
         if (snapshot.error() != null) {
+            listingMissedRefresh = true;
             // Automatic refreshes stay quiet: no error dialog every minute while Incus is down,
             // just one status line until a refresh succeeds again.
             lastDataLoadMs = System.currentTimeMillis();
@@ -5316,7 +5319,7 @@ public class Tui {
 
     /**
      * Whether the listing on screen reflects every event received: subscribed, and no refresh
-     * requested, running, waiting to be applied or lost to an Error. Then it can answer
+     * requested, running, waiting to be applied or failed since. Then it can answer
      * "does X exist" itself.
      */
     boolean listIsCurrent() {
