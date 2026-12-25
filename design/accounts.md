@@ -337,7 +337,7 @@ Single-tool validation checks only the tool's own namespace, since an absolute c
 An unscoped credential is diagnosed with instructions to set `config-namespace` before declaring placeholders.
 Claude accepts its API-key, OAuth and Vertex prefixes through either `Authorization` or `x-api-key`, independently of the outer account's mode.
 A call to Claude's own API that a Vertex account does not translate has no credential to put in the proof's place, so the proof is removed from whichever of the two headers carried it (#3629, #3641).
-There an `Authorization` that holds no proof is a token of the guest's own and is kept, since the proxy preserves a credential the caller supplies.
+There a value of either header that holds no proof is a credential of the guest's own and is kept, since the proxy preserves a credential the caller supplies.
 HTTP and WebSocket requests share `MitmProxy.authorize`, before account resolution, compatibility checks, Vertex translation, token acquisition, injection or inheritance substitution.
 The entry a request selects is injected only when the request proved every namespace that entry spends (`ResolvedToolProxy.namespaces`), checked at injection against the per-account routing that chose it (#1423).
 Every proof the request carries for the destination must verify, but tools sharing a domain under different path scopes each need only their own: requiring every namespace on the domain blocked a request to one tool's path for lack of another tool's proof.

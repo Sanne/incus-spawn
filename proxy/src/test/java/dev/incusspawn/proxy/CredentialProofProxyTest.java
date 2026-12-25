@@ -944,9 +944,9 @@ class CredentialProofProxyTest {
                 request(true, ANTHROPIC, "x-api-key", "sk-ant-real-inner-account").key(), "a key of the guest's own is its own");
     }
 
-    /** Nor does one that came in {@code Authorization}, where a token of the guest's own may stand instead (#3641). */
+    /** Nor does one that came in {@code Authorization}; the other header may hold a credential of the guest's own (#3641). */
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void onAVertexAccountOnlyAnAuthorizationHoldingTheProofIsWithheld(boolean websocket) throws Exception {
+    void onAVertexAccountOnlyTheHeaderHoldingTheProofIsWithheld(boolean websocket) throws Exception {
         serve(claude("vertex"));
         var proof = ProofTestSupport.token("claude", "sk-ant-oat01-");
         assertNull(notAModelCall(websocket, Map.of("Authorization", "Bearer " + proof)).authorization());
@@ -954,6 +954,10 @@ class CredentialProofProxyTest {
         var own = notAModelCall(websocket, Map.of("x-api-key", proof, "Authorization", "Bearer sk-ant-oat01-guests-own"));
         assertEquals("Bearer sk-ant-oat01-guests-own", own.authorization(), "a token of the guest's own is its own");
         assertNull(own.key());
+
+        var ownKey = notAModelCall(websocket, Map.of("Authorization", "Bearer " + proof, "x-api-key", "sk-ant-guests-own"));
+        assertEquals("sk-ant-guests-own", ownKey.key(), "a key of the guest's own is its own");
+        assertNull(ownKey.authorization());
     }
 
     /** What upstream got of a request to Claude's API that a Vertex account does not translate. */
