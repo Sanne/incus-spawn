@@ -62,6 +62,14 @@ public final class TailBuffer extends OutputStream {
         return line.length() <= MAX_LINE ? line : line.substring(0, MAX_LINE);
     }
 
+    /**
+     * {@link #text} of a guest command that ended with {@code exitCode}: with none (-1) its output may
+     * have been lost before its end, so its last line may be cut ({@link Printed#unfinished}, #3597).
+     */
+    public Printed text(int exitCode) {
+        return exitCode == -1 ? text().unfinished() : text();
+    }
+
     /** What was printed, as far as it was kept: the retained tail, decoded as UTF-8 (a character cut at the start is replaced); shown without a line whose start was dropped. */
     public synchronized Printed text() {
         int size = (int) Math.min(total, ring.length);

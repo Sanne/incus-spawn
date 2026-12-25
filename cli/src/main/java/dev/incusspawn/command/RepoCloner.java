@@ -254,7 +254,7 @@ class RepoCloner {
             try {
                 var result = container.sh(COVER_STAGING_DIRECTORY);
                 if (result.success()) return;
-                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + result.stderr());
+                why = "exit " + result.exitCode() + (result.stderr().showsNothing() ? "" : ": " + result.stderr());
             } catch (Exception e) {
                 why = e.getMessage();
             }

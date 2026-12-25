@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,6 +57,12 @@ class ModelCheckTest {
                 .contains("API Error: 404"));
         assertTrue(refused(1, "", "Not logged in", "a failed exit").contains("Not logged in"));
         refused(1, OK, "", "a non-zero exit, even with a result");
+    }
+
+    /** Stderr's one line may be cut and so is not quoted, but stdout says why too (#3597). */
+    @Test
+    void stdoutSaysWhyWhenNothingOfStderrIsShown() {
+        assertEquals("model not found", ModelCheck.refusal(-1, Printed.of("model not found\n"), Printed.of("error: conn").unfinished()));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package dev.incusspawn.config;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.TerminalText;
 import java.util.List;
@@ -100,6 +101,15 @@ class PrintedTest {
             assertEquals(whole.strip(), Printed.of(whole).unfinished().strip().toString(), "still known as whole once stripped");
         }
         assertEquals("two", Printed.endOf("ne\ntwo\nhttps://bob:hun").unfinished().toString(), "cut on both sides");
+    }
+
+    /** A guest command with no exit code may have lost the end of its output (#3597). */
+    @Test
+    void aGuestCommandWithNoExitCodeShowsNoLineThatMayBeCut() {
+        var lost = new GuestExec.Outcome.Exited(-1, "", "cloning\nhttps://bob:hun", "Its operation was lost.").result();
+        assertEquals("cloning", lost.stderr().toString());
+        var failed = new GuestExec.Outcome.Exited(1, "", "cloning\nno line feed", null).result();
+        assertEquals("cloning\nno line feed", failed.stderr().toString());
     }
 
     @Test

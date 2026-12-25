@@ -93,6 +93,14 @@ public final class GuestExec {
     public sealed interface Outcome {
         /** It exited with {@code code}; the streams are empty unless the output stage captured them. */
         record Exited(int code, Printed stdout, Printed stderr, String noExit) implements Outcome {
+            /** As {@link IncusClient.ExecResult}: with no exit code the last lines may be cut. */
+            public Exited {
+                if (noExit != null) {
+                    stdout = stdout.unfinished();
+                    stderr = stderr.unfinished();
+                }
+            }
+
             /** The streams as they were printed. */
             public Exited(int code, String stdout, String stderr, String noExit) {
                 this(code, Printed.of(stdout), Printed.of(stderr), noExit);

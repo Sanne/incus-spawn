@@ -242,7 +242,7 @@ class WorkshopLaunch {
         var outcome = stage.loginShell("agentuser", script).piped(stdin, OutputStream.nullOutputStream(), errors);
         if (outcome instanceof GuestExec.Outcome.Exited exited) {
             if (exited.success()) return null;
-            var said = errors.text().toString();
+            var said = errors.text(exited.code()).toString();
             return said.isEmpty() ? "it exited with " + exited.code() : said;
         }
         return "it did not finish in time";
@@ -383,7 +383,7 @@ class WorkshopLaunch {
             // Output past the cap is not read as a whole answer, whatever the exit
             if (exited.success() && out.truncated()) return new String[] {said, "it printed more than " + CLONE_OUTPUT + " bytes"};
             if (exited.success()) return new String[] {said, null};
-            var why = errors.text().toString();
+            var why = errors.text(exited.code()).toString();
             return new String[] {said, why.isEmpty() ? "it exited with " + exited.code() : why};
         }
         return new String[] {said, "it did not finish in time"};

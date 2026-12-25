@@ -243,9 +243,14 @@ public final class Printed {
         return all.toString();
     }
 
-    /** Whether it says nothing. */
+    /** Whether nothing was printed; {@link #showsNothing} for whether a message has anything to quote. */
     public boolean isBlank() {
         return raw.isBlank();
+    }
+
+    /** Whether a message that quotes it would quote nothing: nothing was printed, or only a line that a cut fell in. */
+    public boolean showsNothing() {
+        return toString().isEmpty();
     }
 
     /** Whether it holds {@code text}, exactly as printed. */

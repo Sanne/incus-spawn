@@ -87,7 +87,7 @@ final class GuestNetwork {
         }
         if (result.exitCode() != NO_MIRROR) {
             return "Could not check the network of " + name + " (exit code " + result.exitCode() + ")"
-                    + (result.stderr().isBlank() ? "." : ":\n" + result.stderr());
+                    + (result.stderr().showsNothing() ? "." : ":\n" + result.stderr());
         }
         var message = new StringBuilder(name + " cannot reach " + MIRROR
                 + ": DNS resolution is not working. Check your network setup.");

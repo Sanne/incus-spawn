@@ -251,7 +251,16 @@ public class Container {
     public int execLines(java.util.function.Consumer<String> lineSink, String... command) {
         try (var out = new dev.incusspawn.util.LineOutputStream(lineSink);
              var err = new dev.incusspawn.util.LineOutputStream(lineSink)) {
-            return guest().root(command).stream(out, err).orThrow().exitCode();
+            int code = -1;
+            try {
+                code = guest().root(command).stream(out, err).orThrow().exitCode();
+                return code;
+            } finally {
+                if (code == -1) { // how it ended is unknown, so its output may have been lost before its end
+                    out.dropUnfinishedLine();
+                    err.dropUnfinishedLine();
+                }
+            }
         }
     }
 

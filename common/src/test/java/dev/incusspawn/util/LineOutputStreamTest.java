@@ -40,6 +40,19 @@ class LineOutputStreamTest {
         assertEquals(List.of("café"), seen);
     }
 
+    /** An output lost before its end may be cut inside a credential, unless it ends in blank space (#3597). */
+    @Test
+    void anUnfinishedLineIsDroppedUnlessItIsAPrompt() throws Exception {
+        for (var last : List.of("https://bob:hun", "Password: ")) {
+            var seen = new ArrayList<String>();
+            try (var out = new LineOutputStream(seen::add)) {
+                out.write(("one\n" + last).getBytes(StandardCharsets.UTF_8));
+                out.dropUnfinishedLine();
+            }
+            assertEquals(last.endsWith(" ") ? List.of("one", last) : List.of("one"), seen);
+        }
+    }
+
     /** Cut inside a URL's password, the start alone is not recognized as a credential (#3594). */
     @Test
     void aLineOverTheLimitLosesTheWordItIsCutIn() throws Exception {

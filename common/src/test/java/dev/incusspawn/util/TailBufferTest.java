@@ -86,4 +86,13 @@ class TailBufferTest {
         assertTrue(b.text().forParsing().contains("secret@git"), "handed on as printed");
         assertEquals("fatal: refused", b.text().toString());
     }
+
+    /** A guest command with no exit code may have lost the end of its output (#3597). */
+    @Test
+    void textOfACommandWithNoExitCodeShowsNoLineThatMayBeCut() {
+        var b = new TailBuffer(80);
+        write(b, "cloning\nhttps://bob:hun");
+        assertEquals("cloning", b.text(-1).toString());
+        assertEquals("cloning\nhttps://bob:hun", b.text(1).toString(), "one that exited said all of it");
+    }
 }

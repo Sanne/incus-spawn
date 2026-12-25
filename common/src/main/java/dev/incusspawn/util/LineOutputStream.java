@@ -105,6 +105,17 @@ public final class LineOutputStream extends OutputStream {
         return line.substring(0, end);
     }
 
+    /**
+     * Drops the line held when the output was lost before its end: it may be cut inside a credential,
+     * unless it ends in blank space ({@link dev.incusspawn.config.Printed#unfinished}, #3597).
+     */
+    public void dropUnfinishedLine() {
+        var held = buf.toString(StandardCharsets.UTF_8);
+        if (held.isEmpty() || Character.isWhitespace(held.charAt(held.length() - 1))) return;
+        buf.reset();
+        cut = false;
+    }
+
     /** Flush any buffered partial line (a final line with no trailing newline). */
     @Override
     public void close() {
