@@ -571,13 +571,14 @@ public class MitmProxy {
         var namespaces = state.namespacesByDomain().forDomain(domain)
                 .stream().filter(inherited::contains).filter(proven::contains).toList();
         if (namespaces.isEmpty()) return null;
-        var secret = parentSecret();
-        if (secret == null) {
+        var secretState = parentSecretState();
+        if (secretState.secret() == null) {
             throw new dev.incusspawn.config.AccountResolver.UnknownAccountException(namespaces.getFirst(),
-                    dev.incusspawn.config.AccountResolver.INHERIT, InheritedProof.notNestedMessage(namespaces.getFirst()));
+                    dev.incusspawn.config.AccountResolver.INHERIT,
+                    InheritedProof.notNestedMessage(namespaces.getFirst(), secretState.filePresent(), secretState.file()));
         }
         // Never a namespace the caller did not prove: its own proof is what the parent's replaces.
-        return InheritedProof.Swap.of(secret, namespaces, state.placeholders());
+        return InheritedProof.Swap.of(secretState.secret(), namespaces, state.placeholders());
     }
 
     /** Why a request was refused for {@code e}, for the log: inheriting is never a missing account. */
@@ -600,7 +601,8 @@ public class MitmProxy {
      * -- never on the event loop. It changes on every start of the parent, which restarts this
      * proxy too, and when {@code isx shell} gives a running VM a new one (#1024).
      */
-    private volatile String parentSecret;
+    private volatile InheritedProof.ParentSecret parentSecret =
+            InheritedProof.ParentSecret.absent(java.nio.file.Path.of(CredentialProof.GUEST_PATH));
     private volatile long parentSecretReadAt;
     private final java.util.concurrent.atomic.AtomicBoolean parentSecretReadInFlight =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -612,7 +614,7 @@ public class MitmProxy {
 
     /** Blocking: the parent's secret, read again. */
     private void readParentSecret() {
-        readParentSecret(InheritedProof::parentSecret);
+        readParentSecret(InheritedProof::readParentSecret);
     }
 
     /**
@@ -622,16 +624,16 @@ public class MitmProxy {
      * The lock is held across a read of a tmpfs file, about once a second, always off the event loop.
      * The seam is the test's.
      */
-    void readParentSecret(Supplier<String> read) {
+    void readParentSecret(Supplier<InheritedProof.ParentSecret> read) {
         synchronized (parentSecretLock) {
             parentSecret = read.get();
             parentSecretReadAt = upstream.clock.nanoTime();
         }
     }
 
-    /** The held secret as it is, without the background read {@link #parentSecret()} may start. */
+    /** The held secret as it is, without the background read {@link #parentSecretState()} may start. */
     String heldParentSecret() {
-        return parentSecret;
+        return parentSecret.secret();
     }
 
     /**
@@ -639,7 +641,7 @@ public class MitmProxy {
      * finds it so uses it as it is, the next ones the new one. Not the watcher's alone, which a
      * proxy started some other way, or a watcher that ended, would leave never refreshed.
      */
-    private String parentSecret() {
+    private InheritedProof.ParentSecret parentSecretState() {
         if (upstream.clock.nanoTime() - parentSecretReadAt > PARENT_SECRET_MAX_AGE_NANOS
                 && vertx != null && parentSecretReadInFlight.compareAndSet(false, true)) {
             vertx.executeBlocking(() -> { readParentSecret(); return null; }, false)

@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -23,7 +24,7 @@ class ParentSecretOrderTest {
             var content = file.get();
             firstHasRead.countDown();
             await(firstMayStore);
-            return content;
+            return holding(content);
         }));
         first.start();
         firstHasRead.await();
@@ -31,7 +32,7 @@ class ParentSecretOrderTest {
         file.set("new");
         var second = new Thread(() -> proxy.readParentSecret(() -> {
             secondStarted.set(true);
-            return file.get();
+            return holding(file.get());
         }));
         second.start();
         second.join(200);
@@ -40,6 +41,10 @@ class ParentSecretOrderTest {
         first.join();
         second.join();
         assertEquals("new", proxy.heldParentSecret());
+    }
+
+    private static InheritedProof.ParentSecret holding(String secret) {
+        return new InheritedProof.ParentSecret(secret, true, Path.of("instance-secret"));
     }
 
     private static void await(CountDownLatch latch) {

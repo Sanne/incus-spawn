@@ -2,7 +2,9 @@ package dev.incusspawn.proxy;
 
 import dev.incusspawn.util.Eventually;
 import java.time.Duration;
+import java.time.Instant;
 import dev.incusspawn.incus.IncusClient;
+import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.buffer.Buffer;
@@ -32,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@code <ns>=inherit} (#1110): an isx running inside an isx instance presents that instance's
@@ -165,8 +168,15 @@ class InheritedProofProxyTest {
         return ",\"user.incus-spawn.account.github\":\"" + account + "\"";
     }
 
+    private record Answer(int status, String body) {}
+
     /** Sends {@code authorization} to {@code host}{@code path} through the proxy: its status. */
     private int send(String host, String path, String authorization) throws Exception {
+        return ask(host, path, authorization).status();
+    }
+
+    /** As {@link #send}, with the body too. */
+    private Answer ask(String host, String path, String authorization) throws Exception {
         var options = new RequestOptions()
                 .setMethod(HttpMethod.GET)
                 .setServer(SocketAddress.inetSocketAddress(proxy.mitmPort(), "127.0.0.1"))
@@ -175,7 +185,7 @@ class InheritedProofProxyTest {
                 .setURI(path);
         return client.request(options)
                 .compose(req -> req.putHeader("Authorization", authorization).send()
-                        .compose(resp -> resp.body().map(b -> resp.statusCode())))
+                        .compose(resp -> resp.body().map(b -> new Answer(resp.statusCode(), b.toString()))))
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
@@ -347,6 +357,44 @@ class InheritedProofProxyTest {
 
         // As for an account that is not configured: never the inner default instead
         assertEquals(502, send(API, "/user", "token " + INSTANCE_PROOF));
+        assertEquals(null, received.get("/user"));
+    }
+
+    /** {@code clock} with its monotonic reading held: the secret last read never grows old, however slow the test. */
+    private static ProxyClock standingStill(ProxyClock clock) {
+        var held = clock.nanoTime();
+        return new ProxyClock() {
+            @Override public long nanoTime() { return held; }
+            @Override public Instant now() { return clock.now(); }
+            @Override public long setTimer(Vertx vertx, long delayMillis, Handler<Long> handler) {
+                return clock.setTimer(vertx, delayMillis, handler);
+            }
+            @Override public boolean cancelTimer(Vertx vertx, long id) { return clock.cancelTimer(vertx, id); }
+        };
+    }
+
+    /**
+     * The refusal says what the last read off the event loop found, not what the disk holds now:
+     * the clock stands still, so no read runs between the change of the file and the request.
+     */
+    @Test
+    void aRefusalToInheritDoesNotReadTheDiskOnTheEventLoop() throws Exception {
+        serve(INNER_ACCOUNT, pinned("inherit"));
+        proxy.upstream.clock = standingStill(clock);
+        Files.delete(secretFile);
+        proxy.refreshNesting();
+        Files.writeString(secretFile, "not a secret\n");
+
+        var absent = ask(API, "/user", "token " + INSTANCE_PROOF);
+        assertEquals(502, absent.status());
+        assertTrue(absent.body().contains("there is no instance secret at " + secretFile), absent.body());
+
+        proxy.refreshNesting();
+        Files.delete(secretFile);
+
+        var malformed = ask(API, "/user", "token " + INSTANCE_PROOF);
+        assertEquals(502, malformed.status());
+        assertTrue(malformed.body().contains("cannot be read by this isx"), malformed.body());
         assertEquals(null, received.get("/user"));
     }
 
