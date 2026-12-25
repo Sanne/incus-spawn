@@ -101,8 +101,10 @@ class InteractiveShellTest {
     void aFailedTerminfoPropagationStillResetsTheTitle() {
         var daemon = new FakeIncusDaemon().container("dev", Map.of());
         var prep = IncusClient.ShellPrep.fromPrefetched(null, null, null, null, false, null);
+        var term = "isx-test-fail-title-" + System.nanoTime();
+        Terminfo.answer(term, t -> new Terminfo.Entry("source"));
         var said = RecordingOutput.during(() -> assertThrows(RuntimeException.class,
-                () -> new InteractiveShell(daemon.client()).session("dev", "agentuser", prep, ShellMenu.NONE, false, "xterm-kitty")));
+                () -> new InteractiveShell(daemon.client()).session("dev", "agentuser", prep, ShellMenu.NONE, false, term)));
         assertEquals(List.of(new Event(Kind.PUSH_WINDOW_TITLE, "isx:dev"), new Event(Kind.POP_WINDOW_TITLE, null)),
                 said.events());
     }
@@ -187,9 +189,11 @@ class InteractiveShellTest {
     void aTerminfoCheckThatNeverEndsIsKilledAndTheShellGoesOn() {
         // Root in the guest can block what isx runs there: the shell opens without the entry
         var daemon = new FakeIncusDaemon().container("box", Map.of()).execHangs("infocmp");
+        var term = "isx-test-hang-" + System.nanoTime();
+        Terminfo.answer(term, t -> new Terminfo.Entry("source"));
 
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(30), () -> InteractiveShell.propagateTerminfo(
-                daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300)), "box", "isx-test-term"));
+                daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300)), "box", term));
 
         assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
         assertEquals(1, daemon.execs().size(), "and nothing is installed after it");

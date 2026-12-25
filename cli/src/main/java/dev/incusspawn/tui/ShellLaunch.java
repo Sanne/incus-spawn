@@ -6,6 +6,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.ShellSession;
+import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.GuiPassthrough;
@@ -159,6 +160,8 @@ final class ShellLaunch {
      * entered instead (a joined task's conversation, #1509).
      */
     private void shellInto(ActionContext target, String commandOverride, boolean commandOnly, ShellSession session) {
+        // Begun here so it runs beside the preparation: the shell waits for the host's answer
+        Terminfo.fromHost(System.getenv("TERM"));
         var name = target.name();
         var machineType = target.machineType();
         // Read after repairBeforeUse, so a VM it just reassigned is seen to owe its file

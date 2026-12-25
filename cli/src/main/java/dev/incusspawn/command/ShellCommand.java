@@ -7,6 +7,7 @@ import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.NoTerminalForShellException;
 import dev.incusspawn.incus.ShellSession;
+import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.mcp.TaskJoin;
 import dev.incusspawn.tool.ActionResolver;
@@ -73,6 +74,8 @@ public class ShellCommand extends BaseCommand {
         if (!IncusClient.hasTerminal()) throw new NoTerminalForShellException(name);
         var incus = RuntimeServices.incus();
 
+        // Begun here so it runs beside the preparation: the shell waits for the host's answer
+        Terminfo.fromHost(System.getenv("TERM"));
         var prepared = InstancePrep.prepareShellWithMetadata(incus, name);
         if (prepared == null) {
             return CommandResult.valueOf(1);

@@ -15,6 +15,7 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
@@ -261,6 +262,8 @@ class WorkshopLaunch {
     /** Gives the person the agent: {@code command} as the agent, in the instance's terminal. False when the instance could not be readied. */
     boolean attach(InstanceName instance, String command) {
         var incus = incus();
+        // Begun here so it runs beside the preparation: the shell waits for the host's answer
+        Terminfo.fromHost(System.getenv("TERM"));
         var prepared = InstancePrep.prepareInstanceWithMetadata(incus, instance.value());
         if (prepared == null) return false;
         var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(), RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));

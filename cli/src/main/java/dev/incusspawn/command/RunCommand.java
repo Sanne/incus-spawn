@@ -4,6 +4,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ActionResult;
@@ -45,6 +46,8 @@ public class RunCommand extends BaseCommand {
     protected CommandResult doExecute() throws Exception {
         var incus = RuntimeServices.incus();
 
+        // Begun here so it runs beside the preparation: the shell waits for the host's answer
+        Terminfo.fromHost(System.getenv("TERM"));
         var prepared = InstancePrep.prepareInstanceWithMetadata(incus, name);
         if (prepared == null) {
             return CommandResult.valueOf(1);

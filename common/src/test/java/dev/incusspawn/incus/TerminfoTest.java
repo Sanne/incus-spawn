@@ -77,50 +77,53 @@ class TerminfoTest {
 
     @Test
     void aSecondShellIntoTheSameInstanceAsksItNothing() {
-        // The guest has the entry: the first shell's infocmp exits 0, and no second one runs
+        // The guest checks and installs in one exec, and no second one runs for the same instance
         var daemon = new FakeIncusDaemon().container("box", Map.of()).servesExecs();
         var id = "uuid-" + System.nanoTime();
-        InteractiveShell.propagateTerminfo(daemon.client(), "box", id, "isx-test-term");
+        var term = "isx-test-term-" + System.nanoTime();
+        Terminfo.answer(term, t -> new Terminfo.Entry("source"));
+        InteractiveShell.propagateTerminfo(daemon.client(), "box", id, term);
         assertEquals(1, daemon.execs().size());
 
-        InteractiveShell.propagateTerminfo(daemon.client(), "box", id, "isx-test-term");
+        InteractiveShell.propagateTerminfo(daemon.client(), "box", id, term);
         assertEquals(1, daemon.execs().size(), "the guest was already seen holding it: " + daemon.execs());
 
         // Another instance under the same name, or one with no id, is asked again
-        InteractiveShell.propagateTerminfo(daemon.client(), "box", id + "-again", "isx-test-term");
-        InteractiveShell.propagateTerminfo(daemon.client(), "box", null, "isx-test-term");
+        InteractiveShell.propagateTerminfo(daemon.client(), "box", id + "-again", term);
+        InteractiveShell.propagateTerminfo(daemon.client(), "box", null, term);
         assertEquals(3, daemon.execs().size());
     }
 
     /**
-     * A guest without the entry, while the host's read failed: nothing is installed, and the next
-     * shell asks again rather than taking the failure for "the host has none" for the whole session.
+     * When the host has no entry (or the read failed), no guest exec is run at all; only a real
+     * NoEntry is remembered so a transient host failure is retried on the next shell.
      */
     @Test
-    void aGuestIsNotRememberedOnAFailedHostRead() {
-        var daemon = new FakeIncusDaemon().container("box", Map.of()).execExit("infocmp", 1);
+    void aGuestIsNotAskedWhenTheHostHasNoEntryOrFailedToRead() {
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).servesExecs();
         var id = "uuid-" + System.nanoTime();
         var unread = "isx-test-host-unread-" + System.nanoTime();
         InteractiveShell.propagateTerminfo(daemon.client(), "box", id, unread, t -> new Terminfo.Unread());
-        assertEquals(1, daemon.execs().size(), "the check alone: there is nothing to install");
+        assertEquals(0, daemon.execs().size(), "no guest exec when host read failed");
         assertFalse(Terminfo.known(id, unread));
 
         // infocmp saying the host has none is remembered: no later shell could give it either
         var none = "isx-test-host-none-" + System.nanoTime();
         InteractiveShell.propagateTerminfo(daemon.client(), "box", id, none, t -> new Terminfo.NoEntry());
+        assertEquals(0, daemon.execs().size(), "no guest exec when host has no entry");
         assertTrue(Terminfo.known(id, none));
     }
 
     @Test
-    void aGuestWhoseCheckFailedIsAskedAgain() {
-        // The guest lacks it and the tic fails: nothing is remembered, so the next shell tries again
+    void aGuestWhoseCheckAndInstallFailedIsAskedAgainInOneExec() {
+        // The combined infocmp || tic exec fails: nothing is remembered, so the next shell tries again
         var term = "isx-test-install-fails-" + System.nanoTime();
         Terminfo.answer(term, t -> new Terminfo.Entry("source"));
-        var daemon = new FakeIncusDaemon().container("box", Map.of()).execExit("infocmp", 1).execExit("tic", 1);
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).execExit("tic", 1);
         var id = "uuid-" + System.nanoTime();
         InteractiveShell.propagateTerminfo(daemon.client(), "box", id, term);
-        assertEquals(2, daemon.execs().size(), "the check, then the install");
+        assertEquals(1, daemon.execs().size(), "combined check and install in one exec");
         InteractiveShell.propagateTerminfo(daemon.client(), "box", id, term);
-        assertEquals(4, daemon.execs().size());
+        assertEquals(2, daemon.execs().size());
     }
 }
