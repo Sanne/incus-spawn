@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 
 /**
  * A proxy's {@code /health} on {@code 127.0.0.1}, answering as a healthy proxy of this very build
@@ -19,17 +21,17 @@ public final class HealthEndpoint implements AutoCloseable {
     private final HttpServer server;
     private final AtomicInteger asked = new AtomicInteger();
 
-    private HealthEndpoint(byte[] body, Duration delay) throws IOException {
+    private HealthEndpoint(IntFunction<byte[]> answer, Duration delay) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/health", exchange -> {
-            asked.incrementAndGet();
+            var body = answer.apply(asked.incrementAndGet());
             try {
                 Thread.sleep(delay);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            exchange.sendResponseHeaders(200, body.length);
-            exchange.getResponseBody().write(body);
+            exchange.sendResponseHeaders(body == null ? 503 : 200, body == null ? -1 : body.length);
+            if (body != null) exchange.getResponseBody().write(body);
             exchange.close();
         });
         // A request does not wait for a slow answer to the one before it
@@ -54,12 +56,22 @@ public final class HealthEndpoint implements AutoCloseable {
 
     /** As {@link #serve}, answering {@code body} with a 200. */
     public static HealthEndpoint serving(byte[] body) throws IOException {
-        return new HealthEndpoint(body, Duration.ZERO);
+        return new HealthEndpoint(nth -> body, Duration.ZERO);
     }
 
     /** As {@link #serving}, each answer only after {@code delay}, as a proxy on a busy host gives it. */
     public static HealthEndpoint servingAfter(Duration delay, byte[] body) throws IOException {
-        return new HealthEndpoint(body, delay);
+        return new HealthEndpoint(nth -> body, delay);
+    }
+
+    /**
+     * A proxy that just started: its {@code nth} answer is the first that says its DNS is set up,
+     * and those numbered in {@code failed} are no healthy answer.
+     */
+    static HealthEndpoint dnsConfiguredFromAnswer(int nth, Integer... failed) throws IOException {
+        var failures = Set.of(failed);
+        return new HealthEndpoint(n -> failures.contains(n) ? null : ("{\"status\":\"ok\",\"dnsConfigured\":" + (n >= nth) + "}")
+                .getBytes(StandardCharsets.UTF_8), Duration.ZERO);
     }
 
     /** How many times {@code /health} was asked. */
