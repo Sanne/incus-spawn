@@ -410,6 +410,8 @@ The PR is checked again just before the deploy, which leaves a window of seconds
 It deploys only for a PR whose author is `OWNER`, `MEMBER` or `COLLABORATOR`, from this repository or the author's own fork.
 That gives up previews for outside contributors: their HTML would be served on the project's `pages.dev` address and linked from a comment on the repository, which is a phishing page under the project's name.
 Such a PR can still be checked by building it locally (`site/build.sh`).
+`preview-cleanup.yml` deletes a closed PR's deployments through Cloudflare's API rather than with `wrangler`, whose listing asks for the first page alone, so an older preview would stay public (#3615).
+It also runs no npm package beside the token, and a listing that fails fails the job rather than passing with nothing deleted.
 `PreviewWorkflowTest` holds these invariants.
 
 ## The Mac Mini runs the trusted macOS jobs
