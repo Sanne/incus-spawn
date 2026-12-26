@@ -340,4 +340,34 @@ class TaskChangedNotificationTest {
         call("destroy_instance", "{\"instance\":\"" + task.instance() + "\"}");
         assertEquals(List.of("running", "finished"), states());
     }
+
+    @Test
+    void theWatchersWaitEndsWithSomethingToReport() throws Exception {
+        initialize(true);
+        delegate();
+        assertFalse(tasks.untilWatchedEnds(1), "still running");
+        guest = "finished";
+        assertTrue(tasks.untilWatchedEnds(60_000), "it ended");
+        assertFalse(backend.execLimits.isEmpty(), "a guest that never answers must not hold a wait's exec for good");
+        rounds(false, 1);
+        assertEquals(List.of("running", "finished"), states());
+        assertEquals(0, changes().getLast().path("exit_code").asInt(-1), "the round's read has the exit code");
+        assertFalse(tasks.untilWatchedEnds(1), "nothing left to wait for");
+    }
+
+    @Test
+    void aTaskLaunchedDuringTheWatchersWaitJoinsIt() throws Exception {
+        initialize(true);
+        var ended = new java.util.concurrent.CompletableFuture<Boolean>();
+        Thread.ofVirtual().start(() -> {
+            try {
+                ended.complete(tasks.untilWatchedEnds(60_000));
+            } catch (InterruptedException e) {
+                ended.completeExceptionally(e);
+            }
+        });
+        delegate();
+        guest = "finished";
+        assertTrue(ended.get(20, java.util.concurrent.TimeUnit.SECONDS));
+    }
 }

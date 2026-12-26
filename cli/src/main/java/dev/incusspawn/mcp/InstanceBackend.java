@@ -247,6 +247,9 @@ interface InstanceBackend {
     /** Run a script as agentuser in a login shell. */
     int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr);
 
+    /** {@link #exec}, killed once {@code limit} has passed and given up on shortly after (throwing). */
+    int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit);
+
     /**
      * Run one of isx's own read-only scripts as agentuser, but without a login shell (nothing
      * the user's profile does runs first), killed once {@code limit} has passed and given up on

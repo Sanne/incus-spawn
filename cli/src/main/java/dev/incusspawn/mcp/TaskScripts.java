@@ -422,6 +422,38 @@ final class TaskScripts {
         return sb.append("exit 0").toString();
     }
 
+    /** A line of {@link #untilOneEnds}: the states printed since the last one are a whole reading. */
+    static final String READ = "read";
+    /** The last line of {@link #untilOneEnds}: nothing follows, so its stdin may be closed. */
+    static final String END = "end";
+
+    /**
+     * {@link #states}, then, if every task runs, block until the first of their units' main
+     * processes ends, {@code seconds} have passed or stdin ends, and read the states again. After
+     * each reading a line {@link #READ}, and {@link #END} at the end. It does not block without
+     * util-linux's {@code waitpid} or while a unit has no main process (it has just ended, or a
+     * cancel is sweeping), so a caller that still sees every task running asks again later.
+     *
+     * <p>Stdin carries nothing: its end says that nobody waits any more, isx being gone included.
+     * It is kept on descriptor 4, away from {@code sudo}, which would read it.
+     */
+    static String untilOneEnds(Collection<String> taskIds, int seconds) {
+        var sb = new StringBuilder("exec 4<&0 < /dev/null; isx_read() { u=; e=; ");
+        for (var id : taskIds) {
+            sb.append("D=").append(dir(id)).append("; id=").append(id).append("; ").append(RUN_STATE)
+                    .append("echo $id $s; if [ $s = running ]; then u=\"$u ").append(UNIT_PREFIX).append("$id-$n\"; else e=1; fi; ");
+        }
+        return sb.append("echo ").append(READ).append("; }; isx_read; ")
+                .append("if [ -z \"$e\" ] && command -v waitpid > /dev/null; then ")
+                // One line per unit, 0 for one without a main process
+                .append("p=$(sudo -n systemctl show -p MainPID --value $u 2>/dev/null); p=$(echo $p); ")
+                .append("case \" $p \" in '  '|*' 0 '*|*[!0-9\\ ]*) ;; *) ")
+                .append("waitpid --timeout ").append(seconds).append(" --count 1 $p > /dev/null 2>&1 & w=$!; ")
+                .append("( read -r _ <&4; kill $w ) > /dev/null 2>&1 & h=$!; ")
+                .append("wait $w; kill $h 2>/dev/null; wait $h; isx_read;; esac; fi; echo ").append(END).append("; exit 0")
+                .toString();
+    }
+
     /** Where in {@code $D} {@link #cancel} stamps the time it started cancelling run {@code $n}. */
     private static final String CANCEL_STAMP = "cancelling-$n";
 

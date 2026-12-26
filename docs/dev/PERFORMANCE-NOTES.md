@@ -3294,3 +3294,20 @@ The harness was a small standalone program kept outside the repository.
 The native calls' cost is linking them, once per process; the `stty` column's second row includes what starting a first process costs a JVM.
 A whole `isx shell` on a JVM on Linux aarch64, to a usable prompt, 30 interleaved runs each: 362 ms median (p90 398) with `stty`, 374 ms (p90 448) with the native calls, which is within the noise.
 So a JVM install keeps `stty` (design/terminal.md "Interactive shell resize and status bar rendering").
+
+## Waiting for a task in the guest, against the two-second poll (issue #3745)
+
+Measured 2026-12-26 in an isx instance (aarch64, 6 CPUs, kernel 7.3.9), Incus 6.23 nested in it, Fedora 45 containers with util-linux 2.42.4, JVM.
+A harness called `Tasks.await` and `Tasks.awaitAny` against real tasks that slept 2.3 to 3.7 s and then wrote the time.
+"Late" is from that moment to the call's return, the final status read of `task_status` included.
+`main` is at 1762d0c2a.
+
+| Wait | Late, `main` | Late, blocking | Execs, `main` | Execs, blocking |
+|---|---|---|---|---|
+| `task_status`, five tasks | 543 to 1857 ms | 59 to 122 ms | 4 | 2 |
+| `wait_any` over three instances, three runs | 869 to 1683 ms | 27 to 35 ms | 9 | 3 |
+
+- `main`'s execs grow with the wait, one per instance every two seconds; the blocking wait's do not.
+- With three execs blocked the process held 12 to 13 more sockets than before the wait, some of its requests on connections it already had open.
+- A cancelled wait returned at once and left no `waitpid` in the guests, and neither did a `kill -9` of the waiting process.
+- Not measured: a Mac, where each connection crosses the VM's tunnel.
