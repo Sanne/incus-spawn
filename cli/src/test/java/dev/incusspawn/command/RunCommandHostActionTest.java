@@ -2,12 +2,12 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.ImageDef;
-import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.HostIntegration;
+import dev.incusspawn.lifecycle.HostReads;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Eventually;
@@ -72,7 +72,7 @@ class RunCommandHostActionTest {
             var integrations = HostIntegration.startedInBackground(
                     List.of(new RegistersWhenAwaited(said, registered)), incus, InstanceName.of(NAME), instance);
             try {
-                var result = command.run(incus, new InstancePrep.Prepared(TEMPLATE, instance, null, integrations, SpawnConfig.load()));
+                var result = command.run(incus, new InstancePrep.Prepared(TEMPLATE, instance, null, integrations, HostReads.forActions()));
                 assertEquals(CommandResult.SUCCESS, result, () -> "the action ran before the registration: " + said.warnings());
             } finally {
                 integrations.finish(said);

@@ -105,12 +105,14 @@ class InstancePrepTest {
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(moves);
             lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(InstanceName.of(NAME)),
-                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
+                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any()))
                     .thenThrow(new IllegalStateException("re-read"));
             lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(InstanceName.of(NAME)),
                     org.mockito.ArgumentMatchers.any(io.hyperfoil.tools.jjq.value.JqValue.class),
-                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
+                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any()))
                     .thenThrow(new IllegalStateException("reused"));
             return assertThrows(IllegalStateException.class, () -> InstancePrep.repairBeforeUse(daemon.client(),
                     InstanceName.of(NAME), MachineType.CONTAINER, notices(RecordingOutput.QUIET))).getMessage();
@@ -199,7 +201,7 @@ class InstancePrepTest {
                 Metadata.PARENT, "dev-template", Metadata.STATIC_IP, "10.166.11.99"));
         var incus = daemon.client();
         var prepared = new InstancePrep.Prepared("dev-template", incus.instanceMetadata(NAME), "the bridge overlaps a route",
-                dev.incusspawn.lifecycle.HostIntegration.Pending.NONE, dev.incusspawn.config.SpawnConfig.load());
+                dev.incusspawn.lifecycle.HostIntegration.Pending.NONE, dev.incusspawn.lifecycle.HostReads.forActions());
         daemon.clearRequests();
 
         assertEquals("the bridge overlaps a route", prepared.shell(prepared.resolver(incus), NAME).prep().subnetDiagnostic(), "isx shell");

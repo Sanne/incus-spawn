@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.lifecycle.TempHome;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -209,6 +210,9 @@ class ProofTokenTest {
 
             var declared = ProofToken.declared().stream().map(ProofToken.Placeholder::env).toList();
             assertTrue(declared.contains("GH_TOKEN"), declared.toString());
+            // A shell's start shares the loader its actions resolve through, which reads the project (#3637)
+            assertEquals(declared, ProofToken.declaredInBackground(SpawnConfig::load, ToolDefLoader::new).join()
+                    .placeholders().stream().map(ProofToken.Placeholder::env).toList());
         } finally {
             try (var walk = java.nio.file.Files.walk(project)) {
                 for (var path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
@@ -238,7 +242,8 @@ class ProofTokenTest {
                   - ~
                 """);
 
-        var declared = ProofToken.declaredInBackground().join();
+        var declared = ProofToken.declaredInBackground(SpawnConfig::load,
+                () -> ToolDefLoader.withoutProjectTools(SpawnConfig.load().getSearchPaths())).join();
 
         assertTrue(declared.placeholders().isEmpty(), "the broken search path gave no placeholders");
         assertEquals("sso", dev.incusspawn.config.AccountResolver.effectiveAccount(
