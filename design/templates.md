@@ -1258,7 +1258,13 @@ The pinned cache lives beside the unpinned one (`skills-pinned/`), never inside 
 These are subtracted from the current image's package list so derived images only install what's new.
 The build logs both the count being installed and the count already present in ancestors.
 
-**DNF cache sharing**: During builds, a persistent cache is mounted into the build instance at `/var/cache/libdnf5` so downloaded RPMs and metadata are reused across builds.
+**DNF cache sharing**: During builds, `isx update-all` and `isx project update`, a persistent cache is mounted into the stopped build or update copy at `/var/cache/libdnf5` so downloaded RPMs and metadata are reused across builds and template updates.
+Without it, `isx update-all` re-downloaded the same updates for every template in a chain and left each template's own copy of `/var/cache/libdnf5` baked into its rootfs.
+The volume also keeps metadata that has gone stale, which a discarded update's copy used to take with it, so an update whose `dnf update` fails clears the metadata and retries once with `--refresh`, as a build's dnf steps do.
+It does not retry once the rpm transaction began, since the retry could find nothing left to do and publish half-updated packages.
+An update removes the device whatever its attach reported, since Incus may have applied a request whose answer was lost.
+When the running copy refuses the removal, the update tries again once the copy is stopped, and it is discarded only if that fails too: a template with the device would pass it on to every branch.
+`isx project update` removes it right after the system update, so the project's pre-build runs without the volume every build shares, unless the running copy refused the removal; what this gives up is that a pre-build running `dnf install` downloads its packages itself.
 On every platform the cache is a custom Incus storage volume (`dnf-cache`) on the CoW pool, which works for both instance types: containers get a bind mount, VMs get it over virtiofs.
 VMs are included because each VM build otherwise re-downloads the full repo metadata on its first dnf run (~20s).
 The volume is attached before the build instance starts (`attachDnfCache`; see design/host-resources.md "Devices are attached before start"), which keeps it out of a VM's 8 hotplug slots.
@@ -1278,6 +1284,7 @@ Its probe takes the lock for an instant, so a build starting in that instant is 
 The package **install/upgrade** paths (and the VM rootfs dependency install, which runs only when `growpart`/`resize2fs`/`xfs_growfs` are missing: the prebaked VM image ships them, and a no-op dnf install still costs seconds of metadata loading) use `--setopt=keepcache=true` so downloaded RPMs persist, `--setopt=metadata_expire=3600` (1 hour) so repeated builds within that window skip metadata downloads, and `--setopt=max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to parallelize the download phase.
 The rpm transaction itself is serial.
 These shared flags are added by `BuildProgress.dnfCommand(...)`, the fixed ones from `DNF_STATIC_OPTS`.
+A build also passes `tsflags=nodocs`, but a template update does not (`dnfUpdateCommand`): upgrading a package without its docs deletes the ones a project's pre-build installed, and installing it again does not bring them back.
 Repo-management calls that download nothing (`dnf copr enable`, `dnf clean`) run plain `dnf` — the cache/download flags don't apply to them.
 `dnf copr` is a dnf5 plugin isx's base images do not ship (stock Fedora does), so a layer that enables a COPR repo first installs `dnf5-command(copr)` through `dnfCommand(...)` (#1736).
 An `rpm -q --whatprovides` check skips that install when the plugin is present, since a no-op dnf install still costs seconds of metadata loading.

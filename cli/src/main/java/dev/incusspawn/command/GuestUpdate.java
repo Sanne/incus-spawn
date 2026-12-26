@@ -7,9 +7,11 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.util.BuildOutput;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -62,6 +64,18 @@ final class GuestUpdate {
      */
     static final String EMPTY_TMP_SCRIPT = "find /tmp /var/tmp -xdev -mindepth 1 -delete";
 
+    /**
+     * Removes any DNF cache that landed on the template's own rootfs (when the shared cache volume
+     * was unavailable or dropped at start) and empties /tmp and /var/tmp. Refuses to touch
+     * {@link GuestProvisioning#DNF_CACHE_PATH} while it is a mount point so a still-mounted shared
+     * volume is never wiped.
+     */
+    static final String CLEAN_CACHES_SCRIPT =
+            "if mountpoint -q " + GuestProvisioning.DNF_CACHE_PATH + "; then "
+                    + "echo 'Warning: DNF cache volume still mounted, not cleaning it' >&2; "
+                    + "else dnf clean all; rm -rf " + GuestProvisioning.DNF_CACHE_PATH + "; fi; "
+                    + EMPTY_TMP_SCRIPT;
+
     private GuestUpdate() {
     }
 
@@ -90,6 +104,14 @@ final class GuestUpdate {
     }
 
     /**
+     * The {@code dnf update} command line, sharing the build's download/cache options but not its
+     * {@code nodocs}, which would delete the docs of every package it upgrades.
+     */
+    static String[] systemUpdateCommand() {
+        return BuildProgress.dnfUpdateCommand("update", "-y");
+    }
+
+    /**
      * Drops the copy's flushes for every command isx runs in it as root from here to
      * {@link #restoreFlushes}, then runs the system update. A preparation that throws is a failed
      * step, so {@code update-all} goes on to its other templates, and never one run with the
@@ -103,7 +125,97 @@ final class GuestUpdate {
             return false;
         }
         BuildOutput.stepStart("Running system updates");
-        return finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("dnf", "update", "-y").captureEnds().orThrow(), "dnf update -y");
+        var command = systemUpdateCommand();
+        var result = asRoot(incus, name, command);
+        if (!result.success() && !mayHaveChangedPackages(result)) {
+            // The shared volume's metadata outlives a discarded copy, so a stale one would fail every
+            // re-run too: drop it and retry once, as a build's dnf steps do
+            BuildOutput.stepProgress("retrying with --refresh");
+            asRoot(incus, name, "sh", "-c", BuildProgress.DNF_CLEAN_METADATA);
+            result = asRoot(incus, name, BuildProgress.refreshing(command));
+        }
+        return finish(result, "dnf update -y");
+    }
+
+    /**
+     * What dnf5 prints once its rpm transaction began. A long output loses its middle, so each of the
+     * transaction's own progress lines counts, unlike a download's, which starts with the package.
+     */
+    private static final Pattern TRANSACTION_BEGAN = Pattern.compile("(?m)^Running transaction"
+            + "|^\\[ *\\d+/\\d+] (?:Verify package files|Prepare transaction|Upgrading |Installing |Reinstalling "
+            + "|Downgrading |Removing |Replacing |Cleanup )");
+
+    /**
+     * Whether a failed {@code dnf update} may have left the packages half updated: its transaction
+     * began, or how it ended is unknown. A retry could then find nothing to do and pass, and the
+     * damaged copy would replace the template.
+     */
+    private static boolean mayHaveChangedPackages(IncusClient.ExecResult failed) {
+        return failed.exitCode() < 0
+                || TRANSACTION_BEGAN.matcher(failed.stdout().forParsing()).find()
+                || TRANSACTION_BEGAN.matcher(failed.stderr().forParsing()).find();
+    }
+
+    private static IncusClient.ExecResult asRoot(IncusClient incus, String name, String... command) {
+        return GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root(command).captureEnds().orThrow();
+    }
+
+    /**
+     * Attaches the shared DNF cache volume to a stopped update copy before it starts, warning when
+     * it is unavailable. Even then the device may be on the copy, so every update detaches it.
+     */
+    static void attachDnfCache(IncusClient incus, InstanceName copy) {
+        GuestProvisioning.warnDnfCacheUnavailable(new GuestProvisioning(incus).attachDnfCache(copy.value()));
+    }
+
+    /**
+     * Unmounts and removes the shared DNF cache device from a running copy; nothing to do when it
+     * has none. A failure is not reported, since a stopped instance accepts a removal that a
+     * running one can refuse (#2817): the caller then tries {@link #detachDnfCacheOnceStopped}.
+     *
+     * @return whether the copy no longer has the device
+     */
+    static boolean detachDnfCache(IncusClient incus, InstanceName copy, MachineType machineType) {
+        try {
+            new GuestProvisioning(incus).unmountDnfCache(copy.value(), machineType);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Removes the shared DNF cache device from a stopped copy that {@link #detachDnfCache} did not
+     * free of it. A failure is a failed step, so no template is published with the device: its
+     * branches would copy it, and hold the volume against {@code isx clean dnf}.
+     */
+    static boolean detachDnfCacheOnceStopped(IncusClient incus, InstanceName copy) {
+        try {
+            incus.deviceRemove(copy.value(), DnfCacheDevice.NAME);
+            return true;
+        } catch (RuntimeException e) {
+            BuildOutput.warn(format("Could not detach the shared DNF cache from %s: %s", copy, lines(e.getMessage())),
+                    TerminalText.literal("The update is discarded, so the template does not keep the cache attached."));
+            return false;
+        }
+    }
+
+    /**
+     * Cleans any rootfs DNF cache (when the shared cache volume is not mounted) and empties /tmp
+     * and /var/tmp. Not a step that fails: a leftover it cannot remove is no reason to keep the
+     * old template, so it is only warned about.
+     */
+    static void cleanCaches(IncusClient incus, InstanceName name) {
+        try {
+            var result = GuestExec.in(incus, name.value()).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", CLEAN_CACHES_SCRIPT).captureEnds().orThrow();
+            if (!result.success()) {
+                BuildOutput.warn(format("Could not clean caches in %s; what is left there stays in the template.", name),
+                        TerminalText.guest(result.stderr().scrubbed().strip()));
+            }
+        } catch (RuntimeException e) {
+            BuildOutput.warn(format("Could not clean caches in %s; what is left there stays in the template.", name),
+                    lines(e.getMessage()));
+        }
     }
 
     /**

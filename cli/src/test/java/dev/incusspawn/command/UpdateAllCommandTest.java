@@ -33,6 +33,7 @@ class UpdateAllCommandTest {
     private static final String NAME = "tpl-test";
     /** Where the update runs: a copy that replaces the template once it succeeded (#1760). */
     private static final String COPY = NAME + "-rebuilding";
+    private static final String[] DNF_UPDATE = GuestUpdate.systemUpdateCommand();
 
     private final List<String> guestScripts = new ArrayList<>();
     /** Each command run as root, joined with spaces, in order. */
@@ -232,7 +233,7 @@ class UpdateAllCommandTest {
             registry.refresh();
             servedDuringUpdate.add(registry.lookup(config.pathText(Metadata.STATIC_IP, "")));
             return OK;
-        }).when(incus).shellExec(COPY, "dnf", "update", "-y");
+        }).when(incus).shellExec(COPY, DNF_UPDATE);
         var delivered = new ArrayList<Map<String, String>>();
         doAnswer(inv -> {
             delivered.add(inv.getArgument(3));
@@ -271,7 +272,7 @@ class UpdateAllCommandTest {
             daemon.instance(COPY, "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, MARK, "updated",
                     Metadata.UNTRUSTED_LINEAGE, daemon.instance(COPY).path("config").pathText(Metadata.UNTRUSTED_LINEAGE, "")));
             return OK;
-        }).when(incus).shellExec(COPY, "dnf", "update", "-y");
+        }).when(incus).shellExec(COPY, DNF_UPDATE);
         return incus;
     }
 
@@ -365,7 +366,7 @@ class UpdateAllCommandTest {
 
         var order = inOrder(incus);
         order.verify(incus).configSet(COPY, GuestFlushes.PRELOAD_KEY, GuestFlushes.LIBRARY);
-        order.verify(incus).shellExec(COPY, "dnf", "update", "-y");
+        order.verify(incus).shellExec(COPY, DNF_UPDATE);
         order.verify(incus).configUnset(COPY, GuestFlushes.PRELOAD_KEY);
         order.verify(incus).shellExec(COPY, "sh", "-c", "rpm -e --quiet libeatmydata 2>/dev/null; mountpoint -q /var/cache/libdnf5 || rm -f /var/cache/libdnf5/*/packages/libeatmydata-*.rpm; sync -f /");
         order.verify(incus).stop(COPY);
@@ -450,7 +451,7 @@ class UpdateAllCommandTest {
                 System.out.println("updating");
                 Thread.sleep(60_000);
                 return OK;
-            }).when(incus).shellExec(COPY, "dnf", "update", "-y");
+            }).when(incus).shellExec(COPY, DNF_UPDATE);
             update(incus);
         }
 
@@ -726,7 +727,7 @@ class UpdateAllCommandTest {
     @Test
     void aFailedUpdateRevokesItsGrant() {
         var incus = incus();
-        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "dnf", "update", "-y");
+        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, DNF_UPDATE);
         var cleared = clearedProofCaches(incus);
 
         assertThrows(IncusException.class, () -> update(incus));
@@ -833,7 +834,7 @@ class UpdateAllCommandTest {
 
         var said = RecordingOutput.during(() -> assertEquals(1, updateBothWith(incus)));
 
-        verify(incus).shellExec(NEXT_COPY, "dnf", "update", "-y");
+        verify(incus).shellExec(NEXT_COPY, DNF_UPDATE);
         assertRevoked(NEXT);
         assertFalse(warnings(said).contains("re-run"), "a re-run is refused the same way: " + warnings(said));
     }
@@ -852,9 +853,9 @@ class UpdateAllCommandTest {
 
         RecordingOutput.during(() -> assertEquals(1, updateBothWith(incus)));
 
-        verify(incus, never()).shellExec(COPY, "dnf", "update", "-y");
+        verify(incus, never()).shellExec(COPY, DNF_UPDATE);
         assertFalse(incus.exists(COPY), "the failed update is discarded");
-        verify(incus).shellExec(NEXT_COPY, "dnf", "update", "-y");
+        verify(incus).shellExec(NEXT_COPY, DNF_UPDATE);
     }
 
     /** A guest that did not take its pinned address has no network at all: its update fails, the next one runs. */
@@ -866,8 +867,8 @@ class UpdateAllCommandTest {
 
         var said = RecordingOutput.during(() -> assertEquals(1, updateBothWith(incus)));
 
-        verify(incus, never()).shellExec(COPY, "dnf", "update", "-y");
-        verify(incus).shellExec(NEXT_COPY, "dnf", "update", "-y");
+        verify(incus, never()).shellExec(COPY, DNF_UPDATE);
+        verify(incus).shellExec(NEXT_COPY, DNF_UPDATE);
         assertRevoked(NAME);
         assertRevoked(NEXT);
         assertTrue(failedSteps(said).contains("its DHCP client got"), failedSteps(said));
@@ -895,7 +896,7 @@ class UpdateAllCommandTest {
     @Test
     void aTemplateIsStoppedWhenAGuestStepThrows() {
         var incus = incus();
-        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "dnf", "update", "-y");
+        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, DNF_UPDATE);
 
         assertThrows(IncusException.class, () -> update(incus));
 
@@ -979,14 +980,14 @@ class UpdateAllCommandTest {
         assertEquals(0, update(incus));
         var order = inOrder(incus);
         order.verify(incus).execInContainer(COPY, "agentuser", GuestUpdate.GIT_FETCH_SCRIPT);
-        order.verify(incus).shellExec(COPY, "sh", "-c", GuestUpdate.EMPTY_TMP_SCRIPT);
+        order.verify(incus).shellExec(COPY, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
         order.verify(incus).stop(COPY);
     }
 
     @Test
     void aTmpThatCannotBeEmptiedDoesNotFailTheUpdate() {
         var incus = incus();
-        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "sh", "-c", GuestUpdate.EMPTY_TMP_SCRIPT);
+        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
         assertEquals(0, update(incus));
         verify(incus).stop(COPY);
     }
@@ -999,10 +1000,61 @@ class UpdateAllCommandTest {
     @Test
     void aFailedSystemUpdateFailsTheCommand() {
         var incus = incus();
-        doReturn(new IncusClient.ExecResult(1, "", "Failed to download metadata"))
-                .when(incus).shellExec(COPY, "dnf", "update", "-y");
+        var failed = new IncusClient.ExecResult(1, "", "Failed to download metadata");
+        doReturn(failed).when(incus).shellExec(COPY, DNF_UPDATE);
+        doReturn(failed).when(incus).shellExec(COPY, BuildProgress.refreshing(DNF_UPDATE));
 
         assertEquals(1, update(incus));
+    }
+
+    /** The shared cache's metadata outlives a discarded copy, so a stale one would fail every re-run as well. */
+    @Test
+    void aSystemUpdateThatFailsOnStaleMetadataIsRetriedWithFreshMetadata() {
+        var incus = incus();
+        doReturn(new IncusClient.ExecResult(1, "", "404 for foo-1.rpm")).when(incus).shellExec(COPY, DNF_UPDATE);
+
+        assertEquals(0, update(incus));
+
+        var order = inOrder(incus);
+        order.verify(incus).shellExec(COPY, DNF_UPDATE);
+        order.verify(incus).shellExec(COPY, "sh", "-c", "dnf clean metadata");
+        order.verify(incus).shellExec(COPY, BuildProgress.refreshing(DNF_UPDATE));
+        order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+    }
+
+    /** An upgrade without docs deletes those the old version installed, such as a pre-build's man pages. */
+    @Test
+    void aSystemUpdateAndItsRetryKeepThePackagesDocs() {
+        var incus = incus();
+        var updates = new ArrayList<String>();
+        doAnswer(inv -> {
+            var command = String.join(" ", (String[]) inv.getRawArguments()[1]);
+            if (!command.endsWith(" update -y")) return OK;
+            updates.add(command);
+            return new IncusClient.ExecResult(1, "", "404 for foo-1.rpm");
+        }).when(incus).shellExec(eq(COPY), any(String[].class));
+
+        assertEquals(1, update(incus));
+
+        assertEquals(2, updates.size(), "the update and its retry: " + updates);
+        assertTrue(updates.stream().allMatch(u -> u.contains("keepcache=true")), updates::toString);
+        assertTrue(updates.stream().noneMatch(u -> u.contains("nodocs")), updates::toString);
+    }
+
+    /** A retry after a broken transaction may find nothing to do and pass, publishing half-updated packages. */
+    @Test
+    void aSystemUpdateThatFailedInItsTransactionIsNotRetried() {
+        for (var failed : List.of(
+                new IncusClient.ExecResult(137, "", "Running transaction\n[1/9] Verify package files 100%"),
+                new IncusClient.ExecResult(1, "", "[ 41/300] Upgrading glibc-0:2.42-5.fc45 100%\nRpm transaction failed."),
+                new IncusClient.ExecResult(-1, "", ""))) {
+            var incus = incus();
+            doReturn(failed).when(incus).shellExec(COPY, DNF_UPDATE);
+
+            assertEquals(1, update(incus));
+
+            verify(incus, never()).shellExec(COPY, BuildProgress.refreshing(DNF_UPDATE));
+        }
     }
 
     /**
@@ -1017,7 +1069,7 @@ class UpdateAllCommandTest {
         assertTrue(rootCommands.getFirst().contains("mirrors.fedoraproject.org"),
                 "the first exec must wait for the network: " + rootCommands);
         // Only the preparation that drops the guest's flushes before it (#3207)
-        assertEquals(List.of("sh -c " + GuestFlushes.INSTALL, "dnf update -y"), rootCommands.subList(1, 3));
+        assertEquals(List.of("sh -c " + GuestFlushes.INSTALL, String.join(" ", DNF_UPDATE)), rootCommands.subList(1, 3));
     }
 
     /** A VM's NIC is not eth0 (#997), and its guest may not run systemd-networkd. */
@@ -1043,7 +1095,7 @@ class UpdateAllCommandTest {
 
         var said = RecordingOutput.during(() -> assertEquals(1, update(incus)));
 
-        verify(incus, never()).shellExec(COPY, "dnf", "update", "-y");
+        verify(incus, never()).shellExec(COPY, DNF_UPDATE);
         assertTrue(guestScripts.isEmpty(), "nothing but the proof cleanup ran as agentuser: " + guestScripts);
         verify(incus).stop(COPY);
         assertTrue(failedSteps(said).contains("cannot reach https://mirrors.fedoraproject.org"), failedSteps(said));
@@ -1060,7 +1112,7 @@ class UpdateAllCommandTest {
 
         var said = RecordingOutput.during(() -> assertEquals(1, update(incus)));
 
-        verify(incus, never()).shellExec(COPY, "dnf", "update", "-y");
+        verify(incus, never()).shellExec(COPY, DNF_UPDATE);
         var failed = failedSteps(said);
         assertTrue(failed.contains(COPY + " did not acquire an IPv4 address"), failed);
         assertTrue(failed.contains("eth0: no carrier"), failed);
@@ -1345,6 +1397,83 @@ class UpdateAllCommandTest {
         git(home, "init", "-q", "broken");
         git(home.resolve("broken"), "remote", "add", "origin", home.resolve("missing").toString());
         assertEquals(1, runAsLoginShell(script, home), "a failed fetch must fail the script");
+    }
+
+    @Test
+    void anUpdateAttachesSharedDnfCacheBeforeStartAndDetachesBeforeCleanAndSwap() {
+        var incus = incus();
+        assertEquals(0, update(incus));
+
+        var order = inOrder(incus);
+        order.verify(incus).ensureStorageVolume("default", dev.incusspawn.lifecycle.DnfCacheDevice.NAME,
+                dev.incusspawn.lifecycle.DnfCacheDevice.VOLUME_CONFIG);
+        order.verify(incus).deviceAdd(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME, "disk",
+                "pool=default", "source=" + dev.incusspawn.lifecycle.DnfCacheDevice.NAME,
+                "path=" + GuestProvisioning.DNF_CACHE_PATH);
+        order.verify(incus).start(COPY);
+        order.verify(incus).shellExec(COPY, DNF_UPDATE);
+        order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+        order.verify(incus).shellExec(COPY, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
+        order.verify(incus).stop(COPY);
+        assertFalse(daemon.instance(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME),
+                "the saved template must not keep dnf-cache attached");
+    }
+
+    @Test
+    void aVmUpdateUnmountsSharedDnfCacheInGuestBeforeRemovingTheDevice() {
+        var incus = incus("virtual-machine");
+        assertEquals(0, update(incus));
+
+        var order = inOrder(incus);
+        order.verify(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+        order.verify(incus).start(COPY);
+        order.verify(incus).shellExec(COPY, "sh", "-c",
+                "mountpoint -q " + GuestProvisioning.DNF_CACHE_PATH + " && umount " + GuestProvisioning.DNF_CACHE_PATH + "; true");
+        order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+        order.verify(incus).shellExec(COPY, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
+    }
+
+    @Test
+    void aFailedDnfCacheDetachDiscardsTheUpdateSoTheTemplateNeverKeepsTheDevice() {
+        var incus = markedTemplate();
+        doThrow(new IncusException("device busy"))
+                .when(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+
+        assertEquals(1, update(incus));
+
+        assertEquals("built", daemon.instance(NAME).path("config").pathText(MARK, ""),
+                "the copy with dnf-cache still attached must not replace the template");
+        assertFalse(incus.exists(COPY));
+    }
+
+    /** An attach whose answer was lost may still have reached Incus, so the device goes whatever the attach said. */
+    @Test
+    void aCacheAttachedByARequestWhoseAnswerWasLostIsDetachedToo() {
+        var incus = incus();
+        doAnswer(inv -> {
+            inv.callRealMethod();
+            throw new IncusException("connection reset");
+        }).when(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+
+        assertEquals(0, update(incus));
+
+        assertFalse(daemon.instance(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
+    }
+
+    /** A stopped instance accepts a removal that a running one can refuse (#2817), so the update is kept. */
+    @Test
+    void aCacheARunningCopyDoesNotLetGoIsDetachedOnceItStopped() {
+        var incus = markedTemplate();
+        doThrow(new IncusException("device busy")).doCallRealMethod()
+                .when(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+
+        assertEquals(0, update(incus));
+
+        var order = inOrder(incus);
+        order.verify(incus).stop(COPY);
+        order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+        assertEquals("updated", daemon.instance(NAME).path("config").pathText(MARK, ""));
+        assertFalse(daemon.instance(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
     }
 
     /** Runs {@code script} the way {@code su - agentuser -c} does: one bash command line. */

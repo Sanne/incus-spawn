@@ -176,6 +176,9 @@ public class UpdateAllCommand extends BaseCommand {
      */
     private boolean runSteps(IncusClient incus, InstanceName copy, ImageDef imageDef, Map<String, ImageDef> defs,
                              Set<String> failedSteps, boolean[] primesSkipped) {
+        // Attach the shared DNF cache before reading the copy so startTemplate sees the current ETag
+        GuestUpdate.attachDnfCache(incus, copy);
+        boolean cacheDetached = false;
         var read = incus.readInstance(copy.value());
         var machineType = IncusClient.machineType(read.metadata());
         // Stopped however the update ends, even when its start failed: only a stopped copy is swapped in
@@ -204,7 +207,8 @@ public class UpdateAllCommand extends BaseCommand {
                 if (primeResult.failed) failedSteps.add("prime commands");
                 primesSkipped[0] = primeResult.skipped;
             }
-            GuestUpdate.emptyTmp(incus, copy);
+            cacheDetached = GuestUpdate.detachDnfCache(incus, copy, machineType);
+            GuestUpdate.cleanCaches(incus, copy);
             // The last command in the guest before its cleanup: what the update wrote is on disk before the swap
             if (failedSteps.isEmpty() && !GuestUpdate.restoreFlushes(flushes)) failedSteps.add("flushes to disk");
         } finally {
@@ -212,7 +216,10 @@ public class UpdateAllCommand extends BaseCommand {
             failedSteps.addAll(revokeGrant(incus, copy, answered));
             stopped = stop(incus, copy);
             // Only once stopped, and even after a failed claim: its write may have reached Incus
-            if (stopped) InstanceNetwork.releaseBuildAddressOrWarn(incus, copy, BuildOutput.bound());
+            if (stopped) {
+                if (!cacheDetached && !GuestUpdate.detachDnfCacheOnceStopped(incus, copy)) failedSteps.add("DNF cache detaches");
+                InstanceNetwork.releaseBuildAddressOrWarn(incus, copy, BuildOutput.bound());
+            }
         }
         return stopped;
     }

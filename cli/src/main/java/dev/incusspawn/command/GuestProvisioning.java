@@ -835,16 +835,15 @@ public class GuestProvisioning {
         // If the shared cache volume is somehow still mounted, dnf clean / rm -rf would
         // wipe it for every later build, not just this image: clean only /tmp then.
         GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("sh", "-c",
-                "if mountpoint -q " + DNF_CACHE_PATH + "; then "
-                        + "echo 'Warning: DNF cache volume still mounted, not cleaning it' >&2; "
-                        + "else dnf clean all; rm -rf " + DNF_CACHE_PATH + "; fi; "
-                        + GuestUpdate.EMPTY_TMP_SCRIPT + "; true").captureEnds();
+                GuestUpdate.CLEAN_CACHES_SCRIPT + "; true").captureEnds();
         BuildOutput.stepDone();
     }
 
     /**
-     * Attach the DNF cache volume to a stopped build instance. Returns why it could not be
-     * attached, or null: the caller is inside a progress line and reports it after the step.
+     * Attach the DNF cache volume to a stopped build instance or update copy. Returns why it could
+     * not be attached, or null: a build is inside a progress line and reports it after the step.
+     * A reason does not mean the device is absent, since Incus may have applied a request whose
+     * answer was lost: a caller always removes it ({@link #unmountDnfCache}).
      */
     String attachDnfCache(String container) {
         try {
