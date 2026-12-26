@@ -2328,15 +2328,18 @@ public class MitmProxy {
         // The client socket stays paused (see routeWebSocket) until the upstream
         // connection is ready, so frames sent meanwhile are buffered, not dropped.
         //
-        // Let Vert.x resolve DNS via its built-in resolver (configured on the
-        // Vertx instance).  Unlike HTTP requests, WebSocketClient dials host:port and
+        // Vert.x resolves the name again as it dials, on this event loop, with the JVM's blocking
+        // resolver: a name that hangs there would stop every connection of the proxy. So the name
+        // is looked up first, off the loop, and the dial finds the JVM's cached answer (Upstream.lookUp).
+        // Unlike HTTP requests, WebSocketClient dials host:port and
         // reads setServer() only as a fallback when no host is set (Vert.x 5
         // WebSocketClientImpl.getHost/getPort), so it cannot pin the address the way
         // the HTTP path does; manual resolveHost() + setHost(ip) would break TLS SNI (the
         // benchmark override above is the exception: its stub expects that).
         // Uses wsUpstreamClient which has no read-idle timeout (WebSocket
         // sessions can be idle between prompts for minutes).
-        connectUpstreamWebSocket(wsOptions).onSuccess(upstreamWs -> {
+        var lookedUp = override != null ? Future.succeededFuture() : upstream.lookUp(domain).mapEmpty();
+        lookedUp.compose(v -> connectUpstreamWebSocket(wsOptions)).onSuccess(upstreamWs -> {
             if (clientWs.isClosed()) {
                 upstreamWs.close();
                 return;

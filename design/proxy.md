@@ -1636,6 +1636,14 @@ That includes `api.github.com` and `api.githubcopilot.com` when nothing has reac
 Telling the instances apart there would mean carrying the caller through every upstream request, for a case that ends with the flood.
 A client whose names are answered once and hang later can still hold the other threads, which takes control of a name server under an intercepted domain.
 
+**A WebSocket's host is looked up before the dial.**
+Vert.x's WebSocket client takes a name, not an address, and resolves it on the event loop with the JVM's blocking resolver, since Quarkus leaves Vert.x's own resolver out by default.
+One name that hung there stopped every connection of the proxy.
+So `MitmProxy.handleWebSocketUpgrade` first waits for `Upstream.lookUp`, and the dial then finds the answer the JVM keeps (30 seconds in the native image, design/host-resources.md).
+It asks the JVM each time rather than the proxy's own DNS cache, which keeps an answer longer than the JVM does.
+Given up: the dial asks the name server again, on the event loop, when the JVM's answer expires between the lookup and the dial.
+That takes an answer in its last moments, or a dial that Vert.x queued because the host's connections were all in use.
+
 **Neither one bound per instance nor a gate on new blocking jobs was added.**
 A bound per instance on every job would make ordinary bursts queue, such as a build's hundreds of small cache hits, to protect against waits that no longer reach the pool.
 A gate can see that a job blocks, not what it waits for, so it would ask for a comment at each of dozens of calls and catch nothing by itself.

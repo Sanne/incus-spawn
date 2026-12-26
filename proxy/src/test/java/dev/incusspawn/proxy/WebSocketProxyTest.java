@@ -86,6 +86,11 @@ class WebSocketProxyTest {
     // Every upstream dial the proxy starts, with the options it dials with
     static final ConcurrentLinkedQueue<WebSocketConnectOptions> upstreamDials = new ConcurrentLinkedQueue<>();
 
+    /** Holds a name lookup open, and says whether it runs on an event loop. */
+    record HeldLookup(CompletableFuture<Boolean> onEventLoop, CountDownLatch release) {}
+
+    static volatile HeldLookup heldLookup;
+
     // The relay's backpressure: a peer that reads slowly holds the writer back
     static final int CHUNK = 32 * 1024;
     // Far above what the sockets' and the write queues' buffers hold between the two peers
@@ -194,6 +199,16 @@ class WebSocketProxyTest {
                 "", "", false, "", "", toolProxies);
         proxy = new MitmProxy(serverVertx, "127.0.0.1", 0, 0,
                 "127.0.0.1", credentials) {
+            @Override
+            List<String> lookupHost(String host) throws Exception {
+                var held = heldLookup;
+                if (held != null) {
+                    held.onEventLoop().complete(Context.isOnEventLoopThread());
+                    assertTrue(held.release().await(WAIT_SECONDS, TimeUnit.SECONDS), "lookup was never released");
+                }
+                return List.of("127.0.0.1");
+            }
+
             @Override
             Future<WebSocket> connectUpstreamWebSocket(WebSocketConnectOptions options) {
                 upstreamDials.add(options);
@@ -325,6 +340,33 @@ class WebSocketProxyTest {
         } finally {
             proxy.upstreamWsPort = port;
             proxy.upstream.clearUpstreamOverride("api.openai.com");
+        }
+    }
+
+    /**
+     * Vert.x resolves a WebSocket's host on the event loop, with the JVM's blocking resolver in the
+     * shipped proxy: a name server that does not answer would stop every connection (#3644). So the
+     * dial waits for a lookup made elsewhere, whose answer the JVM then has.
+     */
+    @Test
+    void theUpstreamHostIsLookedUpOffTheEventLoopBeforeItIsDialled() throws Exception {
+        var held = new HeldLookup(new CompletableFuture<>(), new CountDownLatch(1));
+        heldLookup = held;
+        try {
+            var client = createClient();
+            var result = new CompletableFuture<String>();
+            connect(client, connectOptions("/v1/held-lookup"), ws -> {
+                ws.textMessageHandler(result::complete);
+                ws.writeTextMessage("after-lookup");
+            });
+            assertFalse(held.onEventLoop().get(WAIT_SECONDS, TimeUnit.SECONDS));
+            assertTrue(upstreamDials.isEmpty(), "nothing is dialled while the name is looked up");
+            held.release().countDown();
+            assertEquals("echo:after-lookup", result.get(WAIT_SECONDS, TimeUnit.SECONDS));
+            close(client);
+        } finally {
+            heldLookup = null;
+            held.release().countDown();
         }
     }
 
