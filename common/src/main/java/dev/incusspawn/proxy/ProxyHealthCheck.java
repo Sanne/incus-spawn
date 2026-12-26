@@ -23,6 +23,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 public final class ProxyHealthCheck {
@@ -325,16 +328,38 @@ public final class ProxyHealthCheck {
             BuildOutput.warn("Could not find the proxy's address, so whether it answers is not checked.");
             return true;
         }
-        if (isHealthy(addr)) return true;
-        if (maxWaitSeconds <= 0) return false;
-        for (int i = 0; i < maxWaitSeconds * 2; i++) {
-            try { Thread.sleep(500); } catch (InterruptedException e) {
+        return poll(Duration.ofSeconds(maxWaitSeconds), () -> isHealthy(addr), Thread::sleep);
+    }
+
+    /** The first and the longest pause of {@link #poll}. */
+    private static final long FIRST_PAUSE_MS = 10, LONGEST_PAUSE_MS = 500;
+
+    /** How {@link #poll} waits between two checks; tests record the pauses instead. */
+    @FunctionalInterface
+    interface Pause {
+        void sleep(long millis) throws InterruptedException;
+    }
+
+    /**
+     * Check {@code done} at once, then after pauses that double from {@link #FIRST_PAUSE_MS} to
+     * {@link #LONGEST_PAUSE_MS}: a proxy usually answers within tens of milliseconds of its start,
+     * and a person may be waiting for it (#3746). False when the pauses add up to {@code limit},
+     * or when interrupted, which leaves the thread's interrupt set.
+     */
+    static boolean poll(Duration limit, BooleanSupplier done, Pause pause) {
+        long left = limit.toMillis();
+        for (long next = FIRST_PAUSE_MS; ; next = Math.min(next * 2, LONGEST_PAUSE_MS)) {
+            if (done.getAsBoolean()) return true;
+            if (left <= 0) return false;
+            long millis = Math.min(next, left);
+            try {
+                pause.sleep(millis);
+            } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
             }
-            if (isHealthy(addr)) return true;
+            left -= millis;
         }
-        return false;
     }
 
     private static Health checkUncached(IncusClient incus, BridgeRead bridge) {
@@ -802,28 +827,27 @@ public final class ProxyHealthCheck {
         // A restart refused until init runs has said why, and has nothing to wait for.
         var restarted = ProxyService.restartIfUnhealthy(addr, out);
         if (!restarted && !Environment.hasBeenInitialized()) return false;
-        return awaitRestart(restarted, 30, () -> isHealthy(addr), ProxyService::failedWithConfigError, out);
+        return awaitRestart(restarted, RESTART_WAIT, () -> isHealthy(addr), ProxyService::failedWithConfigError,
+                Thread::sleep, out);
     }
 
+    /** How long {@link #tryAutoRestart} waits for the restarted proxy to answer. */
+    private static final Duration RESTART_WAIT = Duration.ofSeconds(15);
+
     /**
-     * Wait for the proxy after {@link #tryAutoRestart}'s restart, polling {@code healthy} up to
-     * {@code polls} times half a second apart. Only a restart that happened is said to have
+     * Wait for the proxy after {@link #tryAutoRestart}'s restart, asking {@code healthy} as
+     * {@link #poll} does for up to {@code limit}. Only a restart that happened is said to have
      * happened (#2542): after a failed one, which has warned already, a proxy that comes up anyway is
      * said to answer, and one that does not gets no second warning, a configuration error aside.
      */
-    static boolean awaitRestart(boolean restarted, int polls, java.util.function.BooleanSupplier healthy,
-                                java.util.function.BooleanSupplier configError, Output out) {
-        for (int i = 0; i < polls; i++) {
-            try { Thread.sleep(500); } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-            if (healthy.getAsBoolean()) {
-                invalidateCache();
-                out.note(restarted ? "The proxy service restarted and answers." : "The proxy answers now.");
-                return true;
-            }
+    static boolean awaitRestart(boolean restarted, Duration limit, BooleanSupplier healthy,
+                                BooleanSupplier configError, Pause pause, Output out) {
+        if (poll(limit, healthy, pause)) {
+            invalidateCache();
+            out.note(restarted ? "The proxy service restarted and answers." : "The proxy answers now.");
+            return true;
         }
+        if (Thread.currentThread().isInterrupted()) return false;
         if (configError.getAsBoolean()) {
             out.warn("The proxy service did not start: its configuration has a problem (exit " + ProxyService.EXIT_CONFIG + ").",
                     "See why with: systemctl --user status " + Environment.PROXY_SERVICE_NAME);
@@ -839,33 +863,47 @@ public final class ProxyHealthCheck {
         return waitForDns(incus, BuildOutput.bound());
     }
 
-    /** Wait for the proxy's DNS overrides: progress as notes to {@code out}, a timeout as a warning. */
+    /** How long the proxy may take to set up its DNS overrides. */
+    private static final int DNS_WAIT_SECONDS = 60;
+    /** How much of that is waited without a note. */
+    private static final Duration QUIET_DNS_WAIT = Duration.ofMillis(500);
+
+    /**
+     * Wait for the proxy's DNS overrides: progress as notes to {@code out}, a timeout as a warning.
+     * A proxy that just started answers a moment before it has set them up, which is no news.
+     */
     public static boolean waitForDns(IncusClient incus, Output out) {
         return waitForDns(BridgeRead.of(incus), out);
     }
 
     private static boolean waitForDns(BridgeRead bridge, Output out) {
-        var addr = healthAddress(bridge);
-        var result = checkHealth(addr);
-        if (result.healthy() && result.dnsConfigured()) return true;
-        if (!result.healthy()) return false;
-        out.note("Waiting for proxy DNS configuration");
-        for (int i = 0; i < 120; i++) {
-            try { Thread.sleep(500); } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        return waitForDns(healthAddress(bridge), Thread::sleep, out);
+    }
+
+    static boolean waitForDns(String addr, Pause pause, Output out) {
+        var last = new AtomicReference<HealthResult>();
+        // A proxy that stops answering ends the wait as well, but not at one slow answer: it may still be starting
+        BooleanSupplier settled = () -> {
+            var result = checkHealth(addr);
+            var previous = last.getAndSet(result);
+            return result.healthy() ? result.dnsConfigured() : previous != null && !previous.healthy();
+        };
+        var announced = false;
+        if (!poll(QUIET_DNS_WAIT, settled, pause)) {
+            if (Thread.currentThread().isInterrupted()) return false;
+            out.note("Waiting for proxy DNS configuration");
+            announced = true;
+            if (!poll(Duration.ofSeconds(DNS_WAIT_SECONDS).minus(QUIET_DNS_WAIT), settled, pause)) {
+                if (Thread.currentThread().isInterrupted()) return false;
+                out.warn("The proxy did not set up its DNS overrides within " + DNS_WAIT_SECONDS + " seconds.",
+                        "Until it does, requests from instances reach their services without the credentials the proxy adds.");
                 return false;
             }
-            result = checkHealth(addr);
-            if (!result.healthy()) return false;
-            if (result.dnsConfigured()) {
-                invalidateCache();
-                out.note("Proxy DNS overrides configured.");
-                return true;
-            }
         }
-        out.warn("The proxy did not set up its DNS overrides within 60 seconds.",
-                "Until it does, requests from instances reach their services without the credentials the proxy adds.");
-        return false;
+        if (!last.get().healthy()) return false;
+        invalidateCache();
+        if (announced) out.note("Proxy DNS overrides configured.");
+        return true;
     }
 
     /** {@link #healthAddress(BridgeRead)}, or null when it cannot be determined. */
