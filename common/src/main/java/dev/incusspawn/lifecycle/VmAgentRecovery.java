@@ -64,17 +64,18 @@ public final class VmAgentRecovery {
                 // A probe whose answer could not be read was run by the agent: no restart for it
                 if (!probe.agentDown()) {
                     if (probe.secretMissing()) {
-                        InstanceLifecycle.giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), reads, out);
+                        InstanceLifecycle.giveSecretHeld(lock, incus, name, instance, null, Metadata.isMcpCaller(instance), reads, out);
                     }
                     return;
                 }
             }
-            restartHeld(incus, name, instance, reads, out);
+            restartHeld(lock, incus, name, instance, reads, out);
         }
     }
 
     /** @param read the instance as read under the lock, or null to read it before the stop */
-    private static void restartHeld(IncusClient incus, InstanceName name, JqValue read, HostReads reads, Output out) {
+    private static void restartHeld(InstanceLifecycle.SecretLock lock, IncusClient incus, InstanceName name, JqValue read,
+                                    HostReads reads, Output out) {
         if (!incus.agentFailureLines(name.value()).isEmpty()) {
             // systemd may still be restarting the agent: waitForReady gives it that grace,
             // then reports the failure it logged.
@@ -114,8 +115,8 @@ public final class VmAgentRecovery {
             var stamps = new HashMap<String, String>();
             long restarted = incus.pid(name.value());
             if (restarted > 0) stamps.put(Metadata.AGENT_RESTART_BOOT, Long.toString(restarted));
-            var secret = InstanceLifecycle.rotateInstanceSecret(incus, name.value(), instance, stamps, declared.join());
-            InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
+            var secret = InstanceLifecycle.rotateInstanceSecret(lock, incus, name.value(), instance, stamps, declared.join());
+            InstanceLifecycle.withCurrentProofs(lock, incus, name.value(), secret, current -> {
                 // As every start of an airgapped instance does (InstanceLifecycle.awaitReady)
                 var guestScript = (NetworkMode.isAirgapped(instance)
                         ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "") + GuestHostname.afterSecret(name.value(), instance);

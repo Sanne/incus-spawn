@@ -285,6 +285,14 @@ The wait is bounded by the instance's ready timeout, the 30 s Incus is given to 
 The time of a full copy, on a pool without copy-on-write, is not in that bound: a shell that waits for a longer one gives up and says what it waited for.
 A wait behind another thread of the same process says so too once it passes half a second (`Another isx operation is ...`), as the TUI or `isx mcp` can wait as long as another process does.
 The lock is outside `CredentialProof.lock`, which each step still takes, and nothing takes the two the other way round.
+For an instance started for use, what rotates or delivers its secret, or records the boot it went to, takes the held lock as an argument (`InstanceLifecycle.SecretLock`, which only `secretLock` makes), so such a start path that forgets the lock does not compile (#3772).
+The lock was forgotten twice, by the starts of #1065 and by a branch's first start (#3617), while only a written rule asked for it.
+A gate test over the callers would have found the same omission later, and would need a list of them.
+The type does not say how much a path does under the lock: one that starts the instance before it takes the lock, or lets go before the guest has the secret, still compiles.
+A lock already let go of, or another instance's, is refused at run time.
+A branch hands its lock over to the record of its boot (`SecretLock.handOver`): the record goes on holding it, and the branch's own counts as let go of, so a later step of the branch cannot give a secret beside the record.
+`startInstance` does not ask for the lock, since builds call it too.
+A build, a project create or update and `isx update-all` stamp and deliver a temporary secret of their own without this lock (`BuildAccounts.grantInto`), in an instance no other isx starts for use, and revoke it when they end.
 The lock files are never deleted, one empty file per instance name, as deleting a lock file reopens the inode race `FlockInstanceLockManager` documents.
 Without the record the next shell would take that boot for a stranger's and replace its secret.
 A VM is never stamped: QEMU reboots a guest in place when it can, with no new start, no new `last_used_at` and no new QEMU pid (`AGENT_RESTART_BOOT`'s identity), so nothing the host reads changes.

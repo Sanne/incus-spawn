@@ -36,7 +36,6 @@ import dev.incusspawn.tool.MemoryNeed;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
@@ -881,7 +880,7 @@ public final class BranchFlow {
     private static Created configureAndStart(IncusClient incus, Preflight preflight,
                                                                 InstanceSecret.Delivery secret,
                                                                 List<ProofToken.Placeholder> placeholders,
-                                                                HostLock secretLock) {
+                                                                InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var source = InstanceName.of(req.source());
@@ -986,7 +985,7 @@ public final class BranchFlow {
 
         /** Record the boot on a thread of its own, which lets go of {@code secretLock} once done. */
         void recordBoot(IncusClient incus, InstanceName name, MachineType machineType, String proofGeneration,
-                        HostLock secretLock) {
+                        InstanceLifecycle.SecretLock secretLock) {
             // Not a VM's, which is never stamped
             if (machineType == MachineType.VM) {
                 secretLock.close();
@@ -995,7 +994,7 @@ public final class BranchFlow {
             var handedOver = secretLock.handOver();
             bootRecord = Thread.ofVirtual().name("isx-boot-record").start(() -> {
                 try (handedOver) {
-                    InstanceLifecycle.recordSecretBoot(incus, name.value(), machineType, proofGeneration);
+                    InstanceLifecycle.recordSecretBoot(handedOver, incus, name.value(), machineType, proofGeneration);
                 }
             });
         }
@@ -1041,7 +1040,7 @@ public final class BranchFlow {
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
                                                               MachineType machineType, JqValue configured,
-                                                              HostLock secretLock) {
+                                                              InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
@@ -1085,11 +1084,11 @@ public final class BranchFlow {
     private static void startedAndReady(IncusClient incus, Preflight preflight, RuntimeSetup.RuntimeConfig prefetched,
                                         JqValue started, InstanceSecret.Delivery secret,
                                         List<ProofToken.Placeholder> placeholders, MachineType machineType,
-                                        HostLock secretLock, RestOfStart rest) {
+                                        InstanceLifecycle.SecretLock secretLock, RestOfStart rest) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
-        var generation = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
+        var generation = InstanceLifecycle.withCurrentProofs(secretLock, incus, name.value(), secret, current -> {
             rest.sshEntry = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());

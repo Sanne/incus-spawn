@@ -192,7 +192,9 @@ class InstanceSecretRebootTest {
         // The CA check takes what the start read: an error must not look like an instance
         // without a CA fingerprint, which it would skip
         var daemon = runningContainer(STARTED, STARTED).failInstanceReads(500);
-        assertNull(InstanceLifecycle.recordSecretBoot(daemon.client(), NAME, MachineType.CONTAINER));
+        try (var lock = HeldSecretLock.take(daemon.client(), NAME)) {
+            assertNull(InstanceLifecycle.recordSecretBoot(lock, daemon.client(), NAME, MachineType.CONTAINER, ""));
+        }
     }
 
     @Test

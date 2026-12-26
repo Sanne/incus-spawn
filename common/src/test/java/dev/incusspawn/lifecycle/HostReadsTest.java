@@ -100,7 +100,7 @@ class HostReadsTest {
         assertNotSame(declared, reads.declaredInBackground(), "nor what the proofs were made from");
     }
 
-    private static dev.incusspawn.util.HostLock lock(dev.incusspawn.incus.IncusClient incus, HostReads reads, Output out) {
+    private static InstanceLifecycle.SecretLock lock(dev.incusspawn.incus.IncusClient incus, HostReads reads, Output out) {
         return InstanceLifecycle.secretLock(incus, NAME, MachineType.CONTAINER, "starting " + NAME, reads, out);
     }
 }
