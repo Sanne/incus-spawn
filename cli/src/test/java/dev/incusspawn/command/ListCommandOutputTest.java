@@ -498,6 +498,19 @@ class ListCommandOutputTest {
         assertTrue(warnings.getFirst().msg().contains("timed out"), warnings.getFirst().msg());
     }
 
+    /** The TUI lists at recursion=2, whose live state holds a guest's own bridges too, in name order. */
+    @Test
+    void anInstanceRunningDockerIsListedAtItsOwnAddress() {
+        var live = """
+                "state": {"network": {
+                  "docker0": {"addresses": [{"family": "inet", "scope": "global", "address": "172.17.0.1"}]},
+                  "eth0": {"addresses": [{"family": "inet", "scope": "global", "address": "10.166.11.20"}]}}}""";
+        var entries = InstanceListing.collectEntries("""
+                [{"name": "docker", "status": "Running", "config": {"%s": "clone", "%s": "10.166.11.20"}, %s}]"""
+                .formatted(Metadata.TYPE, Metadata.STATIC_IP, live));
+        assertEquals("10.166.11.20", entries.getFirst().ipv4());
+    }
+
     /** A rex instance's URL over Tailscale (#3394), from what the proxy published: none without it. */
     @Test
     void aRexInstanceListsTheUrlItsBridgeServesItOn() throws Exception {
