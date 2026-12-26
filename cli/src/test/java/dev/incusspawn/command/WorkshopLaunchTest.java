@@ -111,6 +111,11 @@ class WorkshopLaunchTest {
     Agent whileBranching = session -> { };
     /** What happens on the host while Incus copies the template. */
     Runnable whileCopying = () -> { };
+    /** Whether the answer to the copy request is lost, while Incus goes on copying. */
+    boolean copyAnswerLost;
+    IncusClient unfinishedCopy;
+    /** What happens on the host before an unused instance is destroyed. */
+    Runnable whileRemoving = () -> { };
     /** What happens on the host while a guest script runs. */
     Runnable whileInGuest = () -> { };
     /** Whether each review offered the return to the workshop. */
@@ -181,6 +186,14 @@ class WorkshopLaunchTest {
             }
             @Override boolean branch(InstanceName source, InstanceName instance, String session, String target) {
                 branched.add(source + " -> " + instance);
+                if (copyAnswerLost) {
+                    unfinishedCopy = new FakeIncusDaemon()
+                            .container(instance.value(), Map.of(Metadata.WORKSHOP_SESSION, session)).client();
+                    assertThrows(dev.incusspawn.incus.IncusException.class, () -> branching(copied -> {
+                        throw new dev.incusspawn.incus.IncusException("Incus REST request failed");
+                    }));
+                    return false;
+                }
                 branching(copied -> {
                     try {
                         whileCopying.run();
@@ -264,7 +277,9 @@ class WorkshopLaunchTest {
                 destroyed.add(instance);
                 return true;
             }
+            @Override IncusClient incus() { return unfinishedCopy != null ? unfinishedCopy : super.incus(); }
             @Override boolean destroyUnused(String instance, String session) {
+                whileRemoving.run();
                 return destroy(instance);
             }
             @Override Iterable<ToolSetup> toolSetups() { return List.of(); }
@@ -2290,6 +2305,30 @@ class WorkshopLaunchTest {
         assertFalse(run.text().contains("What should isx do with the report?"), run.text());
     }
 
+    /** A branch can fail after its copy, and an instance without its session is one nothing leads to. */
+    @Test
+    void aFailedBranchLeavesNeitherItsInstanceNorItsSession() throws Exception {
+        branches = false;
+
+        assertEquals(1, run("103-failed-branch", options()).exit());
+
+        assertEquals(1, destroyed.size(), destroyed.toString());
+        assertEquals(List.of(), store.listSessions());
+    }
+
+    /** Incus may still be copying it, and one deleted meanwhile can be one it no longer deletes. */
+    @Test
+    void anInstanceWhoseCopyWasNotSeenToEndIsKeptWithItsSession() throws Exception {
+        copyAnswerLost = true;
+
+        var run = run("106-copy-answer-lost", options());
+
+        assertEquals(1, run.exit());
+        assertEquals(List.of(), destroyed);
+        assertEquals(1, store.listSessions().size());
+        assertTrue(run.text().contains("--discard"), run.text());
+    }
+
     // ── an exit while the workshop is set up (#3603) ─────────────────────────
 
     /** Runs a workshop whose exit hook is recorded, not the JVM's; 130 when it stopped because isx exits. */
@@ -2376,6 +2415,21 @@ class WorkshopLaunchTest {
 
         assertRemovedAndSaid(run);
         assertEquals(1, destroyed.size(), destroyed.toString());
+    }
+
+    @Test
+    void anExitWhileAFailedBranchIsRemovedStillRemovesIt() throws Exception {
+        branches = false;
+        var hooks = new ArrayList<Thread>();
+        whileRemoving = () -> {
+            whileRemoving = () -> { };
+            exit(hooks.getFirst());
+        };
+
+        var run = interrupted("105-exit-while-removing-a-failed-branch", hooks::add);
+
+        assertRemovedAndSaid(run);
+        assertFalse(destroyed.isEmpty());
     }
 
     @Test

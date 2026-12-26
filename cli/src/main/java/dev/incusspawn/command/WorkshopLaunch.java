@@ -357,6 +357,24 @@ class WorkshopLaunch {
         return !WorkshopDiscard.holdsSession(incus(), instance, session, null) || destroy(instance);
     }
 
+    /**
+     * {@link #destroyUnused}, but one whose copy request failed is left alone: Incus may still be
+     * copying it, and an instance deleted meanwhile can be one Incus no longer deletes.
+     */
+    private boolean removeUnused(String instance, String session) {
+        return setup.copied() ? destroyUnused(instance, session)
+                : !WorkshopDiscard.holdsSession(incus(), instance, session, null);
+    }
+
+    /** Whether no instance of a failed branch is left; one Incus cannot be asked about counts as left. */
+    private boolean removedFailedBranch(String instance, String session) {
+        try {
+            return removeUnused(instance, session);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Whether another isx process holds {@code instance}'s lock, as one destroying it does. */
     boolean lockedElsewhere(String instance) {
         return RuntimeServices.lockManager().isHeldByOther(instance);
@@ -512,12 +530,19 @@ class WorkshopLaunch {
     /** Makes {@code session} and its instance, readies it, and gives the person its agent. */
     private int launch(Options options, Target target, String session, InstanceName instance, Source source, WorkshopRepo.Choice repo,
                        ReadTier tier, SpawnConfig config) throws IOException {
-        setup = WorkshopSetup.of(store, session, instance.shown(), () -> destroyUnused(instance.value(), session), bundleFile(instance.value()));
+        setup = WorkshopSetup.of(store, session, instance.shown(), () -> removeUnused(instance.value(), session), bundleFile(instance.value()));
         setup.makeSession(() -> store.createSession(session, tier, instance.value(), source.template(), repo == null ? null : repo.label(),
                 source.agent().tool, repo == null ? null : repo.dir()));
         if (target != null && !target.reads().isEmpty()) store.approveReads(session, target.reads());
         if (!branch(InstanceName.of(source.template()), instance, session, target == null ? null : target.name())) {
-            setupOver();
+            setup.requireNotExiting();
+            // The branch may have failed after its copy: without its session, nothing would lead to it.
+            // Still part of the setup, so an exit meanwhile finishes the removal
+            if (!removedFailedBranch(instance.value(), session)) {
+                setupOver();
+                keptNote(instance, session);
+                return 1;
+            }
             store.discardSession(session);
             return 1;
         }
@@ -528,7 +553,7 @@ class WorkshopLaunch {
                 store.recordInstance(session, instance.value(), instanceId);
             } catch (NoSuchFileException e) {
                 if (store.load(session).isPresent()) throw e;
-                setupOver();
+                setup.requireNotExiting();
                 // Discarded in another terminal while the branch ran, which found no instance to destroy
                 sessionRemoved(session, instance);
                 return 0;

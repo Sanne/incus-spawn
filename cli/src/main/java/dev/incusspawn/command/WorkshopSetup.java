@@ -35,6 +35,8 @@ final class WorkshopSetup extends RemovedAtExit {
     private boolean made;
     /** Whether Incus may be copying. Volatile: the copy ends while the hook holds the monitor. */
     private volatile boolean copying;
+    /** Whether the copy request succeeded. One that failed may have lost its answer alone, with Incus still copying. */
+    private volatile boolean copied;
 
     /**
      * @param destroyed destroys the session's instance when there is one; whether none is left
@@ -77,6 +79,7 @@ final class WorkshopSetup extends RemovedAtExit {
         }
         try {
             branch.accept(() -> {
+                copied = true;
                 copying = false;
                 requireNotExiting();
             });
@@ -84,6 +87,11 @@ final class WorkshopSetup extends RemovedAtExit {
             copying = false;
         }
         requireNotExiting();
+    }
+
+    /** Whether Incus is known to have made the copy, so that deleting the instance cannot cut the copy short. */
+    boolean copied() {
+        return copied;
     }
 
     @Override
