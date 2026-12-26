@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * ran out) and host-distro's HTTPS reachability check all failed with no change to blame.
  * {@code .github/scripts/net-retry.sh} rides that out without weakening any of them: a build is
  * run again only when isx's download retries ran out, and the reachability check still needs a
- * reply, from github.com or a host on another network.
+ * reply, from github.com or a host on another network. A guest's dnf that Fedora's metalink gave
+ * no usable mirror is run again too, and no other dnf failure (#3652).
  */
 class NetRetryScriptTest {
 
@@ -30,6 +31,10 @@ class NetRetryScriptTest {
     private static final String EXHAUSTED = "Error: Build failed for tpl-minimal: Failed to download base image from "
             + "https://github.com/x/y.tar.xz: Download failed: HTTP 504 from github.com for "
             + "https://github.com/x/y.tar.xz (after 5 attempts)";
+    /** What a guest's dnf said in the runs that failed. */
+    private static final String NO_MIRROR = "Failed to download metadata (metalink: "
+            + "\"https://mirrors.fedoraproject.org/metalink?repo=updates-released-f45&arch=x86_64\") "
+            + "for repository \"updates\": Usable URL not found";
     private static final Pattern RAW_BUILD = Pattern.compile("(?<!retry_download_outage )isx build tpl-");
 
     @TempDir
@@ -58,6 +63,20 @@ class NetRetryScriptTest {
         // isx's message for a checksum mismatch: retrying could not change it, and must not hide it
         var result = shell("retry_download_outage " + fakeCommand(99,
                 "Download failed: SHA-256 mismatch for https://github.com/x/y.tar.xz"));
+        assertEquals(7, result.exitCode, result.output);
+        assertEquals("1", Files.readString(dir.resolve("runs")).strip(), result.output);
+    }
+
+    @Test
+    void aDnfWithoutAUsableMirrorRunsAgain() throws Exception {
+        var result = shell("retry_dnf_outage " + fakeCommand(2, NO_MIRROR));
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals("3", Files.readString(dir.resolve("runs")).strip(), result.output);
+    }
+
+    @Test
+    void aDnfFailingForAnotherReasonIsNotRetried() throws Exception {
+        var result = shell("retry_dnf_outage " + fakeCommand(99, "No match for argument: nodejs"));
         assertEquals(7, result.exitCode, result.output);
         assertEquals("1", Files.readString(dir.resolve("runs")).strip(), result.output);
     }
@@ -156,6 +175,7 @@ class NetRetryScriptTest {
                 "set -euo pipefail; source \"$1\"; " + command, "test", SCRIPT.toString())
                 .redirectErrorStream(true);
         builder.environment().put("NET_RETRY_PAUSES", "0 0");
+        builder.environment().put("NET_RETRY_DNF_PAUSES", "0 0");
         builder.environment().put("NET_RETRY_PROBE_PAUSES", "0 0");
         var process = builder.start();
         var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
