@@ -582,6 +582,20 @@ class TuiOverviewTest {
     }
 
     @Test
+    void aMergeCacheThatCannotBeOpenedSaysWhatFailed() throws Exception {
+        var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
+        tui.overviewCache = () -> {
+            throw new IllegalStateException();
+        };
+        workTab(tui);
+        readsFinish();
+
+        assertTrue(tui.warningLog.entries().stream().anyMatch(
+                e -> e.message().equals("Could not merge the instances' sessions: java.lang.IllegalStateException")),
+                tui.warningLog.entries().toString());
+    }
+
+    @Test
     void f3OnTheInstancesTabsOverviewAsksForTheMergeToo() throws Exception {
         var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
         press(tui, KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofChar('o'));

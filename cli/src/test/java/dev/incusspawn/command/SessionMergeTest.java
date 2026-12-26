@@ -201,6 +201,17 @@ class SessionMergeTest {
         assertEquals(List.of("Could not merge dev-1's sessions: API error (529, overloaded_error): Overloaded"), failed);
     }
 
+    /** An exception with no message is named by its class, never "null". */
+    @Test
+    void aFailedCallWithNoMessageNamesWhatFailed() {
+        var failed = new ArrayList<String>();
+        SessionMerge.Model down = (config, target, system, question) -> {
+            throw new IllegalStateException();
+        };
+        assertEquals(Map.of(), merge(List.of("dev-1"), Map.of("dev-1", guest("a", "b")), down, failed));
+        assertEquals(List.of("Could not merge dev-1's sessions: java.lang.IllegalStateException"), failed);
+    }
+
     @Test
     void theAnswerIsParsedStrictlyAndScrubbed() {
         var at = Instant.parse("2026-11-03T10:00:00Z");
