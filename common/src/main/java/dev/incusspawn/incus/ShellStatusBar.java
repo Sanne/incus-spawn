@@ -41,7 +41,8 @@ public class ShellStatusBar {
     static final long FORCED_PAINT_DELAY_MS = 150;
     /**
      * Puts back what a program in the guest may have changed on the host terminal, for a session
-     * the person left through the menu: the program is cut off, so it resets nothing itself. The
+     * that cut the program off, so that it resets nothing itself: the person left through the
+     * menu, or the instance went away ({@link #sessionOver}). The
      * normal screen (1047, which unlike 1049 restores no cursor: right for a program that never
      * saved one), no
      * kitty or modifyOtherKeys key encoding, no mouse or focus reports, no bracketed paste, cursor
@@ -223,7 +224,7 @@ public class ShellStatusBar {
             open = true;
             // A reconnect's cleanup left the host terminal on the full screen a program entered
             // with 1049, and a reattach need not enter it again: leaving must still use 1049.
-            childOutput = new OutputBoundary(childOutput.onSavedScreen());
+            childOutput = new OutputBoundary(childOutput);
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
@@ -467,6 +468,13 @@ public class ShellStatusBar {
         private boolean csiHas1049;
         /** Whether the child is on the screen it entered with 1049 and has not left. */
         private boolean savedScreen;
+        /** The {@link #mode} bits the CSI being read names. */
+        private int csiModes;
+        /**
+         * The {@link #mode} bits the child changed and has not put back. Key encodings are not
+         * among them: a program that sets one also sets a mode that is.
+         */
+        private int modesLeft;
         /** The parameter being read, to tell a 3 among several. */
         private int csiCurrent;
         /** Whether the ESC sequence being read has an intermediate byte: then {@code c} is not RIS. */
@@ -487,13 +495,45 @@ public class ShellStatusBar {
             return childRegionBottom > 0 && childRegionBottom <= rows;
         }
 
-        OutputBoundary() {
-            this(false);
+        OutputBoundary() { }
+
+        /** Output that starts afresh on the terminal as {@code before} left it: its screen and its modes. */
+        OutputBoundary(OutputBoundary before) {
+            this.savedScreen = before.savedScreen;
+            this.modesLeft = before.modesLeft;
         }
 
-        /** With {@code savedScreen}, the host terminal is still on a full screen entered with 1049. */
-        OutputBoundary(boolean savedScreen) {
-            this.savedScreen = savedScreen;
+        /** A bit for each DEC private mode {@link #RESET_MODES} puts back, 0 for any other. */
+        private static int mode(int parameter) {
+            return switch (parameter) {
+                case 47, 1047, 1049 -> 1;
+                // One bit: a terminal has one kind of mouse report on, and ending any ends it
+                case 1000, 1002, 1003 -> 1 << 1;
+                case 1004 -> 1 << 2;
+                case 1006 -> 1 << 3;
+                case 2004 -> 1 << 4;
+                case 2026 -> 1 << 5;
+                case 1 -> 1 << 6;
+                case 7 -> WRAPPING;
+                case 25 -> CURSOR;
+                default -> 0;
+            };
+        }
+
+        private static final int WRAPPING = 1 << 7;
+        private static final int CURSOR = 1 << 8;
+        /** The modes that are on until a program turns them off. */
+        private static final int ON_BY_DEFAULT = WRAPPING | CURSOR;
+
+        /** The child set ({@code h}) or reset ({@code l}) the modes the CSI just read names. */
+        private void modesSet(boolean on) {
+            int changed = on ? csiModes & ~ON_BY_DEFAULT : csiModes & ON_BY_DEFAULT;
+            modesLeft = modesLeft & ~csiModes | changed;
+        }
+
+        /** Whether the child changed a mode of the terminal and has not put it back. */
+        boolean leftModes() {
+            return modesLeft != 0;
         }
 
         /** The bar replaced whatever region the child had. */
@@ -563,6 +603,7 @@ public class ShellStatusBar {
                             if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
                             if (b == 't' && !csiNotPlain && csiParam == 0 && (csiTop == 18 || csiTop == 19)) return i;
                             if ((b == 'h' || b == 'l') && csiQuestion && csiHas1049) savedScreen = b == 'h';
+                            if ((b == 'h' || b == 'l') && csiQuestion) modesSet(b == 'h');
                             if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
@@ -596,6 +637,7 @@ public class ShellStatusBar {
         private void endParameter() {
             if (csiCurrent == 3) csiHas3 = true;
             if (csiCurrent == 1049) csiHas1049 = true;
+            csiModes |= mode(csiCurrent);
             csiCurrent = 0;
         }
 
@@ -619,12 +661,13 @@ public class ShellStatusBar {
             if (b == '[') {
                 csiTop = csiBottom = csiParam = 0;
                 csiNotPlain = csiPrivate = csiBang = csiQuote = csiQuestion = csiHas3 = csiHas1049 = false;
-                csiCurrent = 0;
+                csiCurrent = csiModes = 0;
             }
             // RIS, a full reset, gives the terminal its full screen back
             if (b == 'c' && !escIntermediate) {
                 childRegionBottom = 0;
                 savedScreen = false;
+                modesLeft = 0;
             }
             if (b == 0x1B) escIntermediate = false;
             else if (b >= 0x20 && b <= 0x2F) escIntermediate = true;
@@ -656,7 +699,10 @@ public class ShellStatusBar {
             cancelTimerUnsync();
             // A child killed mid-sequence would swallow what follows into it.
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
-            if (left) emit(childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES);
+            if (left) {
+                emit(resetModes());
+                childOutput = new OutputBoundary();
+            }
             // Erase both bar rows, and give back the full screen with the cursor where the
             // shell left it: resetting the scroll region homes the cursor, hence the save.
             if (drawn) {
@@ -672,6 +718,28 @@ public class ShellStatusBar {
                 drawn = false;
             }
             flush();
+        }
+    }
+
+    /** What puts the terminal back from the screen the child is on. */
+    private String resetModes() {
+        return childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES;
+    }
+
+    /**
+     * After {@link #cleanup}, once no reconnect follows: puts the terminal back when the child was
+     * cut off with modes still changed, as an agent is whose instance another isx destroys (#3599).
+     * What isx says next then starts a line of its own, with what the program drew below the
+     * cursor erased. Writes nothing after a child that put its modes back itself.
+     */
+    void sessionOver() {
+        synchronized (lock) {
+            if (open || !childOutput.leftModes()) return;
+            emit(resetModes());
+            emit("\r\n");
+            emit(ERASE_BELOW);
+            flush();
+            childOutput = new OutputBoundary();
         }
     }
 
@@ -766,7 +834,7 @@ public class ShellStatusBar {
         synchronized (lock) {
             if (!open) return;
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
-            emit(childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES);
+            emit(resetModes());
             childOutput = new OutputBoundary();
             cachedRepaint = null;
         }
