@@ -1470,9 +1470,11 @@ Those agents are the ones `McpClientRegistration` registers the workshop server 
 Ctrl+C, a SIGTERM and a closed terminal used to leave the instance, often running, and its session, and nothing told the person.
 An exit hook (`WorkshopSetup`) now destroys the instance and removes the session, since no agent ran there and nothing in them is the person's work.
 It shares the hook, its time limit and its retries with the copy of a template's update (`RemovedAtExit`, design/accounts.md "An isx that exits part way removes the copy").
-The hook waits for the copy request and for nothing after it: the branch then ends there, or fails once its instance is gone.
+The hook waits for the copy request, then destroys the instance without waiting for the rest: the branch ends there, or fails once its instance is gone.
 Deleting an instance while Incus still copies it left one that Incus could no longer delete, since its volume was only half made (seen on btrfs, Incus 6.23).
 It destroys only an instance of the workshop's name that holds the session's stamp.
+A branch that is still under way can add the instance's SSH entry after the destroy removed it, so the hook gives it a few seconds to fail (`WorkshopSetup.BRANCH_END_LIMIT`) and then removes the entry again.
+It tells herdr, hc and Rex of the instance on a thread of its own, which the hook also waits for, within `WorkshopLaunch.HOST_ENTRIES_LIMIT`, before that removal.
 When the instance cannot be destroyed in time, the session stays and isx prints the `--discard` command, which needs it.
 The hook's part ends right before the agent takes the terminal, or when a failed setup is reported with the commands that go back to it or end it.
 Alternative: keep both and name them, which leaves the person who started the wrong workshop a second command to run.

@@ -6,6 +6,9 @@ import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.StagingStore;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -19,10 +22,17 @@ import static dev.incusspawn.util.TerminalText.literal;
  * no agent ran there, so nothing of the person's is in them.
  *
  * <p>The branch may still be under way when the exit starts. The hook waits for its copy, since an
- * instance deleted while Incus copies it can be left in a state Incus no longer deletes, and for
- * nothing after it: the branch ends there, or fails once its instance is gone.
+ * instance deleted while Incus copies it can be left in a state Incus no longer deletes, then
+ * destroys it: the branch ends there, or fails once its instance is gone. Until it does, it can
+ * still add the instance to the host's own files, so the hook then takes it out of them again.
  */
 final class WorkshopSetup extends RemovedAtExit {
+
+    /** How far the instance's copy is: {@code UNKNOWN} when its request failed, since Incus may go on copying. */
+    enum Copy { NOT_REQUESTED, UNDER_WAY, MADE, UNKNOWN }
+
+    /** How long the exit waits for the branch to fail once its instance is destroyed. */
+    private static final Duration BRANCH_END_LIMIT = Duration.ofSeconds(3);
 
     /** What makes the session. */
     interface Making { void run() throws IOException; }
@@ -33,10 +43,12 @@ final class WorkshopSetup extends RemovedAtExit {
     private final java.nio.file.Path bundle;
     /** Guarded by this. */
     private boolean made;
-    /** Whether Incus may be copying. Volatile: the copy ends while the hook holds the monitor. */
-    private volatile boolean copying;
-    /** Whether the copy request succeeded. One that failed may have lost its answer alone, with Incus still copying. */
-    private volatile boolean copied;
+    /** How far the copy is. Volatile: it ends while the hook holds the monitor. */
+    private volatile Copy copy = Copy.NOT_REQUESTED;
+    /** Counted down once {@link #branching} is over, so nothing of the branch adds to the host any more. */
+    private final CountDownLatch branchOver = new CountDownLatch(1);
+    /** Waits for what adds the instance to host tools, then removes it from the host; null while nothing adds it. */
+    private volatile Runnable hostEntries;
 
     /**
      * @param destroyed destroys the session's instance when there is one; whether none is left
@@ -53,7 +65,7 @@ final class WorkshopSetup extends RemovedAtExit {
     /**
      * Registers the exit hook, before the session is made.
      *
-     * @throws IllegalStateException if isx is already exiting
+     * @throws Exiting if isx is already exiting
      */
     static WorkshopSetup of(StagingStore store, String session, TerminalText instance, BooleanSupplier destroyed, java.nio.file.Path bundle) {
         var setup = new WorkshopSetup(store, session, instance, destroyed, bundle);
@@ -75,23 +87,32 @@ final class WorkshopSetup extends RemovedAtExit {
     void branching(Consumer<Runnable> branch) {
         synchronized (this) {
             requireNotExiting();
-            copying = true;
+            copy = Copy.UNDER_WAY;
         }
         try {
             branch.accept(() -> {
-                copied = true;
-                copying = false;
+                copy = Copy.MADE;
                 requireNotExiting();
             });
         } finally {
-            copying = false;
+            if (copy == Copy.UNDER_WAY) copy = Copy.UNKNOWN;
+            branchOver.countDown();
         }
         requireNotExiting();
     }
 
-    /** Whether Incus is known to have made the copy, so that deleting the instance cannot cut the copy short. */
-    boolean copied() {
-        return copied;
+    Copy copy() {
+        return copy;
+    }
+
+    /**
+     * The branch adds the instance to the host's SSH config and tools, partly on
+     * other threads, which can come after the destroy removed it from them: {@code removeOnceAdded}
+     * waits for the tools within a limit of its own, then removes it from all of them again. Set
+     * before the branch adds anything.
+     */
+    void addingHostEntries(Runnable removeOnceAdded) {
+        hostEntries = removeOnceAdded;
     }
 
     @Override
@@ -106,14 +127,28 @@ final class WorkshopSetup extends RemovedAtExit {
 
     @Override
     RuntimeException attempt() {
-        if (copying) return new IllegalStateException("Incus is still copying it");
+        if (copy == Copy.UNDER_WAY) return new IllegalStateException("Incus is still copying it");
         if (!destroyed.getAsBoolean()) return new IllegalStateException("it was not destroyed");
+        var entries = hostEntries;
+        if (copy == Copy.MADE && entries != null) {
+            awaitBranchOver();
+            entries.run();
+        }
         try {
             HostFile.delete(bundle).under(store.stagingRoot()).ifPresent();
             store.discardSession(session);
             return null;
         } catch (IOException e) {
             return new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** Waits for the branch, which fails now that its instance is gone, within {@link #BRANCH_END_LIMIT}. */
+    private void awaitBranchOver() {
+        try {
+            branchOver.await(BRANCH_END_LIMIT.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
