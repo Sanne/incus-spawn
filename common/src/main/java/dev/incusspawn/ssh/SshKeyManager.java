@@ -939,7 +939,7 @@ public final class SshKeyManager {
 
     /**
      * Removes what a generation or a derivation that was killed left in the key directory, a
-     * private key without a passphrase among it. Called under {@code ssh-key.lock}, so no other
+     * private key without a passphrase among it. Called under {@code .ssh-key.lock}, so no other
      * isx process is writing them, unless the lock degraded, when concurrent generations race
      * anyway. The key-generation staging is removed whatever its age: a key generated right after
      * a kill would leave the killed run's staging for good. A copy of the private key HostFile was
@@ -976,7 +976,7 @@ public final class SshKeyManager {
     }
 
     private static HostLock lockKeyPair() {
-        return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-key.lock"),
+        return HostLock.acquireOrDegrade(Environment.lockDir().resolve(".ssh-key.lock"),
                 "generating the SSH key pair", waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)),
                 // Outlasts a holder's ssh-keygen run (30 s) and the wait for its kill (5 s)
                 java.time.Duration.ofSeconds(60));
@@ -988,7 +988,7 @@ public final class SshKeyManager {
      * same old copy and silently drop the other's Host block.
      */
     private static HostLock lockManagedConfig() {
-        return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-config.lock"),
+        return HostLock.acquireOrDegrade(Environment.lockDir().resolve(".ssh-config.lock"),
                 "updating the SSH config", waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)));
     }
 
