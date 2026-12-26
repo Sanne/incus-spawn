@@ -1,8 +1,10 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static dev.incusspawn.command.IsolatedHome.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,6 +37,19 @@ class McpInitFlowTest {
         boolean registrationWorks = true;
         String isx = "/home/u/.local/bin/isx";
         Set<String> built = Set.of();
+        /** What mcp.yaml becomes, once, while the step asks about its templates: a person's edit in an editor. */
+        String editedMeanwhile;
+        /** Whether the step's thread is interrupted while it asks, so that its wait for a held lock ends at once. */
+        boolean interruptedMeanwhile;
+        /** Whether mcp.yaml is removed while the step asks, as a dotfiles checkout may do. */
+        boolean removedMeanwhile;
+        /** What {@code isx init mcp} asks through. */
+        ScriptedPrompts terminal;
+
+        @Override
+        Prompts prompts() {
+            return terminal;
+        }
         final List<String> registrations = new ArrayList<>();
         final List<String> registeredAgain = new ArrayList<>();
 
@@ -84,6 +101,22 @@ class McpInitFlowTest {
 
         @Override
         boolean templateBuilt(String name) {
+            if (removedMeanwhile) {
+                try {
+                    Files.deleteIfExists(McpConfig.file());
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            if (interruptedMeanwhile) Thread.currentThread().interrupt();
+            if (editedMeanwhile != null) {
+                try {
+                    seedMcp(editedMeanwhile);
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                editedMeanwhile = null;
+            }
             return built.contains(name);
         }
     }
@@ -108,6 +141,14 @@ class McpInitFlowTest {
     private static void run(Host host, ScriptedPrompts prompts) throws Exception {
         host.setupMcp(prompts, templates());
         prompts.assertFullyConsumed();
+    }
+
+    /** The exit code of {@code isx mcp setup}, every scripted answer asked for. */
+    private static int setupAlone(Host host, ScriptedPrompts prompts) throws Exception {
+        var defs = templates();
+        var exit = host.setupMcpAlone(prompts, () -> defs);
+        prompts.assertFullyConsumed();
+        return exit;
     }
 
     /** Everything the step reported, steps and warnings alike, a line each. */
@@ -328,6 +369,114 @@ class McpInitFlowTest {
         run(host, ScriptedPrompts.lines("t", "n", "y"));
         assertEquals(List.of("tpl-agent-java"), approved());
         assertEquals(5, McpConfig.load().maxInstances(), "the other settings survive");
+    }
+
+    /** #3769: a template a person removed while the step asked must not be approved again by its save. */
+    @Test
+    void anEditDuringTheQuestionsStaysAndARemovedApprovalIsNotRestored() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-dev, tpl-agent]\n");
+        host.editedMeanwhile = "templates: [tpl-minimal]\nmax-instances: 2\norphan-grace-hours: 1\n";
+        // Enter keeps tpl-agent, which the edit has removed; tpl-agent-java is approved.
+        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "", "y")));
+        assertEquals(List.of("tpl-minimal", "tpl-agent-java"), approved());
+        assertEquals(2, McpConfig.load().maxInstances());
+        assertEquals(1, McpConfig.load().orphanGraceHours());
+        assertTrue(out.contains("Approved templates saved\ntpl-minimal, tpl-agent-java."), "it lists what the file now approves: " + out);
+    }
+
+    /** #3769: a No to a template approved meanwhile changes nothing, so the step says that agents may use it. */
+    @Test
+    void anApprovalAddedDuringTheQuestionsIsListedWhenNoAnswerChangesOne() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\n");
+        var edited = "templates: [tpl-agent, tpl-agent-java]\n";
+        host.editedMeanwhile = edited;
+        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "y", "n")));
+        assertMcpUnchanged(edited);
+        assertFalse(out.contains("stay as they were"), out);
+        assertTrue(out.contains("Approved templates now:\ntpl-agent, tpl-agent-java."), out);
+    }
+
+    /** #3769: the limits of a file that cannot be read are not replaced by those read before the questions. */
+    @Test
+    void anEditThatLeavesTheFileInvalidIsReportedAndNothingIsSaved() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\n");
+        var edited = "templates: [tpl-agent]\nmax-instance: 2\n";
+        host.editedMeanwhile = edited;
+        var exit = new int[1];
+        var out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        assertEquals(1, exit[0], "'isx mcp setup && ...' must not go on");
+        assertMcpUnchanged(edited);
+        assertTrue(out.contains("unknown key max-instance"), out);
+        assertTrue(out.contains("Your answers were not saved."), out);
+        assertFalse(out.contains("Approved templates saved"), out);
+    }
+
+    /** A file removed meanwhile took its limits with it: a save would leave the wider defaults in their place. */
+    @Test
+    void aFileRemovedDuringTheQuestionsIsNotMadeAgainWithoutItsLimits() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\nmax-instances: 2\n");
+        host.removedMeanwhile = true;
+        var exit = new int[1];
+        var out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        assertEquals(1, exit[0]);
+        assertFalse(Files.exists(McpConfig.file()), "mcp.yaml was made again with the default limits");
+        assertTrue(out.contains("was removed after isx read it"), out);
+        assertTrue(out.contains("Your answers were not saved."), out);
+    }
+
+    /** {@code isx init mcp} is the same step, so its failure is an exit code there too. */
+    @Test
+    void initsStepAloneExitsOneWhenItCouldNotAsk() throws Exception {
+        var host = new Host();
+        host.terminal = ScriptedPrompts.lines();
+        seedMcp("templates: [tpl-agent\n");
+        var exit = new int[1];
+        reported(() -> exit[0] = host.runOne("mcp"));
+        assertEquals(1, exit[0]);
+        Files.delete(McpConfig.file());
+        reported(() -> exit[0] = host.runOne("mcp"));
+        assertEquals(0, exit[0], "end of input declines, which is no failure");
+    }
+
+    /** A lock another isx holds past the wait: init goes on past the step, told that nothing was saved. */
+    @Test
+    void answersThatCannotTakeTheLockAreReportedAsNotSaved() throws Exception {
+        var host = new Host();
+        host.register();
+        var seeded = "templates: [tpl-agent]\n";
+        seedMcp(seeded);
+        host.interruptedMeanwhile = true;
+        var held = new CountDownLatch(1);
+        var done = new CountDownLatch(1);
+        var holder = Thread.ofPlatform().start(() -> {
+            try (var lock = HostLock.acquire(Environment.lockDir().resolve(".mcp.lock"), "saving mcp.yaml", waiting -> {})) {
+                held.countDown();
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        var exit = new int[1];
+        String out;
+        try {
+            assertTrue(held.await(30, TimeUnit.SECONDS), "the lock is held");
+            out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        } finally {
+            Thread.interrupted();
+            done.countDown();
+            holder.join();
+        }
+        assertEquals(1, exit[0]);
+        assertMcpUnchanged(seeded);
+        assertTrue(out.contains("Your answers were not saved.\nRun 'isx mcp setup' again."), out);
     }
 
     @Test

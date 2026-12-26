@@ -74,6 +74,7 @@ A `ToolError` is an `isError` result for the model; JSON-RPC errors are for prot
 **Trust model.**
 Definitions come from `ImageDef.loadTrusted()` only -- `isx mcp` runs in the agent's repository, whose `.incus-spawn/` must not even override a parent of an approved template -- and are passed to `BranchFlow.preflight`.
 Templates: listed in `templates` in `mcp.yaml`, not built from a project-local definition (`BuildSource.usedProjectLocal()`), `TYPE_BASE`, built (`TemplatePolicy`); config re-read on every call.
+`mcp.yaml` is written only by `McpConfig.changeTemplates`, which applies a change to the file as it is now under a lock; never add a way to save a loaded `McpConfig`, which would undo an edit made since (#3769).
 Policy: `McpMain.policy()` reads the host user's `~/.config/incus-spawn/mcp.yaml` (`McpConfig.load()`) on every call; missing or empty approves nothing, and `McpConfig.Invalid` (unreadable, malformed, unknown key, bad value) is a `refused` error, never a fallback to an earlier policy, to defaults or to the unread `mcp:` section of `config.yaml`, whose presence with no `mcp.yaml`, or a `config.yaml` that does not parse, is itself `Invalid` (#1331).
 Instances: created only through `BranchFlow` with `Request.defaults()` -- never expose accounts, GUI, KVM, inbox or resources as tool arguments.
 See [network isolation](../../design/mcp.md#mcp-server-delegating-work-to-isx-instances) for the network mode contract.

@@ -1,7 +1,9 @@
 package dev.incusspawn.config;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.Warnings;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 import io.hyperfoil.tools.jjq.mapper.JqAnySetter;
 import io.hyperfoil.tools.jjq.mapper.JqConverter;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
@@ -13,13 +15,17 @@ import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * {@code ~/.config/incus-spawn/mcp.yaml}: what {@code isx mcp} lets a local agent do. Only a
@@ -271,7 +277,10 @@ public class McpConfig extends McpUndeclaredKeys {
     public static McpConfig load() {
         var file = file();
         var config = read(file);
-        if (config != null) return config;
+        if (config != null) {
+            config.fromFile = true;
+            return config;
+        }
         if (hasLegacySection()) {
             throw invalid(file + " does not exist, and the mcp: section of config.yaml it replaced is no longer "
                     + "read; move that section's contents to " + file + ", without the enclosing mcp: key");
@@ -380,10 +389,35 @@ public class McpConfig extends McpUndeclaredKeys {
     }
 
     /**
-     * Write {@link #file()}, owner-only (also when it was not before). Only {@code isx init} calls this;
-     * nothing in {@code isx mcp} may ({@code McpNoWritePathTest}).
+     * Approve {@code approve} and withdraw {@code withdraw} in {@link #file()} as it is now, read and
+     * written under a lock, and return what was saved. The one way to write the file: it takes the
+     * change, never a policy read earlier, so an edit made while a person answered stays (#3769).
+     * Only {@code isx init}'s step calls this; nothing in {@code isx mcp} may ({@code McpNoWritePathTest}).
+     *
+     * @param shown the policy the person answered about, read only for whether there was a file: one
+     *              that is gone since took its limits with it, and a save would put the defaults there
+     * @throws Invalid when the file cannot be used now or is gone; nothing is written
      */
-    public void save() {
+    public static McpConfig changeTemplates(McpConfig shown, Collection<String> approve, Collection<String> withdraw) {
+        // Dot-prefixed, so it is not the TUI's <instance>.lock of an instance named mcp in the same directory
+        try (var lock = HostLock.acquireOrDegrade(Environment.lockDir().resolve(".mcp.lock"), "saving " + FILE_NAME,
+                waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)))) {
+            var current = load();
+            if (shown.fromFile && !current.fromFile) {
+                var why = file() + " was removed after isx read it, and its limits with it; put it back to keep them";
+                throw new Invalid(why, why);
+            }
+            var templates = new LinkedHashSet<>(current.templates());
+            templates.removeAll(withdraw);
+            templates.addAll(approve);
+            current.setTemplates(List.copyOf(templates));
+            current.write();
+            return current;
+        }
+    }
+
+    /** Owner-only, also when the file was not before. */
+    private void write() {
         var file = file();
         try {
             // Owner-only from the first byte, and swapped in whole: a session reading it meanwhile
