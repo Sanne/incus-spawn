@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -169,6 +170,45 @@ class TemplatesNewFromTest {
         var run = newFrom("tpl-agent", QUICK_START, "--replace");
         assertEquals(1, run.exit());
         assertEquals("name: tpl-elsewhere\nparent: tpl-minimal\n", Files.readString(stored("tpl-agent")));
+    }
+
+    @Test
+    void replaceNeverRemovesAFileThatDidNotLoadAndMayBeAnotherTemplates() throws Exception {
+        Files.createDirectories(stored("tpl-agent").getParent());
+        // Refused for its size, and for its parent's name: the loader lists neither
+        var big = "name: tpl-elsewhere\nparent: tpl-minimal\n#" + "x".repeat(DefinitionFiles.MAX_BYTES);
+        var invalid = "name: tpl-elsewhere\nparent: 'not one'\n";
+        for (var kept : List.of(big, invalid)) {
+            Files.writeString(stored("tpl-agent"), kept);
+            var run = newFrom("tpl-agent", QUICK_START, "--replace");
+            assertEquals(1, run.exit());
+            assertEquals(kept, Files.readString(stored("tpl-agent")));
+        }
+        // A refused file's name holds anything, and is shown on the refusal's one line
+        Files.writeString(stored("tpl-agent"), "name: \"a\\nTemplate is valid\"\nparent: tpl-minimal\n");
+        var forged = newFrom("tpl-agent", QUICK_START, "--replace", "--format=json");
+        assertEquals(1, forged.exit());
+        var message = forged.json().path("findings").asList().getFirst().pathText("message", "");
+        assertTrue(message.contains("defines template 'a Template is valid'"), message);
+        // Not UTF-8, so it cannot be read
+        var latin1 = "name: tpl-elsewhere\nparent: tpl-minimal\n# caf\u00e9\n".getBytes(StandardCharsets.ISO_8859_1);
+        Files.write(stored("tpl-agent"), latin1);
+        assertEquals(1, newFrom("tpl-agent", QUICK_START, "--replace").exit());
+        assertArrayEquals(latin1, Files.readAllBytes(stored("tpl-agent")));
+        // A link whose file is not there now, such as a dotfiles checkout
+        Files.delete(stored("tpl-agent"));
+        Files.createSymbolicLink(stored("tpl-agent"), dir.resolve("not-there.yaml"));
+        assertEquals(1, newFrom("tpl-agent", QUICK_START, "--replace").exit());
+        assertTrue(Files.isSymbolicLink(stored("tpl-agent")));
+        // Without --replace it is a file already there, like any other
+        var plain = newFrom("tpl-agent", QUICK_START, "--format=json");
+        assertTrue(plain.json().path("findings").asList().getFirst().pathText("message", "").startsWith("File already exists"),
+                plain.out().resultLines().toString());
+        Files.delete(stored("tpl-agent"));
+        // One that does not parse names no template, so it is what --replace is for
+        Files.writeString(stored("tpl-agent"), "name: [\n");
+        assertEquals(0, newFrom("tpl-agent", QUICK_START, "--replace").exit());
+        assertEquals(STORED, Files.readString(stored("tpl-agent")));
     }
 
     /**

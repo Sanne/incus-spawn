@@ -10,6 +10,7 @@ import dev.incusspawn.config.BaseImagePin;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.TemplateFinding;
@@ -39,8 +40,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -745,7 +749,7 @@ public class TemplatesCommand extends BaseCommand {
             return "Template '" + name + "' already exists (source: " + existing.getSource() + ")"
                     + (replace ? "; --replace replaces only " + target : "");
         }
-        if ((here || Files.exists(target)) && !replace) {
+        if ((here || Files.exists(target, LinkOption.NOFOLLOW_LINKS)) && !replace) {
             return "File already exists: " + target + "; add --replace to replace it";
         }
         var absolute = target.toAbsolutePath().normalize();
@@ -754,11 +758,49 @@ public class TemplatesCommand extends BaseCommand {
                         && Path.of(d.getSource()).toAbsolutePath().normalize().equals(absolute))
                 .findFirst();
         if (other.isPresent()) {
-            return "File " + target + " defines template '" + other.get().getName()
-                    + "', which --replace would remove";
+            return replaceWouldRemove(target, other.get().getName());
         }
         if (here) return null;
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            // A file that did not load is not listed above, and may still be another template's; so
+            // may a link whose file is not there now, such as a dotfiles checkout
+            String inFile;
+            try {
+                inFile = nameIn(target);
+            } catch (IOException e) {
+                return unreadableTarget(target, e);
+            }
+            if (inFile != null && !inFile.equals(name)) return replaceWouldRemove(target, inFile);
+        }
         return newTemplateNameProblem(name);
+    }
+
+    private static String replaceWouldRemove(Path target, String other) {
+        // other may be the name of a file the loader refused, which holds anything
+        return "File " + target + " defines template '" + OutputFormat.oneLine(other) + "', which --replace would remove";
+    }
+
+    /** The name {@code file} gives, or null when it does not parse or gives none; throws when it cannot be read. */
+    private static String nameIn(Path file) throws IOException {
+        // Decoded first: a file that is not UTF-8 cannot be read, rather than names nothing
+        var yaml = DefinitionFiles.decode(DefinitionFiles.readNamed(file));
+        try {
+            return Jjq.imageDef(yaml).getName();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Why {@code --replace} leaves {@code target}, which {@link DefinitionFiles} refused with {@code e}. */
+    static String unreadableTarget(Path target, IOException e) {
+        // The message of these two is the path alone
+        var why = switch (e) {
+            case NoSuchFileException missing -> "a link to a file that does not exist";
+            case AccessDeniedException denied -> "permission denied";
+            default -> e.getMessage();
+        };
+        return "Could not read " + target + " (" + why + "), so isx cannot tell what --replace would remove;"
+                + " delete the file, then run this command again";
     }
 
     /**
