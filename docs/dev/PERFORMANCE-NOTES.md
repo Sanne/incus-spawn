@@ -3104,6 +3104,23 @@ Whole branches were 1397 against 1394 ms at the median on the JVM, twenty runs e
 java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostFileSync.java [dir] [samples]
 ```
 
+## A branch's boot record and SSH entry beside its shell (issue #3750)
+
+After its setup answered, a branch still waited for the read and settings write that record its boot, and for the end of its SSH entry's syncs.
+Nothing in the shell or the agent reads either, so both now finish beside the shell (design/instances.md "The interactive path ends where a person can type").
+
+Measured on 2026-12-26 with JVM builds of `main` and of the change, on a nested Incus in an isx container with 6 CPUs, whose host was busy with other work (load 12 to 18).
+Seven alternating `isx branch --shell` of a template with `sshd` each, on a pseudo-terminal, from "Waiting for the instance to start" done:
+
+| build | to "ready", median | range | to a prompt that runs a typed line, median | range |
+|---|---|---|---|---|
+| `main` | 52 ms | 25 to 77 ms | 195 ms | 116 to 344 ms |
+| beside the shell | 11 ms | 6 to 49 ms | 166 ms | 99 to 543 ms |
+
+The gain to "ready" is clear, while the difference at the prompt is within the noise of that host.
+After every one of these branches the boot was recorded and the Host block written.
+Not measured: a native build, a quiet host and macOS.
+
 ## Parallel ssh-proxy connections to a stopped instance (issue #3271)
 
 An IDE opens several SSH connections at once, each through `isx ssh-proxy --start`.

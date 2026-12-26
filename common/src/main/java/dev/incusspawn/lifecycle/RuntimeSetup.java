@@ -551,9 +551,11 @@ public final class RuntimeSetup {
         // print beside the SSH line rather than under whichever step is live meanwhile
         var task = new FutureTask<>(() -> {
             var warnings = new ArrayList<TerminalText>();
-            return Warnings.collected(warnings, () -> {
-                boolean includeConfigured = SshKeyManager.ensureSshConfigInclude();
+            // Notices of a lock wait too: a shell may own the terminal by now
+            return Warnings.collectedWithWaits(warnings, () -> {
+                boolean includeConfigured = false;
                 try {
+                    includeConfigured = SshKeyManager.ensureSshConfigInclude();
                     SshKeyManager.pinHostKeys(name, staticIp, hostKeys);
                     return new SshHostEntry.Written(includeConfigured, SshKeyManager.addHostEntry(name.value(), staticIp), null, warnings);
                 } catch (RuntimeException e) {
@@ -599,13 +601,13 @@ public final class RuntimeSetup {
             }
             if (keyUnreadable) {
                 // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
-                BuildOutput.step(format("Connect with: isx shell %s", name));
+                out.step(format("Connect with: isx shell %s", name));
             } else if (written.hostConfigured() && written.includeConfigured()) {
-                BuildOutput.step(format("SSH access: ssh %s", name));
+                out.step(format("SSH access: ssh %s", name));
             } else if (written.hostConfigured()) {
-                BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", name));
+                out.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", name));
             } else {
-                BuildOutput.step(format("SSH is available — connect with: isx shell %s", name));
+                out.step(format("SSH is available — connect with: isx shell %s", name));
             }
         }
 
@@ -630,7 +632,7 @@ public final class RuntimeSetup {
                     }
                 }
             } catch (ExecutionException e) {
-                // What the include's write threw, as it did when the entry was written in sequence
+                // What the writes throw as a RuntimeException is their failure, so only an Error is left
                 if (e.getCause() instanceof Error error) throw error;
                 if (e.getCause() instanceof RuntimeException failure) throw failure;
                 throw new IllegalStateException(e.getCause());

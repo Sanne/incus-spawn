@@ -111,20 +111,32 @@ public interface HostIntegration {
     /** {@link #startedAllInBackground} of {@code integrations}. */
     static Pending startedInBackground(List<HostIntegration> integrations, IncusClient incus, InstanceName name,
                                        JqValue instance) {
+        return startedInBackground(integrations, incus, name, instance, null);
+    }
+
+    /**
+     * As above, with what is left of a branch's start when a shell need not wait for it (#3750), or
+     * null: it runs first, since the integrations read the SSH entry it finishes, and reports into
+     * the same held output.
+     */
+    static Pending startedInBackground(List<HostIntegration> integrations, IncusClient incus, InstanceName name,
+                                       JqValue instance, java.util.function.Consumer<Output> restOfStart) {
         var due = due(integrations, name.value(), instance);
-        if (due.isEmpty()) return Pending.NONE;
+        if (due.isEmpty() && restOfStart == null) return Pending.NONE;
         var held = new HeldOutput();
         var task = new java.util.concurrent.FutureTask<Void>(() -> {
             // Each one never throws; nothing of one stops the next. What code below them warns
             // of without an output, such as the SSH config's lock, is held too: never drawn over the shell
             dev.incusspawn.Warnings.collectedWithWaits(held.warnings(), () -> {
+                if (restOfStart != null) restOfStart.accept(held);
                 for (var integration : due) integration.started(incus, name, instance, held);
                 return null;
             });
             return null;
         });
         Thread.ofVirtual().name("isx-host-integrations").start(task);
-        return new Pending(task, held, due.stream().map(HostIntegration::shownName).distinct().toList());
+        return new Pending(task, held, due.isEmpty() ? List.of("the last of the start")
+                : due.stream().map(HostIntegration::shownName).distinct().toList());
     }
 
     /** Those of {@code integrations} with something left to do for the instance its build installs. */
@@ -144,6 +156,9 @@ public interface HostIntegration {
     final class Pending {
         /** Nothing to wait for. */
         public static final Pending NONE = new Pending(null, null, List.of());
+
+        /** How long {@link #finish} waits before it says so: the end of a branch's start takes a few milliseconds. */
+        private static final java.time.Duration QUIET = java.time.Duration.ofMillis(200);
 
         private final java.util.concurrent.FutureTask<Void> task;
         private final HeldOutput held;
@@ -174,13 +189,14 @@ public interface HostIntegration {
         }
 
         /**
-         * Wait for the integrations, as a live step only when they are not done yet, then report on
+         * Wait for the integrations, as a live step only when that takes longer than {@link #QUIET}, then report on
          * {@code out} what they said. Only the first call reports. Waits through an interrupt, which
          * it passes on afterwards; every host command they run has a time limit.
          */
         public void finish(Output out) {
             if (task == null || finished) return;
             finished = true;
+            awaitDone(QUIET);
             var waited = !task.isDone();
             if (waited) out.stepStart(dev.incusspawn.util.TerminalText.format("Waiting for %s",
                     dev.incusspawn.util.TerminalText.line(String.join(" and ", shownNames))));

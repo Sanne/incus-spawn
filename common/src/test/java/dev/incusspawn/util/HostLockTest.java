@@ -180,6 +180,35 @@ class HostLockTest {
         }
     }
 
+    /** Passed to another thread, the lock is never free in between, and that thread's close releases it. */
+    @Test
+    void aHandedOverLockIsHeldUntilTheOtherThreadClosesIt() throws Exception {
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            HostLock handedOver;
+            try (var lock = acquire(new ArrayList<>())) {
+                handedOver = lock.handOver();
+                assertThrows(IllegalStateException.class, lock::handOver);
+            }
+            var closed = pool.submit(() -> {
+                try (handedOver) {
+                    release.await();
+                }
+                return null;
+            });
+            try {
+                assertThrows(HostLock.HostLockException.class,
+                        () -> HostLock.acquire(lockFile(), "testing", line -> { }, Duration.ofMillis(100)),
+                        "closing the lock it was handed over from released it");
+            } finally {
+                release.countDown();
+            }
+            closed.get(10, TimeUnit.SECONDS);
+            acquire(new ArrayList<>()).close();
+        }
+        assertEquals(0, HostLock.inProcessEntries());
+    }
+
     @Test
     void reacquiringOnTheSameThreadIsRefused() {
         try (var lock = acquire(new ArrayList<>())) {

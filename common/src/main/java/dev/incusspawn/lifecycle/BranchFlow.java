@@ -38,6 +38,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.MemorySize;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
 import java.nio.file.Path;
@@ -874,8 +875,8 @@ public final class BranchFlow {
     /**
      * The branch after its copy: configured and, unless the request says otherwise, started.
      *
-     * @param secretLock the instance's {@link InstanceLifecycle#secretLock}, let go of as soon as the
-     *                   boot is recorded, since what follows needs it no more
+     * @param secretLock the instance's {@link InstanceLifecycle#secretLock}, handed over to the
+     *                   recording of the boot, which lets go of it
      */
     private static Created configureAndStart(IncusClient incus, Preflight preflight,
                                                                 InstanceSecret.Delivery secret,
@@ -938,7 +939,7 @@ public final class BranchFlow {
         var remotes = AutoRemoteService.addRemotesInBackground(name, configured, preflight.settings(), preflight.defs());
         // Finished before any return: reported among the branch's steps, and complete before the
         // shell takes the terminal or a failed branch's cleanup looks for its remotes
-        RuntimeSetup.RuntimeConfig started;
+        Started started;
         try {
             started = startConfigured(incus, preflight, secret, placeholders, machineType, configured, secretLock);
         } catch (RuntimeException | Error e) {
@@ -952,7 +953,12 @@ public final class BranchFlow {
             }
             throw e;
         }
-        remotes.finish(BuildOutput.bound());
+        try {
+            remotes.finish(BuildOutput.bound());
+        } catch (RuntimeException | Error e) {
+            if (started != null) started.rest().awaitAfter(e);
+            throw e;
+        }
         if (started == null) return new Created(null, HostIntegration.Pending.NONE);
         // Once it is up and reachable over SSH, and after the branch's last step that can fail, so
         // a failed branch's cleanup never races them: the host halves of its tools (#1720), from
@@ -960,12 +966,78 @@ public final class BranchFlow {
         // that follows (#3376): nothing the person waits for needs them. Here as well as in
         // readyForUse: a branch opens its shell without it, and an orchestrator's create
         // (isx branch --format=json) would not reach it until a later start
-        return new Created(started,
-                HostIntegration.startedInBackground(hostIntegrations, incus, name, started.instance()));
+        // The end of the start goes with them (#3750): the SSH entry, which they read, and the boot's record
+        var rest = started.rest();
+        return new Created(started.runtime(), HostIntegration.startedInBackground(hostIntegrations, incus, name,
+                started.runtime().instance(), rest::finish));
+    }
+
+    /** A branch that is up, and what of its start is still under way. */
+    private record Started(RuntimeSetup.RuntimeConfig runtime, RestOfStart rest) {}
+
+    /**
+     * What a start leaves running that no shell waits for (#3750): the writes of its SSH entry, and
+     * the record of its boot, which holds the instance's secret lock until it is made, so another
+     * isx that waits for the branch finds it recorded.
+     */
+    private static final class RestOfStart {
+        private RuntimeSetup.SshHostEntry sshEntry = RuntimeSetup.SshHostEntry.NONE;
+        private Thread bootRecord;
+
+        /** Record the boot on a thread of its own, which lets go of {@code secretLock} once done. */
+        void recordBoot(IncusClient incus, InstanceName name, MachineType machineType, String proofGeneration,
+                        HostLock secretLock) {
+            // Not a VM's, which is never stamped
+            if (machineType == MachineType.VM) {
+                secretLock.close();
+                return;
+            }
+            var handedOver = secretLock.handOver();
+            bootRecord = Thread.ofVirtual().name("isx-boot-record").start(() -> {
+                try (handedOver) {
+                    InstanceLifecycle.recordSecretBoot(incus, name.value(), machineType, proofGeneration);
+                }
+            });
+        }
+
+        /** Wait for both, and report on {@code out} how to connect. */
+        void finish(Output out) {
+            sshEntry.finish(out);
+            awaitBootRecord();
+        }
+
+        /**
+         * Wait for both, for a branch that failed with {@code failure}: the SSH entry is written
+         * before the cleanup removes it, and not offered. What the wait throws is added to
+         * {@code failure}, the one to report.
+         */
+        void awaitAfter(Throwable failure) {
+            try {
+                sshEntry.await();
+            } catch (RuntimeException | Error waiting) {
+                failure.addSuppressed(waiting);
+            } finally {
+                awaitBootRecord();
+            }
+        }
+
+        private void awaitBootRecord() {
+            if (bootRecord == null) return;
+            boolean interrupted = false;
+            while (true) {
+                try {
+                    bootRecord.join();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     /** The configured branch's start, unless the request says otherwise. */
-    private static RuntimeSetup.RuntimeConfig startConfigured(IncusClient incus, Preflight preflight,
+    private static Started startConfigured(IncusClient incus, Preflight preflight,
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
                                                               MachineType machineType, JqValue configured,
@@ -995,47 +1067,40 @@ public final class BranchFlow {
         }
 
         // The grant is the request's own: a copy never carries its source's (configureBranch)
-        var sshEntry = new RuntimeSetup.SshHostEntry[] {RuntimeSetup.SshHostEntry.NONE};
+        var rest = new RestOfStart();
         try {
-            startedAndReady(incus, preflight, prefetched, started, secret, placeholders, machineType, secretLock, sshEntry);
+            startedAndReady(incus, preflight, prefetched, started, secret, placeholders, machineType, secretLock, rest);
         } catch (RuntimeException | Error e) {
-            // Written before a failed branch's cleanup removes it, and not offered for a branch that failed
-            try {
-                sshEntry[0].await();
-            } catch (RuntimeException | Error waiting) {
-                e.addSuppressed(waiting);
-            }
+            rest.awaitAfter(e);
             throw e;
         }
-        // Before the host integrations, which read it
-        sshEntry[0].finish(BuildOutput.bound());
-        return prefetched;
+        return new Started(prefetched, rest);
     }
 
     /**
-     * The started branch's setup, its boot's record, and its CA, nameserver and identities, while
-     * its SSH entry is written beside them ({@link RuntimeSetup#configureSshHostEntry}), handed
-     * out in {@code sshEntry} as soon as it starts, so the caller finishes it however this ends.
-     * {@code secretLock} is let go of once the boot is recorded.
+     * The started branch's setup, and its CA, nameserver and identities, while its SSH entry is
+     * written ({@link RuntimeSetup#configureSshHostEntry}) and its boot recorded beside them, both
+     * handed out in {@code rest} as soon as they start, so the caller finishes them however this ends.
      */
     private static void startedAndReady(IncusClient incus, Preflight preflight, RuntimeSetup.RuntimeConfig prefetched,
                                         JqValue started, InstanceSecret.Delivery secret,
                                         List<ProofToken.Placeholder> placeholders, MachineType machineType,
-                                        HostLock secretLock, RuntimeSetup.SshHostEntry[] sshEntry) {
+                                        HostLock secretLock, RestOfStart rest) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
-        var booted = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
-            sshEntry[0] = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
+        var generation = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
+            rest.sshEntry = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
-            // Or the first shell would take this boot for one isx did not start.
-            return InstanceLifecycle.recordSecretBoot(incus, name.value(), machineType, current.proofGeneration());
+            return current.proofGeneration();
         });
-        secretLock.close();
-        // A VM records no boot; its read after the start answers the same questions: nothing
-        // since has written the CA fingerprint or the gateway
-        if (booted == null) booted = started;
+        // Or the first shell would take this boot for one isx did not start. Outside the proof lock:
+        // the record names the generation, so one a reset replaced meanwhile matches nothing
+        rest.recordBoot(incus, name, machineType, generation, secretLock);
+        // The configuration as written before the start, or a VM's read after it: nothing since has
+        // written the CA fingerprint or the gateway
+        var booted = started != null ? started : prefetched.instance();
 
         if (networkMode != NetworkMode.AIRGAP) {
             CertificateAuthority.fixContainerCaIfNeeded(incus, name.value(), booted, trustSet(preflight),

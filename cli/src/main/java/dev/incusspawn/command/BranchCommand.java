@@ -141,8 +141,8 @@ public class BranchCommand extends BaseCommand {
 
         if (outputFormat != OutputFormat.TABLE) {
             // A script captures the new name, so stdout holds only that, and no shell is opened.
-            // A script gets the name once the instance is registered with the host's tools
-            var created = withStdoutOnStderr(() -> finished(create()));
+            // create has registered the instance with the host's tools, as for every branch without a shell
+            var created = withStdoutOnStderr(() -> create());
             if (created == null) return CommandResult.valueOf(1);
             // plain stays the name alone, which name=$(isx branch ... --format=plain) captures
             outputFormat.printOne(BuildOutput.results(), outputFormat == OutputFormat.JSON
@@ -163,10 +163,9 @@ public class BranchCommand extends BaseCommand {
         }
     }
 
-    /** {@code created}, its host integrations finished; null for none. */
-    private static Created finished(Created created) {
-        if (created != null) created.integrations().finish(BuildOutput.bound());
-        return created;
+    /** Whether a shell follows the branch, which then does not wait for its host integrations. */
+    private boolean opensShell() {
+        return !noStart && OutputFormat.parse(format) == OutputFormat.TABLE && IncusClient.hasTerminal();
     }
 
     /** What follows a branch made at a terminal: the shell, or why there is none. */
@@ -177,7 +176,6 @@ public class BranchCommand extends BaseCommand {
         }
         var box = InstanceName.of(name);
         if (!IncusClient.hasTerminal()) {
-            finished(created);
             // The branch is done; only the shell needs a terminal (#1027).
             BuildOutput.step(format("isx did not open a shell, since this is not a terminal. From a terminal: isx shell %s", box));
             return CommandResult.SUCCESS;
@@ -447,6 +445,8 @@ public class BranchCommand extends BaseCommand {
                 McpClientGrant.reportScope(mcpScope);
                 if (!noStart) McpClientGrant.check(incus, box);
             }
+            // With no shell to open, what the start left running is reported in the branch's own block
+            if (!opensShell()) branch.integrations().finish(BuildOutput.bound());
             block.success(format("%s ready", box));
         } catch (RuntimeException | Error e) {
             // A failure after the branch: what the integrations said still reaches the person
