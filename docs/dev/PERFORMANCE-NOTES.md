@@ -3322,3 +3322,23 @@ A client asked for `GET /1.0/instances?recursion=2` with four containers running
 | with `isx-system` | 15 ms, 20 ms | 16 ms, 40 ms | 80 MiB, 0 MiB |
 
 - Not measured: a Mac's VM, where the overload is larger and swap slower; `bench/vm-overload.sh` measures it there.
+
+## AES key schedules on GraalVM 25.5 and 25.6 (issue #3720)
+
+Measured 2026-12-26 in an isx instance (aarch64, 6 CPUs, kernel 7.3.9), each run in a fresh JVM without the `AESCrypt.makeSessionKey` exclude.
+It counts the JVMs in which at least one AES-256 result was wrong.
+Why isx carries the exclude, and when it can go, is design/testing.md "Testing".
+
+| Reproducer | Architecture | Edition | 25.5.5.0.3, JVMs with a wrong result | 25.6.5.1 |
+|---|---|---|---|---|
+| `StressAes` | aarch64 | Community | 17 of 20 | 0 of 300 |
+| `StressAes` | aarch64 | Oracle | 14 of 20 | 0 of 300 |
+| key schedule loop | aarch64 | Community | 4 of 120 | 0 of 1,020 |
+| key schedule loop | aarch64 | Oracle | 6 of 120 | 0 of 1,020 |
+| `StressAes` | x86_64, emulated | Community | 6 of 9 | 0 of 60 |
+| `StressAes` | x86_64, emulated | Oracle | 6 of 9 | 0 of 60 |
+
+- `StressAes` is the reproducer of oracle/graal#15090, at 200,000 round trips a JVM, which fails as often as its default 2,000,000.
+- The key schedule loop is the reproducer of oracle/graal#14599, one JVM pinned to each CPU.
+- The x86_64 rows ran the x86_64 builds under QEMU's user emulation on the aarch64 machine, where excluding the method also cleared 25.5.5.0.3 (0 of 9).
+- Not measured: a real x86_64 machine, and the key schedule loop on x86_64.

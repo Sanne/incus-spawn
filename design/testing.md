@@ -162,7 +162,7 @@ It did not reproduce on a Fedora host, idle or loaded, in 27 branches of 30 exec
 `GuestExecScriptTest` drives the helper against a stand-in `incus` and checks both scripts exec through it.
 
 **The test JVM keeps `AESCrypt.makeSessionKey` out of the JIT.**
-CI tests on GraalVM 25, whose JIT now and then gives one AES-256 cipher a wrong key schedule while it deoptimizes the compiled and OSR versions of `com.sun.crypto.provider.AESCrypt.makeSessionKey` during warm-up.
+CI tests on GraalVM 25, whose JIT, in 25.4 and 25.5 at least, now and then gave one AES-256 cipher a wrong key schedule while it deoptimized the compiled and OSR versions of `com.sun.crypto.provider.AESCrypt.makeSessionKey` during warm-up.
 TLS 1.3 prefers `TLS_AES_256_GCM_SHA384`, so that connection fails with `bad_record_mac` (or `Tag mismatch`, followed by a "record" of zeros, which is the JDK wiping the plaintext it refused).
 The proxy tests run every TLS hop in one JVM.
 So this showed up as a flake on whichever hop and test happened to be running: client to MITM, MITM to mock upstream, in either direction, sometimes twice within milliseconds as the method was recompiled (#940).
@@ -179,7 +179,13 @@ A JVM install run on a GraalVM JDK is affected, though, so the launchers carry t
 The JBang aliases set it as `java-options` unconditionally, since a catalog cannot ask which JDK it lands on and every HotSpot JDK accepts it.
 `LauncherJitWorkaroundTest` keeps both equal to the `-XX:CompileCommand` options in the pom's `argLine`.
 The upstream finding that `-Djdk.graal.OptimisticAliasingAnalysis=false` also avoids the bug is not used: it disables a whole optimization rather than one method.
-The bug is GraalVM-only (Temurin 25 and 27 do not reproduce it) and is reported upstream as [oracle/graal#14599](https://github.com/oracle/graal/issues/14599); once it is fixed there, the fix here is dropping the flag.
+The bug is GraalVM-only (Temurin 25 and 27 do not reproduce it).
+It was reported upstream as [oracle/graal#14599](https://github.com/oracle/graal/issues/14599), whose fix was not enough: [oracle/graal#15090](https://github.com/oracle/graal/issues/15090) found wrong results on 25.5.5.0.3, which contains it.
+That issue was closed with a second fix, `c12301dac479`, which the compiler of 25.6.5.1 contains.
+Without the exclude, 25.6.5.1 gave no wrong result on a machine where 25.5.5.0.3 failed, but the x86_64 builds could only be run there under emulation (docs/dev/PERFORMANCE-NOTES.md "AES key schedules on GraalVM 25.5 and 25.6 (issue #3720)").
+The exclude stays until the same runs are clean on an x86_64 machine, where most of CI's test jobs run: a wrong answer brings back rare failures that nothing explains.
+Once they are, the test JVM's can go, since the project chooses the JDK CI runs on.
+The launchers' has to stay even then, or `install.sh` has to check the version, since they run on whatever JDK the person has, which may be an older GraalVM.
 
 **Request budgets**: CLI latency regressions almost always arrive as extra Incus round trips -- a `configGet` per key, a GET per listed instance -- and each one is paid in sequence before the user gets a prompt, at well under a millisecond each, over a local Unix socket and over the macOS vsock tunnel alike (see docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and docs/dev/PERFORMANCE-NOTES.md "CLI latency on macOS").
 A settings write costs about 10 ms: 6-10 ms in a branch on macOS, 11-13 ms on Linux btrfs.
