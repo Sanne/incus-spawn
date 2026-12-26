@@ -83,9 +83,12 @@ public final class InstanceListing {
                 var expandedDevices = node.getField("expanded_devices");
                 var rootSize = expandedDevices.getField("root").pathText("size", "");
 
-                var extracted = IncusClient.extractIpv4(node.getField("state").getField("network"));
-                var ipv4 = extracted != null ? extracted
-                        : configVal(config, Metadata.STATIC_IP, "");
+                // The stamp first: a guest's live state also lists its own bridges, docker0 before eth0
+                var ipv4 = configVal(config, Metadata.STATIC_IP, "");
+                if (ipv4.isEmpty()) {
+                    var live = IncusClient.extractIpv4(node.getField("state").getField("network"));
+                    if (live != null) ipv4 = live;
+                }
 
                 var diskUsage = sumDiskUsage(node.getField("state").getField("disk"));
 
