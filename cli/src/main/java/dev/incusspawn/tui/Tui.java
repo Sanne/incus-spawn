@@ -2413,8 +2413,8 @@ public class Tui {
                     overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
                     incus.stop(source);
                 });
-            } catch (Exception e) {
-                return new EditOutcome("Failed to stop " + source + ": " + e.getMessage(), null, null, null, false);
+            } catch (Exception | Error e) {
+                return new EditOutcome("Failed to stop " + source + ": " + BaseCommand.failure(e), null, null, null, false);
             }
         }
         String purposeDone = null;
@@ -2424,17 +2424,17 @@ public class Tui {
                 if (purpose.isEmpty()) incus.configUnset(source, Metadata.PURPOSE);
                 else incus.configSet(source, Metadata.PURPOSE, purpose);
                 purposeDone = (purpose.isEmpty() ? "Cleared the purpose of " : "Set the purpose of ") + source;
-            } catch (Exception e) {
+            } catch (Exception | Error e) {
                 // The rename still goes ahead: a stop the person agreed to must not be for nothing
-                purposeFailed = "Failed to set the purpose: " + e.getMessage();
+                purposeFailed = "Failed to set the purpose: " + BaseCommand.failure(e);
             }
         }
         if (newName == null) return new EditOutcome(null, purposeDone, purposeFailed, null, false);
         try {
             rename(source, newName);
             return new EditOutcome(null, purposeDone, purposeFailed, "Renamed " + source + " to " + newName, true);
-        } catch (Exception e) {
-            return new EditOutcome(null, purposeDone, purposeFailed, "Failed to rename: " + e.getMessage(), false);
+        } catch (Exception | Error e) {
+            return new EditOutcome(null, purposeDone, purposeFailed, "Failed to rename: " + BaseCommand.failure(e), false);
         }
     }
 
@@ -2493,8 +2493,13 @@ public class Tui {
     /** Rename the stopped instance {@code source} to {@code newName}, off the UI thread; throws when Incus did not. */
     private void rename(String source, String newName) {
         var instance = incus.rename(source, newName);
-        // Its kept reading follows it, or it would show none until it runs again (#2752)
-        overviewKept.get().renamed(source, newName, instance.pathText("created_at", "").strip());
+        // Renamed from here on: nothing below may end the edit as a rename that failed, an Error included
+        try {
+            // Its kept reading follows it, or it would show none until it runs again (#2752)
+            overviewKept.get().renamed(source, newName, instance.pathText("created_at", "").strip());
+        } catch (RuntimeException | Error ignore) {
+            // Only the reading is lost
+        }
         try {
             InstanceLifecycle.removeHostIntegration(InstanceName.of(source), drawing);
             var config = instance.path("config");
@@ -2512,7 +2517,7 @@ public class Tui {
             // which removeHostIntegration just deleted — re-point it.
             ZmxSocketForward.configureIfShared(incus, InstanceName.of(newName), IncusClient.machineType(instance),
                     buildSource, drawing);
-        } catch (Exception ignore) {
+        } catch (Exception | Error ignore) {
             // best-effort: instance is renamed, host integration may partially fail
         }
     }
@@ -3355,27 +3360,27 @@ public class Tui {
             List<String> templates = null;
             try {
                 config = SpawnConfig.load();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 // The details are worth showing without their accounts
             }
             try {
                 // One instance read for the pins and who chose them
                 stamps = incus.configByPrefix(name, Metadata.PREFIX);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 // As config.yaml: the details go without their accounts
             }
             // The host integrations' record files, such as herdr's and Rex's, are files on the host too
             List<String> registeredWith = List.of();
             try {
                 registeredWith = dev.incusspawn.lifecycle.HostIntegration.registeredWith(name);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 // The details go without the section rather than without their read
             }
             if (coordinator) {
                 try {
                     trusted = dev.incusspawn.config.ImageDef.loadTrusted();
                     templates = dev.incusspawn.config.McpConfig.load().templates();
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | Error e) {
                     // mcp.yaml unusable or a load failing: the details go without the scope
                     trusted = null;
                 }
@@ -3384,7 +3389,7 @@ public class Tui {
             String rexUrl = null;
             try {
                 if (instanceConfig != null) rexUrl = dev.incusspawn.lifecycle.RexIntegration.tailscaleUrl(instanceConfig).orElse(null);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 // The details go without the URL
             }
             var files = new DetailFiles(read, name, coordinator, config, stamps, registeredWith, trusted, templates, rexUrl);
@@ -3530,6 +3535,9 @@ public class Tui {
                 read = new AccountsCheck(SpawnConfig.load(), InstanceLifecycle.readForAccountChange(incus, instance), null);
             } catch (RuntimeException e) {
                 read = new AccountsCheck(null, null, e);
+            } catch (Error e) {
+                // Said in the dialog, which would otherwise say it checks until it is closed
+                read = new AccountsCheck(null, null, new IllegalStateException(BaseCommand.failure(e), e));
             }
             var checked = read;
             onUiThread.add(() -> {

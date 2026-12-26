@@ -67,11 +67,48 @@ class StampRevalidationTest {
 
     @Test
     void aFullReloadLeavesTheRevalidationToItsRunnerAndThenAsksForARefresh() {
+        var queued = new ArrayList<Runnable>();
+        var tui = tui(queued);
+        reload(tui);
+
+        assertEquals(1, queued.size());
+        assertTrue(pool.events.isEmpty(), "read or stamped the pool on the UI thread: " + pool.events);
+        assertFalse(tui.needsRefresh.get());
+
+        queued.getFirst().run();
+        assertEquals(Map.of("tpl-b", 200L), pool.stamped);
+        assertTrue(tui.needsRefresh.get(), "the corrected size is never shown");
+    }
+
+    /** One that ends in an Error leaves the stamps suspect, so the next full reload checks them again (#3663). */
+    @Test
+    void aRevalidationThatEndsInAnErrorRunsAgainAtTheNextReload() {
+        var queued = new ArrayList<Runnable>();
+        var tui = tui(queued);
+        pool.probeError = new StackOverflowError("test");
+        reload(tui);
+        queued.removeFirst().run();
+        assertTrue(pool.stamped.isEmpty());
+
+        pool.probeError = null;
+        reload(tui);
+        assertEquals(1, queued.size(), "the stamps are no longer checked");
+        queued.getFirst().run();
+        assertEquals(Map.of("tpl-b", 200L), pool.stamped);
+    }
+
+    private Tui tui(List<Runnable> queued) {
         var tui = new Tui() {
             @Override void refreshHealth() {}
         };
         tui.useDefinitions(new HashMap<>(), new ToolDefLoader(List.of()), List.of());
-        // A child stamped with its parent's size: the signature of stamps taken from frozen accounting
+        tui.loader.revalidationRunner = queued::add;
+        tui.loader.accountingPool = name -> pool;
+        return tui;
+    }
+
+    /** A full reload that lists a child stamped with its parent's size: the signature of stamps taken from frozen accounting. */
+    private static void reload(Tui tui) {
         var parent = new ImageDef();
         parent.setName("tpl-a");
         var child = new ImageDef();
@@ -81,21 +118,10 @@ class StampRevalidationTest {
                 .container("tpl-a", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.DISK_REFERENCED, "100"))
                 .container("tpl-b", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PARENT, "tpl-a",
                         Metadata.DISK_REFERENCED, "100"));
-        var queued = new ArrayList<Runnable>();
-        tui.loader.revalidationRunner = queued::add;
-        tui.loader.accountingPool = name -> pool;
         var request = tui.loader.beginReload();
         tui.loader.applyReload(new ListingLoader.ReloadRead(request, layers(parent, child),
                 tui.toolDefLoader.readFresh(null), new dev.incusspawn.config.SpawnConfig(),
                 InstanceListing.collectEntries(daemon.client().listJson()), "default", true, true, null, null, 0, null));
-
-        assertEquals(1, queued.size());
-        assertTrue(pool.events.isEmpty(), "read or stamped the pool on the UI thread: " + pool.events);
-        assertFalse(tui.needsRefresh.get());
-
-        queued.getFirst().run();
-        assertEquals(Map.of("tpl-b", 200L), pool.stamped);
-        assertTrue(tui.needsRefresh.get(), "the corrected size is never shown");
     }
 
     private static LayeredDefinitions<ImageDef> layers(ImageDef... defs) {

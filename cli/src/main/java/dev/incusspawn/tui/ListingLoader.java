@@ -1,6 +1,7 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.command.InstanceListing;
+import dev.incusspawn.command.BaseCommand;
 import dev.incusspawn.command.BuildCommand;
 import dev.incusspawn.command.MissingDefinition;
 import dev.incusspawn.Platform;
@@ -23,6 +24,7 @@ import static dev.incusspawn.tui.DiskUsageModel.nearestStampedAncestorRfer;
 import static dev.incusspawn.tui.DiskUsageModel.referencedDelta;
 import static dev.incusspawn.tui.DiskUsageModel.stampedSizes;
 import static dev.incusspawn.tui.DiskUsageModel.sharedBaseBytes;
+import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.lines;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.command.InstanceListing.TemplateInfo;
@@ -764,7 +766,14 @@ final class ListingLoader {
             // To the TUI's own log, since a shell may have the terminal by now. Never dropped: an
             // unusable lock is reported once per process, so no later build or branch would say it
             var warnings = new ArrayList<TerminalText>();
-            var outcome = Warnings.collected(warnings, () -> StampRevalidation.run(stamped, pool));
+            StampRevalidation.Outcome outcome;
+            try {
+                outcome = Warnings.collected(warnings, () -> StampRevalidation.run(stamped, pool));
+            } catch (RuntimeException | Error e) {
+                // It may have corrected some before it ended
+                outcome = StampRevalidation.Outcome.UNSAVED;
+                warnings.add(format("Could not check the templates' sizes: %s", lines(BaseCommand.failure(e))));
+            }
             warnings.forEach(warning -> Warnings.warn(drawing, warning));
             switch (outcome) {
                 case CORRECTED -> tui.needsRefresh.set(true);
