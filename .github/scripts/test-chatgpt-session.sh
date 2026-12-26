@@ -69,8 +69,16 @@ stub_requests() { control "http://127.0.0.1:$CONTROL_PORT/log" | python3 -c "imp
 logged_since() { grep -q "$3" <<<"$(tail -n "+$1" "$2")"; }
 # Whether the stub has seen a request: <method> <path>
 stub_saw() { control "http://127.0.0.1:$CONTROL_PORT/log" | python3 -c "import json,sys; sys.exit(0 if any(e['method'] == sys.argv[1] and e['path'] == sys.argv[2] for e in json.load(sys.stdin)) else 1)" "$1" "$2"; }
-# Waits up to 30 s for a proxy to answer on the bridge
-wait_healthy() { for _ in $(seq 1 60); do curl -sf -m 2 "http://$GATEWAY:18080/health" >/dev/null && return 0; sleep 0.5; done; return 1; }
+# Waits for a proxy that answers on the bridge and has written bridge DNS. It answers before that
+# write, for which Incus takes the bridge's address away for a moment: a connection opened then
+# leaves by another interface, and the host egress table drops the replies to it (#3757)
+wait_healthy() {
+    for _ in $(seq 1 60); do
+        [[ "$(curl -sf -m 2 "http://$GATEWAY:18080/health")" == *'"dnsConfigured":true'* ]] && return 0
+        sleep 0.5
+    done
+    return 1
+}
 health_pid() { curl -sf -m 2 "http://$GATEWAY:18080/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('pid',''))"; }
 rotations() { control "http://127.0.0.1:$CONTROL_PORT/state" | python3 -c "import json,sys; print(json.load(sys.stdin)['rotations'])"; }
 
