@@ -482,6 +482,9 @@ A tool action that keeps the TUI on screen, such as opening VS Code, runs there 
 The status line names it until its result lands, and the same action on that instance does not start twice meanwhile.
 What this gives up: a quit can come before the action is done, so isx then waits for it, up to a limit, before it exits (`Tui.finishRunningActions`).
 A result that lands after the TUI came back from a shell or a build does not replace a message already on the status line: a failure goes to the warning log, text to copy by hand shows after the next key, and any other success is not shown.
+An action's failure and text to copy by hand hold the status line until a key in the tables, since the person may not have read or copied it yet.
+When another message is written over one of them, it shows again after the next key.
+What arrives meanwhile waits behind them, one message per key, and a failure or text to copy still waiting when the TUI quits is printed on the terminal (`Tui.waitingStatus`).
 A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
 Enter in the clean dialog deletes off the UI thread too, and the dialog stays and says so until the result replaces it (#3448).
 No key closes it meanwhile, since a build started beside a clean could lose the base image it starts from.
