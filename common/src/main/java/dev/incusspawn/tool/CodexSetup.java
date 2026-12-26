@@ -297,10 +297,12 @@ public class CodexSetup implements ToolSetup {
                   "OPENAI_API_KEY": "%s"
                 }
                 """.formatted(PLACEHOLDER_API_KEY);
-        c.sh("mkdir -p /home/agentuser/.codex");
-        c.writeFile(CONFIG_PATH, configToml);
-        c.writeFile(AUTH_PATH, authJson);
-        c.chown("/home/agentuser/.codex", "agentuser:agentuser");
+        c.sh("set -e\n"
+                + "mkdir -p /home/agentuser/.codex\n"
+                + Container.writeFileScript(CONFIG_PATH, configToml) + "\n"
+                + Container.writeFileScript(AUTH_PATH, authJson) + "\n"
+                + Container.chownScript("/home/agentuser/.codex", "agentuser:agentuser"))
+                .assertSuccess("Failed to configure Codex settings");
         refreshInherited(c);
     }
 

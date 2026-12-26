@@ -273,13 +273,7 @@ public class YamlToolSetup implements ToolSetup {
             } else {
                 tools.stepProgress(format("writing %s", line(path)));
             }
-            container.writeFile(path, content);
-            if (file.getOwner() != null && !file.getOwner().isEmpty()) {
-                chownWithParents(container, path, file.getOwner());
-            }
-            if (file.getMode() != null) {
-                container.exec("chmod", file.getMode(), path).assertSuccess("Failed to set the mode of " + path);
-            }
+            writeFileWithPermissions(container, path, content, file.getOwner(), file.getMode());
         }
 
         // 5. Environment variables are collected centrally by BuildCommand
@@ -341,13 +335,10 @@ public class YamlToolSetup implements ToolSetup {
         return ParameterSubstitutor.substitute(verify, resolvedParams);
     }
 
-    private static String firstNonBlankLine(String text) {
-        if (text == null) return "";
-        return text.lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
-    }
-
+    /** What the progress line shows of {@code script}: its first line that does more than set shell options. */
     private static String firstLine(String script) {
-        var line = firstNonBlankLine(script);
+        if (script == null) return "";
+        var line = script.lines().map(String::strip).filter(l -> !l.isEmpty() && !l.startsWith("set -")).findFirst().orElse("");
         return line.length() > 60 ? line.substring(0, 59) + "…" : line;
     }
 
@@ -786,23 +777,34 @@ public class YamlToolSetup implements ToolSetup {
     }
 
     /**
-     * Chown file and any root-owned parent directories inside /home that
-     * writeFile's mkdir -p created. Without this, a tool writing
-     * /home/user/.config/foo.conf leaves .config owned by root, blocking
-     * later run_as_user steps from creating siblings.
+     * Write {@code content} to {@code path}, then apply optional {@code owner} (including any
+     * root-owned parent directories inside /home that mkdir -p created) and {@code mode} in a
+     * single guest exec. Without parent-directory chown, a tool writing /home/user/.config/foo.conf
+     * leaves .config owned by root, blocking later run_as_user steps from creating siblings.
      */
-    private static void chownWithParents(Container container, String path, String owner) {
-        container.chown(path, owner);
-        var ownerUser = owner.split(":")[0];
-        var home = "/home/" + ownerUser;
-        container.sh(
-                "d=$(dirname " + Container.shellQuote(path) + "); " +
-                "while [ \"$d\" != " + Container.shellQuote(home) + " ] && " +
-                      "[ \"$d\" != / ] && " +
-                      "case $d in " + Container.shellQuote(home) + "/*) true;; *) false;; esac; do " +
-                "  [ \"$(stat -c %U \"$d\")\" = root ] && chown " + Container.shellQuote(owner) + " \"$d\"; " +
-                "  d=$(dirname \"$d\"); " +
-                "done");
+    private static void writeFileWithPermissions(Container container, String path, String content,
+                                                 String owner, String mode) {
+        var script = new StringBuilder();
+        script.append("set -e\n");
+        script.append(Container.writeFileScript(path, content)).append('\n');
+        if (owner != null && !owner.isEmpty()) {
+            script.append(Container.chownScript(path, owner)).append('\n');
+            var qPath = Container.shellQuote(path);
+            var qOwner = Container.shellQuote(owner);
+            var ownerUser = owner.split(":")[0];
+            var qHome = Container.shellQuote("/home/" + ownerUser);
+            script.append("d=$(dirname ").append(qPath).append("); ")
+                    .append("while [ \"$d\" != ").append(qHome).append(" ] && ")
+                    .append("[ \"$d\" != / ] && ")
+                    .append("case $d in ").append(qHome).append("/*) true;; *) false;; esac; do ")
+                    .append("[ \"$(stat -c %U \"$d\")\" = root ] && chown ").append(qOwner).append(" \"$d\" || true; ")
+                    .append("d=$(dirname \"$d\"); done\n");
+        }
+        if (mode != null) {
+            script.append("chmod -- ").append(Container.shellQuote(mode)).append(' ')
+                    .append(Container.shellQuote(path)).append('\n');
+        }
+        container.sh(script.toString()).assertSuccess("Failed to write " + path);
     }
 
     private static void ensureWorldReadable(Path dir) throws IOException {

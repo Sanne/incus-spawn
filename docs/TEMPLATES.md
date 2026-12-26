@@ -301,7 +301,9 @@ The build's log keeps every prime command that ran, and the output of each (`isx
 Omit it for development repositories, which get the full history.
 In the instance, `git fetch --unshallow && git remote set-branches origin '*' && git fetch` fetches the full history.
 
-isx pre-trusts declared repos in `.claude.json`, so Claude Code does not prompt for trust on first use.
+isx pre-trusts the declared repos in the configuration of Claude Code, Codex and Antigravity CLI, so these agents do not ask on first use whether you trust them.
+It does so only for an agent whose isx tool (`claude`, `codex` or `antigravity`) the template or one of its parents has.
+An agent you install another way still asks.
 
 ### Remotes
 

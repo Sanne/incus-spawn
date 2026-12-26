@@ -320,8 +320,11 @@ public class GhSetup implements ToolSetup {
 
         var identity = resolveIdentity(c, config, accountName, false);
         if (identity == null) return;
-        if (!hasName) gitConfig(c, "user.name", identity.name());
-        if (!hasEmail) gitConfig(c, "user.email", identity.email());
+        var writes = new java.util.ArrayList<String>(2);
+        if (!hasName) writes.add(gitConfigCommand("user.name", identity.name()));
+        if (!hasEmail) writes.add(gitConfigCommand("user.email", identity.email()));
+        c.shAsUser("agentuser", String.join(" && ", writes))
+                .assertSuccess("Failed to set git config identity");
     }
 
     /**

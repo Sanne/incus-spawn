@@ -232,22 +232,14 @@ class GuestProvisioningTest {
     }
 
     @Test
-    void bothBuildPathsMarkTheAutocompactNoticeAfterTheirLastClaudeRun() throws Exception {
+    void theAutocompactNoticeIsMarkedAfterTheMcpRegistration() throws Exception {
         // The mark lists the device ID a claude run made, so it must come after the build's last
-        // one: the MCP servers' registration, after every tool's setup and every prime. The build
-        // has no fake guest to run (BuildCommandAccountsWiringTest), so this pins the source order.
+        // one, the MCP servers' registration. BuildAgentTrustTest runs both build paths, whose stub
+        // agents take no server, so this one order is pinned in the source.
         var src = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
-        for (var method : List.of("void buildFromParent(", "void buildFromScratch(")) {
-            int start = src.indexOf(method);
-            assertTrue(start >= 0, method);
-            var body = src.substring(start, src.indexOf("\n    }\n", start));
-            int register = body.lastIndexOf("McpServerRegistration.register(");
-            int mark = body.indexOf("markClaudeAutocompactNoticeShown(");
-            assertTrue(register >= 0 && mark > register, method + ": the mark must follow the MCP registration");
-            for (var earlier : List.of("runToolSetup(", "cloneRepos(")) {
-                assertTrue(body.lastIndexOf(earlier) < mark, method + ": the mark must follow " + earlier);
-            }
-        }
+        int register = src.indexOf("McpServerRegistration.register(");
+        int mark = src.indexOf("markClaudeAutocompactNoticeShown(");
+        assertTrue(register >= 0 && mark > register, "the mark must follow the MCP registration");
     }
 
     @Test
@@ -823,23 +815,6 @@ class GuestProvisioningTest {
         assertNull(capturedWrite(incus, AGY_SETTINGS));
         assertEquals(1, said.warnings().size());
         assertTrue(said.warnings().get(0).startsWith("Antigravity CLI may ask whether to trust the template's repositories: could not update " + AGY_SETTINGS), said.warnings().toString());
-    }
-
-    @Test
-    void bothBuildPathsTrustTheClonesForEveryAgentAfterCloningThem() throws Exception {
-        // The build has no fake guest to run (BuildCommandAccountsWiringTest), so the calls are
-        // pinned in the source: a missing one would leave every test of the steps green.
-        var src = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
-        for (var method : List.of("void buildFromParent(", "void buildFromScratch(")) {
-            int start = src.indexOf(method);
-            assertTrue(start >= 0, method);
-            var body = src.substring(start, src.indexOf("\n    }\n", start));
-            int clone = body.lastIndexOf("cloneRepos(container");
-            for (var step : List.of("updateClaudeJsonTrust", "updateCodexTrust", "updateAntigravityTrust")) {
-                int call = body.indexOf(step + "(container, imageDef, defs)");
-                assertTrue(clone >= 0 && call > clone, method + ": " + step + " must follow cloneRepos");
-            }
-        }
     }
 
     // --- updateCodexTrust ---
