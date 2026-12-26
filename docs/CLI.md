@@ -1472,6 +1472,7 @@ isx mcp setup
 
 It needs a terminal, and takes no option naming a template.
 Without a terminal it does not change `mcp.yaml` and exits 1, since approving templates is a step for you, not for an agent.
+It also exits 1 when it cannot read `mcp.yaml` or Claude Code's configuration, or cannot save your answers.
 
 ### `isx mcp register`
 

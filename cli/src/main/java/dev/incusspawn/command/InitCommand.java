@@ -33,6 +33,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
@@ -4318,10 +4319,10 @@ public class InitCommand extends BaseCommand {
         currentStep = 0;
         totalSteps = 1;
         startMcpStep();
-        setupMcp(prompts, defs.get());
+        var finished = setupMcp(prompts, defs.get());
         // init runs this step before it finishes; alone, the server it registered still waits for init.
         if (!hasBeenInitialized()) BuildOutput.note("isx mcp serves agents once 'isx init' has run.");
-        return 0;
+        return finished ? 0 : 1;
     }
 
     /**
@@ -4332,15 +4333,17 @@ public class InitCommand extends BaseCommand {
      * The approvals live in {@code mcp.yaml}; one that cannot be read is reported and left alone.
      * Without Claude Code the approvals are the whole step: any other client is registered by the
      * person, with the entry {@code isx mcp config} prints (#2078).
+     *
+     * @return false when a failure, which it reports, kept it from asking or from saving the answers
      */
-    void setupMcp(Prompts prompts, java.util.Map<String, ImageDef> defs) {
+    boolean setupMcp(Prompts prompts, java.util.Map<String, ImageDef> defs) {
         var claude = hostHasCommand("claude");
         McpConfig mcp;
         try {
             mcp = McpConfig.load();
         } catch (McpConfig.Invalid e) {
             BuildOutput.warn(format("%s.", lines(failure(e))), literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
-            return;
+            return false;
         }
         var legacy = McpConfig.legacySectionNotice(SpawnConfig.load());
         if (legacy != null) BuildOutput.step(format("%s.", line(capitalized(legacy))));
@@ -4353,7 +4356,7 @@ public class InitCommand extends BaseCommand {
         } catch (IOException | IllegalArgumentException e) {
             BuildOutput.warn(format("Could not read Claude Code's configuration: %s", lines(failure(e))),
                     literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
-            return;
+            return false;
         }
         var registered = !entries.isEmpty();
         var missing = McpEntryProbe.missing(entries);
@@ -4377,7 +4380,7 @@ public class InitCommand extends BaseCommand {
             var choice = mcpSetupChoice(prompts);
             if (choice.isEmpty()) {
                 BuildOutput.step("Left as it is.");
-                return;
+                return true;
             }
             proceed = choice.equals("t");
         } else {
@@ -4392,7 +4395,7 @@ public class InitCommand extends BaseCommand {
                 Lines.step("Left as it is. To turn it off, choose 't' and decline every template,"
                         + " then remove '" + McpClientRegistration.SERVER_NAME + "' from your MCP client's settings.");
             }
-            return;
+            return true;
         }
 
         if (!claude) {
@@ -4419,7 +4422,7 @@ public class InitCommand extends BaseCommand {
                     .forEach(l -> BuildOutput.step(line(l)));
             BuildOutput.step("Define one that does, then run '" + MCP_SETUP_COMMAND + "',");
             BuildOutput.step(format("or edit %s.", line(homeAbbreviated(McpConfig.file().toString()))));
-            return;
+            return true;
         }
         var chosen = new java.util.ArrayList<String>();
         try (var group = BuildOutput.group("Approve the templates agents may create instances from", null)) {
@@ -4450,7 +4453,7 @@ public class InitCommand extends BaseCommand {
         var approve = chosen.stream().filter(n -> !approved.contains(n)).toList();
         var withdraw = candidates.stream().filter(n -> approved.contains(n) && !chosen.contains(n)).toList();
         if (approve.isEmpty() && withdraw.isEmpty()) {
-            sayApprovalsKept(approved);
+            if (!sayApprovalsKept(approved)) return false;
         } else {
             List<String> updated;
             try {
@@ -4458,7 +4461,11 @@ public class InitCommand extends BaseCommand {
             } catch (McpConfig.Invalid e) {
                 BuildOutput.warn(format("%s.", lines(failure(e))), literal("Your answers were not saved."),
                         literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
-                return;
+                return false;
+            } catch (HostLock.HostLockException e) {
+                BuildOutput.warn(lines(failure(e)), literal("Your answers were not saved."),
+                        literal("Run '" + MCP_SETUP_COMMAND + "' again."));
+                return false;
             }
             if (updated.isEmpty()) {
                 BuildOutput.ok("Saved: you have not approved a template");
@@ -4470,19 +4477,22 @@ public class InitCommand extends BaseCommand {
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
                 Lines.WIDTH - 2).forEach(l -> BuildOutput.stepNote(line(l)));
+        return true;
     }
 
     /**
      * No answer changed an approval: says so, or what mcp.yaml approves now when it was edited since
      * {@code shown} was read, so a No is never followed by silence about a template it approves (#3769).
+     *
+     * @return false when the file cannot be read, which it reports
      */
-    private static void sayApprovalsKept(List<String> shown) {
+    private static boolean sayApprovalsKept(List<String> shown) {
         List<String> now;
         try {
             now = McpConfig.load().templates();
         } catch (McpConfig.Invalid e) {
             BuildOutput.warn(format("%s.", lines(failure(e))), literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
-            return;
+            return false;
         }
         if (Set.copyOf(now).equals(Set.copyOf(shown))) {
             BuildOutput.step("The approved templates stay as they were.");
@@ -4491,6 +4501,7 @@ public class InitCommand extends BaseCommand {
         } else {
             sayTemplates(literal("mcp.yaml changed meanwhile. Approved templates now:"), now);
         }
+        return true;
     }
 
     /**
