@@ -1325,7 +1325,7 @@ public class Tui {
                     deferredBuildCheck.start(r -> Thread.ofVirtual().name("tui-proxy-check").start(r), () -> {
                         try {
                             proxyRestartStatus = ProxyHealthCheck.check(client);
-                        } catch (RuntimeException e) {
+                        } catch (RuntimeException | Error e) {
                             proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
                         }
                     }, () -> needsRepaint.set(true));
@@ -5748,18 +5748,22 @@ public class Tui {
                     ? "Proxy on an old bridge address: restarting its service"
                     : "Proxy not running: restarting its service");
             proxyRestart.start(r -> Thread.ofPlatform().daemon().name("proxy-auto-restart").start(r), () -> {
-                // Why a restart failed to the log; the status line says that it did
-                if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
-                    setStatusMessage("Proxy answers, waiting to set up DNS");
-                } else if (!Environment.hasBeenInitialized()) {
-                    // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
-                    setStatusMessage("Proxy not restarted: run 'isx init' first.");
-                } else {
-                    setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
+                try {
+                    // Why a restart failed to the log; the status line says that it did
+                    if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
+                        setStatusMessage("Proxy answers, waiting to set up DNS");
+                    } else if (!Environment.hasBeenInitialized()) {
+                        // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
+                        setStatusMessage("Proxy not restarted: run 'isx init' first.");
+                    } else {
+                        setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
+                    }
+                } catch (RuntimeException | Error e) {
+                    setStatusMessage("Failed to restart the proxy: " + BaseCommand.failure(e));
                 }
                 try {
                     proxyRestartStatus = ProxyHealthCheck.check(incus);
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | Error e) {
                     proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
                 }
             }, () -> needsRepaint.set(true));
