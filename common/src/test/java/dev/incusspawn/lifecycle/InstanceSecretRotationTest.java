@@ -77,13 +77,40 @@ class InstanceSecretRotationTest {
     void everyStartMakesANewSecret() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
         var incus = daemon.client();
-        var first = InstanceLifecycle.rotateInstanceSecret(incus, NAME);
+        var first = HeldSecretLock.rotate(incus, NAME);
         var firstHash = recordedHash(daemon, NAME);
-        var second = InstanceLifecycle.rotateInstanceSecret(incus, NAME);
+        var second = HeldSecretLock.rotate(incus, NAME);
 
         assertNotEquals(first, second);
         assertNotEquals(firstHash, recordedHash(daemon, NAME));
         assertEquals(InstanceSecret.sha256(second.secret()), recordedHash(daemon, NAME));
+    }
+
+    /** The compiler asks for a lock (#3772); these are the ones it cannot tell from the right one. */
+    @Test
+    void aLockNotHeldForTheInstanceNeitherRotatesNorDeliversItsSecret() {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
+        var incus = daemon.client();
+        var instance = daemon.instance(NAME);
+        var declared = dev.incusspawn.proxy.ProofToken.declaredWithConfig();
+        var planned = InstanceSecret.stampInto(new java.util.HashMap<>());
+        var released = HeldSecretLock.take(incus, NAME);
+        released.close();
+        // As a branch does for the record of its boot, which then holds the lock in the branch's place
+        var handedOver = HeldSecretLock.take(incus, NAME);
+        try (var other = HeldSecretLock.take(incus, "other"); var holder = handedOver.handOver()) {
+            for (var wrong : List.of(released, handedOver, other)) {
+                assertThrows(IllegalStateException.class,
+                        () -> InstanceLifecycle.rotateInstanceSecret(wrong, incus, NAME, instance, Map.of(), declared));
+                assertThrows(IllegalStateException.class,
+                        () -> InstanceLifecycle.withCurrentProofs(wrong, incus, NAME, planned, current -> fail("delivered")));
+                assertThrows(IllegalStateException.class,
+                        () -> InstanceLifecycle.recordSecretBoot(wrong, incus, NAME, MachineType.CONTAINER, ""));
+            }
+            assertEquals("", recordedHash(daemon, NAME));
+            InstanceLifecycle.rotateInstanceSecret(holder, incus, NAME, instance, Map.of(), declared);
+            assertNotEquals("", recordedHash(daemon, NAME));
+        }
     }
 
     // ── the ChatGPT session a start serves (#1332) ──────────────────────────────
@@ -113,7 +140,7 @@ class InstanceSecretRotationTest {
         var daemon = new FakeIncusDaemon().container(NAME,
                 Map.of(Metadata.accountKey("openai"), "sso"));
 
-        var delivery = InstanceLifecycle.rotateInstanceSecret(daemon.client(), NAME);
+        var delivery = HeldSecretLock.rotate(daemon.client(), NAME);
 
         var config = daemon.instance(NAME).path("config");
         assertEquals("sso:" + session.sessionId(), config.pathText(Metadata.CHATGPT_SESSION, ""));
@@ -145,7 +172,7 @@ class InstanceSecretRotationTest {
         // The session is gone: nothing may bind this instance to one
         new dev.incusspawn.proxy.ChatGptSessionStore().remove("sso");
 
-        var delivery = InstanceLifecycle.rotateInstanceSecret(daemon.client(), NAME);
+        var delivery = HeldSecretLock.rotate(daemon.client(), NAME);
 
         var config = daemon.instance(NAME).path("config");
         assertEquals("", config.pathText(Metadata.CHATGPT_SESSION, ""), "an empty value unsets");
