@@ -423,6 +423,8 @@ Values that were only checked on use (the summary model) are checked at load for
 `isx init`'s step is the only writer, run by `isx mcp setup` too: it writes the file only when an approval changes, owner-only into a temporary file renamed over it (over a symlink's target, so a dotfiles link stays a link) (a session reading meanwhile sees one policy or the other, never a truncated file), and leaves an invalid one alone.
 A save applies the approvals the person changed to the file as it is then, read and written under a lock (`McpConfig.changeTemplates`), never the policy read before the questions (#3769).
 So a limit edited while the questions waited stays, and a template removed meanwhile is not approved again unless this run approved it anew.
+A file that was there before the questions and is gone at the save is not made again: its limits went with it, and the defaults in their place would be wider.
+The person who meant to remove it runs setup again.
 That is the file's only writer, and it takes the change rather than a loaded policy, so no caller can write an old copy back.
 What it gives up: an editor takes no lock, so an edit saved in the instant between the read and the rename is still lost; and a template approved in the file meanwhile stays approved, even when the person answered No to it here, since the answer changed nothing they were shown.
 The step lists the approvals the file holds after the save, and after answers that changed none when they are no longer those it showed, so the person sees both.

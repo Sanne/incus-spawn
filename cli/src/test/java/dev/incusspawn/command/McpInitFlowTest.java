@@ -41,6 +41,8 @@ class McpInitFlowTest {
         String editedMeanwhile;
         /** Whether the step's thread is interrupted while it asks, so that its wait for a held lock ends at once. */
         boolean interruptedMeanwhile;
+        /** Whether mcp.yaml is removed while the step asks, as a dotfiles checkout may do. */
+        boolean removedMeanwhile;
         final List<String> registrations = new ArrayList<>();
         final List<String> registeredAgain = new ArrayList<>();
 
@@ -92,6 +94,13 @@ class McpInitFlowTest {
 
         @Override
         boolean templateBuilt(String name) {
+            if (removedMeanwhile) {
+                try {
+                    Files.deleteIfExists(McpConfig.file());
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
             if (interruptedMeanwhile) Thread.currentThread().interrupt();
             if (editedMeanwhile != null) {
                 try {
@@ -399,6 +408,21 @@ class McpInitFlowTest {
         assertTrue(out.contains("unknown key max-instance"), out);
         assertTrue(out.contains("Your answers were not saved."), out);
         assertFalse(out.contains("Approved templates saved"), out);
+    }
+
+    /** A file removed meanwhile took its limits with it: a save would leave the wider defaults in their place. */
+    @Test
+    void aFileRemovedDuringTheQuestionsIsNotMadeAgainWithoutItsLimits() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\nmax-instances: 2\n");
+        host.removedMeanwhile = true;
+        var exit = new int[1];
+        var out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        assertEquals(1, exit[0]);
+        assertFalse(Files.exists(McpConfig.file()), "mcp.yaml was made again with the default limits");
+        assertTrue(out.contains("was removed after isx read it"), out);
+        assertTrue(out.contains("Your answers were not saved."), out);
     }
 
     /** A lock another isx holds past the wait: init goes on past the step, told that nothing was saved. */

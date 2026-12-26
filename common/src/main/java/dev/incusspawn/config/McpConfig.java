@@ -277,7 +277,10 @@ public class McpConfig extends McpUndeclaredKeys {
     public static McpConfig load() {
         var file = file();
         var config = read(file);
-        if (config != null) return config;
+        if (config != null) {
+            config.fromFile = true;
+            return config;
+        }
         if (hasLegacySection()) {
             throw invalid(file + " does not exist, and the mcp: section of config.yaml it replaced is no longer "
                     + "read; move that section's contents to " + file + ", without the enclosing mcp: key");
@@ -391,13 +394,19 @@ public class McpConfig extends McpUndeclaredKeys {
      * change, never a policy read earlier, so an edit made while a person answered stays (#3769).
      * Only {@code isx init}'s step calls this; nothing in {@code isx mcp} may ({@code McpNoWritePathTest}).
      *
-     * @throws Invalid when the file cannot be used now; it is left as it is
+     * @param shown the policy the person answered about, read only for whether there was a file: one
+     *              that is gone since took its limits with it, and a save would put the defaults there
+     * @throws Invalid when the file cannot be used now or is gone; nothing is written
      */
-    public static McpConfig changeTemplates(Collection<String> approve, Collection<String> withdraw) {
+    public static McpConfig changeTemplates(McpConfig shown, Collection<String> approve, Collection<String> withdraw) {
         // Dot-prefixed, so it is not the TUI's <instance>.lock of an instance named mcp in the same directory
         try (var lock = HostLock.acquireOrDegrade(Environment.lockDir().resolve(".mcp.lock"), "saving " + FILE_NAME,
                 waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)))) {
             var current = load();
+            if (shown.fromFile && !current.fromFile) {
+                var why = file() + " was removed after isx read it, and its limits with it; put it back to keep them";
+                throw new Invalid(why, why);
+            }
             var templates = new LinkedHashSet<>(current.templates());
             templates.removeAll(withdraw);
             templates.addAll(approve);

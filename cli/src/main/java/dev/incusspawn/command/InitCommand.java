@@ -4457,7 +4457,7 @@ public class InitCommand extends BaseCommand {
         } else {
             List<String> updated;
             try {
-                updated = McpConfig.changeTemplates(approve, withdraw).templates();
+                updated = McpConfig.changeTemplates(mcp, approve, withdraw).templates();
             } catch (McpConfig.Invalid e) {
                 BuildOutput.warn(format("%s.", lines(failure(e))), literal("Your answers were not saved."),
                         literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
