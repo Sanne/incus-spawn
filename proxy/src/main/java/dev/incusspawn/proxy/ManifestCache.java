@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.Jjq;
+import io.netty.handler.codec.http.HttpHeaderValidationUtil;
 
 import java.io.IOException;
 import java.net.URI;
@@ -73,14 +74,18 @@ final class ManifestCache {
     /** The suffix of the file beside a copy that holds its media type. */
     static final String TYPE = ".type";
 
-    /** The media type stored with the copy of {@code digest}, or null when there is no whole copy. */
+    /**
+     * The media type stored with the copy of {@code digest}, or null when there is no whole copy.
+     * A type no header can hold, such as the NUL bytes a crash can leave, counts as none, so the
+     * manifest is fetched again and its type rewritten.
+     */
     static String storedType(String digest) {
         var copy = copy(digest);
         var type = copy.resolveSibling(copy.getFileName() + TYPE);
         try {
             if (!Files.isRegularFile(copy) || Files.size(type) > MAX_TYPE_BYTES) return null;
             var text = Files.readString(type, StandardCharsets.UTF_8).strip();
-            return text.isEmpty() ? null : text;
+            return text.isEmpty() || HttpHeaderValidationUtil.validateValidHeaderValue(text) != -1 ? null : text;
         } catch (IOException e) {
             return null;
         }
