@@ -2,7 +2,6 @@ package dev.incusspawn.tool;
 
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.ImageDef;
-import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -332,24 +331,15 @@ public class ActionResolver {
 
     /**
      * The context to run an action in, from an instance its caller already read and the tools and
-     * repositories collected from it. The address is the {@link Metadata#STATIC_IP} stamp, which
-     * every isx instance with a network carries; {@code /state} is asked only without one, and only
-     * where a guest can hold an address, so neither {@code isx run} nor a shell adds a round trip.
+     * repositories collected from it. The address is the one {@code isx list} shows
+     * ({@link IncusClient#ipv4Of}), so for a stamped instance neither {@code isx run} nor a shell
+     * adds a round trip.
      */
     public ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate,
                                             Set<String> installedTools, List<ActionContext.RepoInfo> repos) {
         var config = instance.getField("config");
         var status = instance.pathText("status", "");
-        var ipv4 = config.pathText(Metadata.STATIC_IP, "");
-        // An airgapped instance has no network device, so there is no address to ask for.
-        // A frozen guest is paused, not stopped, and still holds its address.
-        if (ipv4.isEmpty() && !NetworkMode.isAirgapped(instance)
-                && ("Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status))) {
-            var extracted = incus.getContainerIpv4(instanceName);
-            if (extracted != null) {
-                ipv4 = extracted;
-            }
-        }
+        var ipv4 = incus.ipv4Of(instanceName, instance);
         return new ActionContext(
                 instanceName,
                 IncusClient.machineType(instance),

@@ -10,6 +10,7 @@ import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.BuildSource;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.ReadyTimeoutsConfig;
 import dev.incusspawn.config.YamlErrors;
 import dev.incusspawn.tool.ShellMenu;
@@ -1582,6 +1583,23 @@ public class IncusClient {
             });
         }
         return addresses;
+    }
+
+    /**
+     * The IPv4 address of an instance its caller already read, or "" when it has none: the
+     * {@link Metadata#STATIC_IP} stamp, which every isx instance with a network carries, else the
+     * address its live state gives. That costs a request, made only where a guest can hold an
+     * address: an airgapped instance has no network device, and of the statuses only Stopped means
+     * no guest. A Frozen one is paused, and Ready is a running guest that said so over /dev/incus.
+     */
+    public String ipv4Of(String name, JqValue instance) {
+        var stamped = instance.path("config").pathText(Metadata.STATIC_IP, "");
+        if (!stamped.isEmpty() || NetworkMode.isAirgapped(instance)
+                || "Stopped".equalsIgnoreCase(instance.pathText("status", ""))) {
+            return stamped;
+        }
+        var live = getContainerIpv4(name);
+        return live == null ? "" : live;
     }
 
     /**
