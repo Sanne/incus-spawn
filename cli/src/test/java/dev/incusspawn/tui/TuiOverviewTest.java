@@ -565,6 +565,22 @@ class TuiOverviewTest {
         assertEquals(1, modelCalls.get());
     }
 
+    /** The person is told why the summary is missing, whatever ended the merge (#3663). */
+    @Test
+    void aMergeThatEndsInAnErrorIsAWarning() throws Exception {
+        var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
+        tui.overviewModel = (config, target, system, question) -> {
+            throw new StackOverflowError("test");
+        };
+        workTab(tui);
+        readsFinish();
+        merges.removeFirst().run();
+
+        assertTrue(tui.warningLog.entries().stream().anyMatch(
+                e -> e.message().equals("Could not merge mine's sessions: java.lang.StackOverflowError: test")),
+                tui.warningLog.entries().toString());
+    }
+
     @Test
     void f3OnTheInstancesTabsOverviewAsksForTheMergeToo() throws Exception {
         var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
