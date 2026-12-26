@@ -277,6 +277,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - The rpm-repo source type
   - The apt-repo source type
   - The github-action source type
+  - copr-cli is pinned by hand
   - The maven-central source type
   - The model-deprecations source type
   - The git-main-paths source type

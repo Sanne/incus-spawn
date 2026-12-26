@@ -518,12 +518,17 @@ jobs:
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
+      # Apart from the publish step, so nothing is downloaded or built with the COPR token in the
+      # environment. copr-cli-install.yml checks this install, since only a release tag runs it here.
+      - name: Install the pinned copr-cli
+        continue-on-error: true
+        run: .github/copr-cli/install.sh "$RUNNER_TEMP/copr-cli"
+
       - name: Publish to COPR
         continue-on-error: true
         run: |
           VERSION=${GITHUB_REF_NAME#v}
           sudo .github/scripts/apt-install.sh rpm
-          pip install --quiet copr-cli
           mkdir -p ~/.config
           printf '[copr-cli]\nlogin = %s\nusername = %s\ntoken = %s\ncopr_url = https://copr.fedorainfracloud.org\n' \
             "$COPR_LOGIN" "$COPR_USERNAME" "$COPR_TOKEN" > ~/.config/copr
@@ -538,7 +543,7 @@ jobs:
           cp common/src/main/resources/git-remote-isx ~/rpmbuild/SOURCES/
           cp /tmp/incus-spawn.spec ~/rpmbuild/SPECS/
           rpmbuild -bs ~/rpmbuild/SPECS/incus-spawn.spec
-          copr-cli build ${{ needs.channel.outputs.copr_project }} ~/rpmbuild/SRPMS/incus-spawn-*.src.rpm
+          "$RUNNER_TEMP/copr-cli/bin/copr-cli" build ${{ needs.channel.outputs.copr_project }} ~/rpmbuild/SRPMS/incus-spawn-*.src.rpm
         env:
           COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
           COPR_USERNAME: ${{ secrets.COPR_USERNAME }}

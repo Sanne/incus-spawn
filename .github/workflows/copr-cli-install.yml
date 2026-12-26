@@ -1,0 +1,47 @@
+name: copr-cli install
+
+# release.yml publishes to COPR only for a release tag, in steps that may fail without failing the
+# release. So this installs the pinned copr-cli whenever its pins change, on the same runner label,
+# with no token (#3808).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/copr-cli/**'
+      - '.github/workflows/copr-cli-install.yml'
+      - '.github/workflows/release.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/copr-cli/**'
+      - '.github/workflows/copr-cli-install.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  copr-cli-install:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned copr-cli
+        run: .github/copr-cli/install.sh "$RUNNER_TEMP/copr-cli"

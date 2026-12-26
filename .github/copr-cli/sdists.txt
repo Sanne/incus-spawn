@@ -1,0 +1,5 @@
+# copr-cli and its client library, which PyPI serves as source alone. install.sh builds them.
+copr==2.10 \
+    --hash=sha256:60b6fa4bd58613604f0fa0e193968246e120a6a7a7d088b9e1481081a843cf46
+copr-cli==2.9 \
+    --hash=sha256:53fd1a5f909a0097214210443f60d98d73d5cdf914801db6bd6093edf5ebe7df

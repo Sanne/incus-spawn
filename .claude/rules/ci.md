@@ -190,6 +190,10 @@ The watch opens one issue when a member has a newer release; a box writes the bu
 A new action is added as a member, its file to the item's `files`, and its commit taken from `git ls-remote --tags`, never from a log.
 `upstream-verify` reads the item's `files` from `main`'s manifest, so a new file that will hold a member's only uses is listed in a PR merged before the one that moves them there (#2873).
 
+**A step that holds a secret runs no package installed at a floating version** (#2210).
+copr-cli is installed by `.github/copr-cli/install.sh`, from lists that name every package, build tools included, with its hash (#3808, design/upstream.md "copr-cli is pinned by hand").
+The install stays in a step without the COPR token, and `copr-cli-install.yml` checks it, since only a release tag runs the publish step.
+
 **An artifact a later job or the release needs is uploaded through `.github/actions/upload-artifact-retry`**, which tries once more when the first attempt fails (#1672, design/testing.md "Testing").
 Diagnostic uploads (`if: always()` or `failure()`) call `actions/upload-artifact` directly.
 `WorkflowArtifactUploadRetryTest` fails when a deliverable upload bypasses the action, or the action stops retrying.

@@ -435,6 +435,7 @@ items:
       - .github/actions/setup-graalvm-retry/action.yml
       - .github/actions/upload-artifact-retry/action.yml
       - .github/workflows/build-appliance.yml
+      - .github/workflows/copr-cli-install.yml
       - .github/workflows/docs-gates.yml
       - .github/workflows/gitleaks.yml
       - .github/workflows/kernel-mac-verified.yml

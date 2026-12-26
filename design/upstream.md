@@ -328,6 +328,21 @@ The issue's table is the one the run that opened it saw; `upstream.sh releases g
 The six-hourly run plans it like every item until the weekly run of build-side families exists.
 incus-spawn-images pins its own Actions the same way, by hand, until its watch (#2210, the siblings) reads them.
 
+## copr-cli is pinned by hand
+
+`release.yml` publishes isx's COPR packages with `copr-cli`, which holds the token that can publish them (#3808).
+PyPI's newest copr-cli and its dependencies ran beside that token until they were pinned, which is what #2210 settled for external code beside a CI secret.
+`.github/copr-cli/` lists every package of the install at one version with its sha256, and pip refuses any other file.
+The list includes `setuptools` and `wheel`: copr-cli and its library are source packages, and pip would otherwise fetch the newest of both to build them, outside the hashes.
+The install is a step of its own, before the one that holds the token.
+`copr-cli-install.yml` runs the same install, without a token, on a change to the list or to `release.yml`, since the release's own COPR steps run only for a tag and cannot fail the release.
+
+Nothing watches these versions.
+To move them, install `copr-cli` with `wheel` in a fresh virtual environment, and write each version `pip freeze --all` prints, except pip's own, with the sha256 PyPI's JSON API gives for its files.
+What this gives up: a fix in copr-cli or a dependency waits for that, and a COPR change that breaks the pinned client shows only as a failed step of a release.
+The hashes prove that the files are the ones PyPI served when they were listed, not who wrote them.
+pip itself and Python come from the runner image.
+
 ## The maven-central source type
 
 A version the poms pin, of an artifact on Maven Central, is watched by a `maven-central` item (#2210): the build plugins and assertj, aesh, jjq and json-schema-validator.
