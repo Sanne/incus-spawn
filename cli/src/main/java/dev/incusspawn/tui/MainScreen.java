@@ -1332,7 +1332,7 @@ final class MainScreen {
 
         if (hasStatus) {
             var rows = splitVertical(area, 1, 1, 1);
-            var status = tui.statusMessage.equals(tui.statusToCopy) ? tui.statusMessage : SecretRedactor.scrubOwnText(tui.statusMessage);
+            var status = tui.showsTextToCopy() ? tui.statusMessage : SecretRedactor.scrubOwnText(tui.statusMessage);
             var singleLine = LINE_BREAKS.matcher(status).replaceAll(" ").strip();
             var isError = singleLine.startsWith("Failed") || singleLine.startsWith("Invalid")
                     || singleLine.startsWith("Template");

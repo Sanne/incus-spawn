@@ -7,6 +7,7 @@ import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Eventually;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.UiThread;
@@ -239,5 +240,140 @@ class TuiActionDispatchTest {
         assertEquals("Opened", tui.statusMessage);
         tui.dispatchAction(action, CONTEXT);
         assertEquals(2, reads.size(), "once it ended, the key starts it again");
+    }
+
+    /** The action {@code label}, answering {@code result}. */
+    private static ToolAction named(String label, ActionResult result) {
+        return new ToolAction() {
+            @Override public String toolName() { return "tool"; }
+            @Override public String label() { return label; }
+            @Override public Optional<String> type() { return Optional.of("url"); }
+            @Override public ActionResult execute(ActionContext context) { return result; }
+            @Override public ActionResult executeWithoutPrompting(ActionContext context) { return result; }
+        };
+    }
+
+    @Test
+    void aLateResultReplacesItsOwnStillRunningLineInALaterSession() {
+        var reads = new ArrayList<Runnable>();
+        var tui = inSession(reads);
+        var action = urlAction(() -> ActionResult.ok("Opened"));
+        tui.dispatchAction(action, CONTEXT);
+        tui.enterSession(null);
+        tui.releaseHeldStatus();
+        tui.dispatchAction(action, CONTEXT);
+        assertEquals("Still running 'Open in VS Code' on dev", tui.statusMessage);
+
+        reads.getFirst().run();
+        tui.runUiTasks();
+        assertEquals("Opened", tui.statusMessage);
+    }
+
+    @Test
+    void textToCopyStaysUntilAKeyWhenAnotherActionEnds() {
+        var reads = new ArrayList<Runnable>();
+        var tui = inSession(reads);
+        tui.dispatchAction(named("Open", ActionResult.copyByHand("second text")), CONTEXT);
+        tui.dispatchAction(named("Copy", ActionResult.copyByHand("first text")), CONTEXT);
+
+        reads.get(1).run();
+        reads.get(0).run();
+        tui.runUiTasks();
+        assertEquals("first text", tui.statusMessage);
+        assertTrue(tui.showsTextToCopy(), "it is still shown unredacted");
+
+        tui.releaseHeldStatus();
+        assertEquals("second text", tui.statusMessage);
+        assertTrue(tui.showsTextToCopy());
+
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
+    }
+
+    @Test
+    void aFailureBehindAHeldLineIsNotReplacedByALaterResult() {
+        var reads = new ArrayList<Runnable>();
+        var tui = inSession(reads);
+        tui.dispatchAction(named("A", ActionResult.error("A failed")), CONTEXT);
+        tui.dispatchAction(named("B", ActionResult.ok("B opened")), CONTEXT);
+        tui.statusMessage = "Not stopped, 1 no longer running or gone: dev";
+        tui.holdingStatus = true;
+
+        reads.forEach(Runnable::run);
+        tui.runUiTasks();
+        assertEquals("Not stopped, 1 no longer running or gone: dev", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertEquals("A failed", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertEquals("B opened", tui.statusMessage);
+    }
+
+    @Test
+    void aFailureOnTheLineIsNotReplacedByAnotherActionsResult() {
+        var reads = new ArrayList<Runnable>();
+        var tui = inSession(reads);
+        tui.dispatchAction(named("A", ActionResult.error("A failed")), CONTEXT);
+        tui.dispatchAction(named("B", ActionResult.ok("B opened")), CONTEXT);
+
+        reads.forEach(Runnable::run);
+        tui.runUiTasks();
+        assertEquals("A failed", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertEquals("B opened", tui.statusMessage);
+    }
+
+    @Test
+    void aFailureOrTextToCopyThatAnotherMessageReplacedShowsAfterTheNextKey() {
+        for (var result : List.of(ActionResult.error("A failed"), ActionResult.copyByHand("copy me"))) {
+            var tui = inSession(new ArrayList<>());
+            tui.dialogReader = Runnable::run;
+            tui.statusMessage = "Not stopped, 1 no longer running or gone: dev";
+            tui.holdingStatus = true;
+            tui.dispatchAction(named("A", result), CONTEXT);
+
+            // The key that brings it up sets a message of its own
+            tui.releaseHeldStatus();
+            tui.statusMessage = "Cleared 1 mark";
+
+            tui.releaseHeldStatus();
+            assertEquals(result.message(), tui.statusMessage);
+            assertEquals(result.toCopy(), tui.showsTextToCopy());
+            tui.releaseHeldStatus();
+            assertNull(tui.statusMessage);
+        }
+    }
+
+    @Test
+    void waitingFailuresAreNotUsedUpByKeysTypedInTheSearch() {
+        var tui = inSession(new ArrayList<>());
+        tui.dialogReader = Runnable::run;
+        tui.entries = List.of();
+        tui.publishRows();
+        tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('/'), null);
+        tui.dispatchAction(named("A", ActionResult.error("A failed")), CONTEXT);
+        tui.dispatchAction(named("B", ActionResult.error("B failed")), CONTEXT);
+
+        tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('d'), null);
+        tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('e'), null);
+        assertEquals("A failed", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertEquals("B failed", tui.statusMessage);
+    }
+
+    @Test
+    void quittingPrintsTheTextToCopyThatStillWaitedForAKey() {
+        var tui = new Tui() {
+            @Override void runTuiLoopUntilQuit() {
+                dialogReader = Runnable::run;
+                statusMessage = "Not stopped, 1 no longer running or gone: dev";
+                holdingStatus = true;
+                dispatchAction(named("Copy", ActionResult.copyByHand("copy me")), CONTEXT);
+            }
+        };
+        var out = new RecordingOutput();
+        try (var ignored = BuildOutput.bind(out)) {
+            tui.runTuiLoop();
+        }
+        assertTrue(out.events().toString().contains("copy me"), () -> out.events().toString());
     }
 }

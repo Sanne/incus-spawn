@@ -165,8 +165,13 @@ public class Tui {
      * the next frame, would otherwise replace before anyone saw it.
      */
     boolean holdingStatus;
-    /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
-    private String deferredStatus;
+    /**
+     * What arrived while the status line was held, shown one per key. An action's failure and text to
+     * copy each keep their place; of the other messages only the latest waits. UI thread only.
+     */
+    private final java.util.ArrayDeque<ActionResult> waitingStatus = new java.util.ArrayDeque<>();
+    /** The action's failure or text to copy put on the status line, until a key ends it; null when neither is. UI thread only. */
+    private ActionResult keptOnLine;
     /** Counts the TUI's sessions, so an action's result knows whether it lands in the one it started in. */
     private long session;
     // The host checkouts F3 on a template links its repos to, looked for off the UI thread (#3273)
@@ -924,6 +929,7 @@ public class Tui {
             // superseded, so its failure is not announced, and GitHub's client is closed
             overviewReads.incrementAndGet();
             overviewGitHub.close();
+            printWaitingResults();
             finishRunningActions(ACTIONS_FINISH_LIMIT);
             printUnreadWarnings();
         }
@@ -936,11 +942,50 @@ public class Tui {
         return announced != null;
     }
 
-    /** A key has been pressed, so the held line was seen: what waited behind it takes the line (#1497). */
+    /** A key has been pressed, so the line was seen: what waited behind it takes the line, if anything did (#1497). */
     void releaseHeldStatus() {
-        statusMessage = deferredStatus;
+        requeueReplaced();
         holdingStatus = false;
-        deferredStatus = null;
+        keptOnLine = null;
+        statusMessage = statusToCopy = null;
+        var next = waitingStatus.poll();
+        if (next != null) putOnStatusLine(next);
+    }
+
+    private void putOnStatusLine(ActionResult result) {
+        statusMessage = result.message();
+        statusToCopy = result.toCopy() ? result.message() : null;
+        keptOnLine = mustBeSeen(result) && result.message() != null ? result : null;
+    }
+
+    /**
+     * A failure or text to copy that another message was written over, by the key that brought it
+     * up or by a background read, waits again and shows after the next key.
+     */
+    private void requeueReplaced() {
+        if (keptOnLine == null || showsKept()) return;
+        waitingStatus.addFirst(keptOnLine);
+        keptOnLine = null;
+    }
+
+    /** Whether the status line shows an action's failure or text to copy, which only a key in the tables ends. */
+    private boolean showsKept() {
+        return keptOnLine != null && keptOnLine.message().equals(statusMessage);
+    }
+
+    /** Whether the status line shows text the person is to copy by hand. */
+    boolean showsTextToCopy() {
+        return statusMessage != null && statusMessage.equals(statusToCopy);
+    }
+
+    /** Whether a new message waits for a key: the line is held, shows a failure or text to copy, or others wait already. */
+    private boolean statusHeld() {
+        return holdingStatus || showsKept() || !waitingStatus.isEmpty();
+    }
+
+    /** Whether losing {@code result} unseen would lose something the person needs. */
+    private static boolean mustBeSeen(ActionResult result) {
+        return !result.success() || result.toCopy();
     }
 
     /**
@@ -950,7 +995,7 @@ public class Tui {
      */
 
     private boolean canAnnounceWarnings() {
-        return !holdingStatus && (statusMessage == null || statusMessage.equals(warningAnnouncement));
+        return !statusHeld() && (statusMessage == null || statusMessage.equals(warningAnnouncement));
     }
 
     /** The TUI has closed: warnings nobody opened the dialog for must not vanish with it. */
@@ -1355,8 +1400,10 @@ public class Tui {
                     || (warningLog.hasUnannounced() && canAnnounceWarnings());
         }
         if (!(event instanceof KeyEvent key)) return false;
-        // Browse mode releases the hold itself, before the key sets its own message
-        if (holdingStatus && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
+        // Browse mode releases the hold itself, before the key sets its own message. An action's failure
+        // and text to copy stay while keys go to a dialog or the search, which would take them at the first letter typed.
+        requeueReplaced();
+        if (statusHeld() && !showsKept() && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
         // terminal (#1681). In browse mode it also starts a reload; the rows on screen are redrawn meanwhile.
         if (key.hasCtrl() && key.isCharIgnoreCase('l')) {
@@ -1421,9 +1468,8 @@ public class Tui {
             tui.quit();
             return true;
         }
-        // A held line has been seen now: what waited behind it takes the line, until this key sets its own
-        if (holdingStatus) releaseHeldStatus();
-        else statusMessage = null;
+        // The line has been seen now: what waited behind it takes it, until this key sets its own
+        releaseHeldStatus();
 
         // Esc has no other meaning in browse mode: it drops the marks on both tables
         int marks = markedTemplates.size() + markedInstances.size();
@@ -2828,10 +2874,8 @@ public class Tui {
         // Apply background task state BEFORE layout/rendering so this frame uses fresh data
         backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
         String pending = pendingStatusMessage.getAndSet(null);
-        if (pending != null) {
-            if (holdingStatus) deferredStatus = pending;
-            else statusMessage = pending;
-        }
+        if (pending != null) showStatus(pending);
+        requeueReplaced();
         // Announce warnings that arrived since the last frame, from whichever thread raised them.
         // Unless the dialog is open, which shows them already.
         if (mode != Mode.WARNINGS) {
@@ -3849,6 +3893,19 @@ public class Tui {
         String what() {
             return "'" + label + "' on " + instance;
         }
+
+        String progress() {
+            return "Running " + what();
+        }
+
+        String stillRunning() {
+            return "Still running " + what();
+        }
+
+        /** Whether {@code message} is this action's own line saying that it runs. */
+        boolean isNamedBy(String message) {
+            return progress().equals(message) || stillRunning().equals(message);
+        }
     }
 
     /**
@@ -3869,13 +3926,12 @@ public class Tui {
     private void runInTui(ToolAction action, ActionContext context) {
         var running = new RunningAction(context.instanceName(), action.toolName(), action.id(), action.label(), action.repoPath());
         if (runningActions.containsKey(running)) {
-            showStatus("Still running " + running.what());
+            showStatus(running.stillRunning());
             return;
         }
         var finished = new java.util.concurrent.CompletableFuture<ActionResult>();
         runningActions.put(running, finished);
-        var progress = "Running " + running.what();
-        showStatus(progress);
+        showStatus(running.progress());
         long startedIn = session;
         readForDialog(() -> {
             ActionResult result;
@@ -3891,7 +3947,7 @@ public class Tui {
             var landed = result;
             onUiThread.add(() -> {
                 runningActions.remove(running);
-                showActionResult(landed, progress, startedIn);
+                showActionResult(landed, running, startedIn);
             });
             landed();
         });
@@ -3905,25 +3961,38 @@ public class Tui {
      * warning log, which is announced once the line is free. Text to copy waits for the next key
      * instead, since the log would redact it.
      */
-    private void showActionResult(ActionResult result, String progress, long startedIn) {
-        boolean lineFree = !holdingStatus && (statusMessage == null || statusMessage.equals(progress));
-        if (startedIn != session && !lineFree) {
-            if (result.toCopy()) {
-                holdingStatus = true;
-                deferredStatus = statusToCopy = result.message();
-            } else if (!result.success()) {
-                warningLog.add(result.message());
-            }
-            return;
-        }
-        showStatus(result.message());
-        statusToCopy = result.toCopy() ? result.message() : null;
+    private void showActionResult(ActionResult result, RunningAction ended, long startedIn) {
+        requeueReplaced();
+        // It runs no longer, so no later key may say it does
+        waitingStatus.removeIf(waiting -> ended.isNamedBy(waiting.message()));
+        boolean lineFree = !statusHeld() && (statusMessage == null || ended.isNamedBy(statusMessage));
+        if (startedIn == session || lineFree) showStatus(result);
+        else if (result.toCopy()) waitForKey(result);
+        else if (!result.success()) warningLog.add(result.message());
     }
 
-    /** Put {@code message} on the status line, or behind a held one until the next key (#1497). */
     private void showStatus(String message) {
-        if (holdingStatus) deferredStatus = message;
-        else statusMessage = message;
+        showStatus(ActionResult.ok(message));
+    }
+
+    /** Put {@code result} on the status line, or behind a held one until a key frees it (#1497). */
+    private void showStatus(ActionResult result) {
+        requeueReplaced();
+        if (statusHeld()) waitForKey(result);
+        else putOnStatusLine(result);
+    }
+
+    private void waitForKey(ActionResult result) {
+        var last = waitingStatus.peekLast();
+        if (last != null && !mustBeSeen(last)) waitingStatus.removeLast();
+        waitingStatus.add(result);
+    }
+
+    /** The TUI has quit: a failure or text to copy that still waited for a key must not vanish with it. */
+    private void printWaitingResults() {
+        requeueReplaced();
+        waitingStatus.stream().filter(Tui::mustBeSeen).forEach(RunCommand::report);
+        waitingStatus.clear();
     }
 
     /**
@@ -3946,7 +4015,7 @@ public class Tui {
             });
             var result = finished.getNow(null);
             if (result == null) BuildOutput.warn(format("%s did not finish before isx exited", what));
-            else if (!result.success() || result.toCopy()) RunCommand.report(result);
+            else if (mustBeSeen(result)) RunCommand.report(result);
         });
         runningActions.clear();
     }
