@@ -109,6 +109,23 @@ public final class DefinitionFiles {
     }
 
     /**
+     * Read {@code file}, which a loader found, again and as it was loaded: confined to the project
+     * when it is in {@code projectDefDir}, the working directory's own {@code .incus-spawn/<kind>/}.
+     * That holds when the directory is a search path too, since the project's layer refuses the file.
+     */
+    public static byte[] readLoaded(Path file, Path projectDefDir) throws IOException {
+        return readBytes(file, isIn(file, projectDefDir) ? projectRootOf(projectDefDir) : null);
+    }
+
+    /** Whether {@code file} is directly in {@code dir}, by its path or with the links of the directories resolved. */
+    static boolean isIn(Path file, Path dir) {
+        var parent = file.toAbsolutePath().normalize().getParent();
+        if (dir.toAbsolutePath().normalize().equals(parent)) return true;
+        var named = file.toAbsolutePath().getParent();
+        return named != null && realOrSelf(named).equals(realOrSelf(dir));
+    }
+
+    /**
      * Read a path a person named on the command line. A pipe is read, as process substitution's
      * {@code /dev/fd/63} is one, unless it has a definition's file name, {@code *.yaml} or
      * {@code *.yml}: only a planted one has, and opening it would hang. A file in a project's

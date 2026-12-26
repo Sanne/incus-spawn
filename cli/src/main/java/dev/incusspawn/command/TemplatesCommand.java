@@ -517,8 +517,8 @@ public class TemplatesCommand extends BaseCommand {
                         location = Path.of(filename);
                     } else {
                         location = Path.of(def.getSource());
-                        // Confined as the loader confined it: a search path may be a project's .incus-spawn/
-                        yaml = DefinitionFiles.readString(location, def.getProjectRoot());
+                        // A search path may be a project's .incus-spawn/, whose files are then trusted
+                        yaml = DefinitionFiles.decode(DefinitionFiles.readLoaded(location, ImageDef.projectImagesDir()));
                     }
                 } else {
                     BuildOutput.error(format("No template or file named '%s'.", line(target)),

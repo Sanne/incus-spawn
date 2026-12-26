@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.FileTrees;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -80,6 +81,36 @@ class TemplatesValidateToolsTest {
         Files.writeString(Files.createDirectories(Environment.configDir()).resolve("config.yaml"),
                 "searchPaths:\n  - " + searchPath + "\n");
         assertEquals(new Run(0, List.of()), validateTarget("tpl-x"));
+    }
+
+    @Test
+    void theWorkingDirectorysOwnProjectIsConfinedWhenItIsASearchPathToo() throws Exception {
+        // The search path loads the file, and the project's layer refuses it, so the build does too
+        var outside = Files.writeString(dir.resolve("shared.yaml"), "name: tpl-own-project\nparent: tpl-minimal\n");
+        var images = ImageDef.projectImagesDir().toAbsolutePath();
+        // The outermost directory this makes, or null when the project layer already exists
+        Path made = null;
+        for (var d = images; !Files.exists(d); d = d.getParent()) made = d;
+        var link = images.resolve("own-project-test.yaml");
+        try {
+            Files.createDirectories(images);
+            Files.createSymbolicLink(link, outside);
+            var alias = Files.createSymbolicLink(dir.resolve("alias"), images.getParent());
+            for (var searchPath : List.of(images.getParent(), alias)) {
+                Files.writeString(Files.createDirectories(Environment.configDir()).resolve("config.yaml"),
+                        "searchPaths:\n  - " + searchPath + "\n");
+                var cmd = new TemplatesCommand.Validate();
+                cmd.target = "tpl-own-project";
+                var exit = new int[1];
+                var out = RecordingOutput.during(() -> exit[0] = cmd.doExecute().getResultValue());
+                assertEquals(1, exit[0], searchPath + ": " + out.events());
+                assertEquals(List.of("Could not read 'tpl-own-project': symlink points outside project directory"),
+                        out.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
+            }
+        } finally {
+            Files.deleteIfExists(link);
+            if (made != null) FileTrees.deleteQuietly(made);
+        }
     }
 
     @Test
