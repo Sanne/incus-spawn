@@ -189,8 +189,8 @@ public final class NamespaceAccounts {
     }
 
     /**
-     * Move a flat credential into {@code accounts.default} and point the default at it, so
-     * whatever is written next lands beside it rather than replacing it.
+     * Move a flat credential into {@code accounts.default} and point the default at it, unless
+     * that is {@link AccountResolver#INHERIT}, so whatever is written next lands beside it rather than replacing it.
      *
      * <p>Only the keys the namespace's {@link AccountShape} names as its credential move.
      * Anything else at the namespace level -- a licence consent, an org-wide setting -- stays
@@ -214,7 +214,10 @@ public final class NamespaceAccounts {
         for (var key : shape.flatKeys()) {
             config.removeConfigPath(namespace + "." + key);
         }
-        writeDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
+        // Any other name is no account's yet, and one added later under it would start serving unasked
+        if (!AccountResolver.INHERIT.equals(AccountResolver.defaultName(tree, namespace))) {
+            writeDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
+        }
     }
 
     /**

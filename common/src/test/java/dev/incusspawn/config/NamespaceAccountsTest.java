@@ -27,6 +27,25 @@ class NamespaceAccountsTest {
         return AccountResolver.navigate(config.tree(), path);
     }
 
+    /** Instances on the parent's credential must not move to the stored one. */
+    @Test
+    void movingAFlatCredentialKeepsTheDefaultItHas() throws Exception {
+        var config = parse("github: {token: ghp_flat, default: inherit}\n");
+        NamespaceAccounts.put(config, "github", "acme", "token", "ghp_acme");
+
+        assertEquals("ghp_flat", value(config, "github.accounts.default.token"));
+        assertEquals("inherit", value(config, "github.default"));
+    }
+
+    /** The flat credential serves while the default names no account, and must go on serving. */
+    @Test
+    void addingTheAccountAStaleDefaultNamesDoesNotSwitchToIt() throws Exception {
+        var config = parse("github: {token: ghp_flat, default: work}\n");
+        NamespaceAccounts.put(config, "github", "work", "token", "ghp_work");
+
+        assertEquals("default", NamespaceAccounts.defaultName(config, "github"));
+    }
+
     @Test
     void addingAnAccountToAFlatNamespaceMaterializesTheFlatOneFirst() throws Exception {
         var config = parse("""
