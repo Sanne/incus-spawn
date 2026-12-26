@@ -668,12 +668,12 @@ public final class InstanceLifecycle {
             if (probe.agentDown()) {
                 VmAgentRecovery.restartForAgent(incus, name, out);
             } else if (probe.secretMissing()) {
-                giveSecretToThisBoot(incus, name, instance, MachineType.VM, out);
+                requireNotGone(name, giveSecretToThisBoot(incus, name, instance, MachineType.VM, out));
             }
         } else {
             // Every container reboot is a start: the instance already read says which boot it is.
             // The step isx mcp and a plain ssh take too (#1975)
-            giveSecretIfMissing(incus, name, instance, out);
+            requireNotGone(name, giveSecretIfMissing(incus, name, instance, out));
         }
         // Only a VM is ever marked
         if (instance.path("config").has(Metadata.NETWORK_PUSH_PENDING)) {
@@ -722,9 +722,9 @@ public final class InstanceLifecycle {
     /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)}, saying what the start did. */
     public static UseStart startForUseReporting(IncusClient incus, InstanceName name, MachineType machineType,
                                                 Output out) {
-        try (var ignored = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
+        try (var lock = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
             // Read under the lock, so a start another isx made while this one waited is seen
-            var instance = incus.instanceMetadata(name.value());
+            var instance = lock.waited() ? readAfterWait(incus, name) : incus.instanceMetadata(name.value());
             return isRunning(instance) ? alreadyRunning(incus, name, instance, machineType, out)
                     : startHeld(incus, name, instance, machineType, out);
         }
@@ -737,11 +737,32 @@ public final class InstanceLifecycle {
             // The read predates the wait: the holder may have started it, and a second start
             // would replace the secret it just delivered, then fail on a running instance
             if (lock.waited()) {
-                instance = incus.instanceMetadata(name.value());
+                instance = readAfterWait(incus, name);
                 if (isRunning(instance)) return alreadyRunning(incus, name, instance, machineType, out);
             }
             return startHeld(incus, name, instance, machineType, out);
         }
+    }
+
+    /**
+     * The instance as the {@link #secretLock}'s last holder left it, for one that waited.
+     *
+     * @throws IncusException if it is gone, as when the holder was a branch that failed and removed
+     *                        its copy ({@link BranchFlow#removeFailedCopy})
+     */
+    static JqValue readAfterWait(IncusClient incus, InstanceName name) {
+        var instance = incus.instanceMetadataOrThrow(name.value());
+        if (instance == null) throw gone(name);
+        return instance;
+    }
+
+    /** For a caller that goes on to use the instance, which {@link #giveSecretIfMissing} never throws for. */
+    private static void requireNotGone(InstanceName name, BootSecret found) {
+        if (found == BootSecret.GONE) throw gone(name);
+    }
+
+    private static IncusException gone(InstanceName name) {
+        return new IncusException(name + " no longer exists: it was removed while isx waited for another isx working on it.");
     }
 
     /**
@@ -765,7 +786,8 @@ public final class InstanceLifecycle {
      * recovers anything, and never throws: a box left without its secret is refused by the proxy.
      *
      * @return what isx can tell of this boot's secret: {@link BootSecret#UNREAD} for a command
-     *         that ran in the guest and could not be read (warned), and otherwise whether it holds it
+     *         that ran in the guest and could not be read (warned), {@link BootSecret#GONE} for an
+     *         instance removed meanwhile, and otherwise whether it holds it
      */
     public static BootSecret giveSecretIfMissing(IncusClient incus, InstanceName name, JqValue instance, Output out) {
         if (!isRunning(instance)) return BootSecret.NOT_HELD;
@@ -795,7 +817,9 @@ public final class InstanceLifecycle {
          * decide that, and may take up to the limit to, so asking again at once could cost the
          * same limit for the same answer.
          */
-        UNREAD
+        UNREAD,
+        /** The instance was removed while isx waited for another isx working on it: not warned. */
+        GONE
     }
 
     /**
@@ -814,7 +838,8 @@ public final class InstanceLifecycle {
                                                 MachineType machineType, Output out) {
         try (var lock = secretLock(incus, name.value(), machineType, "giving " + name + " a new secret", out)) {
             if (lock.waited()) {
-                return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name.value()), machineType, out);
+                var left = incus.instanceMetadataOrThrow(name.value());
+                return left == null ? BootSecret.GONE : giveSecretIfStillNeeded(incus, name, left, machineType, out);
             }
             return deliver(incus, name, instance, machineType == MachineType.VM ? null : bootOf(instance),
                     Metadata.isMcpCaller(instance), out);
@@ -880,8 +905,9 @@ public final class InstanceLifecycle {
      * the one more start and wait {@link HostSideStart} gives a VM Incus stopped as it started
      * (#2675), and the delivery of the secret, in an exec of its own or in the readiness probe,
      * which lets it run past the ready timeout ({@link #DELIVERY_LIMIT}, then
-     * {@link IncusClient#EXEC_KILL_GRACE} before it is given up on). Not reentrant: code under it
-     * calls the {@code *Held} variants.
+     * {@link IncusClient#EXEC_KILL_GRACE} before it is given up on), and what a branch's setup
+     * waits for beside it ({@link RuntimeSetup#SETUP_HOLD}). Not reentrant: code under it calls the
+     * {@code *Held} variants.
      *
      * <p>A lock file per instance name, never deleted, under its own directory, so it can never be
      * the TUI's {@code <instance>.lock}. Uncontended it costs no Incus request.
@@ -889,7 +915,7 @@ public final class InstanceLifecycle {
     static HostLock secretLock(IncusClient incus, String name, MachineType machineType, String activity, Output out) {
         return HostLock.acquire(Environment.lockDir().resolve("instance-secret").resolve(name + ".lock"),
                 activity, waiting -> out.step(line(waiting)), incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
-                        .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE)
+                        .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE).plus(RuntimeSetup.SETUP_HOLD)
                         .plus(machineType == MachineType.VM ? incus.readyTimeout(machineType).plus(START_AGAIN)
                                 .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE) : java.time.Duration.ZERO)
                         .plusSeconds(machineType == MachineType.VM ? VmAgentRecovery.GRACEFUL_STOP_SECONDS : 0));
@@ -1064,7 +1090,7 @@ public final class InstanceLifecycle {
         try (var lock = secretLock(incus, name.value(), machineType, "restarting " + name, out)) {
             // Still restarted, but from what the holder left rather than the listing from before it
             if (lock.waited()) {
-                instance = incus.instanceMetadataOrThrow(name.value());
+                instance = readAfterWait(incus, name);
                 mcpCaller = Metadata.isMcpCaller(instance);
             }
             restartHeld(incus, name, machineType, mcpCaller, instance, out);

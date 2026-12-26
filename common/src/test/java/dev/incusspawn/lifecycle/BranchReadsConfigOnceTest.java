@@ -38,7 +38,7 @@ class BranchReadsConfigOnceTest {
         var stamp = CertificateAuthority.collectTrustAnchors().stamp();
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev",
                 Metadata.CA_FINGERPRINT, stamp));
-        var incus = spy(daemon.client());
+        var incus = spy(daemon.clientReadingItsTimeouts());
         doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
