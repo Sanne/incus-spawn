@@ -138,6 +138,13 @@ host-distro's check that an HTTPS reply comes back through the host's firewall a
 Any status from any of them passes, since a reply from any host proves the firewall passes it, and the log names which one answered when github.com did not.
 `NetRetryScriptTest` drives both against stand-in commands, and checks the workflows and scripts call them.
 
+**A guest's dnf without a usable mirror is run again.**
+dnf inside an instance has failed with `Usable URL not found` for the metalink of Fedora's `updates` repository, in three runs on one day, and the next dnf in the same guest succeeded (#3652).
+Whether Fedora's mirror service or the path to it was at fault is not known.
+So the `dnf install`s of `test-instance.sh` and of the ChatGPT session step run through `net-retry.sh`'s `retry_dnf_outage`, which runs dnf again after 10, 30 and 60 seconds only on that message.
+Any other dnf failure is returned at once, and dnf checks its packages' signatures on a rerun as on the first run.
+What this gives up: a run that passed on a rerun does not say so in the log of `test-instance.sh`, which prints a check's output only when it fails.
+
 **Maven Central throttling the runner is told apart from a proxy fault.**
 Maven Central has answered a runner with HTTP 429 past all six of `test-instance.sh`'s attempts, about two minutes of waiting (#2278).
 When every failed check was such a 429, the script exits 75 instead of 1.
