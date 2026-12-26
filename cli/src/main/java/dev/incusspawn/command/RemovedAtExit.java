@@ -58,10 +58,14 @@ abstract class RemovedAtExit implements AutoCloseable {
     /**
      * Registers the exit hook, before anything is made.
      *
-     * @throws IllegalStateException if isx is already exiting: no hook would remove it
+     * @throws Exiting if isx is already exiting: no hook would remove it
      */
     final void register() {
-        exitHooks.add(hook);
+        try {
+            exitHooks.add(hook);
+        } catch (IllegalStateException shuttingDown) {
+            throw new Exiting();
+        }
     }
 
     // ── what each kind says and does; called holding this object's monitor ──
@@ -98,26 +102,34 @@ abstract class RemovedAtExit implements AutoCloseable {
     }
 
     /**
-     * Ends the hook's part, once the work's thread has dealt with the thing itself.
+     * Ends the hook's part, once the work's thread has dealt with the thing itself. An exit that
+     * begins after this took the thing leaves it, and one before it has the thing: decided under
+     * the monitor, so never neither.
      *
-     * @throws Exiting if isx is exiting, once the hook is done, so the work does not
-     *     go on
+     * @throws Exiting if the hook has it, once the hook is done, so the work does not go on
      */
     @Override
     public void close() {
-        // Its removal may not have the monitor yet: taking it first would leave the thing there for good
-        if (exiting) awaitHook();
+        boolean hookHasIt;
         synchronized (this) {
-            released = true;
-            if (silenced != null) silenced.close();
-            silenced = null;
+            hookHasIt = exiting;
+            if (!hookHasIt) released = true;
+        }
+        if (hookHasIt) {
+            // Its removal may not have the monitor yet, so not released here
+            awaitHook();
+            synchronized (this) {
+                released = true;
+                if (silenced != null) silenced.close();
+                silenced = null;
+            }
+            throw new Exiting();
         }
         try {
             Runtime.getRuntime().removeShutdownHook(hook);
         } catch (IllegalStateException shuttingDown) {
             // The hooks run already: this one finds nothing left to do
         }
-        requireNotExiting();
     }
 
     /** Waits for the hook, which {@link #LIMIT} bounds. */

@@ -37,7 +37,7 @@ final class WorkingCopy extends RemovedAtExit {
     /**
      * Registers the exit hook for a copy named {@code name}, before it is made.
      *
-     * @throws IllegalStateException if isx is already exiting: no hook would remove the copy
+     * @throws Exiting if isx is already exiting: no hook would remove the copy
      */
     static WorkingCopy of(IncusClient incus, InstanceName template, InstanceName name) {
         var copy = new WorkingCopy(incus, template, name);
