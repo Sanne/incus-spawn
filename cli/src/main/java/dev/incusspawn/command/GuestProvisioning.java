@@ -17,7 +17,9 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
+import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.ClaudeSetup;
@@ -844,8 +846,18 @@ public class GuestProvisioning {
      * not be attached, or null: a build is inside a progress line and reports it after the step.
      * A reason does not mean the device is absent, since Incus may have applied a request whose
      * answer was lost: a caller always removes it ({@link #unmountDnfCache}).
+     *
+     * <p>With {@code untrusted} code to run in it, the instance is marked instead and gets no
+     * device (#3744), losing one it was copied with, as from a failed build. A mark that cannot be
+     * written fails the build or update: without it, a later update would mount the cache beside
+     * what that code left.
      */
-    String attachDnfCache(String container) {
+    String attachDnfCache(String container, boolean untrusted) {
+        if (untrusted) {
+            incus.updateFresh(container, new InstanceUpdate()
+                    .config(Metadata.DNF_CACHE_WITHHELD, "true").removeDevice(DnfCacheDevice.NAME));
+            return null;
+        }
         try {
             var pool = incus.findCowPool();
             if (pool == null) return null;
