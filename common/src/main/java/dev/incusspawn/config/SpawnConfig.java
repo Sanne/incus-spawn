@@ -14,12 +14,15 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 
 /**
  * Global incus-spawn configuration stored in ~/.config/incus-spawn/config.yaml
@@ -359,6 +362,7 @@ public class SpawnConfig extends UnreadableFile {
         public String getDefaultAccount() { return defaultAccount; }
         public void setDefaultAccount(String defaultAccount) {
             this.defaultAccount = defaultAccount == null ? "" : defaultAccount.strip();
+            edits.choseDefault(NAMESPACE);
         }
 
         /**
@@ -526,8 +530,10 @@ public class SpawnConfig extends UnreadableFile {
 
         /** Replaces every configured account with a single one, keeping the file in one shape. */
         public void setSingleAccount(String name, ClaudeAccount account) {
+            edits.replacedAll(NAMESPACE, allAccounts().keySet(), name);
             clearAuth();
             accounts.put(name, account);
+            edits.wrote(NAMESPACE, name);
             defaultAccount = name;
         }
 
@@ -537,7 +543,10 @@ public class SpawnConfig extends UnreadableFile {
             // opposite of what "add another account" promises.
             adoptLegacyAccount();
             // Adding an account must not silently re-point the default at it.
-            if (accounts.isEmpty() && defaultAccount.isBlank()) defaultAccount = name;
+            if (accounts.isEmpty() && defaultAccount.isBlank()) {
+                defaultAccount = name;
+                edits.pickedDefault(NAMESPACE);
+            }
             // Rewriting an account's credential keeps the keys isx does not declare in it, as
             // NamespaceAccounts.put does for every other namespace (#1876)
             var previous = accounts.get(name);
@@ -545,6 +554,7 @@ public class SpawnConfig extends UnreadableFile {
                 previous.getExtras().forEach(account.getExtras()::putIfAbsent);
             }
             accounts.put(name, account);
+            edits.wrote(NAMESPACE, name);
             clearLegacyFields();
         }
 
@@ -627,6 +637,9 @@ public class SpawnConfig extends UnreadableFile {
      * nothing here needs to know their shape.
      */
     public abstract static class NamespaceConfig extends UndeclaredKeys {
+        /** The {@link SpawnConfig}'s, for a class that writes accounts itself; {@code transient} as {@link UndeclaredKeys}' map is. */
+        transient AccountEdits edits = new AccountEdits();
+
         /** The config namespace this class holds, matching its tool's {@code config-namespace}. */
         protected abstract String namespace();
 
@@ -703,7 +716,11 @@ public class SpawnConfig extends UnreadableFile {
         return features.contains(feature);
     }
 
-    public ClaudeConfig getClaude() { return claude; }
+    public ClaudeConfig getClaude() {
+        // Every change of the tree binds a new one, so the record is handed over here
+        if (claude != null) claude.edits = edits;
+        return claude;
+    }
     public void setClaude(ClaudeConfig claude) { this.claude = claude; }
     public GitHubConfig getGithub() { return github; }
     public void setGithub(GitHubConfig github) { this.github = github; }
@@ -1123,11 +1140,23 @@ public class SpawnConfig extends UnreadableFile {
         dev.incusspawn.util.UiThread.check("a read of config.yaml", "SpawnConfig.load");
         READS.incrementAndGet();
         var configFile = file();
-        if (HostFile.isAbsent(configFile)) {
-            return new SpawnConfig();
-        }
-        var config = Jjq.spawnConfig(configFile);
+        return parsed(bytesOf(configFile));
+    }
+
+    private static final byte[] ABSENT = {};
+
+    /** Starts with a dot, which no instance name does: an instance's own lock is {@code <name>.lock} in the same directory. */
+    private static final String LOCK_FILE = ".config.lock";
+
+    /** The file's bytes, none when it is not there. */
+    private static byte[] bytesOf(Path configFile) throws IOException {
+        return HostFile.isAbsent(configFile) ? ABSENT : Files.readAllBytes(configFile);
+    }
+
+    private static SpawnConfig parsed(byte[] yaml) throws IOException {
+        var config = yaml == ABSENT ? new SpawnConfig() : Jjq.spawnConfig(yaml);
         config.migrateHostPath();
+        config.loaded = yaml;
         return config;
     }
 
@@ -1143,19 +1172,126 @@ public class SpawnConfig extends UnreadableFile {
         hostPath = "";
     }
 
+    /**
+     * Writes this configuration to config.yaml. A file that changed since this was loaded keeps
+     * those changes: only what was changed here is applied to it, and this object then holds the
+     * result (#3618, {@link ConfigMerge}). So a caller may load, ask a person for as long as they
+     * take, and save.
+     */
     public void save() {
         if (unreadable != null) {
             throw new IllegalStateException(unreadable + "; it is left as it is, so fix it and try again");
         }
-        try {
+        try (var lock = HostLock.acquireOrDegrade(Environment.lockDir().resolve(LOCK_FILE), "saving config.yaml",
+                waiting -> dev.incusspawn.Warnings.warnNow(lines(waiting)),
+                degraded -> dev.incusspawn.Warnings.warn(lines(degraded)))) {
             migrateHostPath();
             var configFile = file();
+            var warnings = keepChangesSinceLoaded(configFile);
+            var yaml = Jjq.toYaml(this, SchemaModeline.CONFIG);
             // Owner-only from the first byte (config contains tokens) and swapped in whole,
             // so concurrent CLI/TUI/proxy readers never see a truncated file.
-            HostFile.at(configFile).durable().followingLinks().ownerOnly().replace(Jjq.toYaml(this, SchemaModeline.CONFIG));
+            HostFile.at(configFile).durable().followingLinks().ownerOnly().replace(yaml);
+            loaded = yaml.getBytes(StandardCharsets.UTF_8);
+            edits.saved();
+            for (var warning : warnings) dev.incusspawn.Warnings.warn(lines(warning));
         } catch (IOException e) {
             // A HostFile.Failure already names the file and what fixes it
             throw new RuntimeException(e instanceof HostFile.Failure ? e.getMessage() : "Failed to save config: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Takes into this configuration what changed in the file since it was loaded.
+     *
+     * @return what to warn of once it is saved
+     */
+    private java.util.List<String> keepChangesSinceLoaded(Path configFile) throws IOException {
+        // One made in memory, never loaded, is the whole file
+        if (loaded == null) return java.util.List.of();
+        // Not bytesOf: an editor may move the file away between its look and its read
+        var current = HostFile.readIfPresent(configFile).orElse(ABSENT);
+        if (Arrays.equals(current, loaded)) return java.util.List.of();
+        SpawnConfig now;
+        try {
+            now = parsed(current);
+        } catch (IOException e) {
+            throw new IllegalStateException(YamlErrors.friendly("config.yaml", e)
+                    + "; it changed while isx was running and is left as it is, so nothing was saved: fix it and try again", e);
+        }
+        var before = parsed(loaded);
+        if (holdsNothing(current)) {
+            // An editor that empties the file before it writes it, or moves it away first, removed
+            // no account: a file isx saved without one still has its keys
+            return before.tree().equals(new SpawnConfig().tree()) ? java.util.List.of() : java.util.List.of(EMPTIED_WARNING);
+        }
+        NamespaceAccounts.alignLayouts(before, this, now);
+        var movedAway = NamespaceAccounts.alignRenames(before, this, now);
+        NamespaceAccounts.dropPickedDefaults(before, this, now);
+        movedAway.addAll(NamespaceAccounts.forgetRewritten(before, this, now));
+        var mine = tree();
+        var merged = ConfigMerge.merge(before.tree(), mine, now.tree());
+        var defaults = new java.util.LinkedHashMap<String, String>();
+        for (var namespace : NamespaceAccounts.withAccounts(this, now)) {
+            var name = AccountResolver.defaultName(merged.tree(), namespace);
+            if (hasAccount(tree(), namespace, name) || hasAccount(now.tree(), namespace, name)) defaults.put(namespace, name);
+        }
+        copyFrom(Jjq.mapper().fromJqValue(merged.tree(), SpawnConfig.class));
+        var warnings = new java.util.ArrayList<String>();
+        var replaced = new java.util.ArrayList<>(movedAway);
+        replaced.addAll(merged.replaced());
+        if (!replaced.isEmpty()) warnings.add(replacedWarning(replaced));
+        for (var namespace : NamespaceAccounts.withAccounts(this)) {
+            NamespaceAccounts.sameButForCase(tree(), namespace).stream()
+                    .filter(pair -> !(hasAccount(mine, namespace, pair.get(0)) && hasAccount(mine, namespace, pair.get(1)))
+                            && !(hasAccount(now.tree(), namespace, pair.get(0)) && hasAccount(now.tree(), namespace, pair.get(1))))
+                    .forEach(pair -> warnings.add(sameButForCaseWarning(namespace, pair.get(0), pair.get(1))));
+        }
+        // One side made an account the default while the other removed it
+        defaults.forEach((namespace, name) -> {
+            if (hasAccount(tree(), namespace, name)) return;
+            NamespaceAccounts.moveDefault(this, namespace, AccountResolver.shapeOf(this, namespace),
+                    AccountResolver.defaultName(now.tree(), namespace), AccountResolver.defaultName(mine, namespace));
+            warnings.add(movedDefaultWarning(namespace, name, AccountResolver.defaultName(tree(), namespace)));
+        });
+        return warnings;
+    }
+
+    /** Whether the file is missing, empty or only comments. */
+    private static boolean holdsNothing(byte[] yaml) {
+        return new String(yaml, StandardCharsets.UTF_8).lines().map(String::strip)
+                .allMatch(line -> line.isEmpty() || line.startsWith("#") || line.equals("---"));
+    }
+
+    static final String EMPTIED_WARNING = "config.yaml was missing or empty when this command saved it, "
+            + "so isx wrote back every setting it had read from it, accounts included, with what this command set. "
+            + "If you emptied it on purpose, remove them again.";
+
+    private static boolean hasAccount(JqValue tree, String namespace, String name) {
+        return !name.isEmpty() && AccountResolver.hasAccountsBlock(tree, namespace)
+                && tree.getField(namespace).getField(AccountResolver.ACCOUNTS_KEY) instanceof JqObject accounts
+                && accounts.has(name);
+    }
+
+    /** What {@link #save} warns when the default account was removed by one command while another chose it. */
+    static String movedDefaultWarning(String namespace, String removed, String now) {
+        return "config.yaml was changed by another command or an editor while this one was running. "
+                + "The default " + namespace + " account '" + removed + "' was removed, "
+                + (now.isEmpty() ? "and no " + namespace + " account is left." : "so the default is now '" + now + "'.");
+    }
+
+    /** What {@link #save} warns when each side added an account and only the case of their names differs (#3225). */
+    static String sameButForCaseWarning(String namespace, String first, String second) {
+        return "config.yaml was changed by another command or an editor while this one was running. "
+                + "It now has the " + namespace + " accounts '" + first + "' and '" + second
+                + "', which differ only in case, and on a Mac two such accounts share one sign-in. "
+                + "Rename one with 'isx account rename " + namespace + "=" + second + " <new-name>', "
+                + "and if they are sign-ins, sign in to both again.";
+    }
+
+    /** What {@link #save} warns when it replaced another's change to the same keys, which it names without their values. */
+    static String replacedWarning(java.util.List<String> keys) {
+        return "config.yaml was changed by another command or an editor while this one was running. "
+                + "Both changed " + String.join(", ", keys) + ", and isx saved what this command set.";
     }
 }

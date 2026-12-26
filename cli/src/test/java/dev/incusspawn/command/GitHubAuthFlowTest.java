@@ -5,6 +5,8 @@ import dev.incusspawn.config.NamespaceAccounts;
 import dev.incusspawn.config.SpawnConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -149,6 +151,47 @@ class GitHubAuthFlowTest {
         assertEquals(AGENT_PAT, saved("github.accounts.default.token"));
         assertEquals("bot@example.com", saved("github.accounts.default.email"));
         assertTrue(init.opened.isEmpty(), "the token page is printed, never opened");
+    }
+
+    /** Another terminal's 'isx account add' finishes while this one waits for its answer (#3618). */
+    @Test
+    void anAccountAnotherCommandAddsDuringTheQuestionStays() {
+        var init = new FakeInit() {
+            @Override
+            GitHubVerifyResult verifyGitHubToken(String token, Prompts prompts, java.util.function.Predicate<String> keepLogin) {
+                var other = SpawnConfig.load();
+                NamespaceAccounts.put(other, "openai", "default", "apiKey", "sk-other");
+                other.save();
+                return super.verifyGitHubToken(token, prompts, keepLogin);
+            }
+        };
+        init.acceptAgentPat();
+        run(init, SpawnConfig.load(), declineBrowser().secret(AGENT_PAT).line(FINISHED));
+
+        assertEquals(AGENT_PAT, saved("github.accounts.default.token"));
+        assertEquals("sk-other", saved("openai.accounts.default.apiKey"));
+    }
+
+    /** The first account is made the default by isx, not by the person, so one set meanwhile stays (#3618). */
+    @ParameterizedTest
+    @ValueSource(strings = {"work", "inherit"})
+    void theFirstAccountLeavesADefaultSetDuringTheQuestion(String theirs) {
+        var init = new FakeInit() {
+            @Override
+            GitHubVerifyResult verifyGitHubToken(String token, Prompts prompts, java.util.function.Predicate<String> keepLogin) {
+                var other = SpawnConfig.load();
+                NamespaceAccounts.put(other, "github", "work", "token", "ghp_work");
+                NamespaceAccounts.setDefault(other, "github", theirs);
+                other.save();
+                return super.verifyGitHubToken(token, prompts, keepLogin);
+            }
+        };
+        init.acceptAgentPat();
+        run(init, SpawnConfig.load(), declineBrowser().secret(AGENT_PAT).line(FINISHED));
+
+        assertEquals(theirs, saved("github.default"));
+        assertEquals(AGENT_PAT, saved("github.accounts.default.token"));
+        assertEquals("ghp_work", saved("github.accounts.work.token"));
     }
 
     /**

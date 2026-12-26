@@ -9,6 +9,8 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolSetup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
@@ -317,8 +319,8 @@ class CredentialPromptsTest {
      * A local sign-in's step names a hand-written key too, once, even when its 'o' opens the full
      * menu, which warns of the same keys (#1733, #2528).
      */
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"s", "o"})
+    @ParameterizedTest
+    @ValueSource(strings = {"s", "o"})
     void aLocalSignInStepNamesAHandWrittenKeyOnce(String choice) throws Exception {
         var config = seed("openai:\n   token: sk-handwritten\n");
         // 's' skips without the full menu; 'o' opens it, and "None for now" leaves it
@@ -351,6 +353,61 @@ class CredentialPromptsTest {
         assertEquals("eu-west", saved("acme.accounts.work.region"));
         assertFalse(printed.contains("not checked"), printed);
         assertTrue(printed.contains("Your credential stays as it was."), printed);
+    }
+
+    /** Keeping a key is not entering it, so one another command replaced meanwhile stays (#3618). */
+    @Test
+    void aKeptKeyLeavesOneReplacedMeanwhile() throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        var other = SpawnConfig.load();
+        dev.incusspawn.config.NamespaceAccounts.put(other, "acme", "work", "apiKey", "acme-new-secret");
+        other.save();
+        var printed = reported(() -> configure(config, new ScriptedPrompts().line("e", "work", "", "", "")));
+
+        assertEquals("acme-new-secret", saved("acme.accounts.work.apiKey"));
+        assertFalse(printed.contains("Both changed"), printed);
+    }
+
+    /** The save leaves the account removed, so isx does not say its credential is still there (#3618). */
+    @Test
+    void keepingTheKeyOfAnAccountRemovedMeanwhileSaysItIsGone() throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        var other = SpawnConfig.load();
+        dev.incusspawn.config.NamespaceAccounts.remove(other, "acme", "work");
+        other.save();
+        var printed = reported(() -> configure(config, new ScriptedPrompts().line("e", "work", "", "", "")));
+
+        assertEquals("", saved("acme.accounts.work.apiKey"));
+        assertTrue(printed.contains("'work' was removed"), printed);
+        assertFalse(printed.contains("stays as it was"), printed);
+    }
+
+    /** Nor is keeping a region the account takes from its namespace, or one written as a number (#3618). */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "acme:\n  region: us-east\n  telemetry: \"true\"\n  accounts:\n    default: {apiKey: k1}\n    work: {apiKey: old}\n",
+            "acme:\n  telemetry: \"true\"\n  accounts:\n    default: {apiKey: k1}\n    work: {apiKey: old, region: 7}\n"})
+    void keepingEveryValueChangesNothingInTheAccount(String yaml) throws Exception {
+        var config = seed(yaml);
+        var other = SpawnConfig.load();
+        dev.incusspawn.config.NamespaceAccounts.put(other, "acme", "work", "apiKey", "acme-new-secret");
+        other.save();
+        var printed = reported(() -> configure(config, new ScriptedPrompts().line("e", "work", "", "", "")));
+
+        assertEquals("acme-new-secret", saved("acme.accounts.work.apiKey"));
+        assertFalse(printed.contains("Both changed"), printed);
+    }
+
+    /** The account held only its sign-in's type, so the key it keeps from the namespace becomes its own (#3618). */
+    @Test
+    void aSignInMovedToTheKeyItsNamespaceHoldsStaysAnAccount() throws Exception {
+        var config = seed("gemini:\n  apiKey: gemini-shared-secret\n  accounts:\n    work: {type: google}\n    other: {apiKey: k2}\n  default: work\n");
+        var setup = new Checked();
+        reported(() -> setup.setupGenericToolCredentials("gemini-cli", new dev.incusspawn.tool.GeminiSetup(), config,
+                new ScriptedPrompts().line("e", "work", "1", "")));
+
+        assertEquals("gemini-shared-secret", saved("gemini.accounts.work.apiKey"));
+        assertEquals("", saved("gemini.accounts.work.type"));
     }
 
     /** EOF at "keep current?" keeps it: running out of input must never clear a credential. */

@@ -13,6 +13,7 @@ paths:
   `load()` itself warns of such a file through `Warnings`, once per output, so a caller never adds a warning of its own (#2848).
   A search path with neither `images/` nor `tools/`, or one that does not exist, is warned of by `SearchPaths.problems` whenever templates load, and `isx doctor` lists it.
   Code that changes and saves the file reads it with `SpawnConfig.loadToChange(again)`, which stops with `YamlErrors.friendly` before anything is asked and leaves the file as it is.
+  `save()` applies only what was changed since the load to the file as it is now, under a lock (#3618), so change the object that was loaded, and never write the file around `save()` or save a `new SpawnConfig()`, which replaces it whole (design/host-files.md "Saving config.yaml keeps what changed meanwhile").
 - A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`) is written through `HostFile.at(file).durable().followingLinks().ownerOnly().replace(...)`, never in place.
   Only a file its reader makes again when it is lost may take `remadeWhenLost()` instead of `durable()` (design/host-files.md).
   The proxy's leaf certificates and keys under `certs/` are such files, and take `remadeWhenLost().notFollowingLinks().ownerOnly()`: `CertStore` refuses a link in `certs/` instead of writing through it.

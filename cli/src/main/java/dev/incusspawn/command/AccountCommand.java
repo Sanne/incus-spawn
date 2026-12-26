@@ -563,7 +563,7 @@ public class AccountCommand extends BaseCommand {
             if (!line.isBlank() && !line.equals(account)) {
                 dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace.value(), account);
                 config.save();
-                BuildOutput.step(format("Default account is now '%s'.", line(account)));
+                CredentialSetup.sayDefault(config, namespace);
                 return 0;
             }
             BuildOutput.step(format("'%s' is already the default.", line(account)));
