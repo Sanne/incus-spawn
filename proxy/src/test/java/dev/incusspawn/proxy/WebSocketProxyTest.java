@@ -344,6 +344,30 @@ class WebSocketProxyTest {
     }
 
     /**
+     * Every instance's sessions to one host share a limit, and a session lasts for hours: one past
+     * Vert.x's default was accepted from the client and then never reached upstream.
+     */
+    @Test
+    void moreSessionsThanVertxAllowsByDefaultReachUpstream() throws Exception {
+        int sessions = WebSocketClientOptions.DEFAULT_MAX_CONNECTIONS + 1;
+        var client = clientVertx.createWebSocketClient(new WebSocketClientOptions()
+                .setSsl(true).setTrustAll(true).setVerifyHost(false).setMaxConnections(sessions));
+        try {
+            CompletableFuture<String> last = null;
+            for (int i = 0; i < sessions; i++) {
+                var echoed = last = new CompletableFuture<>();
+                connect(client, connectOptions("/v1/many"), ws -> {
+                    ws.textMessageHandler(echoed::complete);
+                    ws.writeTextMessage("hello");
+                });
+            }
+            assertEquals("echo:hello", last.get(WAIT_SECONDS, TimeUnit.SECONDS));
+        } finally {
+            close(client);
+        }
+    }
+
+    /**
      * Vert.x resolves a WebSocket's host on the event loop, with the JVM's blocking resolver in the
      * shipped proxy: a name server that does not answer would stop every connection (#3644). So the
      * dial waits for a lookup made elsewhere, whose answer the JVM then has.

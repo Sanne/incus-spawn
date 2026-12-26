@@ -1595,6 +1595,7 @@ The limit still bounds what a runaway client can open, since each upstream conne
 isx sets no descriptor limit of its own, so a host that fills the pool needs the proxy's limit above twice its size.
 The native image raises its soft limit to the hard one as it starts, on macOS to at most `OPEN_MAX` (GraalVM's `PosixNativeLibrarySupport.initializeBuiltinLibraries`), so launchd's default soft limit does not cap the native proxy.
 An idle connection closes after the keep-alive timeout, so the larger pool costs nothing while it is not used.
+WebSocket sessions have a client of their own, with the same limit per host; Vert.x's default was lower, and a session past it was accepted from the client but never reached upstream until another ended.
 A cache download sets a connect timeout, and Vert.x bounds the wait for a pooled connection with it too.
 A wait that times out while every connection of the pool is open is not taken as the host being out of reach (`Upstream.waitedForAFullPool`), since the host answered each of those connections.
 It keeps the address and starts no backoff, where a connect failure drops the address and, on a cached repository's domain, starts the backoff ("Maven/Gradle cache integrity", its *Offline* item).

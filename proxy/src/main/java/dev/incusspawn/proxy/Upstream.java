@@ -294,6 +294,9 @@ class Upstream {
         // no connection pooling (each WebSocket is its own connection).
         // A WebSocketClient: HttpClient.webSocket() is deprecated in Vert.x 4.5 and gone in 5.
         var wsClientOptions = new WebSocketClientOptions()
+                // Vert.x's own limit is lower, and a dial past it waits, its client already accepted,
+                // until another session to the host ends
+                .setMaxConnections(http1PoolSize)
                 .setSsl(true)
                 .setVerifyHost(!upstreamTrustAll)
                 .setTrustAll(upstreamTrustAll)
