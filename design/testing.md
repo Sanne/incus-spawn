@@ -356,6 +356,12 @@ In a loop, a pause stays only where the pause is the test: it paces a producer, 
 Such a pause says so on its line with a `// pause is the test:` comment.
 `PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
 
+A test that needs a real process named like another program, such as the VM's launcher, starts it with `StandInProcess` (`common` test-jar, `dev.incusspawn.util`).
+It returns the process once its name and arguments can be read, so the test may ask isx about it at once.
+Before, each moment the kernel had not settled yet was found as one more flaky test and fixed in one class (#3829).
+`VmManager` is not given a seam to replace the process, since these tests check what the kernel really shows of one.
+There is no gate, since only two test classes start such a process: a third one written by hand can meet the same races.
+
 ## Reading a response's body where it arrives
 
 A Vert.x client drops the parts of a response that arrive before a handler is set, and `body()` then answers an empty buffer, not a failure.

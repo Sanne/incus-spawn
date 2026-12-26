@@ -1,7 +1,7 @@
 package dev.incusspawn.vm;
 
 import dev.incusspawn.Environment;
-import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.StandInProcess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,10 +30,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * SIGKILL looked the same as a clean one. That was every stop on a Mac until the guest's agent
  * could be asked to shut it down (#881), and still is for an appliance from before that.
  *
- * <p>A process named like the launcher, {@code isx-vm}, stands in for it: a copy of the shell on Linux, where a
- * process is known by the file it runs (not of {@code sleep}, which may be one multi-call binary),
- * and a link to {@code sleep} on macOS, where a copied system binary is killed on exec and a
- * process is known by the path it was started as.
+ * <p>A process named like the launcher, {@code isx-vm}, stands in for it ({@link StandInProcess}).
  */
 class VmStopTest {
 
@@ -56,107 +53,18 @@ class VmStopTest {
     }
 
     private void startStandIn(String program) throws IOException {
-        startStandIn(program, java.util.List.of());
-    }
-
-    /** {@code extraArgs}: arguments the stand-in carries after its own, on Linux alone (sleep would read them). */
-    private void startStandIn(String program, java.util.List<String> extraArgs) throws IOException {
-        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", tempHome.toString());
-        var qemu = tempHome.resolve(program);
-        if (OS.MAC.isCurrentOs()) {
-            Files.createSymbolicLink(qemu, Path.of("/bin/sleep"));
-        } else {
-            // A shell, not sleep: Ubuntu 26.04's sleep is uutils coreutils, one multi-call binary
-            // that exits at once when copied under another name.
-            Files.copy(Path.of("/bin/sh").toRealPath(), qemu);
-            qemu.toFile().setExecutable(true);
-        }
-        vm = startCopy(OS.MAC.isCurrentOs()
-                ? new ProcessBuilder(qemu.toString(), "60")
-                : new ProcessBuilder(java.util.stream.Stream.concat(
-                        java.util.stream.Stream.of(qemu.toString(), "-c", "read x", program), extraArgs.stream()).toList()));
-        Files.createDirectories(Environment.vmStateDir());
+        newHome();
+        vm = StandInProcess.waiting(tempHome.resolve(program));
         Files.writeString(Environment.vmPidFile(), Long.toString(vm.pid()));
         assertTrue(VmManager.isRunning(), "the stand-in must pass for a VM");
     }
 
-    /**
-     * Starts a stand-in just copied into place, again while its exec fails with ETXTBSY. A process
-     * another test thread forks while the copy is still open for writing holds that descriptor
-     * until its own exec, so the stand-in's exec can fail for that short while (#2684).
-     *
-     * <p>Returns once the stand-in's arguments can be read, or it exited: {@code start()} returns
-     * when the exec closed its descriptors, a moment before the kernel shows the new program's
-     * arguments, and {@link VmManager} knows some stand-ins only by those (#3823).
-     */
-    static Process startCopy(ProcessBuilder builder) throws IOException {
-        var started = new AtomicReference<Process>();
-        var busy = new AtomicReference<IOException>();
-        var arguments = builder.command().subList(1, builder.command().size());
-        boolean held;
-        try {
-            held = Eventually.holdsWithin(Duration.ofSeconds(5), () -> {
-                try {
-                    started.set(builder.start());
-                    return true;
-                } catch (IOException e) {
-                    if (!textFileBusy(e)) throw e;
-                    busy.set(e);
-                    return false;
-                }
-            });
-            if (held) {
-                var process = started.get();
-                Eventually.await("the arguments of " + builder.command(), () -> !process.isAlive()
-                        || process.info().arguments().map(java.util.Arrays::asList).filter(arguments::equals).isPresent());
-            }
-        } catch (IOException | RuntimeException e) {
-            throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted while starting the copy", busy.get());
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-        if (!held) throw busy.get();
-        return started.get();
-    }
-
-    private static boolean textFileBusy(IOException e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            var message = t.getMessage();
-            if (message != null && (message.contains("error: 26") || message.contains("error=26"))) return true;
-        }
-        return false;
-    }
-
-    /** The race of #2684, made certain: the copy is open for writing when its start is first tried. */
-    @Test
-    @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
-    void aCopyStillOpenForWritingStartsOnceItIsClosed() throws Exception {
-        var copy = tempHome.resolve("busy-sh");
-        Files.copy(Path.of("/bin/sh").toRealPath(), copy);
-        copy.toFile().setExecutable(true);
-        var writer = java.nio.channels.FileChannel.open(copy, java.nio.file.StandardOpenOption.WRITE);
-        var began = System.nanoTime();
-        var closer = Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(200);
-                writer.close();
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        try {
-            var process = startCopy(new ProcessBuilder(copy.toString(), "-c", "exit 0"));
-            assertEquals(0, process.waitFor());
-            assertTrue(Duration.ofNanos(System.nanoTime() - began).toMillis() >= 200,
-                    "the copy must have been busy when its start was first tried");
-        } finally {
-            closer.join();
-        }
+    /** A home of this test's own, with isx's VM state directory in it. */
+    private void newHome() throws IOException {
+        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempHome.toString());
+        Files.createDirectories(Environment.vmStateDir());
     }
 
     @AfterEach
@@ -369,12 +277,10 @@ class VmStopTest {
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
     void aLauncherWhoseControlSocketDoesNotAnswerIsFoundByItsArguments() throws IOException {
         stopStandIn();
-        var home = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        var control = home.resolve(".local/state/incus-spawn/vm.control.sock");
-        Files.delete(home);
-        startStandInAt(home, control);
+        newHome();
+        var control = Environment.vmControlSocket();
+        vm = StandInProcess.waiting(tempHome.resolve("isx-vm"), "--control", control.toString());
         Files.writeString(control, "");  // exists, and nothing listens
-        Files.delete(Environment.vmPidFile());
 
         assertTrue(VmManager.isRunning());
         assertEquals(Long.toString(vm.pid()), Files.readString(Environment.vmPidFile()));
@@ -386,21 +292,13 @@ class VmStopTest {
      * which VM it runs (#2031).
      */
     private Process launcherOnDisk(String disk) throws IOException {
-        var launcher = tempHome.resolve("isx-vm");
-        if (!Files.exists(launcher)) {
-            Files.copy(Path.of("/bin/sh").toRealPath(), launcher);
-            launcher.toFile().setExecutable(true);
-        }
-        return startCopy(new ProcessBuilder(launcher.toString(), "-c", "read x", "isx-vm", "--disk", disk));
+        return StandInProcess.waiting(tempHome.resolve("isx-vm"), "--disk", disk);
     }
 
     /** The VM's launcher on this user's disks, with no pid file. */
     private void startOnTheseDisks() throws IOException {
         stopStandIn();
-        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", tempHome.toString());
-        Files.createDirectories(Environment.vmStateDir());
+        newHome();
         vm = launcherOnDisk(Environment.vmDiskImage().toString());
     }
 
@@ -464,20 +362,13 @@ class VmStopTest {
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
     void aVfkitVmOnTheseDisksIsRefusedAndItsFilesKept() throws Exception {
         stopStandIn();
-        tempHome = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", tempHome.toString());
-        Files.createDirectories(Environment.vmStateDir());
+        newHome();
         var vfkit = tempHome.resolve("vfkit");
-        Files.copy(Path.of("/bin/sh").toRealPath(), vfkit);
-        vfkit.toFile().setExecutable(true);
-        var other = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                "--device", "virtio-blk,path=/elsewhere/disk.img"));
+        var other = StandInProcess.waiting(vfkit, "--device", "virtio-blk,path=/elsewhere/disk.img");
         try {
             assertFalse(VmManager.runningOrAdopted(), "another state directory's vfkit holds other disks");
 
-            vm = startCopy(new ProcessBuilder(vfkit.toString(), "-c", "read x", "vfkit",
-                    "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
+            vm = StandInProcess.waiting(vfkit, "--device", "virtio-blk,path=" + Environment.vmDiskImage());
             Files.writeString(Environment.vmPidFile(), Long.toString(vm.pid()));
             Files.writeString(Environment.vmVsockSocket(), "");
 
@@ -504,19 +395,6 @@ class VmStopTest {
         assertTrue(VmManager.adoptHypervisorOnDisks().isEmpty());
         assertFalse(Files.exists(Environment.vmPidFile()));
         assertFalse(VmManager.runningOrAdopted(), "nothing runs: a restart starts the VM");
-    }
-
-    private void startStandInAt(Path home, Path control) throws IOException {
-        Files.createDirectories(home);
-        tempHome = home;
-        originalHome = System.getProperty("user.home");
-        System.setProperty("user.home", home.toString());
-        var launcher = home.resolve("isx-vm");
-        Files.copy(Path.of("/bin/sh").toRealPath(), launcher);
-        launcher.toFile().setExecutable(true);
-        vm = startCopy(new ProcessBuilder(launcher.toString(), "-c", "read x", "isx-vm", "--control", control.toString()));
-        Files.createDirectories(Environment.vmStateDir());
-        Files.writeString(Environment.vmPidFile(), Long.toString(vm.pid()));
     }
 
     /**

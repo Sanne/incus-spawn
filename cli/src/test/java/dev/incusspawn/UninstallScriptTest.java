@@ -1,6 +1,7 @@
 package dev.incusspawn;
 
 import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.StandInProcess;
 import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,18 +109,7 @@ class UninstallScriptTest {
 
     /** A process that only waits, under the program name {@code name}. */
     private Process waiting(String name) throws IOException {
-        var program = stubs.resolve(name);
-        var mac = System.getProperty("os.name").startsWith("Mac");
-        if (!Files.exists(program)) {
-            // A link on macOS: newer releases kill a copy of a system binary on exec, and ps
-            // names the process after the link all the same. A copy of the shell elsewhere:
-            // sleep may be one multi-call binary (uutils on Ubuntu 26.04) that exits at once
-            // when run under another name.
-            if (mac) Files.createSymbolicLink(program, Path.of("/bin/sleep"));
-            else Files.copy(Path.of("/bin/sh").toRealPath(), program);
-        }
-        return (mac ? new ProcessBuilder(program.toString(), "60")
-                : new ProcessBuilder(program.toString(), "-c", "read x")).start();
+        return StandInProcess.waiting(stubs.resolve(name));
     }
 
     @Test
