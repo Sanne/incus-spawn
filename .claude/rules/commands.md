@@ -162,6 +162,7 @@ A stop that failed exits 1 with or without the flag; exit 4 is opt-in so `isx vm
 **Emptying the cache keeps the lock files and refuses while it is in use (#3616).**
 A command that deletes `Environment.cacheDir()` keeps `CacheUse.lockFiles` and calls `CacheUse.refuseWhileInUse` before its question and again after the answer.
 A new `HostLock` in the cache directory lives under `Environment.lockDir()` or is added to `CacheUse.lockFiles` (design/instances.md "Emptying the cache while isx works in it").
+Directly in `Environment.lockDir()` its name starts with a dot, or an instance of that name shares the lock (design/instances.md "Lifecycle locking").
 
 **Removing isx's directories never takes what a person wrote (#2666).**
 `isx init` offers `~/.config/incus-spawn/incus-spawn-templates` for the templates checkout, so deleting the config directory whole deleted uncommitted work.

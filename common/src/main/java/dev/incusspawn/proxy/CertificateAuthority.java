@@ -1118,7 +1118,7 @@ public class CertificateAuthority {
     }
 
     private static HostLock lockMaking() {
-        return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ca.lock"),
+        return HostLock.acquireOrDegrade(Environment.lockDir().resolve(".ca.lock"),
                 "making the isx proxy's certificate", waiting -> Warnings.warn(lines(waiting)),
                 degraded -> Warnings.warn(lines(degraded)));
     }

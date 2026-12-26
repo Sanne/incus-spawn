@@ -1,8 +1,16 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.Environment;
+import dev.incusspawn.command.IsolatedHome;
+import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.proxy.CertificateAuthority;
+import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -327,6 +335,24 @@ class FlockInstanceLockManagerTest {
         } finally {
             holder.destroyForcibly();
         }
+    }
+
+    /**
+     * The locks isx takes for its CA, its SSH key pair and its SSH config lie beside the instances'
+     * own (#3775). Each piece of work runs while its thread holds the instance's lock, as a destroy does.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"ca", "ssh-key", "ssh-config"})
+    @ExtendWith(IsolatedHome.class)
+    void anInstanceNamedAsOneOfIsxsLocksDoesNotHoldOffItsWork(String name) throws Exception {
+        try (var held = new FlockInstanceLockManager().tryAcquire(name, "destroying").orElseThrow()) {
+            CertificateAuthority.loadOrCreate();
+            SshKeyManager.ensureKeyPairExists();
+            assertTrue(SshKeyManager.addHostEntry(name));
+            SshKeyManager.removeHostEntry(InstanceName.of(name));
+        }
+        assertTrue(Files.exists(Environment.sshKeyFile()), "the key pair is made");
+        assertFalse(Files.readString(Environment.sshConfigFile()).contains("Host " + name), "the entry is removed");
     }
 
     private Process startProbe(Class<?> main, String name) throws Exception {

@@ -140,6 +140,11 @@ public final class Environment {
         return home().resolve(".cache/incus-spawn/confirmed");
     }
 
+    /**
+     * Where isx's lock files are. The TUI's lock of an instance is {@code <instance>.lock} right in
+     * here, deleted at its release, so any other lock is in a subdirectory or has a name starting
+     * with a dot, which no instance name can (#3775).
+     */
     public static Path lockDir() {
         return home().resolve(".cache/incus-spawn/locks");
     }

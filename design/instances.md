@@ -716,8 +716,8 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
   An earlier design kept a managed `known_hosts` and copied entries into `~/.ssh/known_hosts`, on the belief that Gateway honoured neither `Include` nor `UserKnownHostsFile`; a1086a1e removed it, and Gateway 2026.2 honours both.
 - **Both keys injected**: the managed key (passphraseless) ensures tools always work, while the user's personal key is also injected so interactive SSH sessions can use their preferred key.
 - **Atomic writes**: config updates use temp-file-then-rename with restrictive permissions to avoid partial writes, and a config that would not change is not rewritten.
-  A rename does not stop two isx processes from each rewriting the managed config from the same old copy, so a Host block is added or removed under a `HostLock` (`ssh-config.lock`), held from the read to the rename (#1632).
-  Key generation runs under `ssh-key.lock` in a temporary directory, removing one a killed run left.
+  A rename does not stop two isx processes from each rewriting the managed config from the same old copy, so a Host block is added or removed under a `HostLock` (`.ssh-config.lock`), held from the read to the rename (#1632).
+  Key generation runs under `.ssh-key.lock` in a temporary directory, removing one a killed run left.
   The private key is moved into place before the public one, so two isx processes never prompt `ssh-keygen` to overwrite and an unlocked `exists()` never sees half a pair.
 - **Non-fatal**: SSH setup failures never block init or branching.
   `SshKeyManager` reports them through `Warnings`; the fallback is a manual `ssh agentuser@<ip>`.
@@ -824,6 +824,9 @@ Each lock used to be open-coded, and only the newest had that half.
 `HostLock` is `AutoCloseable` and not reentrant, so public methods (`start`, `stop`, `restart`, `ensureRunning`, `install`, etc.) acquire it then delegate to private `*Locked()` variants.
 A method that calls another mutating method (e.g. `restart` → `stopLocked` + `startLocked`) uses the locked variant.
 Lock files live at `~/.local/state/incus-spawn/vm.lock` (VM), `~/.config/incus-spawn/proxy.lock` (proxy), `~/.cache/incus-spawn/locks/.static-ip.lock` and `~/.cache/incus-spawn/locks/btrfs-pool/<pool>.lock` (a btrfs pool's delete accounting, `PoolQgroupLock`, whose waiters give up after five minutes rather than 30 seconds).
+The TUI's lock of an instance is `<instance>.lock` in that same `locks` directory, and its file is deleted when it is released.
+So isx's own locks there are in a subdirectory or start with a dot, which no instance name can, or an instance named `ca` would share the CA's lock (#3775).
+What the dot gave up: an isx from before it and one from after it, running side by side, do not hold each other off for the CA, the SSH key pair or the SSH config.
 A waiter prints one wait message and blocks in the kernel (`fcntl(F_SETLKW)`) until the lock is free, and times out after 30 seconds.
 So a waiting process takes the lock within a fraction of a millisecond of its release, where the poll it replaced took up to 50 ms (#3271, docs/dev/PERFORMANCE-NOTES.md "Waiting for a host lock another process holds").
 In a fan-out of eight branches that poll stretched the static IP claims from 96 ms of holding to 334 ms.
