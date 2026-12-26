@@ -8,25 +8,61 @@ on:
     paths:
       - 'README.md'
       - 'docs/*.md'
+      - 'docs/guides/*.md'
       - 'site/**'
       - '.github/workflows/preview.yml'
 
 permissions:
   contents: read
 
+# One at a time: another run's deletions would move deployments onto pages this one already read.
+# queue: max keeps every waiting run, where the default cancels all but the newest.
+concurrency:
+  group: preview-cleanup
+  queue: max
+
 jobs:
   cleanup:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - name: Delete preview deployments
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BRANCH: pr-${{ github.event.pull_request.number }}
+        # Cloudflare's API rather than wrangler, whose listing asks for the first page alone and
+        # which would run an npm package beside the token (#3615).
         run: |
-          ids=$(npx wrangler pages deployment list --project-name=isx --json \
-            | jq -r --arg b "$BRANCH" '.[] | select(.deployment_trigger.metadata.branch == $b) | .id')
+          set -euo pipefail
+          deployments="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/isx/deployments"
+          answer=$(mktemp)
+          # Through a file, which a retry starts again: on stdout a failed try's body stays before the answer.
+          cloudflare() {
+            local status=0
+            : > "$answer"
+            curl -sS --fail-with-body --retry 5 --max-time 60 -o "$answer" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@" || status=$?
+            cat "$answer"
+            return "$status"
+          }
+
+          # Every page is read before the first deletion, which would move later ones up a page.
+          ids=""
+          for ((page = 1; ; page++)); do
+            listing=$(cloudflare "$deployments?env=preview&page=$page") || { echo "$listing"; exit 1; }
+            # -e: an empty answer fails, rather than reading as the page after the last
+            count=$(jq -e 'if .success and (.result | type) == "array" then .result | length
+              else error("the listing failed") end' <<< "$listing")
+            [ "$count" -gt 0 ] || break
+            ids+=" $(jq -r --arg b "$BRANCH" '.result[] | select(.deployment_trigger.metadata.branch == $b) | .id' <<< "$listing")"
+          done
+
+          # A preview deployed meanwhile moves later ones down a page, so one may be listed twice.
+          ids=$(printf '%s\n' $ids | sort -u)
+          echo "Deployments of $BRANCH:" $ids
           for id in $ids; do
             echo "Deleting deployment $id"
-            npx wrangler pages deployment delete "$id" --project-name=isx --force
+            # force: the newest one still holds the pr-<N> address
+            cloudflare -X DELETE "$deployments/$id?force=true"
           done
