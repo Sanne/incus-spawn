@@ -681,6 +681,43 @@ class IncusApiLossyTunnelTest {
 
     @Test
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellThatExitsWithAPingUnreadIsNotALostConnection() throws IOException {
+        // Incus closes control when the shell exits. A ping it had not read yet turns that close
+        // into a connection reset on Linux, which is still the shell's exit (#3741).
+        server.endsControlUnread = true;
+        assertFalse(shell(), "the shell exited: a reset on control must not bring back a fresh one");
+        assertEquals(1, server.waits.get(), "the operation was asked once whether the command finished");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhoseControlIsResetWhileItsCommandRunsIsALostConnection() throws IOException {
+        server.endsControlUnread = true;
+        server.cutsControl = true;
+        server.runningWaits = 1;
+        assertTrue(shell(), "a control socket reset under a running command is a lost connection");
+    }
+
+    // macOS reads the same close as an end of stream, after which a 137 is the shell's own exit.
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellKilledBecauseItsControlWasResetIsALostConnection() throws IOException {
+        // Incus kills the command when it loses control, so a cut's operation has finished, with 137.
+        server.endsControlUnread = true;
+        server.exitCode = 137;
+        assertTrue(shell(), "a command Incus killed over a reset control was cut, not exited");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellThatExits137WithACleanEndOfControlIsNotALostConnection() throws IOException {
+        server.exitCode = 137;
+        assertFalse(shell(), "a shell's own exit can be 137");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
     void aShellWhoseOperationWentWithItsDaemonIsALostConnection() throws IOException {
         // A restarted daemon or VM knows no operation of the session's: 404, with the instance up.
         server.cutsControl = true;

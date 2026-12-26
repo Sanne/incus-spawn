@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -140,6 +141,12 @@ final class LossyIncusServer implements AutoCloseable {
      * as when a link on its way is cut: what the client reads is the same as for a shell that exited.
      */
     volatile boolean cutsControl = false;
+    /**
+     * An interactive exec's control connection ends with part of a client frame unread, which Linux
+     * gives the client as a connection reset rather than an end of stream; macOS gives an end of
+     * stream. The server then reads no other frame on control.
+     */
+    volatile boolean endsControlUnread = false;
     /**
      * An interactive exec's fd "0" ends with no close frame while control stays open and live.
      * The operation reads as finished, unless {@link #runningWaits} answers Running first.
@@ -531,6 +538,7 @@ final class LossyIncusServer implements AutoCloseable {
             // wait-for-websocket: Incus starts the command once every fd is connected.
             Thread.ofVirtual().start(this::runCommand);
         }
+        if (endsControlUnread && fd.equals("control")) return; // endControl reads it
         readClientFrames(in, fd, peer);
     }
 
@@ -567,7 +575,7 @@ final class LossyIncusServer implements AutoCloseable {
         }
         if (runsForever) return; // only a signal, if anything, ends it
         if (interactive && cutsControl) { // the operation stays Running
-            execFds.get("control").drop();
+            endControl();
             return;
         }
         if (interactive && cutsFd0) { // fd "0" drops while control stays open
@@ -582,7 +590,7 @@ final class LossyIncusServer implements AutoCloseable {
                 awaitPings(runsUntilPinged);
                 var gate = interactiveCloseGate;
                 if (gate != null) gate.await(PING_WAIT_MS, TimeUnit.MILLISECONDS);
-                execFds.get("control").drop(); // as Incus does: no close frame
+                endControl();
                 return;
             }
             awaitPings(runsUntilPinged);
@@ -613,6 +621,21 @@ final class LossyIncusServer implements AutoCloseable {
             // The client force-closed an fd, or the test is over: nothing more can be sent.
         } finally {
             operationDone.countDown();
+        }
+    }
+
+    /**
+     * End control as Incus does, with no close frame: an end of stream, or with
+     * {@link #endsControlUnread} a reset. Never a plain close, which is either one, by whether a
+     * ping came in just before it (#3741).
+     */
+    private void endControl() {
+        var control = execFds.get("control");
+        if (endsControlUnread) {
+            control.readOneByte();
+            control.drop();
+        } else {
+            control.endStream();
         }
     }
 
@@ -738,6 +761,16 @@ final class LossyIncusServer implements AutoCloseable {
             }
             frame.writeBytes(payload);
             return frame.toByteArray();
+        }
+
+        /** Wait for the client's next frame and take its first byte, leaving the rest in the socket. */
+        void readOneByte() {
+            try { conn.read(ByteBuffer.allocate(1)); } catch (IOException ignored) {}
+        }
+
+        /** The client reads an end of stream, whatever it has sent; its frames are still read. */
+        void endStream() {
+            try { conn.shutdownOutput(); } catch (IOException ignored) {}
         }
 
         void drop() {

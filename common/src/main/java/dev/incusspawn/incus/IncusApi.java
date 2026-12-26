@@ -1417,8 +1417,8 @@ class IncusApi {
     /**
      * Interactive PTY exec — bridges System.in/out to the container PTY.
      * Sets the local terminal to raw mode for the duration.
-     * Returns true if the session ended due to a connection loss (for reconnect logic): an I/O
-     * error, a silent link, or a control socket that ended while the command had not finished.
+     * Returns true if the session ended due to a connection loss (for reconnect logic): a silent
+     * link, or a control socket that ended, cleanly or not, while the command had not finished.
      */
     boolean execPty(String instance, List<String> command,
                     Integer uid, Integer gid, String cwd, Map<String, String> env,
@@ -1486,6 +1486,7 @@ class IncusApi {
         // When fd "0" ends first, control gets a grace window to end too, then isx closes it and
         // asks the operation the same way.
         var controlLostConnection = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var controlFailed = new java.util.concurrent.atomic.AtomicBoolean(false);
         var controlClosedByUs = new java.util.concurrent.atomic.AtomicBoolean(false);
 
         // Before either socket is opened, so a refusal here leaves no connection behind
@@ -1539,7 +1540,9 @@ class IncusApi {
                 try {
                     while (controlWs.readPayload() != null) {}
                 } catch (IOException e) {
-                    if (!controlClosedByUs.get()) controlLostConnection.set(true);
+                    // Not by itself a cut: an exit whose close finds a ping unread is a connection
+                    // reset on Linux (#3741). commandFinished tells the two apart.
+                    if (!controlClosedByUs.get()) controlFailed.set(true);
                 } finally {
                     keepalive.stop();
                 }
@@ -1706,7 +1709,7 @@ class IncusApi {
         if (controlLostConnection.get()) return true;
         // Interrupted, isx is leaving: the /wait would fail at once and read as a cut, and the
         // reconnect loop would announce a reconnect it then does not make.
-        return !Thread.currentThread().isInterrupted() && !commandFinished(exec);
+        return !Thread.currentThread().isInterrupted() && !commandFinished(exec, controlFailed.get());
     }
 
     private static boolean leftThroughMenu(ShellStatusBar statusBar) {
@@ -1716,21 +1719,30 @@ class IncusApi {
     /** How long a shell whose control socket ended waits for Incus to report its command finished. */
     static final int SHELL_END_WAIT_SECONDS = 5;
 
+    /** What a command killed by SIGKILL returns: 128 and the signal. */
+    private static final int KILLED_EXIT = 137;
+
     /**
-     * Whether the command of an interactive exec whose control socket ended cleanly has finished.
+     * Whether the command of an interactive exec whose control socket ended has finished.
      * Incus closes control when the command exits, with no close frame, and a connection cut on its
-     * way ends the same way: a restarted daemon, VM or launcher (#2851). So the operation says which.
+     * way ends the same way: a restarted daemon, VM or launcher (#2851). Either can read as an end
+     * of stream or as a connection reset (#3741). So the operation says which.
      * It is finished once fd "0" is closed, which the session has done by now. An operation that
      * does not answer, is gone, or still runs after {@link #SHELL_END_WAIT_SECONDS} was cut, and the
      * shell reconnects; one gone with its instance stopped or deleted is no lost connection.
+     * With {@code controlFailed}, control ended in an I/O error, and a command killed by SIGKILL
+     * was cut too: Incus kills it when it loses control. After an end of stream that exit is the
+     * shell's own, which can be 137 as well.
      */
-    private boolean commandFinished(ExecOp exec) {
+    private boolean commandFinished(ExecOp exec, boolean controlFailed) {
         try {
             var resp = requestWithTimeout("GET", exec.opPath + "/wait?timeout=" + SHELL_END_WAIT_SECONDS,
                     null, SHELL_END_WAIT_SECONDS + 2);
             if (resp.statusCode() == 404) return instanceStoppedOrGone(exec.instance, true);
             if (!resp.isSuccess()) return false;
-            return !isUnfinished(resp.body().getField("metadata").pathText("status", ""));
+            var operation = resp.body().getField("metadata");
+            if (controlFailed && operation.getField("metadata").getField("return").asInt(0) == KILLED_EXIT) return false;
+            return !isUnfinished(operation.pathText("status", ""));
         } catch (IncusException e) {
             return false;
         }
