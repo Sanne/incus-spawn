@@ -172,9 +172,9 @@ public final class ProxyConfig {
         return "nameserver " + gatewayIp + "\n";
     }
 
-    /** How much of a guest's resolv.conf is read: isx's own is one line. */
+    /** How much of a guest's resolv.conf, or of its repair's output, is read: isx's own is one line. */
     static final int RESOLV_CONF_READ_BYTES = 4096;
-    /** How long the read may take before it is killed and given up on. */
+    /** How long the read, or the repair, may take before it is killed and given up on. */
     static final java.time.Duration RESOLV_CONF_READ_LIMIT = java.time.Duration.ofSeconds(10);
 
     /**
@@ -201,32 +201,92 @@ public final class ProxyConfig {
      * gateway {@code instance} was given when the caller has just read it -- a branch, whose
      * gateway was written from the bridge moments before -- rather than reading the bridge again.
      * Only for such an instance: one whose bridge may have moved since must pass null. Null, or
-     * an instance with no gateway, reads the bridge.
+     * an instance with no gateway address, reads the bridge.
      */
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, JqValue instance) {
         var gateway = instance == null ? "" : instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
-        return fixResolvConfIfNeeded(incus, name, gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
+        return fixResolvConfIfNeeded(incus, name, numericAddress(gateway) == null ? resolveGatewayIp(incus) : gateway);
     }
 
     /**
      * {@link #fixResolvConfIfNeeded(IncusClient, String)}, naming {@code gateway} as the nameserver:
      * the bridge's gateway from a read the caller has just made, so this does not read it again.
+     * One guest exec checks the file and, only when it is wrong, writes it (#3748). A file whose
+     * read hangs is replaced like any other wrong one; only one that held up the shell's own
+     * unbounded read, killed at the limit, takes a second exec.
      */
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, String gateway) {
-        var expected = resolvConfContent(gateway);
+        var script = resolvConfRepair(gateway);
+        if (script == null) throw new IncusException("not a nameserver address: '" + gateway + "'");
+        IncusClient.ExecResult result;
         try {
-            var result = readResolvConf(incus, name);
-            if (result.success() && result.stdout().contains(expected.strip())) return false;
+            result = runResolvConfScript(incus, name, script);
         } catch (ExecTimeLimitException hung) {
-            // A FIFO in its place never answers: replaced like any other wrong file. A read given
-            // up on is a guest that did not report even the kill: a write would only wait as long.
+            // One given up on is a guest that did not report even the kill: another would wait as long
             if (!hung.finished()) throw hung;
+            result = runResolvConfScript(incus, name, boundedResolvConfRepair(gateway));
         }
-        // Bounded too: a guest that answered the kill may still hang on the write
-        var write = GuestExec.in(incus, name).within(RESOLV_CONF_READ_LIMIT).root("sh", "-c",
-                "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf")
+        return result.success() && result.stdout().forParsing().strip().equals(RESOLV_CONF_UPDATED);
+    }
+
+    private static IncusClient.ExecResult runResolvConfScript(IncusClient incus, String name, String script) {
+        return GuestExec.in(incus, name).within(RESOLV_CONF_READ_LIMIT).root("sh", "-c", script)
                 .capture(RESOLV_CONF_READ_BYTES).orThrow();
-        return write.success();
+    }
+
+    /** What {@link #resolvConfRepair} prints when it wrote the file. */
+    static final String RESOLV_CONF_UPDATED = "updated";
+
+    /**
+     * {@link #resolvConfFix(String)} for an exec of its own, printing {@link #RESOLV_CONF_UPDATED} when it
+     * wrote the file. Every shell in a running container runs it, nearly always on isx's own one
+     * line, so that is recognised first by the shell itself: the bounded read's three processes
+     * cost over a millisecond. Only a regular file is opened there, never a FIFO or a device;
+     * the exec's own limit ends the read of a huge one, which {@link #boundedResolvConfRepair}
+     * then replaces.
+     */
+    static String resolvConfRepair(String gateway) {
+        var fix = boundedResolvConfRepair(gateway);
+        if (fix == null) return null;
+        return "[ -f /etc/resolv.conf ] && IFS= read -r line < /etc/resolv.conf"
+                + " && [ \"$line\" = 'nameserver " + numericAddress(gateway) + "' ] || " + fix;
+    }
+
+    /** {@link #resolvConfRepair} without the shell's own read, so every read in it is bounded. */
+    static String boundedResolvConfRepair(String gateway) {
+        return resolvConfFix(gateway, " && echo " + RESOLV_CONF_UPDATED);
+    }
+
+    /**
+     * Idempotent check-and-write of a guest's {@code /etc/resolv.conf}, naming {@code gateway}, for
+     * a script run in the guest. Null unless {@code gateway} parses as a numeric IP address.
+     */
+    public static String resolvConfFix(String gateway) {
+        return resolvConfFix(gateway, "");
+    }
+
+    private static String resolvConfFix(String gateway, String afterWrite) {
+        var gw = numericAddress(gateway);
+        if (gw == null) return null;
+        // Bounded like readResolvConf: root in the guest may have put a FIFO or a link to an
+        // endless file there, and this runs in every start's readiness exec, whose limit,
+        // IncusClient.READY_SCRIPT_LIMIT, is far longer. A read cut short is rewritten like any
+        // wrong file, only once rm removed it or left a regular file (one bind-mounted there), so
+        // a FIFO rm cannot remove is never opened for a write, which would block as long as the read.
+        return "timeout 5 head -c 4096 /etc/resolv.conf 2>/dev/null"
+                + " | grep -qxF 'nameserver " + gw + "'"
+                + " || { { rm -f /etc/resolv.conf || [ -f /etc/resolv.conf ]; } && printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf"
+                + afterWrite + "; }";
+    }
+
+    /** {@code address} normalized, so only an address reaches the shell; null when it is not a numeric one. */
+    private static String numericAddress(String address) {
+        if (address == null || address.isBlank()) return null;
+        try {
+            return java.net.InetAddress.ofLiteral(address.strip()).getHostAddress();
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
