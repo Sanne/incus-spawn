@@ -5669,33 +5669,41 @@ public class Tui {
 
     /**
      * Once a session, rewrite the bridge's DNS overrides when they are stale. Off the UI thread,
-     * as part of the proxy's read: it asks Incus, and may read config.yaml.
+     * as part of the proxy's read: it asks Incus, and may read config.yaml. Package-private for
+     * the test of a repair that fails.
      *
      * @param config config.yaml as the caller read it, or null to read it here
      */
-    private void tryFixStaleDns(SpawnConfig config) {
+    void tryFixStaleDns(SpawnConfig config) {
         if (dnsVerified) return;
         dnsVerified = true;
-        if (config == null) config = SpawnConfig.load();
-        var loaded = config;
         try {
-            if (ProxyConfig.isBridgeDnsComplete(incus, config)) return;
-        } catch (Exception e) {
-            // Unreadable is not incomplete: a write would fail the same way.
-            return;
-        }
-        setStatusMessage("Updating the bridge DNS overrides");
-        var thread = new Thread(() -> {
+            var loaded = config != null ? config : SpawnConfig.load();
             try {
-                ProxyConfig.writeBridgeDns(incus, loaded);
-                setStatusMessage("Bridge DNS overrides updated");
+                if (ProxyConfig.isBridgeDnsComplete(incus, loaded)) return;
             } catch (Exception e) {
-                setStatusMessage("Failed to update the bridge DNS overrides: " + e.getMessage());
-                dnsVerified = false;
+                // Unreadable is not incomplete: a write would fail the same way.
+                return;
             }
-        }, "dns-auto-heal");
-        thread.setDaemon(true);
-        thread.start();
+            setStatusMessage("Updating the bridge DNS overrides");
+            Thread.ofPlatform().daemon().name("dns-auto-heal").start(() -> {
+                try {
+                    ProxyConfig.writeBridgeDns(incus, loaded);
+                    setStatusMessage("Bridge DNS overrides updated");
+                } catch (Exception | Error e) {
+                    dnsRepairFailed(e);
+                }
+            });
+        } catch (Error e) {
+            // Running out of memory in the check, or with no thread left to start
+            dnsRepairFailed(e);
+        }
+    }
+
+    /** Says why the DNS repair failed, and lets the next read of the proxy try it again. */
+    private void dnsRepairFailed(Throwable e) {
+        setStatusMessage("Failed to update the bridge DNS overrides: " + BaseCommand.failure(e));
+        dnsVerified = false;
     }
 
     /**
