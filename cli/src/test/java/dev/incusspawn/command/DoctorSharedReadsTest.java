@@ -69,6 +69,15 @@ class DoctorSharedReadsTest {
     }
 
     @Test
+    void aFullPoolIsStillReportedWhenTheInstancesCannotBeListed() throws Exception {
+        try (var health = HealthEndpoint.serve()) {
+            var findings = sharedChecksOn(daemon().poolSpace("cow", 97 * GIB, 100 * GIB).failInstanceListing());
+
+            assertTrue(only(findings, "Storage pool cow nearly full").detail().contains("97%"), findings.toString());
+        }
+    }
+
+    @Test
     void aSlowProxyIsAskedAgainSoItsLoginProblemIsReported() throws Exception {
         // Longer than the health check waits (500 ms), well within the second request's 2 s
         try (var health = HealthEndpoint.servingAfter(Duration.ofMillis(700), expiredTokenAnswer())) {
