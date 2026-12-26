@@ -503,7 +503,7 @@ A light refresh merges and rebuilds every row even when the listing did not chan
 That costs well under a millisecond on the UI thread, at most once a second, so it is not skipped (docs/dev/PERFORMANCE-NOTES.md "A light refresh of an unchanged listing").
 What this gives up: about half a megabyte of short-lived allocation per refresh with sixty instances.
 
-**Nothing on the UI thread blocks, and the tests check it** (#3359).
+**Nothing on the UI thread blocks, and the tests check it** (#3359, #3657).
 A key or a tick that waits on Incus, a process or `config.yaml` freezes the whole TUI while Incus is slow or wedged, and the tests' Incus answers at once, so no test noticed.
 So the TUI marks the thread doing its work: `UiThread.within` wraps each `handleEvent` and `render` call, from the runner or from a test.
 Each seam that blocks checks the mark once: `IncusApi`'s transport (every Incus request), `Subprocess` and `GuestExec` (host and guest processes), and `SpawnConfig.loadStrict`.
@@ -512,9 +512,21 @@ The executors the tests swap to run a read in place (`fullReloadRunner`, `dialog
 A place that blocks on purpose, or has not been moved off yet, says why through `UiThread.allowBlocking`.
 The check is on only in a test JVM, which surefire's `isx.test.ui-thread-check` property turns on.
 In the shipped binaries `UiThread.CHECKED` is false, and the native image folds every check away.
-What this gives up: it finds only what a test presses, so an untested key that reads Incus still freezes.
-Plain file reads are not checked, since the tick reads small local files that cost well under a millisecond.
-A production watchdog that logs a slow tick's stack would catch what no test reaches, and was left for later.
+That check finds only what a test presses, and #3448, #3657 and #3685 were freezes no test pressed.
+So `UiThreadGateTest` also follows the calls in the compiled classes from `Tui.handleEvent` and `Tui.render`, and fails when they lead to a seam, naming the way there.
+The seams are the methods that call `UiThread.check`, so both checks share one list and one `allowBlocking`.
+A lambda counts as run where it is made, unless it is handed to a helper the gate lists as running it off the UI thread, such as `actWhenRead`'s read.
+What background work posts back to the UI thread, through `Tui.onUiThread` or the workshop dialog's `Host.onUi`, runs there, so the walk starts from each of those lambdas too.
+Run on the commits before those three fixes, it names each of the freezes, and it takes about a second.
+What it gives up: a new helper of that kind must be added to the gate's list, and a wrong entry there hides what it covers from the gate.
+A new way to post work back to the UI thread must be added too, or what it posts is not checked.
+It does not follow a function kept in a field through a constructor, a lambda in a variable to where it runs, reflection, or calls inside libraries.
+The tool definitions and the daemon's version are taken as already in memory, which only the run-time check can disprove.
+Plain file reads are checked by neither, since the tick reads small local files that cost well under a millisecond.
+
+Splitting `applyReload` so its merge never gets an Incus client was rejected: it would have stopped one of those three freezes, and the others were in `Tui`.
+A production watchdog that logs a slow tick's stack was rejected too: it reports a freeze after a person met it, at the cost of a thread and a log they must send.
+It is worth weighing again if a freeze is reported that both checks missed.
 
 **Background work always settles** (#3663).
 Work off the UI thread that ends in an `Error`, such as running out of memory, passes a `catch` of `RuntimeException`.
