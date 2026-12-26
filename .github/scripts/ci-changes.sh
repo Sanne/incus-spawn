@@ -46,6 +46,7 @@ UNIT_ONLY=(
     'common/src/test/**'
     'proxy/src/test/**'
     '.github/workflows/*.yml'
+    '.github/copr-cli/**'
     '.github/scripts/release-sha256sums.sh'
     '.github/scripts/check-pgo-quality.sh'
     '.github/scripts/update-homebrew-formula.sh'
