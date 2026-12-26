@@ -160,7 +160,9 @@ class AntigravitySetupTest {
     @Test
     void theLoginScriptDerivesTheTokenFileFromTheProof(@TempDir Path home) throws Exception {
         var digest = "0123456789abcdef0123456789abcdef";
-        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token-unified");
+        var fileFlag = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token-unified-session");
+        var keyringFlag = home.resolve(".gemini/antigravity-unified-session");
 
         assertEquals(0, login(home, "gemini-isx_" + digest), "a home agy is not configured in gets no file");
         assertFalse(Files.exists(token), "root's login shell leaves no stray file");
@@ -171,6 +173,11 @@ class AntigravitySetupTest {
         assertEquals("1//isx_" + digest, seeded.getField("token").pathText("refresh_token", ""));
         assertEquals("1970-01-01T00:00:00Z", seeded.getField("token").pathText("expiry", ""), "expired: agy refreshes first");
         assertEquals("consumer", seeded.pathText("auth_method", ""));
+        assertTrue(seeded.path("unified").asBoolean(false), "what agy marks its own with");
+        for (var flag : List.of(fileFlag, keyringFlag)) {
+            assertEquals("", Files.readString(flag), "agy reads the unified file only beside its flag (#3805)");
+            Files.delete(flag);
+        }
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(token)));
 
         var other = "fedcba9876543210fedcba9876543210";
@@ -184,8 +191,10 @@ class AntigravitySetupTest {
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(token)),
                 "the copy the edit makes is owner-only too");
         try (var entries = Files.list(token.getParent())) {
-            assertEquals(List.of(token), entries.toList(), "no temp file left beside token");
+            assertEquals(java.util.Set.of(token, fileFlag), entries.collect(java.util.stream.Collectors.toSet()),
+                    "no temp file left beside token");
         }
+        assertTrue(Files.exists(keyringFlag), "a flag that went missing is made again");
         // Safe under set -u when GEMINI_API_KEY is unset.
         var nounset = new ProcessBuilder("sh", "-u", "-c", AntigravitySetup.LOGIN_SCRIPT).redirectErrorStream(true);
         nounset.environment().put("HOME", home.toString());
@@ -197,8 +206,10 @@ class AntigravitySetupTest {
 
         var real = "{\"token\":{\"access_token\":\"ya29.a-real-token\",\"refresh_token\":\"1//a-real-token\"}}";
         Files.writeString(token, real);
+        Files.delete(fileFlag);
         assertEquals(0, login(home, "gemini-isx_" + digest), "left alone");
         assertEquals(real, Files.readString(token));
+        assertFalse(Files.exists(fileFlag), "isx makes agy read no real token");
 
         Files.delete(token);
         assertEquals(0, login(home, "gemini-placeholder"), "a static placeholder seeds nothing");
@@ -208,10 +219,52 @@ class AntigravitySetupTest {
         assertFalse(Files.exists(home.resolve("pwned")));
     }
 
+    /** An instance built with agy before 1.5.30 and moved to a Google account opens signed in too (#3805). */
+    @Test
+    void theLoginScriptSeedsTheFileTheInstalledReleaseReads(@TempDir Path home) throws Exception {
+        var digest = "0123456789abcdef0123456789abcdef";
+        var older = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        var unified = older.resolveSibling("antigravity-oauth-token-unified");
+        var installed = home.resolve("opt");
+        var command = home.resolve("agy");
+        var script = AntigravitySetup.LOGIN_SCRIPT.replace(AntigravitySetup.INSTALL_DIR, installed.toString())
+                .replace(AntigravitySetup.COMMAND, command.toString());
+        Files.createDirectories(older.getParent());
+        for (var version : List.of("1.5.12", "1.5.29", "1.5.30", "1.6.4")) {
+            Files.createDirectories(installed.resolve(version));
+            Files.writeString(installed.resolve(version + "/antigravity"), "");
+            Files.deleteIfExists(command); // an earlier release stays unpacked beside the one agy links to
+            Files.createSymbolicLink(command, installed.resolve(version + "/antigravity"));
+
+            assertEquals(0, login(home, "gemini-isx_" + digest, script));
+
+            var readsOlder = List.of("1.5.12", "1.5.29").contains(version);
+            assertEquals(readsOlder, Files.exists(older), version);
+            assertEquals(!readsOlder, Files.exists(unified), version);
+            var seeded = JqValues.parseStrict(Files.readString(readsOlder ? older : unified));
+            assertEquals("1//isx_" + digest, seeded.getField("token").pathText("refresh_token", ""), version);
+            Files.delete(readsOlder ? older : unified);
+        }
+    }
+
+    /** With a later agy, the older release's token file is brought up to date and never made. */
+    @Test
+    void theLoginScriptKeepsAnOlderReleasesTokenFileCurrent(@TempDir Path home) throws Exception {
+        var digest = "0123456789abcdef0123456789abcdef";
+        var older = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        Files.createDirectories(older.getParent());
+        assertEquals(0, login(home, "gemini-isx_" + digest));
+        assertFalse(Files.exists(older));
+
+        Files.writeString(older, "{\"token\":{\"refresh_token\":\"1//isx_fedcba9876543210fedcba9876543210\"}}");
+        assertEquals(0, login(home, "gemini-isx_" + digest));
+        assertEquals("{\"token\":{\"refresh_token\":\"1//isx_" + digest + "\"}}", Files.readString(older));
+    }
+
     /** A rewrite that cannot replace the token file keeps the file and leaves no copy beside it. */
     @Test
     void aFailedRewriteOfTheTokenFileLeavesNoTempFile(@TempDir Path home) throws Exception {
-        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
+        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token-unified");
         Files.createDirectories(token.getParent());
         var old = "{\"token\":{\"access_token\":\"ya29.isx_fedcba9876543210fedcba9876543210\"}}";
         Files.writeString(token, old);
@@ -226,12 +279,17 @@ class AntigravitySetupTest {
         assertTrue(Files.exists(home.resolve("mv-ran")), "the rewrite reached the failing mv");
         assertEquals(old, Files.readString(token));
         try (var entries = Files.list(token.getParent())) {
-            assertEquals(List.of(token), entries.toList(), "no temp file left beside token");
+            assertEquals(java.util.Set.of(token, token.resolveSibling("antigravity-oauth-token-unified-session")),
+                    entries.collect(java.util.stream.Collectors.toSet()), "no temp file left beside token");
         }
     }
 
     private static int login(Path home, String geminiApiKey) throws Exception {
-        var process = new ProcessBuilder("sh", "-c", AntigravitySetup.LOGIN_SCRIPT).redirectErrorStream(true);
+        return login(home, geminiApiKey, AntigravitySetup.LOGIN_SCRIPT);
+    }
+
+    private static int login(Path home, String geminiApiKey, String script) throws Exception {
+        var process = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true);
         process.environment().put("HOME", home.toString());
         process.environment().put("GEMINI_API_KEY", geminiApiKey);
         var started = process.start();

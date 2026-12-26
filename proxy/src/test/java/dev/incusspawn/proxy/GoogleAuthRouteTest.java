@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Google's token endpoint, userinfo and the Code Assist backend: a sign-in that becomes the
  * account's session, what a claimed request must prove, what it may do, and what a refresh may
  * write. The stub records every request, so "never relayed" and "no real token in the guest" are
- * checked, not assumed. The requests are those agy 1.5.12 sent in a probe against this stub.
+ * checked, not assumed. The requests are those agy 1.5.12 and 1.6.4 sent in probes against a stub.
  */
 class GoogleAuthRouteTest {
 
@@ -65,6 +65,8 @@ class GoogleAuthRouteTest {
     static volatile boolean backendRefuses;
     static volatile String mintedEmail = "user@example.invalid";
     static volatile long mintedTtlSeconds = 3599;
+    static final String LEGACY_SCOPE = "openid https://www.googleapis.com/auth/cloud-platform";
+    static volatile String mintedScope = LEGACY_SCOPE;
     static volatile boolean mintRefreshToken = true;
     static volatile boolean dropTokenConnection;
     static volatile boolean oversizedTokenAnswer;
@@ -102,7 +104,7 @@ class GoogleAuthRouteTest {
 
         vertx = Vertx.vertx(new io.vertx.core.VertxOptions().setAddressResolverOptions(
                 new io.vertx.core.dns.AddressResolverOptions().setHostsValue(Buffer.buffer(
-                        "127.0.0.1 oauth2.googleapis.com www.googleapis.com daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com\n"))));
+                        "127.0.0.1 oauth2.googleapis.com www.googleapis.com daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com businessaicode.googleapis.com\n"))));
         var ca = CertificateAuthority.loadOrCreate();
         stub = vertx.createHttpServer(new HttpServerOptions().setSsl(true)
                         .setKeyCertOptions(NpmCacheProxyTest.keyCert(ca, GoogleAccounts.BACKEND)))
@@ -139,6 +141,7 @@ class GoogleAuthRouteTest {
         backendRefuses = false;
         mintedEmail = "user@example.invalid";
         mintedTtlSeconds = 3599;
+        mintedScope = LEGACY_SCOPE;
         mintRefreshToken = true;
         dropTokenConnection = false;
         oversizedTokenAnswer = false;
@@ -161,7 +164,7 @@ class GoogleAuthRouteTest {
     static GoogleSessionStore.Tokens real(long ttlSeconds) {
         var now = System.currentTimeMillis() / 1000;
         return new GoogleSessionStore.Tokens("ya29.real-" + java.util.UUID.randomUUID(), "1//real-" + java.util.UUID.randomUUID(),
-                now + ttlSeconds, "user@example.invalid");
+                now + ttlSeconds, "user@example.invalid", GoogleAccounts.LEGACY_CLIENT_ID);
     }
 
     static String digest() {
@@ -263,7 +266,7 @@ class GoogleAuthRouteTest {
                 // A valid answer, padded past the route's bound when the test asks for an oversized one
                 resp.end("{\"access_token\":\"" + minted.accessToken() + "\",\"expires_in\":" + mintedTtlSeconds
                         + (mintRefreshToken ? ",\"refresh_token\":\"" + minted.refreshToken() + "\"" : "")
-                        + ",\"scope\":\"openid https://www.googleapis.com/auth/cloud-platform\",\"token_type\":\"Bearer\""
+                        + ",\"scope\":\"" + mintedScope + "\",\"token_type\":\"Bearer\""
                         + ",\"id_token\":\"" + idToken(mintedEmail) + "\""
                         + (oversizedTokenAnswer ? ",\"pad\":\"" + "x".repeat(96 * 1024) + "\"" : "") + "}");
                 return;
@@ -307,7 +310,7 @@ class GoogleAuthRouteTest {
 
     static Map<String, String> exchangeForm(String code) {
         var form = new java.util.LinkedHashMap<String, String>();
-        form.put("client_id", GoogleAuthRoute.AGY_CLIENT_ID);
+        form.put("client_id", GoogleAccounts.LEGACY_CLIENT_ID);
         form.put("client_secret", CLIENT_SECRET);
         form.put("code", code);
         form.put("code_verifier", "verifier-" + code);
@@ -318,10 +321,24 @@ class GoogleAuthRouteTest {
 
     static Map<String, String> refreshForm(String refreshToken) {
         var form = new java.util.LinkedHashMap<String, String>();
-        form.put("client_id", GoogleAuthRoute.AGY_CLIENT_ID);
+        form.put("client_id", GoogleAccounts.LEGACY_CLIENT_ID);
         form.put("client_secret", CLIENT_SECRET);
         form.put("grant_type", "refresh_token");
         form.put("refresh_token", refreshToken);
+        return form;
+    }
+
+    private static final String AUTH = "https://www.googleapis.com/auth/";
+    /** What agy 1.6.4 names in its code exchange, right after it, and at every later start. */
+    static final String UNIFIED_EXCHANGE_SCOPE = "openid " + AUTH + "userinfo.email";
+    static final String UNIFIED_FIRST_SCOPE = AUTH + "cloud-platform " + AUTH + "userinfo.email " + AUTH + "userinfo.profile "
+            + AUTH + "cclog " + AUTH + "experimentsandconfigs";
+    static final String UNIFIED_SCOPE = UNIFIED_FIRST_SCOPE + " " + AUTH + "aicode";
+
+    /** {@code form} as agy 1.6.4 sends it: its other client, and a scope unless {@code scope} is null. */
+    static Map<String, String> unified(Map<String, String> form, String scope) {
+        form.put("client_id", GoogleAccounts.UNIFIED_CLIENT_ID);
+        if (scope != null) form.put("scope", scope);
         return form;
     }
 
@@ -373,6 +390,161 @@ class GoogleAuthRouteTest {
         var upstream = seenOn(GoogleAccounts.BACKEND);
         assertEquals(2, upstream.size(), seen.toString());
         upstream.forEach(line -> assertTrue(line.endsWith("| Bearer " + session.tokens().accessToken()), line));
+    }
+
+    /** agy 1.6.4 (#3805): its exchange brings a token that only names the user, and its next refresh the backend's. */
+    @Test
+    void aUnifiedSignInIsKeptAndItsFirstRefreshBringsTheBackendsToken() throws Exception {
+        mintedScope = UNIFIED_EXCHANGE_SCOPE;
+        var reply = token(form(unified(exchangeForm("4/0Aunified"), UNIFIED_EXCHANGE_SCOPE)));
+
+        assertEquals(200, reply.status(), reply.body());
+        var signedIn = store.read(ACCOUNT);
+        assertNotNull(signedIn, "the account signed in: " + reply.body());
+        assertFalse(reply.body().contains(signedIn.tokens().accessToken()) || reply.body().contains(signedIn.tokens().refreshToken()),
+                "nothing real reaches the guest: " + reply.body());
+        assertTrue(json(reply).path("expires_in").asLong(0) > 3500, "agy is told the token's own time");
+        var refreshToken = json(reply).pathText("refresh_token", "");
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(digest())).status(), "an instance whose look-alike is current is told to refresh");
+        assertTrue(seenOn(GoogleAccounts.BACKEND).isEmpty(), "the token that only names the user stays off the backend");
+        mintedScope = UNIFIED_FIRST_SCOPE;
+
+        var first = token(form(unified(refreshForm(refreshToken), UNIFIED_FIRST_SCOPE)));
+
+        assertEquals(200, first.status(), first.body());
+        assertEquals(form(unified(refreshForm(signedIn.tokens().refreshToken()), UNIFIED_FIRST_SCOPE)),
+                java.util.List.copyOf(tokenBodies).get(1), "agy's refresh, with the real refresh token");
+        var upgraded = store.read(ACCOUNT);
+        assertNotEquals(signedIn.tokens().accessToken(), upgraded.tokens().accessToken());
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                json(first).pathText("access_token", "")).status());
+        assertTrue(seenOn(GoogleAccounts.BACKEND).getFirst().endsWith("| Bearer " + upgraded.tokens().accessToken()));
+
+        // A new branch starts with its own proof and no sign-in, and is answered from the session
+        assertEquals(200, token(form(unified(refreshForm(GooglePlaceholders.refreshToken(digest())), UNIFIED_SCOPE))).status());
+        assertEquals(2, tokenRequests.get(), tokenBodies.toString());
+    }
+
+    /** The older client's exchange names no scope, so an answer that names none either still brings the backend's token. */
+    @Test
+    void anOlderClientsSignInWhoseAnswerNamesNoScopeWorksAtOnce() throws Exception {
+        mintedScope = "";
+        var reply = token(form(exchangeForm("4/0Anoscope")));
+
+        assertEquals(200, reply.status(), reply.body());
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                json(reply).pathText("access_token", "")).status());
+    }
+
+    /** The first refresh after a unified sign-in brings the backend's token, so an earlier refusal must not delay it. */
+    @Test
+    void aSignInEndsTheWaitOfAnEarlierRefusedRefresh() throws Exception {
+        store.create(ACCOUNT, unifiedSession(-10));
+        var wrongSecret = unified(refreshForm(GooglePlaceholders.refreshToken(digest())), UNIFIED_SCOPE);
+        wrongSecret.put("client_secret", "x");
+        assertEquals(401, token(form(wrongSecret)).status());
+        mintedScope = UNIFIED_EXCHANGE_SCOPE;
+        var signedIn = token(form(unified(exchangeForm("4/0Aagain"), UNIFIED_EXCHANGE_SCOPE)));
+        assertEquals(200, signedIn.status(), signedIn.body());
+
+        var first = token(form(unified(refreshForm(json(signedIn).pathText("refresh_token", "")), UNIFIED_FIRST_SCOPE)));
+
+        assertEquals(200, first.status(), first.body());
+    }
+
+    /** A token that only names the user, with no refresh token to get the backend's, must not replace a session that works. */
+    @Test
+    void aUnifiedSignInWithNoRefreshTokenKeepsTheEarlierSession() throws Exception {
+        var earlier = store.create(ACCOUNT, unifiedSession(3000));
+        mintedScope = UNIFIED_EXCHANGE_SCOPE;
+        mintRefreshToken = false;
+
+        var reply = token(form(unified(exchangeForm("4/0Anorefresh"), UNIFIED_EXCHANGE_SCOPE)));
+
+        assertEquals(502, reply.status(), reply.body());
+        assertFalse(reply.body().contains("ya29."), "nothing real reaches the guest: " + reply.body());
+        assertEquals(earlier.sessionId(), store.read(ACCOUNT).sessionId());
+    }
+
+    /** The unified refresh token can mint any scope Google granted it, so a guest's own choice never reaches Google. */
+    @Test
+    void aScopeAgyDoesNotAskForIsRefusedNeverRelayed() throws Exception {
+        var refresh = GooglePlaceholders.refreshToken(digest());
+        store.create(ACCOUNT, unifiedSession(-10));
+        for (var scope : new String[]{null, "", UNIFIED_EXCHANGE_SCOPE, AUTH + "flexible-api", UNIFIED_SCOPE + " " + AUTH + "drive",
+                UNIFIED_SCOPE.replace(" ", "\t")}) {
+            assertEquals(400, token(form(unified(refreshForm(refresh), scope))).status(), "refresh for " + scope);
+        }
+        for (var scope : new String[]{null, UNIFIED_SCOPE, UNIFIED_EXCHANGE_SCOPE + " " + AUTH + "flexible-api"}) {
+            assertEquals(400, token(form(unified(exchangeForm("4/0Ascope"), scope))).status(), "exchange for " + scope);
+        }
+        // The older client names none
+        var legacy = refreshForm(refresh);
+        legacy.put("scope", UNIFIED_SCOPE);
+        assertEquals(400, token(form(legacy)).status());
+        assertEquals(0, tokenRequests.get(), tokenBodies.toString());
+    }
+
+    /** Google refreshes a token only for the client it was issued to (#3805). */
+    @Test
+    void aRefreshByAnotherClientThanTheSessionsIsAnsweredFromItOrRefusedNeverRelayed() throws Exception {
+        var refresh = form(unified(refreshForm(GooglePlaceholders.refreshToken(digest())), UNIFIED_SCOPE));
+        store.create(ACCOUNT, real(3000));
+        assertEquals(200, token(refresh).status(), "the token still works");
+        store.create(ACCOUNT, real(60));
+        assertEquals(200, token(refresh).status(), "due, but it still works");
+
+        store.create(ACCOUNT, real(-10));
+        var refused = token(refresh);
+        assertEquals(401, refused.status(), refused.body());
+        assertEquals("invalid_grant", json(refused).pathText("error", ""));
+        assertTrue(refused.body().contains("sign in again"), refused.body());
+        assertEquals(0, tokenRequests.get(), tokenBodies.toString());
+
+        store.create(ACCOUNT, unifiedSession(-10));
+        assertEquals(401, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+        assertEquals(0, tokenRequests.get(), tokenBodies.toString());
+    }
+
+    /** macOS: agy 1.6.4's refused first refresh opens the sign-in window, with no session or another client's. */
+    @Test
+    void onMacOsAUnifiedRefreshThatNeedsASignInLetsThatInstanceSignIn() throws Exception {
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null));
+        var refresh = form(unified(refreshForm(GooglePlaceholders.refreshToken(digest())), UNIFIED_SCOPE));
+        var exchange = form(unified(exchangeForm("4/0Amac"), UNIFIED_EXCHANGE_SCOPE));
+        mintedScope = UNIFIED_EXCHANGE_SCOPE;
+        assertEquals(403, token(exchange).status(), "nobody asked yet");
+
+        assertEquals(401, token(refresh).status());
+        assertEquals(200, token(exchange).status());
+        assertEquals(GoogleAccounts.UNIFIED_CLIENT_ID, store.read(ACCOUNT).tokens().clientId());
+
+        store.create(ACCOUNT, real(-10));
+        assertEquals(403, token(exchange).status(), "the window closed with the sign-in");
+        assertEquals(401, token(refresh).status());
+        assertEquals(200, token(exchange).status());
+    }
+
+    /** A session agy 1.6.4 signed in to. */
+    static GoogleSessionStore.Tokens unifiedSession(long ttlSeconds) {
+        var tokens = real(ttlSeconds);
+        return new GoogleSessionStore.Tokens(tokens.accessToken(), tokens.refreshToken(), tokens.expiry(), tokens.email(),
+                GoogleAccounts.UNIFIED_CLIENT_ID);
+    }
+
+    /** The session's token and the instance's proof stay off the hosts that serve neither (#3805). */
+    @Test
+    void aLookAlikeIsRefusedAtAHostThatTakesNoSessionToken() throws Exception {
+        store.create(ACCOUNT, real(3000));
+        var lookAlike = GooglePlaceholders.accessToken(digest());
+        assertEquals(403, backend(GoogleAccounts.BUSINESS, "GET", "/v1beta:fetchLicenses", lookAlike).status());
+        assertEquals(403, backend(GoogleAccounts.BUSINESS, "POST", "/v1internal:loadCodeAssist", lookAlike).status());
+        assertEquals(403, backend(GoogleAccounts.TOKEN, "GET", "/v1internal:loadCodeAssist", lookAlike).status());
+        assertTrue(seen.isEmpty(), seen.toString());
+
+        assertEquals(200, backend(GoogleAccounts.BUSINESS, "GET", "/v1beta:fetchLicenses", "ya29.a-guests-own").status());
+        assertEquals(1, seenOn(GoogleAccounts.BUSINESS).size(), "a request that claims nothing is the guest's own");
     }
 
     @Test
@@ -642,7 +814,7 @@ class GoogleAuthRouteTest {
     /** JSON, query-string, Content-Encoded, and non-canonical-path token requests must never bypass sign-in interception. */
     @Test
     void alternativeEncodingsAndPathsOnTokenEndpointAreRefusedNotRelayed() throws Exception {
-        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAuthRoute.AGY_CLIENT_ID
+        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAccounts.LEGACY_CLIENT_ID
                 + "\",\"code\":\"4/0Ajson\",\"redirect_uri\":\"" + GoogleAuthRoute.AGY_REDIRECT_URI + "\"}";
         var jsonReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
                 + "Content-Type: application/json\r\n", jsonBody);
@@ -688,7 +860,7 @@ class GoogleAuthRouteTest {
     @Test
     void aKeyAccountInstancesTokenRequestsInOtherShapesAreRelayedUntouched() throws Exception {
         bind(SECRET, SECRET, "work");
-        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAuthRoute.AGY_CLIENT_ID
+        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAccounts.LEGACY_CLIENT_ID
                 + "\",\"code\":\"4/0Akeyjson\",\"redirect_uri\":\"" + GoogleAuthRoute.AGY_REDIRECT_URI + "\"}";
         var jsonReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
                 + "Content-Type: application/json\r\n", jsonBody);
@@ -848,7 +1020,7 @@ class GoogleAuthRouteTest {
         assertEquals(1, tokenRequests.get());
         var sent = tokenBodies.peek();
         assertTrue(sent.contains("refresh_token=" + URLEncoder.encode(session.tokens().refreshToken(), StandardCharsets.UTF_8)), sent);
-        assertTrue(sent.contains("client_secret=" + CLIENT_SECRET) && sent.contains("client_id=" + GoogleAuthRoute.AGY_CLIENT_ID), sent);
+        assertTrue(sent.contains("client_secret=" + CLIENT_SECRET) && sent.contains("client_id=" + GoogleAccounts.LEGACY_CLIENT_ID), sent);
         assertFalse(sent.contains(ProofToken.MARKER), "no placeholder goes to Google: " + sent);
         var after = store.read(ACCOUNT);
         assertEquals(session.generation() + 1, after.generation());
@@ -949,6 +1121,26 @@ class GoogleAuthRouteTest {
         assertEquals(200, renewed.status(), renewed.body());
         assertEquals(2, tokenRequests.get());
         assertNull(proxy.authError);
+    }
+
+    /** The session's own client renewed it after this refresh read it: the new token is served and no sign-in window opens. */
+    @Test
+    void aRefreshByTheOtherClientSeesARenewalThatLandedSinceItReadTheSession() throws Exception {
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null));
+        store.create(ACCOUNT, unifiedSession(-10));
+        var stale = store.read(ACCOUNT);
+        assertTrue(store.beginRefresh(stale));
+        var renewed = unifiedSession(3000);
+        assertEquals(SessionStore.Commit.COMMITTED, store.commit(stale, renewed));
+
+        var refresh = refreshForm(GooglePlaceholders.refreshToken(digest()));
+        var binding = new GoogleAuthRoute.Binding(ACCOUNT, digest(), INSTANCE, new InstanceRegistry.Caller(null, "run", 0));
+        var outcome = proxy.googleAuth.refreshed(null, refresh, binding, stale)
+                .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+
+        assertEquals(200, outcome.status(), outcome.message());
+        assertEquals(renewed.accessToken(), outcome.tokens().accessToken());
+        assertEquals(403, token(form(exchangeForm("4/0Anobody-asked"))).status(), "no sign-in window opened");
     }
 
     @Test
