@@ -263,14 +263,19 @@ That takes a read of the instance, which the starts followed by a CA check (`isx
 The read it returns carries the stamp it has just written, since the read was made before the write.
 Handed on as Incus answered it, it showed the last boot's stamp, so the `ensureReady` after a shell's CA repair started the instance took the boot for one isx did not make, and gave it a second secret.
 Two isx processes acting on one instance in the same boot -- two shells, a shell and the TUI, MCP's `start_instance` -- each rotate and then deliver, and interleaved they left the guest holding one secret and the host recording the other, with the boot stamped as holding it (#1065).
-So rotating and delivering are serialized per instance by a `HostLock` (`InstanceLifecycle.secretLock`, `instance-secret/<name>.lock` under `Environment.lockDir()`), held over `startForUse`, `restartForUse`, `giveSecretToThisBoot` (which `giveSecretIfMissing` takes) and `VmAgentRecovery.restartForAgent`.
+So rotating and delivering are serialized per instance by a `HostLock` (`InstanceLifecycle.secretLock`, `instance-secret/<name>.lock` under `Environment.lockDir()`), held over `startForUse`, `restartForUse`, `giveSecretToThisBoot` (which `giveSecretIfMissing` takes), `VmAgentRecovery.restartForAgent` and a branch's first start.
+A branch holds it from before its copy until its boot is recorded (#3617).
+Its copy is listed as soon as it is made, so without the lock a second `isx shell` took a VM that was still booting for one whose agent had wedged, and restarted it under the branch.
+Since it takes the lock before the copy, no other isx can start the instance or replace its secret first, so the start goes by the read its configuration made.
+What the branch gives up is that such a shell waits for the branch's whole setup, its tools' `ready` checks included, since the script that delivers the secret also waits for them.
 One that waited asks again whether the work is still needed (`HostLock.waited()`): a start that finds the instance running only gives it a secret if its boot still lacks one, as a delivery that waited does (a container's boot stamp, a VM's guest).
 A listing read before another start that has already let go is not seen by the lock, so a start that then fails on an instance that is running all the same goes on as if it had started it: the readiness probe delivers the secret it just recorded, and the boot is recorded.
 The same covers a start Incus made whose answer was lost.
 That matters most for a VM, whose probe only asks whether a secret is there and would never see that its hash was replaced.
 So a second `isx shell` on a box another is starting waits and connects, where it used to fail on Incus's "already running" or "busy" refusals more often than not.
 Uncontended it costs no Incus request, and the shell into a running, stamped container never takes it.
-The wait is bounded by the instance's ready timeout, the 30 s Incus is given to stop or restart and the 30 s to start, and `HostLock.TIMEOUT` (for a VM also the graceful stop), since the holder may be sitting out a whole restart.
+The wait is bounded by the instance's ready timeout, the 30 s Incus is given to stop or restart and the 30 s to start, and `HostLock.TIMEOUT` (for a VM also the graceful stop), and what a branch's setup waits for (`RuntimeSetup.SETUP_HOLD`), since the holder may be sitting out a whole restart.
+The time of a full copy, on a pool without copy-on-write, is not in that bound: a shell that waits for a longer one gives up and says what it waited for.
 A wait behind another thread of the same process says so too once it passes half a second (`Another isx operation is ...`), as the TUI or `isx mcp` can wait as long as another process does.
 The lock is outside `CredentialProof.lock`, which each step still takes, and nothing takes the two the other way round.
 The lock files are never deleted, one empty file per instance name, as deleting a lock file reopens the inode race `FlockInstanceLockManager` documents.
