@@ -206,7 +206,9 @@ The rules:
 - **A target may not hold what separates overlay settings.**
   A root boot service in the instance reads each overlay from a line of `/etc/incus-spawn/overlay-mounts.conf`, its fields separated by `|`.
   A line break in a target would add a line of the template's choosing, which that service would mount, and `,` or `:` would change the mount options.
-  So a line break or a NUL is refused in every mode, and `|`, `,` and `:` in an `overlay` target.
+  So a line break or a NUL is refused in every mode, and `|`, `,`, `:` and `\` in an `overlay` target.
+  The backslash is refused because overlayfs drops it from a layer's path, so it would read `/\.\./x` as `/../x`, past the check on `..` below.
+  Whitespace at the end of an `overlay` target is refused because writing the file strips it, so `"/etc "` would pass the system directory check and be mounted at `/etc` at the next boot.
   The directory of an overlay's layers is refused the same way where it is computed (`overlayDir`), as a backstop.
   This gives up overlay targets with those characters, which `readonly` and `copy` still take.
 - **An overlay target's `..` may not climb above `/`.**

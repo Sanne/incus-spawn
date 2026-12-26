@@ -160,7 +160,11 @@ public final class HostResourceSetup {
     private static String overlayDir(String containerPath) {
         if (hasLineBreakOrNul(containerPath) || hasOverlayDelimiter(containerPath)) {
             throw new IllegalArgumentException("An overlay host-resource path cannot contain a line break, "
-                    + "a NUL character, '|', ',' or ':': " + shown(containerPath));
+                    + "a NUL character, '|', ',', ':' or '\\': " + shown(containerPath));
+        }
+        if (endsInWhitespace(containerPath)) {
+            throw new IllegalArgumentException("An overlay host-resource path cannot end in whitespace: '"
+                    + shown(containerPath) + "'");
         }
         if (climbsAboveRoot(containerPath)) {
             throw new IllegalArgumentException("An overlay host-resource path cannot climb above '/' with '..': "
@@ -182,9 +186,21 @@ public final class HostResourceSetup {
         return path.chars().anyMatch(c -> c == '\n' || c == '\r' || c == 0);
     }
 
-    /** What separates the fields of {@link #OVERLAY_CONF}, the mount options, and overlayfs's lower layers. */
+    /**
+     * What separates the fields of {@link #OVERLAY_CONF}, the mount options, and overlayfs's lower layers,
+     * and the backslash: overlayfs drops it from a layer's path, so {@code /\.\./x} would be read as
+     * {@code /../x}, which {@link #climbsAboveRoot} cannot see.
+     */
     private static boolean hasOverlayDelimiter(String path) {
-        return path.chars().anyMatch(c -> c == '|' || c == ',' || c == ':');
+        return path.chars().anyMatch(c -> c == '|' || c == ',' || c == ':' || c == '\\');
+    }
+
+    /**
+     * Whether the path ends in whitespace, which {@link Container#writeFileScript} strips from the end of
+     * {@link #OVERLAY_CONF}: {@code "/etc "} is no system directory, but the boot service would mount at {@code /etc}.
+     */
+    private static boolean endsInWhitespace(String path) {
+        return !path.equals(path.stripTrailing());
     }
 
     /** The readable device name of a {@code readonly} or {@code overlay} resource, which may be shared. */
@@ -319,11 +335,12 @@ public final class HostResourceSetup {
 
     /**
      * Refuses a mount target inside {@link #FORBIDDEN_MOUNT_ROOTS} or {@code /} itself, a line break
-     * or NUL in any resource's target, and in an overlay's target the characters that separate the
-     * fields of its configuration and a {@code ..} that climbs above {@code /}. Enforced where a template is built, validated, or branched; not
-     * when an existing instance starts, since it has been working with that mount and there is no
-     * rebuild on that path. {@link #resolveContainerPath} stays without these checks, since the TUI
-     * shows a template's paths with it, a refused template's included.
+     * or NUL in any resource's target, and in an overlay's target the characters with a meaning in
+     * its configuration ({@link #hasOverlayDelimiter}), whitespace at the end and a {@code ..} that
+     * climbs above {@code /}. Enforced where a template is built, validated, or branched; not when an
+     * existing instance starts, since it has been working with that mount and there is no rebuild on
+     * that path. {@link #resolveContainerPath} stays without these checks, since the TUI shows a
+     * template's paths with it, a refused template's included.
      */
     public static void requireAllowedMountTarget(ImageDef.HostResource hr) {
         var path = resolveContainerPath(hr.getSource(), hr.getPath());
@@ -338,9 +355,15 @@ public final class HostResourceSetup {
         }
         if ("overlay".equals(hr.getMode()) && hasOverlayDelimiter(path)) {
             throw new ForbiddenMountTargetException("Host-resource '" + shown(hr.getSource())
-                    + "' would be mounted (overlay) at " + shown(path) + ", which contains '|', ',' or ':'.\n"
-                    + "  Those characters separate the settings of an overlay mount. Choose a path without them,\n"
-                    + "  or use 'mode: readonly' or 'mode: copy'.");
+                    + "' would be mounted (overlay) at " + shown(path) + ", which contains '|', ',', ':' or '\\'.\n"
+                    + "  Those characters have a meaning in the settings of an overlay mount.\n"
+                    + "  Choose a path without them, or use 'mode: readonly' or 'mode: copy'.");
+        }
+        if ("overlay".equals(hr.getMode()) && endsInWhitespace(path)) {
+            throw new ForbiddenMountTargetException("Host-resource '" + shown(hr.getSource())
+                    + "' would be mounted (overlay) at '" + shown(path) + "', which ends in whitespace.\n"
+                    + "  The instance would mount it at the path without that whitespace after a restart.\n"
+                    + "  Remove the whitespace from the end of its path.");
         }
         if ("overlay".equals(hr.getMode()) && climbsAboveRoot(path)) {
             throw new ForbiddenMountTargetException("Host-resource '" + shown(hr.getSource())
