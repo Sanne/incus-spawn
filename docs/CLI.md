@@ -1284,7 +1284,9 @@ On Linux, `isx clean state` and `isx clean all` keep the zmx sessions directory 
 
 `isx clean cache` and `isx clean all` refuse to run while isx builds or updates a template or downloads a file, because that work needs the cache.
 Run them again once it is done.
-They keep isx's lock files in `~/.cache/incus-spawn/`, which take almost no space.
+
+Every `isx clean` that deletes isx's directories leaves isx's lock files in them, since another isx process may hold one.
+They are empty files, so a directory can remain with nothing else in it.
 
 `isx clean pool --base-images` also removes the downloaded base images, which the next build downloads again.
 

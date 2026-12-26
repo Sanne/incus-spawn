@@ -24,7 +24,7 @@ import static dev.incusspawn.util.TerminalText.line;
  * The archive of what a reset or a clean deletes from the config directory, written to the
  * directory the command runs in before anything is deleted (#2666).
  *
- * <p>It holds exactly what will be deleted, so not what {@link KeptPaths} keeps, and it is read
+ * <p>It holds what will be deleted and isx's empty lock files, not what {@link KeptPaths} keeps, and it is read
  * back before the caller deletes: a disk that filled up passes a check that the directory is
  * writeable. It holds every credential of the config directory, so it is created for its owner
  * alone, never replaces a file, and the plan says whose it is to delete. {@code tar} writes it,
@@ -57,8 +57,11 @@ final class ConfigBackup {
         var config = Environment.configDir();
         // A config directory that is a symlink loses the link alone; what it points to stays
         if (!removed.contains(config) || !Files.isDirectory(config, LinkOption.NOFOLLOW_LINKS)) return null;
-        var members = members(config, kept);
-        if (members.isEmpty()) return null;
+        if (members(config, kept).isEmpty()) return null;
+        // The lock files stay, but are archived: a directory that is not archived whole is restored with
+        // the umask's mode, and a sign-in's session is refused in one others can write to (#3702)
+        var locks = LockFiles.in(List.of(config));
+        var members = members(config, kept.stream().filter(path -> !locks.contains(path)).toList());
 
         var into = directory != null ? directory : Path.of("").toAbsolutePath();
         var real = into.toRealPath();

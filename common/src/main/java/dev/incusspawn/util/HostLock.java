@@ -10,6 +10,7 @@ import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -235,6 +236,23 @@ public final class HostLock implements AutoCloseable {
     private record Key(Path path, IOException unusable) {}
 
     /**
+     * Whether {@code file} is one of isx's lock files, by its name and by being empty: a lock file
+     * holds nothing, so a package manager's {@code yarn.lock} is not taken for one. What deletes a
+     * directory of isx's leaves them, since deleting one that is held lets the next process lock a
+     * new file of the same name (#3702). {@link #key} refuses any other name, so no list of
+     * lock files has to be kept.
+     */
+    public static boolean isLockFile(Path file, BasicFileAttributes attributes) {
+        return attributes.isRegularFile() && attributes.size() == 0 && isLockName(file);
+    }
+
+    /** {@code lock} alone is what {@code SessionStore} names a sign-in account's. */
+    private static boolean isLockName(Path file) {
+        var name = file.getFileName().toString();
+        return name.endsWith(SUFFIX) || name.equals("lock");
+    }
+
+    /**
      * Refuses a lock file an instance's name could meet (#3798): right in {@link Environment#lockDir()}
      * the lock of an instance is {@code <instance>.lock}, and no instance name starts with a dot.
      */
@@ -247,6 +265,10 @@ public final class HostLock implements AutoCloseable {
 
     private static Key key(Path lockFile) {
         requireApartFromInstances(lockFile);
+        if (!isLockName(lockFile)) {
+            throw new IllegalArgumentException(lockFile + " does not end in " + SUFFIX
+                    + ", so 'isx clean' would delete it while it is held");
+        }
         try {
             // fcntl locks a file, not a path: two spellings of one directory must share a lock
             OwnDirectory.create(lockFile.getParent());

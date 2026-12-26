@@ -643,6 +643,45 @@ class CleanCommandTest {
         assertTrue(runCache(null, false, true).contains("Nothing to clean"), "lock files are nothing to clean");
     }
 
+    /**
+     * #3702: the locks of the proxy, the VM and the rest are outside the cache, and one deleted
+     * while held lets a second process hold it too. One taken during the delete stays as well.
+     */
+    @Test
+    void aCleanKeepsTheLockFilesOfTheStateAndConfigDirectories() throws Exception {
+        var proxy = Environment.configDir().resolve("proxy.lock");
+        var records = Environment.vmStateDir().resolve("rex/.lock");
+        var late = Environment.vmStateDir().resolve("vm.lock");
+        HostLock.acquire(proxy, "testing", s -> {}).close();
+        HostLock.acquire(records, "testing", s -> {}).close();
+        Files.writeString(Environment.configDir().resolve("config.yaml"), "x: 1\n");
+        var project = Files.createDirectories(Environment.vmStateDir().resolve("workshop/project"));
+        Files.writeString(project.resolve("yarn.lock"), "a package manager's, not a lock isx holds");
+        // An instance writes in its own zmx directory, where isx keeps no lock
+        var zmx = Files.createDirectories(Environment.vmStateDir().resolve("zmx/stopped"));
+        Files.createFile(zmx.resolve("a.lock"));
+        var incus = withDnfCacheVolume();
+        // No instance runs, so none has its zmx directory mounted
+        when(incus.listJsonConfig()).thenReturn(JqValues.parseStrict("[]"));
+        when(incus.deleteStorageVolume(anyString(), anyString())).thenAnswer(call -> {
+            HostLock.acquire(late, "testing", s -> {}).close();
+            return true;
+        });
+
+        capture(() -> CleanCommand.All.clean(incus, false, false, q -> true, false));
+
+        try (var left = Files.walk(Environment.home())) {
+            assertEquals(List.of(proxy, records, late).stream().sorted().toList(),
+                    left.filter(Files::isRegularFile)
+                            .filter(f -> f.startsWith(Environment.configDir()) || f.startsWith(Environment.vmStateDir()))
+                            .sorted().toList());
+        }
+        assertFalse(Files.exists(project));
+        assertFalse(Files.exists(zmx));
+        var again = capture(() -> CleanCommand.All.clean(null, false, false, q -> { throw new AssertionError("asked: " + q); }));
+        assertTrue(again.contains("Nothing to clean"), again);
+    }
+
     @Test
     void aCleanOfTheCacheIsRefusedUnaskedDuringABuild() throws Exception {
         Files.createDirectories(Environment.cacheDir());

@@ -578,4 +578,11 @@ class HostLockTest {
         assertTrue(HostLock.warnedUnusableCount() <= HostLock.MAX_WARNED_UNUSABLE,
                 "WARNED_UNUSABLE grew to " + HostLock.warnedUnusableCount());
     }
+
+    /** A clean knows a lock file by its name, so a lock under any other would be deleted while held (#3702). */
+    @Test
+    void aLockFileWhoseNameACleanWouldNotKnowIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> HostLock.acquire(tmp.resolve("proxy.pid"), "testing", s -> {}));
+    }
 }
