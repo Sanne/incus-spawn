@@ -1470,7 +1470,14 @@ public class DoctorCommand extends BaseCommand {
             }
         }
 
-        var instances = instanceList();
+        // The pool's usage, its size, images and cache are still reported when Incus cannot list the
+        // instances; the check for instances off the CoW pool has already said that it cannot
+        List<Map<String, String>> instances;
+        try {
+            instances = instanceList();
+        } catch (RuntimeException e) {
+            instances = List.of();
+        }
 
         // 2. Failed-build instances
         findings.addAll(findFailedBuilds(incus, instances));
