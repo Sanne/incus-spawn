@@ -385,8 +385,8 @@ class WorkshopLaunch {
         };
     }
 
-    /** Whether no instance of a failed branch is left; one Incus cannot be asked about counts as left. */
-    private boolean removedFailedBranch(String instance, String session) {
+    /** {@link #removeUnused}, where an instance Incus cannot be asked about counts as left. */
+    private boolean removedUnused(String instance, String session) {
         try {
             return removeUnused(instance, session);
         } catch (RuntimeException e) {
@@ -530,7 +530,11 @@ class WorkshopLaunch {
         }
         if (tier == null) tier = askTier(config, target);
         if (tier == null) return 1;
-        if (repo == null && options.repo() == null) repo = askRepo();
+        if (repo == null && options.repo() == null) {
+            var answer = askRepo();
+            if (answer == null) return 1;
+            repo = answer.chosen();
+        }
 
         var session = Metadata.newWorkshopSession();
         var instance = InstanceName.of(INSTANCE_PREFIX + StagingStore.shortId(session));
@@ -554,15 +558,8 @@ class WorkshopLaunch {
                 source.agent().tool, repo == null ? null : repo.dir()));
         if (target != null && !target.reads().isEmpty()) store.approveReads(session, target.reads());
         if (!branch(InstanceName.of(source.template()), instance, session, target == null ? null : target.name())) {
-            setup.requireNotExiting();
-            // The branch may have failed after its copy: without its session, nothing would lead to it.
-            // Still part of the setup, so an exit meanwhile finishes the removal
-            if (!removedFailedBranch(instance.value(), session)) {
-                setupOver();
-                keptNote(instance, session);
-                return 1;
-            }
-            store.discardSession(session);
+            // The branch may have failed after its copy: without its session, nothing would lead to it
+            removeSetup(session, instance);
             return 1;
         }
         try {
@@ -578,7 +575,15 @@ class WorkshopLaunch {
                 return 0;
             }
             // After the branch, which asks for a missing account and may end there: a report read before it was read for nothing
-            var report = options.withFailureReport() ? askReport(target.name(), "Start without it") : null;
+            WorkshopFailure.Report report = null;
+            if (options.withFailureReport()) {
+                var answer = askReport(target.name(), "Start without it");
+                if (answer == null) {
+                    if (removeSetup(session, instance)) BuildOutput.ok("Workshop ended");
+                    return 1;
+                }
+                report = answer.chosen();
+            }
             var handed = repo != null && handOver(instance.value(), repo) ? repo : null;
             if (handed != null) trustClone(instance.value(), handed);
             var nested = options.verifyBuilds() && readyNestedIsx(instance.value(), config);
@@ -608,6 +613,22 @@ class WorkshopLaunch {
             keptNote(instance, session);
             throw e;
         }
+    }
+
+    /**
+     * Removes the instance and the session of a setup that goes no further, or says how to come back
+     * to an instance that could not be removed; whether nothing is left. Still part of the setup, so
+     * an exit meanwhile finishes the removal.
+     */
+    private boolean removeSetup(String session, InstanceName instance) throws IOException {
+        setup.requireNotExiting();
+        if (!removedUnused(instance.value(), session)) {
+            setupOver();
+            keptNote(instance, session);
+            return false;
+        }
+        store.discardSession(session);
+        return true;
     }
 
     /** A launch or a resume, from its instance to its end; its exit code. */
@@ -655,6 +676,10 @@ class WorkshopLaunch {
             command = null;
             if (afterAgent(session, instance) == Next.END) return 0;
             var reports = offerFailedBuilds();
+            if (reports == null) {
+                keptNote(instance, session);
+                return 0;
+            }
             // Someone may have stopped the instance during the review, and a stopped one takes no file
             if (!reports.isEmpty() && !ready(instance.value())) return notReadied(session, instance);
             message = giveReports(instance.value(), reports);
@@ -1384,6 +1409,11 @@ class WorkshopLaunch {
 
     // ── the questions ────────────────────────────────────────────────────────
 
+    /** An answer that can be to go without: {@code chosen} is null then, where a null answer is the end of input (#3602). */
+    record Answer<T>(T chosen) {
+        static <T> Answer<T> without() { return new Answer<>(null); }
+    }
+
     /**
      * What the agent may read of the person's own definitions, the file of {@code target} aside once it
      * may read that one; asked only when there are some, null at the end of input.
@@ -1557,10 +1587,10 @@ class WorkshopLaunch {
                 : "Some of your files hold text that looks like a credential."), details.toArray(TerminalText[]::new));
     }
 
-    /** The repository the workshop works on, offered from the checkout the working directory is in; null for none. */
-    WorkshopRepo.Choice askRepo() {
+    /** The repository the workshop works on, offered from the checkout the working directory is in; null at the end of input. */
+    private Answer<WorkshopRepo.Choice> askRepo() {
         var checkout = detectCheckout(workingDirectory());
-        if (checkout == null) return null;
+        if (checkout == null) return Answer.without();
         var choices = new ArrayList<WorkshopRepo.Choice>();
         var labels = new ArrayList<String>();
         var url = WorkshopRepo.cloneUrl(checkout.originUrl());
@@ -1576,7 +1606,7 @@ class WorkshopLaunch {
             BuildOutput.step("It is a shallow clone, so its commits cannot be copied.");
             if (choices.isEmpty()) {
                 BuildOutput.step("The workshop starts without a repository.");
-                return null;
+                return Answer.without();
             }
         } else {
             var name = checkout.top().getFileName() == null ? "repo" : checkout.top().getFileName().toString();
@@ -1593,7 +1623,7 @@ class WorkshopLaunch {
                 prompts.say("Please answer a number from 1 to " + labels.size() + ".");
                 continue;
             }
-            return picked <= choices.size() ? choices.get(picked - 1) : null;
+            return picked <= choices.size() ? new Answer<>(choices.get(picked - 1)) : Answer.without();
         }
     }
 
@@ -1602,18 +1632,21 @@ class WorkshopLaunch {
     /** The first message of an agent that was given the failure report. */
     static final String REPORT_KICKOFF = "Read ~/WORKSHOP.md and follow it: the template failed to build, and the report is there to read.";
 
-    /** The failure report of {@code template} the person gives the agent, having been offered to read it; null for none, which {@code without} names. */
-    WorkshopFailure.Report askReport(String template, String without) {
+    /**
+     * The failure report of {@code template} the person gives the agent, having been offered to read
+     * it, or none, which {@code without} names; null at the end of input.
+     */
+    private Answer<WorkshopFailure.Report> askReport(String template, String without) {
         var report = WorkshopFailure.read(template);
         if (report == null) {
             BuildOutput.warn(format("isx has no failure report of %s to read.", line(template)),
                     literal("The workshop starts without it."));
-            return null;
+            return Answer.without();
         }
         if (builtSince(report)) {
             BuildOutput.warn(format("The failure report of %s is out of date.", line(template)),
                     literal("The template was built after it, so the workshop starts without it."));
-            return null;
+            return Answer.without();
         }
         BuildOutput.step(format("The failure report of %s (%s):", line(template), line(CleanCommand.formatSize(report.size()))));
         BuildOutput.step(WorkshopReview.shown(report.file()));
@@ -1625,8 +1658,8 @@ class WorkshopLaunch {
             if (answer == null) return null;
             switch (answer.strip()) {
                 case "", "1" -> BuildOutput.frame(TerminalText.guestLines(report.text()));
-                case "2" -> { return report; }
-                case "3" -> { return null; }
+                case "2" -> { return new Answer<>(report); }
+                case "3" -> { return Answer.without(); }
                 default -> prompts.say("Please answer 1, 2 or 3.");
             }
         }
@@ -1653,15 +1686,16 @@ class WorkshopLaunch {
         return false;
     }
 
-    /** On a return to the agent, the reports the person gives it of the builds that failed in the review. Each is offered once. */
+    /** On a return to the agent, the reports the person gives it of the builds that failed in the review, each offered once; null at the end of input. */
     List<WorkshopFailure.Report> offerFailedBuilds() {
         var reports = new ArrayList<WorkshopFailure.Report>();
         for (var template : failedBuilds) {
             // A later pick can have built it as a parent: nothing is left to fix
             var saved = WorkshopFailure.read(template);
             if (saved != null && builtSince(saved)) continue;
-            var report = askReport(template, "Return without it");
-            if (report != null) reports.add(report);
+            var answer = askReport(template, "Return without it");
+            if (answer == null) return null;
+            if (answer.chosen() != null) reports.add(answer.chosen());
         }
         failedBuilds.clear();
         return reports;
