@@ -345,13 +345,16 @@ class WorkshopLaunch {
         }
     }
 
-    /** Where the workshop's instance stands: still its session's, being destroyed by another isx, or no longer there. */
-    enum Standing { HELD, ENDING, GONE }
+    /**
+     * Where the workshop's instance stands: still its session's, being destroyed by another isx, no
+     * longer there, or not known since the read failed. That last counts as still there for all but
+     * a destroy, so a passing fault neither ends a workshop nor destroys what may be another instance.
+     */
+    enum Standing { HELD, ENDING, GONE, UNREAD }
 
     /**
-     * Where {@code instance} stands for {@code session}, in one read. A read
-     * that fails counts as held, so a passing fault never ends the workshop. So does a mark whose
-     * writer no longer holds the instance's lock: it was killed before it destroyed the instance.
+     * Where {@code instance} stands for {@code session}, in one read. A mark whose writer no longer
+     * holds the instance's lock counts as held: it was killed before it destroyed the instance.
      */
     Standing standing(String instance, String session) {
         try {
@@ -364,7 +367,7 @@ class WorkshopLaunch {
             // The lock is free: the destroy finished since the read, or it failed or was killed
             return WorkshopDiscard.holdsSession(incus(), instance, session, id) ? Standing.HELD : Standing.GONE;
         } catch (IOException | RuntimeException e) {
-            return Standing.HELD;
+            return Standing.UNREAD;
         }
     }
 
@@ -614,7 +617,7 @@ class WorkshopLaunch {
         } catch (IOException | RuntimeException e) {
             setupOver();
             // The instance and its session outlive the failure: say how to come back to them or end them
-            keptNote(instance, session);
+            leaveAfter(e, session, instance);
             throw e;
         }
     }
@@ -681,7 +684,7 @@ class WorkshopLaunch {
             if (afterAgent(session, instance) == Next.END) return 0;
             var reports = offerFailedBuilds();
             if (reports == null) {
-                keptNote(instance, session);
+                leave(session, instance, Leaving.KEEPING);
                 return 0;
             }
             // Someone may have stopped the instance during the review, and a stopped one takes no file
@@ -740,7 +743,7 @@ class WorkshopLaunch {
                 return 1;
             }
             gone(session, InstanceName.of(InstanceName.isValid(meta.instanceName()) ? meta.instanceName()
-                    : INSTANCE_PREFIX + StagingStore.shortId(session)), match);
+                    : INSTANCE_PREFIX + StagingStore.shortId(session)), Leaving.REVIEWING, match);
             return 1;
         }
         var instance = InstanceName.of(match.name());
@@ -771,7 +774,7 @@ class WorkshopLaunch {
             }
             return converse(session, instance, cd, agent, null);
         } catch (IOException | RuntimeException e) {
-            keptNote(instance, session);
+            leaveAfter(e, session, instance);
             throw e;
         }
     }
@@ -779,11 +782,7 @@ class WorkshopLaunch {
     /** Says where the workshop stands once its instance could not be readied; the exit code. */
     private int notReadied(String session, InstanceName instance) throws IOException {
         setupOver();
-        switch (standing(instance.value(), session)) {
-            case GONE -> gone(session, instance);
-            case ENDING -> endedElsewhere(session, instance);
-            case HELD -> keptNote(instance, session);
-        }
+        leave(session, instance, Leaving.REVIEWING);
         return 1;
     }
 
@@ -836,11 +835,8 @@ class WorkshopLaunch {
             if (manifest == null) return sessionRemoved(session, instance);
             if (!checked) {
                 checked = true;
-                switch (standing(instance.value(), session)) {
-                    case GONE -> { return gone(session, instance); }
-                    case ENDING -> { return endedElsewhere(session, instance); }
-                    case HELD -> { }
-                }
+                var standing = standing(instance.value(), session);
+                if (standing == Standing.GONE || standing == Standing.ENDING) return leave(session, instance, Leaving.REVIEWING, standing);
             }
             // A read request put off is asked about again once the agent exits; until then a failed build is what to go back for
             var readsPutOff = buildFailed && manifest.stagedEntries().isEmpty() && manifest.hasPendingWork();
@@ -850,10 +846,10 @@ class WorkshopLaunch {
                                 : "Nothing is waiting for review. What now?",
                         List.of("Return to the workshop", "Keep the instance to come back to later",
                                 "End the workshop and destroy " + instance.shown().text()), null, 1);
-                if (answer == null) return keep(session, instance);
+                if (answer == null) return leave(session, instance, Leaving.KEEPING);
                 switch (answer.strip()) {
                     case "", "1" -> { return Next.RETURN; }
-                    case "2" -> { return keep(session, instance); }
+                    case "2" -> { return leave(session, instance, Leaving.KEEPING); }
                     case "3" -> { return end(session, instance); }
                     default -> {
                         prompts.say("Please answer 1, 2 or 3.");
@@ -886,9 +882,9 @@ class WorkshopLaunch {
                         continue;
                     }
                     if (BaseCommand.askYesNo(prompts, "Keep the workshop instance, to return to it later?", true)) {
-                        return keep(session, instance);
+                        return leave(session, instance, Leaving.KEEPING);
                     }
-                    if (!destroy(instance.value()) && !noLongerThere(session, instance)) return Next.END;
+                    if (!destroyedNow(session, instance, Leaving.KEEPING)) return Next.END;
                     BuildOutput.step("The proposals stay staged. This shows them again:");
                     BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
                     return Next.END;
@@ -897,23 +893,69 @@ class WorkshopLaunch {
         }
     }
 
+    /** How a workshop is left, which decides what becomes of the session of a gone instance. */
+    private enum Leaving {
+        /** What it proposed is reviewed first. */
+        REVIEWING,
+        /** What waits stays for later. */
+        KEEPING,
+        /** The person ended it: read requests go with it, and proposals stay. */
+        ENDING
+    }
+
     /**
-     * Leaves the workshop for later, as the person asked. The question may have been open for long,
-     * so the instance is read again: only one still there is called kept (#3600).
+     * Leaves the workshop where its instance stands now, and says so. An answer or a failure may
+     * come long after the last reading, so this takes its own: it is the one place that calls an
+     * instance kept, gone or ended elsewhere after the agent had it (#3821).
      */
-    private Next keep(String session, InstanceName instance) throws IOException {
-        switch (standing(instance.value(), session)) {
+    private Next leave(String session, InstanceName instance, Leaving how) throws IOException {
+        return leave(session, instance, how, standing(instance.value(), session));
+    }
+
+    /**
+     * {@link #leave} on a reading just taken. Another could contradict it: an instance being
+     * destroyed is gone a moment later.
+     */
+    private Next leave(String session, InstanceName instance, Leaving how, Standing standing) throws IOException {
+        switch (standing) {
+            case HELD, UNREAD -> keptNote(instance, session);
+            case ENDING -> endedElsewhere(session, instance);
             case GONE -> {
                 var match = lookElsewhere(session, instance);
-                if (match.node() != null) return Next.END;
-                if (!match.unsure() && match.others().isEmpty()) sayGone(instance);
-                // Without a review: the person just left it, or nothing waits for one
-                sayWhatIsLeft(session, match);
+                if (match.node() == null) gone(session, instance, how, match);
             }
-            case ENDING -> endedElsewhere(session, instance);
-            case HELD -> keptNote(instance, session);
         }
         return Next.END;
+    }
+
+    /** {@link #leave} after {@code failure}, which stays the error to report. */
+    private void leaveAfter(Exception failure, String session, InstanceName instance) {
+        try {
+            leave(session, instance, Leaving.KEEPING);
+        } catch (IOException | RuntimeException unsaid) {
+            failure.addSuppressed(unsaid);
+        }
+    }
+
+    /**
+     * Destroys the instance, if it still holds the session now: another may have taken its name
+     * while a question was open. Whether it did; if not, where the workshop stands was said.
+     */
+    private boolean destroyedNow(String session, InstanceName instance, Leaving how) throws IOException {
+        var standing = standing(instance.value(), session);
+        if (standing == Standing.HELD) {
+            if (destroy(instance.value())) return true;
+            standing = standing(instance.value(), session);
+        } else if (standing == Standing.UNREAD) {
+            notDestroyed(instance);
+        }
+        leave(session, instance, how, standing);
+        return false;
+    }
+
+    private static void notDestroyed(InstanceName instance) {
+        BuildOutput.warn(format("%s was not destroyed.", instance),
+                literal("isx could not check that it is still this workshop's instance."));
     }
 
     /**
@@ -942,31 +984,12 @@ class WorkshopLaunch {
         } else if (match.node() != null) {
             var renamed = InstanceName.of(match.name());
             // It may be under destruction by its new name, or gone since the listing: not kept either
-            if (standing(renamed.value(), session) == Standing.HELD) keptNote(renamed, session);
-            else endedElsewhere(session, renamed);
+            switch (standing(renamed.value(), session)) {
+                case HELD, UNREAD -> keptNote(renamed, session);
+                case ENDING, GONE -> endedElsewhere(session, renamed);
+            }
         }
         return match;
-    }
-
-    /** Whether the instance a destroy failed on is gone all the same; where it stands is said. */
-    private boolean noLongerThere(String session, InstanceName instance) throws IOException {
-        switch (standing(instance.value(), session)) {
-            case GONE -> {
-                var match = lookElsewhere(session, instance);
-                if (match.node() != null) return false;
-                if (!match.unsure()) sayGone(instance);
-                return true;
-            }
-            case ENDING -> endedElsewhere(session, instance);
-            case HELD -> keptNote(instance, session);
-        }
-        return false;
-    }
-
-    /** {@link #gone(String, InstanceName, WorkshopSessions.Match)}, unless the instance was only renamed. */
-    private Next gone(String session, InstanceName instance) throws IOException {
-        var match = lookElsewhere(session, instance);
-        return match.node() != null ? Next.END : gone(session, instance, match);
     }
 
     /**
@@ -974,28 +997,30 @@ class WorkshopLaunch {
      * unsure of it: what its session still holds can be reviewed here, without a return, or is left
      * for {@code isx workshop review}.
      */
-    private Next gone(String session, InstanceName instance, WorkshopSessions.Match match) throws IOException {
+    private void gone(String session, InstanceName instance, Leaving how, WorkshopSessions.Match match) throws IOException {
         var manifest = store.load(session).orElse(null);
+        if (manifest == null) {
+            endedElsewhere(session, instance);
+            return;
+        }
         // Read requests alone are not worth a review: no agent is left to read the answers
-        var reviewed = manifest != null && !manifest.stagedEntries().isEmpty();
+        var reviewed = how == Leaving.REVIEWING && !manifest.stagedEntries().isEmpty();
         // Of an instance with copies left, the note on them says it is gone, but only after the review
-        if (!match.unsure() && (reviewed || match.others().isEmpty())) sayGone(instance);
+        if (!match.unsure() && (reviewed || how == Leaving.ENDING || match.others().isEmpty())) {
+            BuildOutput.warn(format("%s no longer exists, and its agent with it.", instance));
+        }
         if (reviewed) review(session, false);
-        sayWhatIsLeft(session, match);
-        return Next.END;
-    }
-
-    private static void sayGone(InstanceName instance) {
-        BuildOutput.warn(format("%s no longer exists, and its agent with it.", instance));
+        sayWhatIsLeft(session, how, match);
     }
 
     /**
      * Names what the session of a gone instance still holds and its commands. A session that holds
      * nothing ends, but only when {@code match} is sure that neither the instance nor a copy is left.
+     * One the person ended is held back by neither a copy, as when the destroy succeeds, nor read requests.
      */
-    private void sayWhatIsLeft(String session, WorkshopSessions.Match match) throws IOException {
+    private void sayWhatIsLeft(String session, Leaving how, WorkshopSessions.Match match) throws IOException {
         var manifest = store.load(session).orElse(null);
-        if (manifest != null && !match.unsure() && !match.others().isEmpty()) {
+        if (manifest != null && how != Leaving.ENDING && !match.unsure() && !match.others().isEmpty()) {
             WorkshopSessions.sayOnlyCopies(match, manifest);
         } else if (manifest != null && !manifest.stagedEntries().isEmpty()) {
             BuildOutput.step("Its proposals stay staged. These review them, or discard them:");
@@ -1003,7 +1028,7 @@ class WorkshopLaunch {
             BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(session))));
         } else if (match.unsure()) {
             // lookElsewhere said so: the session stays, whatever it holds
-        } else if (manifest != null && manifest.hasPendingWork()) {
+        } else if (manifest != null && how != Leaving.ENDING && manifest.hasPendingWork()) {
             BuildOutput.step("Its read requests stay, though the agent is gone.");
             BuildOutput.step("This ends the session:");
             BuildOutput.step(format("isx workshop review --discard %s", line(StagingStore.shortId(session))));
@@ -1015,9 +1040,16 @@ class WorkshopLaunch {
 
     /** The session was removed in another terminal: only an instance still held is left to destroy here. */
     private Next sessionRemoved(String session, InstanceName instance) throws IOException {
-        if (standing(instance.value(), session) != Standing.HELD) return endedElsewhere(session, instance);
+        var standing = standing(instance.value(), session);
+        if (standing == Standing.GONE || standing == Standing.ENDING) return endedElsewhere(session, instance);
         BuildOutput.step(format("Workshop session %s was discarded", line(StagingStore.shortId(session))));
-        destroy(instance.value());
+        if (standing == Standing.HELD) {
+            destroy(instance.value());
+        } else {
+            notDestroyed(instance);
+            BuildOutput.step("If it is, this destroys it:");
+            BuildOutput.step(format("isx destroy %s", instance));
+        }
         return Next.END;
     }
 
@@ -1038,20 +1070,9 @@ class WorkshopLaunch {
 
     /** Ends the workshop: destroys its instance, then its session, which holds nothing waiting. */
     private Next end(String session, InstanceName instance) throws IOException {
-        var destroyed = destroy(instance.value());
-        switch (destroyed ? Standing.GONE : standing(instance.value(), session)) {
-            case GONE -> {
-                if (!destroyed) {
-                    // Renamed while the question was open, it is still there: its session is what leads to it.
-                    // Copies alone do not keep the session, as they do not when the destroy succeeds
-                    var match = lookElsewhere(session, instance);
-                    if (match.node() != null || match.unsure()) return Next.END;
-                }
-                store.discardSession(session);
-                BuildOutput.ok("Workshop ended");
-            }
-            case ENDING -> endedElsewhere(session, instance);
-            case HELD -> keptNote(instance, session);
+        if (destroyedNow(session, instance, Leaving.ENDING)) {
+            store.discardSession(session);
+            BuildOutput.ok("Workshop ended");
         }
         return Next.END;
     }
