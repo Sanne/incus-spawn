@@ -1,16 +1,11 @@
 name: Cleanup site preview
 
 # pull_request_target, so a fork's PR has the Cloudflare token to delete its preview (#2180).
+# It has no paths: a PR whose last push dropped its only site change still has a preview.
 # Nothing of the PR is checked out or run: the job only deletes the pr-<N> deployments.
 on:
   pull_request_target:
     types: [closed]
-    paths:
-      - 'README.md'
-      - 'docs/*.md'
-      - 'docs/guides/*.md'
-      - 'site/**'
-      - '.github/workflows/preview.yml'
 
 permissions:
   contents: read
