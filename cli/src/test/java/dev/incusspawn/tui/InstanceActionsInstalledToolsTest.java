@@ -4,6 +4,7 @@ import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.command.InstanceListing;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
@@ -68,7 +69,7 @@ class InstanceActionsInstalledToolsTest {
 
         var loader = new ToolDefLoader(List.of());
         List<ToolSetup> cdiTools = List.of(new Tool("test-agent-868"), new Tool("test-other-868"));
-        var actions = new InstanceActions(() -> defs, () -> loader, () -> cdiTools);
+        var actions = new InstanceActions(() -> defs, () -> loader, () -> cdiTools, SpawnConfig::load);
         return actions.resolveActionsForInstance(instance).stream().map(ToolAction::toolName).toList();
     }
 
@@ -98,7 +99,7 @@ class InstanceActionsInstalledToolsTest {
                 Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PROFILE, TEMPLATE));
         var instance = InstanceListing.collectEntries(daemon.client().listJson()).getFirst();
         var loader = new ToolDefLoader(List.of());
-        var actions = new InstanceActions(() -> Map.of(TEMPLATE, def), () -> loader, List::of);
+        var actions = new InstanceActions(() -> Map.of(TEMPLATE, def), () -> loader, List::of, SpawnConfig::load);
         var context = actions.buildActionContext(instance);
         assertNull(context.repos().getFirst().url());
         var offered = actions.resolveActionsForInstance(instance).stream()
@@ -131,7 +132,7 @@ class InstanceActionsInstalledToolsTest {
         var fallbacks = new java.util.LinkedHashMap<String, ToolDef>();
         for (var tool : tools) fallbacks.put(tool.getName(), tool);
         loader.addFallbacks(fallbacks);
-        var actions = new InstanceActions(() -> defs, () -> loader, List::of);
+        var actions = new InstanceActions(() -> defs, () -> loader, List::of, SpawnConfig::load);
         return actions.resolveActionsForInstance(instance).stream().map(ToolAction::toolName).toList();
     }
 
@@ -170,7 +171,7 @@ class InstanceActionsInstalledToolsTest {
                         Map.of(), Map.of(), Map.of()).toJson()));
         var instance = InstanceListing.collectEntries(daemon.client().listJson()).getFirst();
         var loader = new ToolDefLoader(List.of());
-        var actions = new InstanceActions(() -> Map.of(TEMPLATE, onDisk), () -> loader, List::of);
+        var actions = new InstanceActions(() -> Map.of(TEMPLATE, onDisk), () -> loader, List::of, SpawnConfig::load);
 
         assertEquals(List.of("Open repo 'a' in VS Code"), actions.resolveActionsForInstance(instance).stream()
                 .filter(action -> "vscode-remote".equals(action.toolName())).map(ToolAction::label).toList());

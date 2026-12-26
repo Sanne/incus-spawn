@@ -47,7 +47,7 @@ public class InstancePrep {
         ActionResolver resolver(IncusClient incus) {
             var searchPaths = config.getSearchPaths();
             return new ActionResolver(incus, new ToolDefLoader(searchPaths), RuntimeServices.toolSetups(),
-                    () -> ImageDef.loadAll(searchPaths, w -> {}), config);
+                    () -> ImageDef.loadAll(searchPaths, w -> {}), () -> config);
         }
 
         /**

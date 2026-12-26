@@ -2,6 +2,7 @@ package dev.incusspawn.tui;
 
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.tool.ActionContext;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -24,12 +25,15 @@ final class InstanceActions {
     private final Supplier<Map<String, dev.incusspawn.config.ImageDef>> imageDefs;
     private final Supplier<ToolDefLoader> toolDefLoader;
     private final Supplier<List<ToolSetup>> cdiTools;
+    private final Supplier<SpawnConfig> config;
 
     InstanceActions(Supplier<Map<String, dev.incusspawn.config.ImageDef>> imageDefs,
-                    Supplier<ToolDefLoader> toolDefLoader, Supplier<List<ToolSetup>> cdiTools) {
+                    Supplier<ToolDefLoader> toolDefLoader, Supplier<List<ToolSetup>> cdiTools,
+                    Supplier<SpawnConfig> config) {
         this.imageDefs = imageDefs;
         this.toolDefLoader = toolDefLoader;
         this.cdiTools = cdiTools;
+        this.config = config;
     }
 
     /**
@@ -70,7 +74,7 @@ final class InstanceActions {
      * it needs comes from the listing, so resolving adds no request.
      */
     private ActionResolver resolver() {
-        return new ActionResolver(null, toolDefLoader.get(), cdiTools.get(), imageDefs.get());
+        return new ActionResolver(null, toolDefLoader.get(), cdiTools.get(), imageDefs, config);
     }
 
     /** The actions F9 offers for an instance, and Enter's default action is chosen from. */

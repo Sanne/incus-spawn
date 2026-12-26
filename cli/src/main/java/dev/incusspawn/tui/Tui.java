@@ -215,7 +215,7 @@ public class Tui {
     private final ShellLaunch shellLaunch = new ShellLaunch(this);
     final ListingLoader loader = new ListingLoader(this);
     final InstanceActions instanceActions =
-            new InstanceActions(() -> this.imageDefs, () -> this.toolDefLoader, () -> this.cdiTools);
+            new InstanceActions(() -> this.imageDefs, () -> this.toolDefLoader, () -> this.cdiTools, this::definitionsConfig);
 
     // Background operation state
     final AtomicBoolean needsRefresh = new AtomicBoolean(false);
@@ -5544,6 +5544,13 @@ public class Tui {
 
     // --- Data ---
 
+    /** config.yaml as the last full reload read it, off the UI thread. */
+    private SpawnConfig definitionsConfig() {
+        if (definitionsConfig != null) return definitionsConfig;
+        return UiThread.allowBlocking("a session enters with a reload, which reads it, so only a test gets here",
+                SpawnConfig::load);
+    }
+
     void buildTemplateRowData() {
         templateRows = new ArrayList<>();
         anyTemplateOutdated = false;
@@ -5568,8 +5575,7 @@ public class Tui {
                         MachineType.fromIncus(t.runtime())))
                 .toList();
         var staleness = TemplateStaleness.assess(built, imageDefs, storedSourceTemplates,
-                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader,
-                        definitionsConfig != null ? definitionsConfig : dev.incusspawn.config.SpawnConfig.load()),
+                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader, definitionsConfig()),
                 currentVersion());
 
         for (var t : every) {

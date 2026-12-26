@@ -2,11 +2,15 @@ package dev.incusspawn.tui;
 
 import dev.incusspawn.command.InstanceListing;
 import dev.incusspawn.command.IsolatedHome;
+import dev.incusspawn.config.BuildSource;
+import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusEventStream;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.Eventually;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.KeyCode;
@@ -728,10 +732,19 @@ class TuiBackgroundRefreshTest {
                         Metadata.TYPE, Metadata.TYPE_BASE, Metadata.DEFINITION_SHA, "stale"))
                 .instance("ws", "container", "Stopped", Map.of(
                         Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        // Whether its actions are offered depends on a feature config.yaml turns on (#3657)
+        var gated = new ToolDef();
+        gated.setName("gated-tool");
+        gated.setFeature("some-feature");
+        var template = new ImageDef();
+        template.setName("tpl-minimal");
+        template.setTools(List.of(new ToolDef.ToolRef("gated-tool")));
+        var built = new BuildSource(Map.of("tpl-minimal", template), Map.of(), Map.of(), Map.of());
         var reloads = new ArrayList<Runnable>();
         var tui = openTui(daemon, new ArrayList<>(), true);
         // Use the production no-arg ToolDefLoader (searchPaths == null -> reads SpawnConfig.load()).
         tui.toolDefLoader = new ToolDefLoader();
+        tui.cdiTools = List.of(new YamlToolSetup(gated));
         tui.fullReloadRunner = reloads::add;
 
         // Pressing 'r' schedules readReload off the UI thread; applying it on the tick runs under UiThread.
@@ -739,7 +752,8 @@ class TuiBackgroundRefreshTest {
         assertEquals(1, reloads.size());
 
         daemon.instance("ws", "container", "Running", Map.of(
-                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                Metadata.BUILD_SOURCE, built.toJson()));
 
         // Run the off-thread reload (leaving UI thread, as fullReloadRunner's virtual thread does).
         dev.incusspawn.util.UiThread.leaving(reloads.removeFirst()).run();
