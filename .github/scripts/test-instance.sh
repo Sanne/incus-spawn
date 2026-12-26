@@ -301,13 +301,13 @@ echo "[7] npm Install (Proxy + Cache)"
 assert "install nodejs/npm through proxy" \
     retry_dnf_outage dnf install -y -q nodejs npm
 assert "npm install a package through proxy" \
-    bash -c "cd /tmp && rm -rf npm-test && mkdir npm-test && cd npm-test && \
+    bash -o pipefail -c "cd /tmp && rm -rf npm-test && mkdir npm-test && cd npm-test && \
         npm init -y --silent >/dev/null 2>&1 && \
         npm install --prefer-online is-odd@3.0.1 2>&1 | tail -1"
 assert "installed package is usable" \
     bash -c "cd /tmp/npm-test && node -e 'require(\"is-odd\")'"
 assert "npm install scoped package through proxy" \
-    bash -c "cd /tmp/npm-test && \
+    bash -o pipefail -c "cd /tmp/npm-test && \
         npm install --prefer-online @sindresorhus/is@5.6.0 2>&1 | tail -1"
 rm -rf /tmp/npm-test
 echo ""
