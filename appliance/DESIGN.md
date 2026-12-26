@@ -68,6 +68,7 @@ Both were measured under QEMU against the shipped kernels. The reason this is wo
 - **Console**: HVC (hvc0, `isx-vm`) shared; serial 8250 (ttyS0) on x86_64 only, AMBA PL011 (ttyAMA0) on aarch64 only. No virtual terminals (`CONFIG_VT=n`) -- there is no display adapter or keyboard, so VT could only bind the dummy console while publishing 64 unusable `/dev/tty0..63` nodes and dragging in the input core that `drivers/tty/Kconfig` selects with it. Every boot path passes an explicit `console=`.
 - **Block**: loop devices (Incus btrfs storage pool)
 - **Memory**: compaction, migration and swap, and transparent huge pages in `madvise` mode (#2858). Only memory a process marks with `madvise(MADV_HUGEPAGE)` gets huge pages, as a JVM started with `-XX:+UseTransparentHugePages` marks its heap; every other process keeps 4 KB pages. `always` would give them to every process, with the resident growth and the compaction stalls under memory pressure that come with that, so it is not the default; Fedora's own kernel makes the same choice. The VM base image's kernel reads this fragment too, so a VM instance has them the same way once its base image is built from a commit that includes it. What they cost the kernel image, and that they apply only to marked memory, are measured in docs/dev/PERFORMANCE-NOTES.md "Transparent huge pages: the kernel, and JVM builds on Linux". No tool or template turns the JVM flag on, since on a Linux host it bought a build little or nothing for more compaction and a higher peak RSS (the same section).
+- **Memory pressure**: the multi-gen LRU, on from boot, for its thrash guard, and pressure-stall information (PSI). See [When the VM runs out of memory](#when-the-vm-runs-out-of-memory).
 - **System**: POSIX timers, file locking, BPF JIT, audit
 
 **Stripped at compile time**:
@@ -161,7 +162,7 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 2. Remount root with `noatime,commit=300,compress=zstd:1,discard=async`
 3. Set hostname
 4. Apply sysctl settings (IP forwarding for Incus bridge NAT)
-5. Enable the swap disk (`/dev/vdb`, `mkswap` on first boot, and again when `swapon` refuses a torn header), discarding its old pages once (`swapon --discard=once`), when the disk is attached: both isx backends attach it, CI's `vm.sh` test boot does not
+5. Enable the swap disk (`/dev/vdb`, `mkswap` on first boot, and again when `swapon` refuses a torn header), discarding its old pages once (`swapon --discard=once`), when the disk is attached: both isx backends attach it, CI's `vm.sh` test boot does not; then set the thrash guard ([When the VM runs out of memory](#when-the-vm-runs-out-of-memory))
 6. Mount the data disk (`/dev/vdc`, `mkfs.btrfs` on first boot) on `/var/lib/incus` with the root disk's options, then grow it to the device size, when the disk is attached (as for swap); then keep its reserve (`/var/lib/incus/.isx-reserve`, 1 GiB, `fallocate`d and never written): deleted when under 2 GiB is free, so `incusd` can start on a full disk, and made again once 6 GiB is free (#2555, design/storage.md "A full disk is refused before it happens")
 7. Bring up loopback and DHCP on the first network interface (`udhcpc`)
 8. Seed clock from kernel cmdline (`isx.time`) and start `qemu-ga` for the host's `guest-set-time`
@@ -335,6 +336,43 @@ isx boots the appliance only under `isx-vm`, on macOS.
 On Linux it runs under QEMU from `vm.sh`, `test-boot.sh` and CI, each with its own command line.
 `VmManager`'s QEMU backend was removed in #1695; see the root design/macos-and-vms.md "A Linux appliance mode".
 
+## When the VM runs out of memory
+
+All instances share the VM's RAM and swap.
+When together they keep using more than its RAM, the VM can spend its time swapping: every process is alive, and hardly any makes progress.
+On 2026-12-23 that lasted about 15 minutes (#3562), and the kernel's OOM killer did not end it, since there was still swap to use.
+
+So the kernel ends one process instead (#3565, decided by Sanne: "end one").
+It is built with the multi-gen LRU (`CONFIG_LRU_GEN`, `CONFIG_LRU_GEN_ENABLED`), and `rcS` writes a time to `/sys/kernel/mm/lru_gen/min_ttl_ms`.
+While the kernel reclaims memory and finds that it could only take pages used within that time, it calls the OOM killer, which picks by memory use.
+It repeats until what is left fits.
+
+- **It does not fire while any instance still has older pages to reclaim.**
+  An idle instance's memory goes to swap first, and nothing is killed for it.
+  The daemons' protected memory does not count, so it does not hold the guard back ([The daemons' memory](#the-daemons-memory)).
+- **It does not end every stall.**
+  Memory that goes through swap more slowly than that time leaves pages that count as old, and the VM swaps on.
+  How fast it goes depends on the VM's RAM and on the disk, so the value has to fit both.
+  A larger value covers more of these, and kills sooner in a spike that swap would have absorbed.
+- **The value is provisional until it is measured on a Mac.**
+  In an emulated VM with 2 GiB of RAM and slow swap it ended the worst of the stall each time, and the kernel documentation's suggestion, 1000 ms, never did (docs/dev/PERFORMANCE-NOTES.md "The Mac's VM out of memory, under emulation").
+  It also killed while nearly all of the swap was free, so there it gave swap little chance to absorb a spike.
+  `bench/vm-thrash.sh` repeats the measurement.
+- **What it gives up**: a build is killed, and its work lost, where it might have finished after a long wait.
+  The process killed is a large one, not necessarily the one that caused the overload.
+  It is never one of the VM's own daemons, except `incusd` ([The daemons' memory](#the-daemons-memory)).
+  `incusd` is small beside a build, but it was killed once in an emulated VM whose other processes were all smaller, and nothing starts it again before the VM restarts.
+- **Alternatives**: ending nothing, which keeps every build and leaves every instance stuck for as long as the overload lasts; a daemon such as `systemd-oomd` in the appliance, one more process that has to run while the VM thrashes.
+
+PSI (`CONFIG_PSI`) adds `/proc/pressure/` and each cgroup's `memory.pressure`, which say how long processes waited for memory.
+The agent's `load` verb reports the VM's figure as `pressure`, from which `isx doctor` tells a VM short of memory from a broken tunnel (design/macos-and-vms.md "An overloaded VM is not a broken tunnel").
+With them, `systemd-oomd` also starts in the instances, where Fedora enables it but its unit asks for `/proc/pressure/memory`.
+It does not kill anything there: no unit in the base image sets `ManagedOOMSwap=` or `ManagedOOMMemoryPressure=`, and Fedora's `systemd-oomd-defaults`, which does, is not installed.
+That is as on a Linux host, whose kernel has PSI.
+
+The VM base image's kernel reads the same fragment, so a VM instance gets the multi-gen LRU and PSI once its base image is built from it, as Fedora's own kernel has them.
+The guard stays off there, since only the appliance's `rcS` sets it.
+
 ## VM Management (`vm.sh`)
 
 Lifecycle script with subcommands: `start`, `stop`, `status`, `console`.
@@ -435,7 +473,7 @@ Runs `isx` and `isx-proxy` in their macOS roles against the appliance, from the 
 2. Storage pool `cow` exists
 3. Bridge `incusbr0` exists
 4. The default profile has a root disk and a NIC
-5. The inotify instance limit took
+5. The inotify instance limit took, the thrash guard is on (the multi-gen LRU and `min_ttl_ms`), and memory pressure is reported, for the VM and per cgroup
 6. The nft `bridge` family is available (`nft add table bridge ...`), so `security.ipv4_filtering` can be enforced. Without it Incus fails every filtered start and isx silently falls back to no filtering, which nothing else here would notice (#905). A `ct state` rule is accepted in that family (bridge conntrack), which the proxy-only ACL's chains need (#1137); and bridged frames skip iptables (the kernel has no bridge netfilter, so `bridge-nf-call-iptables` does not exist), so that ACL sees the gateway's 443 before the DNAT to the host
 7. The daemons are in `isx-system/daemons` with their OOM scores, and `isx-system` has a `memory.min`. A container starts, from an image of the appliance's own busybox so that nothing is fetched; its init is outside that cgroup, its init and a process of `incus exec` have an OOM score of 0, and it may swap beside a memory limit ([The daemons' memory](#the-daemons-memory))
 8. On the local socket, requests are served next to connections that sent nothing or 7 bytes, alone and eight at once, well inside incusd's 3 s initial-read deadline; incusd closes those connections near the deadline; and a request completed 1 s after its first bytes is still served (#1313). It prints `/etc/isx-incus` first, and adds about 16 s to a test boot

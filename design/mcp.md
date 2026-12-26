@@ -517,6 +517,7 @@ Output is bounded to the tail (`TailBuffer`), which is about the size of a tool 
 
 **Tasks run as systemd units in the guest.**
 `exec(background)` and `delegate` start a transient unit (`sudo -n systemd-run`, each run `isx-task-<id>-<n>`) writing into `~/.isx-mcp/tasks/<id>/`.
+When the kernel kills one of its processes for memory, the rest of the run goes on (`OOMPolicy=continue`): systemd's default would end an agent together with the build it started, before it could report the failure or try again.
 They outlive the call, the connection and the session's process; only destroying the instance ends them, and a person can inspect one with `isx shell`.
 The files and the unit are the task's state: nothing about a task is kept on the host beyond which session owns it.
 Instructions and prompts arrive on stdin and run scripts as base64, so nothing an agent sends is interpolated into a shell.
