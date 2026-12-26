@@ -147,6 +147,13 @@ public final class Metadata {
      * directory was not the user's alone; the first start that finds it so adds the device again (#1821).
      */
     public static final String ZMX_WITHHELD = PREFIX + "zmx-withheld";
+    /**
+     * Set on a template once untrusted code ran in it, by a build or an update that did not mount
+     * the shared DNF cache for that reason (#3744). Every copy keeps it, as it keeps what that code
+     * left behind, so a later update or a build on top does not mount the cache either; see
+     * {@code DnfCacheDevice.allowedFor}.
+     */
+    public static final String DNF_CACHE_WITHHELD = PREFIX + "dnf-cache-withheld";
     /** Prefix of the per-namespace credential account selection; see {@link #accountKey}. */
     public static final String ACCOUNT_PREFIX = PREFIX + "account.";
     /** Prefix of who chose each namespace's pinned account; see {@link #accountOriginKey}. */

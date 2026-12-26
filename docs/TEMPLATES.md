@@ -78,6 +78,8 @@ Add your own templates as YAML files in `~/.config/incus-spawn/images/` (user-le
 A project-local template is one that a cloned repository ships in `.incus-spawn/`.
 You can also point to external directories via `searchPaths` in `config.yaml` (see [Search paths](CONFIGURATION.md#search-paths-for-templates-and-tools)).
 
+A project-local template does not use the package cache that your own templates share, so its builds and updates download their packages again each time.
+
 isx ignores a key it does not know, such as `repo:` written for `repos:`, and prints a warning that names where the key is and which key you probably meant.
 
 ## Managing templates from the CLI

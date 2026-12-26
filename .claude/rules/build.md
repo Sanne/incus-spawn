@@ -124,11 +124,12 @@ A new build path or a new end of one does the same; `GuestFlushesTest` pins the 
 `isx update-all` and `isx project update` drop the guest's flushes from their `dnf update` on (`GuestUpdate.system`), for every command they then run as root (#3207).
 They give the guest's flushes back with `GuestUpdate.restoreFlushes` once every step succeeded, so the copy is swapped in only after it (`UpdateAllCommandTest`, `ProjectCommandTest`).
 
-**Shared DNF cache volume**: builds of **both** instance types mount the `dnf-cache` custom volume at `/var/cache/libdnf5` (`mountDnfCache`) -- containers via bind mount, VMs via virtiofs.
+**Shared DNF cache volume**: trusted builds of **both** instance types mount the `dnf-cache` custom volume at `/var/cache/libdnf5` (`mountDnfCache`) -- containers via bind mount, VMs via virtiofs.
 Do not reintroduce a VM exclusion: without the volume every VM build re-downloads full repo metadata.
-`isx update-all` and `isx project update` mount it in their copy too (`GuestUpdate.attachDnfCache`), so the invariants below bind an update step as they bind a build's.
-An update detaches it whatever its attach reported, and never swaps in a copy that still has the device (`UpdateAllCommandTest`, `ProjectCommandTest`).
-Two invariants protect the volume, which every build shares: (1) the volume is attached before the build instance starts (`attachDnfCache`), so a VM's incus-agent has mounted it before the first dnf run (no polling), and `unmountDnfCache` unmounts in the guest *before* `deviceRemove`; (2) `cleanCaches` must never `dnf clean`/`rm -rf` the cache path while it is a mount point in the build instance -- cleaning through a live mount would wipe the volume for every later build.
+`isx update-all` mounts it in its copy of a trusted template too (`GuestUpdate.attachDnfCache`), so the invariants below bind an update step as they bind a build's.
+Never mount it in an instance that runs a project's code or was copied from one that did (#3744): say so with `attachDnfCache`'s `untrusted`, which marks the instance `Metadata.DNF_CACHE_WITHHELD` instead, and never clear that mark (`DnfCacheUntrustedBuildTest`, `UpdateAllCommandTest`, `ProjectCommandTest`).
+An update detaches it whatever its attach reported, and never swaps in a copy that still has the device (`UpdateAllCommandTest`).
+Two invariants protect the volume, which every trusted build shares: (1) the volume is attached before the build instance starts (`attachDnfCache`), so a VM's incus-agent has mounted it before the first dnf run (no polling), and `unmountDnfCache` unmounts in the guest *before* `deviceRemove`; (2) `cleanCaches` must never `dnf clean`/`rm -rf` the cache path while it is a mount point in the build instance -- cleaning through a live mount would wipe the volume for every later build.
 The check is per-instance and that is sufficient: another build attaching the volume to *its* instance cannot make it a mount point here.
 `BuildCommandTest` covers both invariants (the cleanup guard by running the real script against stubbed `mountpoint`/`dnf`).
 The volume is an idmapped mount (`DnfCacheDevice.VOLUME_CONFIG`, #2817): never create or attach it without `security.shifted=true`, or Incus shifts its files for one container and refuses to start any other whose ID mapping differs.

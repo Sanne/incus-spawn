@@ -431,6 +431,7 @@ Their host-resources and `file://` base images are confined to the project on re
 Their local skill sources, a project-local tool's included, are confined the same way at build (`HostResourceSetup.confinedSkillSource`, #2354).
 Their `image_url` may only replace an image their own project imported (the `incus-spawn.project` image stamp, which fails closed).
 Their repos never get host checkout mounts or host-side clones.
+Their builds and updates never mount the shared DNF cache, nor do those of a template their code ran in (design/templates.md "DNF cache sharing").
 Their `gui: true` is never a branch default (GUI hands over the host's GPU and its Wayland and audio sockets; `--gui` still can).
 For every definition, `DownloadCache.download()` is `http(s)`-only and refuses loopback and link-local hosts on every redirect hop, and no `prime` runs while any host checkout is mounted.
 A new capability that reaches host state outside the project needs the same gate.
