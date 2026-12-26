@@ -2162,10 +2162,10 @@ public class Tui {
         }
         var bridge = BridgeRead.of(incus);
         // The proxy is read off the UI thread too (#3363), and the dialog stays open meanwhile
-        actWhenRead(() -> proxyStatus(bridge, config), status -> {
+        actWhenRead(() -> proxyRead(bridge, config), proxy -> {
             // A field changed while the proxy was read is checked again, so the dialog's is what is branched
             if (!checked.equals(checkedBranch())) confirmBranch(config, tui);
-            else if (!proxyBlocks(status)) confirmBranch(config, checked, bridge, tui);
+            else if (!proxyBlocks(proxy)) confirmBranch(config, checked, bridge, tui);
         }, "Failed to check the proxy: ");
     }
 
@@ -2802,8 +2802,8 @@ public class Tui {
         if (key.isChar('y') || key.isChar('Y') || key.isKey(KeyCode.ENTER)) {
             // The confirmation stays up while the proxy is read, off the UI thread (#3363)
             var source = branchSourceName;
-            actWhenRead(() -> proxyStatus(BridgeRead.of(incus), null), status -> {
-                if (proxyBlocks(status)) {
+            actWhenRead(() -> proxyRead(BridgeRead.of(incus), null), proxy -> {
+                if (proxyBlocks(proxy)) {
                     if (mode == Mode.ERROR) return;
                     if (proxyRestart.running()) deferredBuildForBranch = true;
                     mode = Mode.BROWSE;
@@ -5843,21 +5843,32 @@ public class Tui {
         return proxyStatus;
     }
 
+    /** The proxy's status, and whether restarting its service can help, which may ask the service manager. */
+    private record ProxyRead(ProxyHealthCheck.ProxyStatus status, boolean restartCanHelp) {}
+
+    /** {@link #proxyStatus} and what {@link #proxyBlocks} needs beside it, off the UI thread. */
+    private ProxyRead proxyRead(BridgeRead bridge, SpawnConfig config) {
+        var status = proxyStatus(bridge, config);
+        return new ProxyRead(status, status != ProxyHealthCheck.ProxyStatus.RUNNING
+                && ProxyHealthCheck.serviceRestartCanHelp(status));
+    }
+
     /**
      * Reads the proxy off the UI thread, then on it runs {@code act} when the proxy lets an action
      * go ahead, or says why not, as {@link #proxyBlocks} does.
      */
     private void whenProxyServes(Runnable act) {
-        actWhenRead(() -> proxyStatus(BridgeRead.of(incus), null), status -> {
-            if (!proxyBlocks(status)) act.run();
+        actWhenRead(() -> proxyRead(BridgeRead.of(incus), null), proxy -> {
+            if (!proxyBlocks(proxy)) act.run();
         }, "Failed to check the proxy: ");
     }
 
     /**
-     * Whether a proxy in {@code proxyStatus} keeps an action from going ahead, saying why; on the
-     * UI thread, from {@link #proxyStatus}'s read. A proxy that is down is restarted in the background.
+     * Whether the proxy keeps an action from going ahead, saying why; on the UI thread, from
+     * {@link #proxyRead}'s read. A proxy that is down is restarted in the background.
      */
-    private boolean proxyBlocks(ProxyHealthCheck.ProxyStatus proxyStatus) {
+    private boolean proxyBlocks(ProxyRead proxy) {
+        var proxyStatus = proxy.status();
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) return false;
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.WAITING_FOR_DNS) {
             setStatusMessage("Proxy running, waiting to set up DNS");
@@ -5867,7 +5878,7 @@ public class Tui {
             setStatusMessage("Restarting the proxy");
             return true;
         }
-        if (ProxyHealthCheck.serviceRestartCanHelp(proxyStatus)) {
+        if (proxy.restartCanHelp()) {
             proxyRestartStatus = null;
             setStatusMessage(proxyStatus == ProxyHealthCheck.ProxyStatus.STALE_GATEWAY
                     ? "Proxy on an old bridge address: restarting its service"
@@ -5958,10 +5969,10 @@ public class Tui {
      * What a step of {@link #whenShellReady} found: the proxy's status (the first step's; null for an
      * airgapped instance), or why Incus failed, or that the instance no longer exists.
      */
-    private record ShellReadiness(ProxyHealthCheck.ProxyStatus proxy, String incusFailure, boolean gone) {
+    private record ShellReadiness(ProxyRead proxy, String incusFailure, boolean gone) {
         static final ShellReadiness READY = new ShellReadiness(null, null, false);
 
-        static ShellReadiness of(ProxyHealthCheck.ProxyStatus proxy) {
+        static ShellReadiness of(ProxyRead proxy) {
             return new ShellReadiness(proxy, null, false);
         }
     }
@@ -5985,7 +5996,7 @@ public class Tui {
         try {
             var networkModeStr = incus.configGet(target.name(), Metadata.NETWORK_MODE);
             if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return ShellReadiness.READY;
-            return ShellReadiness.of(proxyStatus(BridgeRead.of(incus), null));
+            return ShellReadiness.of(proxyRead(BridgeRead.of(incus), null));
         } catch (IncusException e) {
             return failed(target, e);
         }
