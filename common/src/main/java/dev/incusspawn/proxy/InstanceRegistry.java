@@ -378,6 +378,24 @@ public final class InstanceRegistry {
         return instance == null ? null : callerOf(current, instance);
     }
 
+    /**
+     * The running address owners of one listing.
+     *
+     * @param listed whether the last listing succeeded: without one, or after one that failed, an
+     *               instance missing from {@code instances} may be running all the same
+     */
+    public record Running(boolean listed, java.util.Collection<InstanceAccounts> instances) {}
+
+    /**
+     * Every running instance that owns its address, and whether the listing that says so can be
+     * relied on, both from one snapshot. One whose address another running instance claims too is
+     * left out, as everywhere here ({@link #owner}). Non-blocking.
+     */
+    public Running runningInstances() {
+        var current = snapshot;
+        return new Running(current.view() != 0 && !current.listingFailed(), current.parsed().runningByName().values());
+    }
+
     /** {@code instance} as {@code current} has it, with its incarnation and view from the same listing. */
     private static Caller callerOf(Snapshot current, InstanceAccounts instance) {
         return new Caller(instance, current.parsed().incarnationByName().getOrDefault(instance.instanceName(), ""),

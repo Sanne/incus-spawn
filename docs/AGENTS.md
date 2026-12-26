@@ -449,6 +449,11 @@ A `--proxy-only` instance reaches Google only through the proxy, so sign in from
 Sign in only from an instance on the Google account.
 On Linux, the proxy does not keep a sign-in made on an API key account, so Google's real tokens would stay in that instance.
 
+An instance on a Google account can use no other Google login.
+The proxy refuses one, such as `gcloud auth login`, because it would put Google's real tokens in the instance.
+To use one, first move the instance to an API key account, as below.
+On macOS, it refuses these logins in every instance while one on a Google account runs.
+
 #### Changing an instance's account
 
 `isx account set <instance> gemini=<account>` moves `agy` between an API key account and a Google account in place.
