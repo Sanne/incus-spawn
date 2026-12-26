@@ -1580,8 +1580,8 @@ class DelegationToolsTest {
     void codexSkillIsCheckedForReadabilityNotOpenedReadWrite() throws Exception {
         addCodexTemplates();
         structured(call("delegate", "{\"template\":\"tpl-codex\",\"instruction\":\"\",\"skill\":\"review\"}"));
-        var check = TaskScripts.isReadableFile("$HOME/.agents/skills/review/SKILL.md");
-        assertTrue(backend.scripts.contains(check), backend.scripts.toString());
+        var check = TaskScripts.isReadableFile("/home/agentuser/.agents/skills/review/SKILL.md");
+        assertTrue(backend.scripts.contains(check), "where the build installs it, whatever HOME a profile sets: " + backend.scripts);
     }
 
     @Test
