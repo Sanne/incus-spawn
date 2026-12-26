@@ -303,6 +303,12 @@ Enable lingering with `mkdir -p /var/lib/systemd/linger && touch /var/lib/system
 `loginctl enable-linger` fails during the build, and isx warns about it when it loads the tool.
 The built-in `podman` and `headroom` tools do both.
 
+Create files in agentuser's home in `run_as_user`, so they need no `chown`.
+A `chown -R` in `run` fails the build when a template mounts a read-only host resource below that directory, since the mount cannot be owned.
+Where `run` must create the files, name each one in a `chown` without `-R`.
+
+`isx tools validate` warns about a `chown -R` of the home or of a hidden directory in it, such as `~/.config`.
+
 #### Environment Variables
 
 Environment variables support four merge strategies:

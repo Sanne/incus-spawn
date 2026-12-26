@@ -173,6 +173,11 @@ The reasons:
   It then chowns everything except mount points (which belong to the host), and sets the home to the `0700` that `useradd -m` would have given it (a directory created by a mount is `0755`).
   The chown is `Container.chownOutsideMounts`, which skips a mount point by asking `mountpoint -q`, so a bind mount from the same filesystem is skipped too, where `find -xdev` would visit it.
   A tool's `Container.chown` of its config directory falls back to it when `chown -R` fails, since a read-only host resource can sit under `~/.claude` or another agent's directory; a failure outside the mounts still fails the build.
+  A YAML tool's steps are plain shell and do not reach that fallback, so `ToolDefValidator.ownsHomeRecursively` warns on a `chown -R` of the home or a hidden directory in it, where a template mounts configuration (#3705).
+  It holds the built-in YAML tools through `ToolDefValidationTest`, and a user's through `isx tools validate`.
+  The loader does not repeat it, unlike the `loginctl` one (design/templates.md "logind is opt-in per tool"): that step fails every build, this one only a build with such a mount.
+  This gives up what a pattern cannot see, such as a path in a variable, and a tool's own visible directory (`~/actions-runner`), where a mount is unlikely and a recursive chown of an unpacked download is right.
+  **Alternatives:** a helper command that steps call (something to install in every build and to keep working for users' tools, when creating the files in `run_as_user` needs no chown at all); no check (the kind was fixed three times, #2781, #3119 and #3697).
   The `claude` tool's link of `~/.claude/skills` to `~/.agents/skills` tries the same first, and only when that fails on a `~/.agents` that is itself a mount point does it leave that mount alone.
   It does not create anything in it or change its owner, so a read-only one does not fail the build.
   On a fresh home this does exactly what `useradd -m` plus `chown -R` did.

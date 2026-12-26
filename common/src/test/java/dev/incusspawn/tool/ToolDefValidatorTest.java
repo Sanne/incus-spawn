@@ -2,6 +2,8 @@ package dev.incusspawn.tool;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -144,6 +146,51 @@ class ToolDefValidatorTest {
                     mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/agentuser
                 """);
         assertFalse(ToolDefValidator.validate(file).hasWarnings());
+    }
+
+    /** A read-only host resource mounted below the path cannot be owned, and the build stops (#3705). */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "mkdir -p /home/agentuser/.config/x && chown -R agentuser:agentuser /home/agentuser/.config",
+            "chown -hR agentuser: '/home/agentuser/.ssh'",
+            "chown agentuser /home/agentuser/.config/x --recursive",
+            "chown -R agentuser:agentuser /home/agentuser",
+            "chown -R agentuser:agentuser /opt/x /home/agentuser/.config && true",
+            "chown -R \\\n  agentuser:agentuser \\\n  /home/agentuser/.config"})
+    void owningTheHomeRecursivelyWarns(String step) {
+        var warnings = ToolDefValidator.ownsHomeRecursively(toolRunning(step));
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("'chown -R' on /home/agentuser"), warnings.getFirst());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "chown -h agentuser:agentuser /home/agentuser/.config /home/agentuser/.config/x",
+            "chown agentuser:agentuser /home/agentuser/.config; ls -R /home/agentuser/.config",
+            "# not chown -R agentuser:agentuser /home/agentuser/.config",
+            "chown -R agentuser:agentuser /home/agentuser/.config 2>/dev/null || true",
+            "chown -R agentuser:agentuser /home/agentuser/actions-runner",
+            "chown -R agentuser:agentuser /home/agentuser-old",
+            "chown -R agentuser:agentuser /opt/x"})
+    void anyOtherChownDoesNotWarn(String step) {
+        assertEquals(List.of(), ToolDefValidator.ownsHomeRecursively(toolRunning(step)));
+    }
+
+    @Test void validationReportsARecursiveChownOfTheHome() {
+        var result = ToolDefValidator.validate("""
+                name: owner
+                run:
+                  - chown -R agentuser:agentuser /home/agentuser/.config
+                """, "owner.yaml");
+        assertEquals(List.of(), result.errors());
+        assertEquals(1, result.warnings().size(), result.warnings().toString());
+    }
+
+    private static ToolDef toolRunning(String step) {
+        var def = new ToolDef();
+        def.setName("owner");
+        def.setRun(List.of(step));
+        return def;
     }
 
     @Test void borrowedNamespaceDoesNotNeedItsOwnPlaceholderDeclaration(@TempDir Path dir) throws Exception {

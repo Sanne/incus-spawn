@@ -23,6 +23,7 @@ A tool whose parameter names something of another, as a model names its provider
   A `files:` entry's `mode:` is `chmod`ed after the write and the `chown`; `ToolDefValidator.invalidFileModes` refuses anything but three octal digits (so no setuid, setgid or sticky bit) and a mode on a `merge: json` entry (#3287).
   The base image ships no system bus, so logind is opt-in per tool (#1520): a tool that lingers or installs a systemd user unit lists `dbus-broker` and `systemd-pam` in `packages:` and writes `/var/lib/systemd/linger/agentuser` directly (podman, headroom); `loginctl enable-linger` fails at build time, and `ToolDefValidator.lingersThroughLoginctl` warns on it, from the loader too.
   `ToolDefValidationTest` checks the built-ins.
+  A step never runs `chown -R` on the home or a hidden directory in it, where a template may mount a read-only host resource: create the files in `run_as_user`, or name each path (`ToolDefValidator.ownsHomeRecursively`, #3705); a Java tool uses `Container.chown`.
   Environment variables are declared via `env:` entries and collected centrally by `GuestProvisioning.writeEnvFile()`.
 - **Java tools** (classes implementing `ToolSetup`, listed in `ToolDefLoader.CDI_TOOLS`): for tools needing programmatic logic (`ClaudeSetup`, `CodexSetup`, `CopilotSetup`, `GhSetup`, `GhEnterpriseSetup`, `PiSetup`, `BobSetup`, `GeminiSetup`, `OpencodeSetup`, `AntigravitySetup`).
   Declare env vars via `envEntries(Map<String,String>)` method.
