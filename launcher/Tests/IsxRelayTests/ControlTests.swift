@@ -3,12 +3,6 @@ import Foundation
 import IsxRelay
 import XCTest
 
-#if canImport(Glibc)
-private let stream = Int32(SOCK_STREAM.rawValue)
-#else
-private let stream = SOCK_STREAM
-#endif
-
 /// The verbs the server was asked, from its thread and the test's.
 private final class Asked: @unchecked Sendable {
     private let lock = NSLock()
@@ -19,40 +13,20 @@ private final class Asked: @unchecked Sendable {
 
 /// `Control.serve` on a socket of its own, from `init` to `close`.
 private final class ControlServer {
-    private let directory: String
-    private let path: String
-    private let listener: Int32
-    /// Signalled when `serve` returns.
-    private let served = DispatchSemaphore(value: 0)
+    private let server: TestServer
 
     init(respond: @escaping @Sendable (String) -> Control.Reply) throws {
-        var template = Array("/tmp/isx-control-XXXXXX".utf8CString)
-        guard mkdtemp(&template) != nil else { throw RelayError.system(call: "mkdtemp", path: "/tmp", errno: errno) }
-        directory = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-        path = directory + "/control.sock"
-        listener = try Relay.listen(at: path)
-        let listener = self.listener, served = self.served
-        Thread.detachNewThread {
-            Control.serve(listener: listener, respond: respond)
-            served.signal()
-        }
+        server = try TestServer("control") { Control.serve(listener: $0, respond: respond) }
     }
 
     func connected() throws -> Int32 {
-        let client = socket(AF_UNIX, stream, 0)
-        guard client >= 0, connectSocket(client, to: path) else {
-            throw RelayError.system(call: "connect", path: path, errno: errno)
-        }
+        let client = try server.connected()
         var limit = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         return client
     }
 
-    func close() {
-        XCTAssertTrue(closeListener(listener, at: path, served: served), "serve() still runs after its listener closed")
-        unlink(path)
-        rmdir(directory)
-    }
+    func close() { server.close() }
 }
 
 final class ControlTests: XCTestCase {
