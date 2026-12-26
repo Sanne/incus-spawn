@@ -143,8 +143,8 @@ final class GuestFlushes {
         // pool's filesystem; in a VM, the guest kernel's sync ends in a flush of its disks.
         // A package the template asks for stays, though this build installed it first
         var remove = installed && !asksForLibrary(requested);
-        // With the copy dnf kept of it: an update's cache is the template's own (#3207), never the
-        // build's shared volume, left alone should a VM's unmount not have happened yet
+        // With the copy dnf kept of it when the shared cache volume was not mounted, left alone
+        // should a VM's unmount not have happened yet
         var script = (remove ? "rpm -e --quiet " + PACKAGE + " 2>/dev/null; mountpoint -q "
                 + GuestProvisioning.DNF_CACHE_PATH + " || rm -f "
                 + GuestProvisioning.DNF_CACHE_PATH + "/*/packages/" + PACKAGE + "-*.rpm; " : "")

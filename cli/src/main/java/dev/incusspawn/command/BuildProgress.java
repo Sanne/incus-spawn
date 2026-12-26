@@ -271,19 +271,31 @@ final class BuildProgress {
     }
 
     /**
-     * Shared dnf options that do not depend on the host: keep the download cache,
-     * cap metadata refresh, and skip docs. {@code max_parallel_downloads} is added
-     * at run time in {@link #dnfCommand} from {@link CpuInfo#logicalCores()} so the
+     * Shared dnf options that do not depend on the host: keep the download cache and
+     * cap metadata refresh. {@code max_parallel_downloads} is added at run time in
+     * {@link #dnfUpdateCommand} from {@link CpuInfo#logicalCores()} so the
      * native image never bakes the builder's core count into the image heap.
      */
     private static final String[] DNF_STATIC_OPTS = {
             "--setopt=keepcache=true",
             "--setopt=metadata_expire=3600",
-            "--setopt=tsflags=nodocs",
     };
 
-    /** Build a full {@code dnf} command line: {@code dnf <shared opts> <rest>}. */
+    /** What a build adds to them: its packages come without their docs. */
+    private static final String DNF_NO_DOCS = "--setopt=tsflags=nodocs";
+
+    /** Build a full {@code dnf} command line: {@code dnf <shared opts> <rest>}, without the packages' docs. */
     static String[] dnfCommand(String... rest) {
+        var cmd = new ArrayList<>(List.of(dnfUpdateCommand(rest)));
+        cmd.add(1, DNF_NO_DOCS);
+        return cmd.toArray(String[]::new);
+    }
+
+    /**
+     * {@link #dnfCommand} for updating a template, which may hold docs its own steps installed: it
+     * leaves docs alone, since an upgrade without them deletes those the old version installed.
+     */
+    static String[] dnfUpdateCommand(String... rest) {
         var cmd = new ArrayList<String>(1 + DNF_STATIC_OPTS.length + 1 + rest.length);
         cmd.add("dnf");
         cmd.addAll(List.of(DNF_STATIC_OPTS));
@@ -300,11 +312,22 @@ final class BuildProgress {
      * {@link GuestFlushes#INSTALL} that stay build-time constants.
      */
     static String[] dnfStaticCommand(String... rest) {
-        var cmd = new ArrayList<String>(1 + DNF_STATIC_OPTS.length + rest.length);
+        var cmd = new ArrayList<String>(2 + DNF_STATIC_OPTS.length + rest.length);
         cmd.add("dnf");
         cmd.addAll(List.of(DNF_STATIC_OPTS));
+        cmd.add(DNF_NO_DOCS);
         cmd.addAll(List.of(rest));
         return cmd.toArray(String[]::new);
+    }
+
+    /** Drops the metadata a failed dnf command may have read stale, before its retry as {@link #refreshing}. */
+    static final String DNF_CLEAN_METADATA = "dnf clean metadata";
+
+    /** {@code dnfCommand}, a whole {@code dnf} command line, reading its metadata afresh. */
+    static String[] refreshing(String... dnfCommand) {
+        var retry = new ArrayList<>(List.of(dnfCommand));
+        retry.add(1, "--refresh");
+        return retry.toArray(String[]::new);
     }
 
     /** dnf5's non-TTY per-step progress line, e.g.
@@ -347,12 +370,10 @@ final class BuildProgress {
         }
         // Metadata may be stale — clear it and retry once with --refresh.
         state.set(0, StepProgress.running("", "retrying with --refresh"));
-        container.sh("dnf clean metadata");
-        var retryArgs = new ArrayList<>(List.of(args));
-        retryArgs.add(1, "--refresh");
+        container.sh(DNF_CLEAN_METADATA);
         var retryLog = new StringBuilder();
         int retryCode = container.execLines(line -> onDnfLine(line, retryLog, state),
-                retryArgs.toArray(String[]::new));
+                refreshing(args));
         if (retryCode == 0) {
             state.set(0, StepProgress.done("succeeded after refresh"));
         } else {

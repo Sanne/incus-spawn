@@ -316,28 +316,38 @@ public class ProjectCommand extends BaseCommand {
 
         /** Runs the update's steps in {@code copy}, adding each that failed to {@code failedSteps}. */
         private static void runSteps(IncusClient incus, InstanceName copy, ProjectConfig projectConfig, List<String> failedSteps) {
-            var machineType = incus.machineType(copy.value());
-            var flushes = GuestUpdate.flushes(incus, copy.value(), machineType);
-            try (var credentials = BuildAccounts.project(incus, copy.value())) {
-                credentials.start(machineType);
-                // Every step below needs the network: without one, each would only fail the same way
-                if (!GuestUpdate.network(incus, copy.value(), machineType)) {
-                    failedSteps.add("network wait");
-                } else {
-                    if (!GuestUpdate.system(incus, copy.value(), flushes)) failedSteps.add("system update");
-                    // Update globally installed npm packages (coding tools, etc.)
-                    if (!NpmUpdate.run(incus, copy.value())) failedSteps.add("npm update");
-                    // Git fetch in all repos: no prime runs here, so no checkout moves (#3285)
-                    if (!GuestUpdate.gitRepos(incus, copy.value(), false)) failedSteps.add("git fetch");
+            // Attach the shared DNF cache before BuildAccounts.project reads the copy so its ETag is current
+            GuestUpdate.attachDnfCache(incus, copy);
+            boolean cacheDetached = false;
+            try {
+                var machineType = incus.machineType(copy.value());
+                var flushes = GuestUpdate.flushes(incus, copy.value(), machineType);
+                try (var credentials = BuildAccounts.project(incus, copy.value())) {
+                    credentials.start(machineType);
+                    // Every step below needs the network: without one, each would only fail the same way
+                    if (!GuestUpdate.network(incus, copy.value(), machineType)) {
+                        failedSteps.add("network wait");
+                    } else {
+                        if (!GuestUpdate.system(incus, copy.value(), flushes)) failedSteps.add("system update");
+                        // Before the project's own pre-build, which has no need of the volume every build shares
+                        cacheDetached = GuestUpdate.detachDnfCache(incus, copy, machineType);
+                        // Update globally installed npm packages (coding tools, etc.)
+                        if (!NpmUpdate.run(incus, copy.value())) failedSteps.add("npm update");
+                        // Git fetch in all repos: no prime runs here, so no checkout moves (#3285)
+                        if (!GuestUpdate.gitRepos(incus, copy.value(), false)) failedSteps.add("git fetch");
 
-                    // Re-run pre-build if config available
-                    if (projectConfig != null && !preBuild(incus, copy.value(), projectConfig.getPreBuild())) {
-                        failedSteps.add("pre-build");
+                        // Re-run pre-build if config available
+                        if (projectConfig != null && !preBuild(incus, copy.value(), projectConfig.getPreBuild())) {
+                            failedSteps.add("pre-build");
+                        }
                     }
+                    GuestUpdate.cleanCaches(incus, copy);
+                    // The last command in the guest before its cleanup: what the update wrote is on disk before the swap
+                    if (failedSteps.isEmpty() && !GuestUpdate.restoreFlushes(flushes)) failedSteps.add("flush to disk");
                 }
-                GuestUpdate.emptyTmp(incus, copy);
-                // The last command in the guest before its cleanup: what the update wrote is on disk before the swap
-                if (failedSteps.isEmpty() && !GuestUpdate.restoreFlushes(flushes)) failedSteps.add("flush to disk");
+            } finally {
+                // The credentials' close stopped the copy
+                if (!cacheDetached && !GuestUpdate.detachDnfCacheOnceStopped(incus, copy)) failedSteps.add("DNF cache detach");
             }
         }
 

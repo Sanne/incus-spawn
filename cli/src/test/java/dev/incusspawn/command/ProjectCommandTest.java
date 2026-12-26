@@ -204,9 +204,10 @@ class ProjectCommandTest {
         var update = new ProjectCommand.Update();
         update.name = NAME;
         assertEquals(0, update.update(incus, config("mvn install")));
-        // In the copy that replaces the template (#1760)
+        // In the copy that replaces the template (#1760), without the cache volume every build shares
+        order.verify(incus).deviceRemove(BUILD, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
         order.verify(incus).execInContainer(BUILD, "agentuser", "mvn install");
-        order.verify(incus).shellExec(BUILD, "sh", "-c", GuestUpdate.EMPTY_TMP_SCRIPT);
+        order.verify(incus).shellExec(BUILD, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
         order.verify(incus).stop(BUILD);
         order.verify(incus).rename(BUILD, NAME);
     }
@@ -268,7 +269,7 @@ class ProjectCommandTest {
 
         var order = inOrder(incus);
         order.verify(incus).shellExec(eq(BUILD), eq("sh"), eq("-c"), contains("mirrors.fedoraproject.org"));
-        order.verify(incus).shellExec(BUILD, "dnf", "update", "-y");
+        order.verify(incus).shellExec(BUILD, GuestUpdate.systemUpdateCommand());
     }
 
     /** #3207: as update-all's, the system update skips the guest's flushes, given back before the swap. */
@@ -285,7 +286,7 @@ class ProjectCommandTest {
 
         var order = inOrder(incus);
         order.verify(incus).configSet(BUILD, GuestFlushes.PRELOAD_KEY, GuestFlushes.LIBRARY);
-        order.verify(incus).shellExec(BUILD, "dnf", "update", "-y");
+        order.verify(incus).shellExec(BUILD, GuestUpdate.systemUpdateCommand());
         order.verify(incus).configUnset(BUILD, GuestFlushes.PRELOAD_KEY);
         order.verify(incus).shellExec(BUILD, "sh", "-c", "rpm -e --quiet libeatmydata 2>/dev/null; mountpoint -q /var/cache/libdnf5 || rm -f /var/cache/libdnf5/*/packages/libeatmydata-*.rpm; sync -f /");
         order.verify(incus).stop(BUILD);
@@ -598,5 +599,50 @@ class ProjectCommandTest {
         assertEquals(1, create(incus, config(null)));
         verify(incus).exists(PARENT);
         verifyNoMoreInteractions(incus);
+    }
+
+    @Test
+    void updateAttachesSharedDnfCacheAndDetachesBeforeCleanAndSwap() {
+        var incus = parentWhoseGuestAnswers(OK);
+        assertEquals(0, create(incus, config(null)));
+
+        var update = new ProjectCommand.Update();
+        update.name = NAME;
+        assertEquals(0, update.update(incus, config(null)));
+
+        var order = inOrder(incus);
+        order.verify(incus).deviceAdd(BUILD, dev.incusspawn.lifecycle.DnfCacheDevice.NAME, "disk",
+                "pool=default", "source=" + dev.incusspawn.lifecycle.DnfCacheDevice.NAME,
+                "path=" + GuestProvisioning.DNF_CACHE_PATH);
+        order.verify(incus).start(BUILD);
+        order.verify(incus).shellExec(BUILD, GuestUpdate.systemUpdateCommand());
+        order.verify(incus).deviceRemove(BUILD, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+        order.verify(incus).shellExec(BUILD, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
+        order.verify(incus).stop(BUILD);
+        assertFalse(incus.instanceMetadata(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
+    }
+
+    /** An attach whose answer was lost may still have reached Incus; a running copy may also refuse the removal. */
+    @Test
+    void aTemplateNeverKeepsTheCacheOfALostAttachOrABusyDetach() {
+        var incus = parentWhoseGuestAnswers(OK);
+        assertEquals(0, create(incus, config(null)));
+        doAnswer(inv -> {
+            inv.callRealMethod();
+            throw new IncusException("connection reset");
+        }).when(incus).deviceAdd(eq(BUILD), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+        doThrow(new IncusException("device busy")).doCallRealMethod()
+                .when(incus).deviceRemove(BUILD, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+
+        var update = new ProjectCommand.Update();
+        update.name = NAME;
+        assertEquals(0, update.update(incus, config(null)));
+
+        assertFalse(incus.instanceMetadata(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
+
+        doThrow(new IncusException("device busy"))
+                .when(incus).deviceRemove(BUILD, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
+        assertEquals(1, update.update(incus, config(null)), "a copy that keeps the device never replaces the template");
+        assertFalse(incus.instanceMetadata(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
     }
 }

@@ -114,7 +114,8 @@ isx's base images ship dnf5 without its plugins (#1736).
 The VM rootfs dependency install goes through `dnfCommand(...)` too, and is skipped when the resize tools are already present (the prebaked VM image ships them); `dnf copr enable`/`dnf clean` run plain `dnf` (the download/cache flags don't apply).
 On failure the step ends in its ✗, the end of dnf's output is one warning under it, and the exception carries all of it for the failure report.
 `runDnf` still retries once with `--refresh` on failure (the spinner shows "retrying with --refresh"). dnf has no built-in single-line progress mode -- `-q` would suppress the very lines we parse -- so consuming its native `[N/M]` output is the approach.
-Shared dnf flags are added by `dnfCommand(...)`: `keepcache`, `metadata_expire` and `tsflags=nodocs` from `DNF_STATIC_OPTS`, and `max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to speed the download phase; the rpm transaction itself is serial.
+Shared dnf flags are added by `dnfCommand(...)`: `keepcache` and `metadata_expire` from `DNF_STATIC_OPTS`, `tsflags=nodocs`, and `max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to speed the download phase; the rpm transaction itself is serial.
+A template update takes them from `dnfUpdateCommand(...)`, which leaves `nodocs` out: never add it there, since an upgrade with it deletes the docs a template's own steps installed.
 **A build's package installs skip the guest's flushes** (#2861, design/templates.md "Guest flushes in a template build").
 `runDnf` takes the build's `GuestFlushes`, whose first transaction preloads libeatmydata into every command isx then runs as root, through `environment.LD_PRELOAD` on the build instance.
 Every way a build ends calls `GuestFlushes.restore` as its last command in the guest, or `clearPreload` on an instance it keeps, so no template or instance a person uses keeps the preload.
@@ -124,6 +125,8 @@ They give the guest's flushes back with `GuestUpdate.restoreFlushes` once every 
 
 **Shared DNF cache volume**: builds of **both** instance types mount the `dnf-cache` custom volume at `/var/cache/libdnf5` (`mountDnfCache`) -- containers via bind mount, VMs via virtiofs.
 Do not reintroduce a VM exclusion: without the volume every VM build re-downloads full repo metadata.
+`isx update-all` and `isx project update` mount it in their copy too (`GuestUpdate.attachDnfCache`), so the invariants below bind an update step as they bind a build's.
+An update detaches it whatever its attach reported, and never swaps in a copy that still has the device (`UpdateAllCommandTest`, `ProjectCommandTest`).
 Two invariants protect the volume, which every build shares: (1) the volume is attached before the build instance starts (`attachDnfCache`), so a VM's incus-agent has mounted it before the first dnf run (no polling), and `unmountDnfCache` unmounts in the guest *before* `deviceRemove`; (2) `cleanCaches` must never `dnf clean`/`rm -rf` the cache path while it is a mount point in the build instance -- cleaning through a live mount would wipe the volume for every later build.
 The check is per-instance and that is sufficient: another build attaching the volume to *its* instance cannot make it a mount point here.
 `BuildCommandTest` covers both invariants (the cleanup guard by running the real script against stubbed `mountpoint`/`dnf`).
