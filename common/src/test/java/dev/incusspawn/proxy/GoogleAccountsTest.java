@@ -48,8 +48,9 @@ class GoogleAccountsTest {
         assertTrue(GoogleAccounts.isGoogleAccount(tree, "home"));
         assertFalse(GoogleAccounts.isGoogleAccount(tree, "work"));
         assertFalse(GoogleAccounts.isGoogleAccount(tree, "missing"));
-        assertEquals(Set.of("oauth2.googleapis.com", "www.googleapis.com", "daily-cloudcode-pa.googleapis.com",
-                "cloudcode-pa.googleapis.com"), GoogleAccounts.DOMAINS);
+        assertEquals(Set.of("oauth2.googleapis.com", "www.googleapis.com", "sts.googleapis.com",
+                "daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"), GoogleAccounts.DOMAINS,
+                "never accounts.google.com, which would open it to every --proxy-only instance");
     }
 
     @Test

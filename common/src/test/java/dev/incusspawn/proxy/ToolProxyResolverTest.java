@@ -350,7 +350,7 @@ class ToolProxyResolverTest {
         var taken = ToolProxyResolver.takenDomains(Map.of("gh", new ProxyOnly(gh)));
         var result = ToolProxyResolver.resolveDomains("develocity", List.of("${d}"), Map.of("d",
                 "github.com, api.github.com, raw.githubusercontent.com, api.anthropic.com, repo1.maven.org,"
-                        + " chatgpt.com, oauth2.googleapis.com, mcp.isx.internal, controller.internal, ge.example.com"),
+                        + " chatgpt.com, oauth2.googleapis.com, sts.googleapis.com, mcp.isx.internal, controller.internal, ge.example.com"),
                 taken);
         assertEquals(List.of("ge.example.com"), result);
     }
