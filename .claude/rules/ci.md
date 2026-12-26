@@ -227,13 +227,14 @@ Incus comes from `sudo .github/scripts/install-incus.sh [<package>...]`, never f
 Scripts pushed into a guest (`test-host-distro.sh`) are not runner installs and keep their own apt calls.
 Their guest's apt still gets the fallback: `distro-vm.sh boot` runs `scripts/distro-vm-apt-fallback.sh` there, which points each `ubuntu.com` archive host that does not resolve at kernel.org's mirror (#2148).
 
-**A github.com download in CI rides out an outage, never skips its check** (#2042, design/testing.md "Testing").
+**A download in CI rides out its service's outage, never skips its check** (#2042, #3795, design/testing.md "Testing").
 The gitleaks install retries with `curl --retry 8 --retry-all-errors` before `sha256sum -c`.
-A template build that downloads a base image runs as `.github/scripts/net-retry.sh retry_download_outage isx build ...` (sourced in `test-host-distro.sh` and `appliance/test-macos-role.sh`), which runs it again only when isx's own download retries ran out.
+A template build runs as `.github/scripts/net-retry.sh retry_download_outage isx build ...` (sourced in `test-host-distro.sh`, `test-token-rotation.sh` and `appliance/test-macos-role.sh`), and so does any new command that downloads from an outside service.
+It runs the command again only when the error that ended it is in the script's `NET_RETRY_OUTAGES`; a new outage message goes in that list, never in a loop of its own.
 host-distro's HTTPS check passes on a reply from github.com or one of two hosts on other networks (`https_reply_from_any`), so a GitHub outage no longer reads as the host blocking HTTPS.
-`NetRetryScriptTest` holds the helpers and their callers, so a new template build in `test-integration.yml` must go through the retry.
+`NetRetryScriptTest` holds the helpers and their callers, so a new template build in `test-integration.yml` or those scripts must go through the retry.
+A `dnf install` a CI script runs in a guest goes through it as well (#3652).
 `test-host-distro.sh` needs `net-retry.sh` pushed beside it, and so does `test-instance.sh` without `--core`.
-A `dnf install` a CI script runs in a guest goes through `retry_dnf_outage` of the same file, which runs it again only when dnf found no usable mirror (#3652).
 
 **An exec Incus could not attach is tried again, never a command's own failure** (#2084, design/testing.md "Testing").
 Moments after a start, incusd has ended an exec with exit 255 because its forkexec helper could not attach to the guest, so nothing ran there; `GUEST_EXEC_NO_ATTACH` in the helper holds both messages Incus gives for it.

@@ -1854,7 +1854,7 @@ jobs:
           sudo .github/scripts/apt-install.sh nftables
           # isx branch starts it, which delivers the per-start secret the proofs derive from
           sg incus-admin -c "isx branch test-chatgpt --from tpl-test-codex" </dev/null
-          sg incus-admin -c "bash .github/scripts/net-retry.sh retry_dnf_outage incus exec test-chatgpt -- dnf install -y -q python3"
+          sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage incus exec test-chatgpt -- dnf install -y -q python3"
           sg incus-admin -c "incus exec test-chatgpt -- su - agentuser -c 'codex --version'"
           sg incus-admin -c "bash .github/scripts/test-chatgpt-session.sh test-chatgpt"
 

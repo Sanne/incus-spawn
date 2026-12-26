@@ -440,7 +440,7 @@ watch_build() {
           incus_ exec "$1-rebuilding" -- sh -c "$STALL_PROBE"; } >> "$out" 2>&1
     done
 }
-# A github.com outage outlasting isx's own download retries runs it again (#2042)
+# An outage of a download service, github.com or Fedora's mirrors, runs it again (#2042, #3795)
 require 'retry_download_outage isx build tpl-minimal --yes > "$WORK/build-minimal.log" 2>&1' "built tpl-minimal through the tunnel" "see build-minimal.log"
 # The next build's first dnf loads about 45 MB of Fedora metadata from a mirror the metalink
 # picks. dnf leaves a mirror only once it serves under its minrate, 1000 bytes/s by default, for
@@ -455,15 +455,18 @@ require 'retry_download_outage isx build tpl-minimal --yes > "$WORK/build-minima
 printf '[main]\nminrate=131072\n' > "$WORK/ci-minrate.conf"
 require 'incus_ file push -q -p --uid 0 --gid 0 --mode 0644 "$WORK/ci-minrate.conf" tpl-minimal/etc/dnf/libdnf5.conf.d/ci-minrate.conf' \
     "gave tpl-minimal's dnf a minimum mirror speed"
-# Its status is kept: the failure message's grep runs before require does.
+# Its status is kept: the failure message's command runs before require does. The log holds every
+# run of the build, so the message is read from the last one alone, never an outage it rode out.
 watch_build tpl-macos-role 2>/dev/null &
 WATCH=$!
-isx build tpl-macos-role --yes > "$WORK/build-gh.log" 2>&1
+retry_download_outage isx build tpl-macos-role --yes > "$WORK/build-gh.log" 2>&1
 # shellcheck disable=SC2034
 built=$?
 kill "$WATCH" 2>/dev/null; wait "$WATCH" 2>/dev/null; WATCH=""
+awk '/^net-retry: .* again in [0-9]+s$/ { run = ""; next } { run = run $0 "\n" } END { printf "%s", run }' \
+    "$WORK/build-gh.log" > "$WORK/build-gh-last.log"
 require '[ $built -eq 0 ]' "built tpl-macos-role, whose gh derives its identity through the proxy" \
-    "$(grep -m1 -i 'fail' "$WORK/build-gh.log")"
+    "$(ending_error "$WORK/build-gh-last.log")"
 check 'grep -q "Credential accounts: github=tplacct" "$WORK/build-gh.log"' "the build used the template's account"
 
 # The scripts the checks run in an instance.

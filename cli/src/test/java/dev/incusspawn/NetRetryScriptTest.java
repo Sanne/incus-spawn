@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -15,13 +16,13 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * GitHub answered CI's github.com downloads with 503s and 504s, and let them time out, for most
- * of an hour (#2042): the gitleaks install, isx's base-image download (after isx's own retries
+ * CI rides out another service's outage in one place, {@code .github/scripts/net-retry.sh}, whose
+ * one list says which messages are an outage (#3795). GitHub answered CI's github.com downloads
+ * with 503s and 504s, and let them time out, for most of an hour (#2042): the gitleaks install, isx's base-image download (after isx's own retries
  * ran out) and host-distro's HTTPS reachability check all failed with no change to blame.
- * {@code .github/scripts/net-retry.sh} rides that out without weakening any of them: a build is
- * run again only when isx's download retries ran out, and the reachability check still needs a
- * reply, from github.com or a host on another network. A guest's dnf that Fedora's metalink gave
- * no usable mirror is run again too, and no other dnf failure (#3652).
+ * Fedora's mirror list gave dnf no usable URL (#3652). Nothing is weakened: a command is run again
+ * only when an outage is the error that ended it, and the reachability check still needs a reply,
+ * from github.com or a host on another network.
  */
 class NetRetryScriptTest {
 
@@ -31,7 +32,7 @@ class NetRetryScriptTest {
     private static final String EXHAUSTED = "Error: Build failed for tpl-minimal: Failed to download base image from "
             + "https://github.com/x/y.tar.xz: Download failed: HTTP 504 from github.com for "
             + "https://github.com/x/y.tar.xz (after 5 attempts)";
-    /** What a guest's dnf said in the runs that failed. */
+    /** What dnf ends with when no URL of a repository's metalink served its metadata. */
     private static final String NO_MIRROR = "Failed to download metadata (metalink: "
             + "\"https://mirrors.fedoraproject.org/metalink?repo=updates-released-f45&arch=x86_64\") "
             + "for repository \"updates\": Usable URL not found";
@@ -46,16 +47,81 @@ class NetRetryScriptTest {
         var result = shell("retry_download_outage " + command);
         assertEquals(0, result.exitCode, result.output);
         assertEquals("3", Files.readString(dir.resolve("runs")).strip(), result.output);
-        assertTrue(result.output.contains("running '" + command + "' again in 0s"), result.output);
+        assertTrue(result.output.contains("running '" + command + "' again in 60s"), result.output);
     }
 
     @Test
     void anOutageOutlastingEveryRerunFailsWithTheBuildsStatus() throws Exception {
         var result = shell("retry_download_outage " + fakeCommand(99, EXHAUSTED));
         assertEquals(7, result.exitCode, result.output);
-        // The first run and one per pause: NET_RETRY_PAUSES holds two
-        assertEquals("3", Files.readString(dir.resolve("runs")).strip(), result.output);
-        assertTrue(result.output.contains("the download failed on every run"), result.output);
+        assertEquals("4", Files.readString(dir.resolve("runs")).strip(), result.output);
+        assertEquals(List.of("60", "120", "240"), pauses(), result.output);
+        assertTrue(result.output.contains("the download failed again after 3 reruns"), result.output);
+    }
+
+    @Test
+    void aDnfWithoutAUsableMirrorRunsAgain() throws Exception {
+        var result = shell("retry_download_outage " + fakeCommand(2, NO_MIRROR));
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("10", "30"), pauses(), result.output);
+    }
+
+    @Test
+    void aDnfFailingForAnotherReasonIsNotRetried() throws Exception {
+        var result = shell("retry_download_outage " + fakeCommand(99, "No match for argument: nodejs"));
+        assertEquals(7, result.exitCode, result.output);
+        assertEquals(List.of(), pauses(), result.output);
+    }
+
+    @Test
+    void eachOutageHasItsOwnReruns() throws Exception {
+        // GitHub comes back on the build's last rerun for it, which then meets Fedora's outage
+        var command = fakeCommand(5, EXHAUSTED);
+        Files.writeString(Path.of(command), Files.readString(Path.of(command)).replace("echo '" + EXHAUSTED + "'",
+                "[ \"$runs\" -gt 3 ] && echo '" + NO_MIRROR + "' || echo '" + EXHAUSTED + "'"));
+        var result = shell("retry_download_outage " + command);
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("60", "120", "240", "10", "30"), pauses(), result.output);
+    }
+
+    @Test
+    void aBuildThatAnOutageOfDnfEndedRunsAgain() throws Exception {
+        // isx prints its diagnostics after the error, so the error is not the last line
+        var result = shell("retry_download_outage " + fakeCommand(1,
+                "Error: Build failed for tpl-minimal: Failed to install base packages: " + NO_MIRROR
+                        + "\n⚠ The failure report is in /home/x/tpl-minimal.log."));
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("10"), pauses(), result.output);
+    }
+
+    @Test
+    void aBuildWhoseToolRanADnfThatAnOutageEndedRunsAgain() throws Exception {
+        // The docker tool installs its packages in a run: step, whose failure the error names by exit code alone
+        var result = shell("retry_download_outage " + fakeCommand(1,
+                "  ⚠ The failed command printed:\n    Updating and loading repositories:\n    " + NO_MIRROR
+                        + "\n\nError: Build failed for tpl-test-docker: Failed to run setup for docker (exit code 1)"
+                        + "\n⚠ The failure report is in /home/x/tpl-test-docker.log."));
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("10"), pauses(), result.output);
+    }
+
+    @Test
+    void anOutageAToolsCommandWentOnAfterIsNotWhyItFailed() throws Exception {
+        var result = shell("retry_download_outage " + fakeCommand(99,
+                "  ⚠ The failed command printed:\n    " + NO_MIRROR + "\n    groupadd: group exists"
+                        + "\n\nError: Build failed for tpl-test-docker: Failed to run setup for docker (exit code 9)"));
+        assertEquals(7, result.exitCode, result.output);
+        assertEquals(List.of(), pauses(), result.output);
+    }
+
+    @Test
+    void anOutageABuildWentOnAfterIsNotWhyItFailed() throws Exception {
+        // The build of #3640 went on without the optional libeatmydata, and could have failed later
+        var result = shell("retry_download_outage " + fakeCommand(99,
+                "Package installs flush to disk as usual: libeatmydata could not be installed (" + NO_MIRROR + ").\n"
+                        + "Error: Build failed for tpl-minimal: Failed to install base packages: No match for argument: x"));
+        assertEquals(7, result.exitCode, result.output);
+        assertEquals(List.of(), pauses(), result.output);
     }
 
     @Test
@@ -68,25 +134,17 @@ class NetRetryScriptTest {
     }
 
     @Test
-    void aDnfWithoutAUsableMirrorRunsAgain() throws Exception {
-        var result = shell("retry_dnf_outage " + fakeCommand(2, NO_MIRROR));
-        assertEquals(0, result.exitCode, result.output);
-        assertEquals("3", Files.readString(dir.resolve("runs")).strip(), result.output);
-    }
-
-    @Test
-    void aDnfFailingForAnotherReasonIsNotRetried() throws Exception {
-        var result = shell("retry_dnf_outage " + fakeCommand(99, "No match for argument: nodejs"));
-        assertEquals(7, result.exitCode, result.output);
-        assertEquals("1", Files.readString(dir.resolve("runs")).strip(), result.output);
-    }
-
-    @Test
     void theRetriedMessageIsTheOneDownloadCacheWrites() throws IOException {
         var cache = Files.readString(Path.of("../common/src/main/java/dev/incusspawn/tool/DownloadCache.java"));
         assertTrue(cache.contains("var message = \"Download failed: \""), "DownloadCache's exhausted() message moved");
         assertTrue(cache.contains("message += \" (after \" + failures.size() + \" attempts)\""),
                 "DownloadCache's exhausted() message moved");
+        // Without it the script reads the build's last line instead, which is not its error
+        var build = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
+        assertTrue(build.contains("\"Build failed for \" + "), "a failed build's error line is worded differently");
+        var container = Files.readString(Path.of("../common/src/main/java/dev/incusspawn/incus/Container.java"));
+        assertTrue(container.contains("literal(\"The failed command printed:\"), result.failure("),
+                "the title over a failed command's output is worded differently");
     }
 
     @Test
@@ -131,9 +189,10 @@ class NetRetryScriptTest {
         assertTrue(hostDistro.contains("retry_download_outage isx build tpl-minimal"), hostDistro);
         assertTrue(hostDistro.contains("https_reply_from_any https://github.com/"), hostDistro);
 
-        var macosRole = Files.readString(Path.of("../appliance/test-macos-role.sh"));
-        assertFalse(RAW_BUILD.matcher(macosRole.replace("isx build tpl-macos-role", "")).find(),
-                "test-macos-role.sh builds tpl-minimal without the retry");
+        for (var script : List.of("../appliance/test-macos-role.sh", "../.github/scripts/test-token-rotation.sh")) {
+            assertFalse(RAW_BUILD.matcher(Files.readString(Path.of(script))).find(),
+                    script + " builds a template without the retry");
+        }
     }
 
     /** A command that fails {@code failures} times with {@code message}, then succeeds; it counts its runs. */
@@ -170,12 +229,17 @@ class NetRetryScriptTest {
         return shell("PATH=\"" + bin + ":$PATH\" https_reply_from_any https://github.com/ https://other.example/");
     }
 
+    /** The pauses the script asked for, in seconds; it is given a {@code sleep} that only records them. */
+    private List<String> pauses() throws IOException {
+        var pauses = dir.resolve("pauses");
+        return Files.exists(pauses) ? Files.readAllLines(pauses) : List.of();
+    }
+
     private Result shell(String command) throws Exception {
         var builder = new ProcessBuilder("bash", "--norc", "--noprofile", "-c",
-                "set -euo pipefail; source \"$1\"; " + command, "test", SCRIPT.toString())
+                "set -euo pipefail; source \"$1\"; pauses_file=$2; sleep() { echo \"$1\" >> \"$pauses_file\"; }; " + command,
+                "test", SCRIPT.toString(), dir.resolve("pauses").toString())
                 .redirectErrorStream(true);
-        builder.environment().put("NET_RETRY_PAUSES", "0 0");
-        builder.environment().put("NET_RETRY_DNF_PAUSES", "0 0");
         builder.environment().put("NET_RETRY_PROBE_PAUSES", "0 0");
         var process = builder.start();
         var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
