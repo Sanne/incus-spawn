@@ -1090,6 +1090,12 @@ public final class VmManager {
     }
 
     /**
+     * The pause between two checks of {@link #waitUntilReady(int)}. A person waits for up to all of
+     * it after the VM is ready (#3747, design/instances.md "Post-launch readiness").
+     */
+    private static final long READY_POLL_INTERVAL_MS = 100;
+
+    /**
      * Wait for the Incus daemon inside the VM to become reachable.
      *
      * Bounded by a wall-clock deadline, not an iteration count: each isReachable()
@@ -1098,10 +1104,15 @@ public final class VmManager {
      * fold in exactly the degraded state we need to bound.
      */
     public static boolean waitUntilReady(int maxWaitSeconds) {
+        return waitUntilReady(maxWaitSeconds, IncusClient::isReachable);
+    }
+
+    /** Testable core of {@link #waitUntilReady(int)}: {@code reachable} is one check. */
+    static boolean waitUntilReady(int maxWaitSeconds, BooleanSupplier reachable) {
         long deadline = System.nanoTime() + maxWaitSeconds * 1_000_000_000L;
         while (System.nanoTime() < deadline) {
-            if (IncusClient.isReachable()) return true;
-            try { Thread.sleep(1000); } catch (InterruptedException e) {
+            if (reachable.getAsBoolean()) return true;
+            try { Thread.sleep(READY_POLL_INTERVAL_MS); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
             }

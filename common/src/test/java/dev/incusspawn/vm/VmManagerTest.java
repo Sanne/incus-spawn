@@ -585,6 +585,15 @@ class VmManagerTest {
         assertTrue(ex.getMessage().contains("no valid btrfs superblock"));
     }
 
+    /** A person waits for whatever is left of the pause once the VM is ready, so it stays short (#3747). */
+    @Test
+    void aVmThatBecomesReadyIsNoticedWellWithinASecondPerCheck() {
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        assertTimeout(java.time.Duration.ofSeconds(3),
+                () -> assertTrue(VmManager.waitUntilReady(60, () -> checks.incrementAndGet() == 5)));
+        assertEquals(5, checks.get());
+    }
+
     // --- recoverReachability orchestration (grace -> layer check -> forwarder restart -> backstop) ---
 
     @Test
