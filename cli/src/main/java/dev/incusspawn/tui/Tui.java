@@ -165,8 +165,15 @@ public class Tui {
      * the next frame, would otherwise replace before anyone saw it.
      */
     boolean holdingStatus;
-    /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
-    private String deferredStatus;
+    /**
+     * What arrived while the status line was held, shown one per key. A failure and text to copy each
+     * keep their place; of the other messages, one that waits last is replaced by the next. UI thread only.
+     */
+    private final java.util.ArrayDeque<ActionResult> waitingStatus = new java.util.ArrayDeque<>();
+    /** The failure or text to copy put on the status line, until a key ends it; null when neither is. UI thread only. */
+    private ActionResult keptOnLine;
+    /** The last {@link #keptOnLine} a frame drew with the tables in front: until then no key ends it. UI thread only. */
+    private ActionResult keptDrawn;
     /** Counts the TUI's sessions, so an action's result knows whether it lands in the one it started in. */
     private long session;
     // The host checkouts F3 on a template links its repos to, looked for off the UI thread (#3273)
@@ -223,7 +230,11 @@ public class Tui {
     final AtomicBoolean detailAccountsStale = new AtomicBoolean(false);
     /** Redraw on the next tick without reloading data -- for state that changed off the UI thread. */
     final AtomicBoolean needsRepaint = new AtomicBoolean(false);
-    private final AtomicReference<String> pendingStatusMessage = new AtomicReference<>();
+    /** A background thread's message, and how the messages it ends begin. */
+    private record PostedStatus(ActionResult result, List<String> ended) {}
+
+    private final java.util.concurrent.ConcurrentLinkedQueue<PostedStatus> pendingStatusMessages =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static final long REFRESH_DEBOUNCE_MS = 1000;
 
     // Live refresh: changes made outside this TUI (another terminal, a script, `incus` itself)
@@ -924,6 +935,7 @@ public class Tui {
             // superseded, so its failure is not announced, and GitHub's client is closed
             overviewReads.incrementAndGet();
             overviewGitHub.close();
+            printWaitingResults();
             finishRunningActions(ACTIONS_FINISH_LIMIT);
             printUnreadWarnings();
         }
@@ -936,11 +948,57 @@ public class Tui {
         return announced != null;
     }
 
-    /** A key has been pressed, so the held line was seen: what waited behind it takes the line (#1497). */
+    /** A key has been pressed, so the line was seen: what waited behind it takes the line, if anything did (#1497). */
     void releaseHeldStatus() {
-        statusMessage = deferredStatus;
+        requeueReplaced();
         holdingStatus = false;
-        deferredStatus = null;
+        // Seen, so no later failure in the same words is taken for this one
+        if (keptOnLine != null) failedActions.values().removeIf(keptOnLine.message()::equals);
+        keptOnLine = null;
+        statusMessage = statusToCopy = null;
+        var next = waitingStatus.poll();
+        if (next != null) putOnStatusLine(next);
+    }
+
+    private void putOnStatusLine(ActionResult result) {
+        statusMessage = result.message();
+        statusToCopy = result.toCopy() ? result.message() : null;
+        keptOnLine = mustBeSeen(result) && result.message() != null ? result : null;
+    }
+
+    /**
+     * A failure or text to copy that another message was written over, by the key that brought it
+     * up or by a background read, waits again and shows after the next key.
+     */
+    private void requeueReplaced() {
+        if (keptOnLine == null || showsKept()) return;
+        waitingStatus.addFirst(keptOnLine);
+        keptOnLine = null;
+    }
+
+    /** Whether the status line shows a failure or text to copy that came through {@link #showStatus}, which only a key in the tables ends. */
+    private boolean showsKept() {
+        return keptOnLine != null && keptOnLine.message().equals(statusMessage);
+    }
+
+    /** Whether the status line shows a failure that a key has not yet ended. */
+    boolean showsFailure() {
+        return showsKept() && !keptOnLine.success();
+    }
+
+    /** Whether the status line shows text the person is to copy by hand. */
+    boolean showsTextToCopy() {
+        return statusMessage != null && statusMessage.equals(statusToCopy);
+    }
+
+    /** Whether a new message waits for a key: the line is held, shows a failure or text to copy, or others wait already. */
+    private boolean statusHeld() {
+        return holdingStatus || showsKept() || !waitingStatus.isEmpty();
+    }
+
+    /** Whether losing {@code result} unseen would lose something the person needs. */
+    private static boolean mustBeSeen(ActionResult result) {
+        return !result.success() || result.toCopy();
     }
 
     /**
@@ -950,7 +1008,7 @@ public class Tui {
      */
 
     private boolean canAnnounceWarnings() {
-        return !holdingStatus && (statusMessage == null || statusMessage.equals(warningAnnouncement));
+        return !statusHeld() && (statusMessage == null || statusMessage.equals(warningAnnouncement));
     }
 
     /** The TUI has closed: warnings nobody opened the dialog for must not vanish with it. */
@@ -986,7 +1044,7 @@ public class Tui {
                     branchSourceTouched = true;
                     liveRefreshRequested.set(true);
                 },
-                () -> pendingStatusMessage.set("Live updates unavailable: refreshing every "
+                () -> setStatusMessage("Live updates unavailable: refreshing every "
                         + FALLBACK_POLL_MS / 1000 + "s instead")).start();
     }
 
@@ -1199,6 +1257,7 @@ public class Tui {
             mode = Mode.ERROR;
         }
         pendingAction = PendingAction.NONE;
+        if (reloadError == null) withdrawRefreshFailure();
 
         templateTableState = new TableState();
         instanceTableState = new TableState();
@@ -1293,7 +1352,9 @@ public class Tui {
     // --- Event handling ---
 
     private boolean handleEvent(Event event, TuiRunner tui, TableState tableState) {
-        boolean handled = dispatchEvent(event, tui, tableState);
+        var lineBefore = statusMessage;
+        // A key that does nothing else still brings up what waited, which must be drawn to be seen
+        boolean handled = dispatchEvent(event, tui, tableState) | !java.util.Objects.equals(lineBefore, statusMessage);
         // After the key moved the cursor or changed the tab: the merge follows the previewed instance
         notePreviewed();
         return handled;
@@ -1320,13 +1381,17 @@ public class Tui {
                     deferredBuildForBranch = false;
                     proxyRestartStatus = null;
                     if (status == ProxyHealthCheck.ProxyStatus.RUNNING) {
+                        // A restart that gave up waiting before the proxy was ready must not be said after the build
+                        endProxyRestartLines();
                         pendingAction = PendingAction.BUILD_THEN_BRANCH;
                         pendingBuildArgs = new String[]{branchSourceName};
                         returnToTemplate = branchSourceName;
                         tui.quit();
                         return true;
                     }
-                    setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
+                    // The restart's own words when it said why, so one failure takes one key
+                    var said = proxyRestartFailure;
+                    setFailureMessage(said != null ? said : PROXY_RESTART_FAILED + "'isx proxy status' says why");
                 } else {
                     var client = incus;
                     deferredBuildCheck.start(r -> Thread.ofVirtual().name("tui-proxy-check").start(r), () -> {
@@ -1351,12 +1416,14 @@ public class Tui {
             // An account change that ended while another dialog covered the details reads them again
             refreshDetailAccountsIfStale();
             repaint |= applyDetailFiles();
-            return repaint || pendingStatusMessage.get() != null
+            return repaint || !pendingStatusMessages.isEmpty()
                     || (warningLog.hasUnannounced() && canAnnounceWarnings());
         }
         if (!(event instanceof KeyEvent key)) return false;
-        // Browse mode releases the hold itself, before the key sets its own message
-        if (holdingStatus && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
+        // Browse mode releases the hold itself, before the key sets its own message. An action's failure
+        // and text to copy stay while keys go to a dialog or the search, which would take them at the first letter typed.
+        requeueReplaced();
+        if (statusHeld() && !showsKept() && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
         // terminal (#1681). In browse mode it also starts a reload; the rows on screen are redrawn meanwhile.
         if (key.hasCtrl() && key.isCharIgnoreCase('l')) {
@@ -1421,9 +1488,9 @@ public class Tui {
             tui.quit();
             return true;
         }
-        // A held line has been seen now: what waited behind it takes the line, until this key sets its own
-        if (holdingStatus) releaseHeldStatus();
-        else statusMessage = null;
+        // The line has been seen now: what waited behind it takes it, until this key sets its own.
+        // Several keys can arrive between two frames, and what the first brought up is not seen yet
+        if (!showsKept() || keptOnLine == keptDrawn) releaseHeldStatus();
 
         // Esc has no other meaning in browse mode: it drops the marks on both tables
         int marks = markedTemplates.size() + markedInstances.size();
@@ -1893,7 +1960,7 @@ public class Tui {
     }
 
     private void stopInBackground(InstanceInfo instance) {
-        execInBackground("Stopping " + instance.name(),
+        execInBackground(stopping(instance.name()),
                 "Stopped " + instance.name(),
                 instance.name(),
                 "Stopped " + instance.name(),
@@ -2390,7 +2457,7 @@ public class Tui {
         backgroundTasks.submit(doing + source, done + source, source, () -> {
             try {
                 var outcome = edit(source, stopFirst, incarnation, lastUsed, newName, purpose);
-                onUiThread.add(() -> finishEdit(source, newName, purpose, outcome));
+                onUiThread.add(() -> finishEdit(source, stopFirst, newName, purpose, outcome));
                 // The tasks panel shows a failed edit as failed, not as done
                 if (outcome.stopFailed() != null) throw new IllegalStateException(outcome.stopFailed());
                 if (newName != null && !outcome.renamed()) throw new IllegalStateException(outcome.renameMessage());
@@ -2408,6 +2475,36 @@ public class Tui {
     private record EditOutcome(String stopFailed, String purposeDone, String purposeFailed,
                                String renameMessage, boolean renamed) {}
 
+    private static String stopping(String target) {
+        return "Stopping " + target;
+    }
+
+    private static String stopFailed(String source) {
+        return "Failed to stop " + source + ": ";
+    }
+
+    private static String purposeFailed(String source) {
+        return "Failed to set the purpose of " + source + ": ";
+    }
+
+    private static String renameFailed(String source) {
+        return "Failed to rename " + source + ": ";
+    }
+
+    /**
+     * Whether {@code message} is the failure of an earlier edit of {@code source} that this one tried
+     * again, as from the details, where no key ends it. One that also failed at something this edit did
+     * not try stays.
+     */
+    private static boolean endedByEdit(String message, String source, boolean triedStop, boolean triedPurpose,
+                                       boolean triedRename) {
+        if (message == null) return false;
+        if (triedStop && beginsWithAny(message, stopFailures(source))) return true;
+        boolean ofPurpose = message.startsWith(purposeFailed(source));
+        boolean ofRename = message.startsWith(stopFailed(source)) || message.contains(renameFailed(source));
+        return (ofPurpose || ofRename) && (triedPurpose || !ofPurpose) && (triedRename || !ofRename);
+    }
+
     /** The I/O of an edit, off the UI thread: the stop, the purpose and the rename. */
     private EditOutcome edit(String source, boolean stopFirst, String incarnation, String lastUsed,
                              String newName, String purpose) {
@@ -2419,7 +2516,7 @@ public class Tui {
                     incus.stop(source);
                 });
             } catch (Exception | Error e) {
-                return new EditOutcome("Failed to stop " + source + ": " + BaseCommand.failure(e), null, null, null, false);
+                return new EditOutcome(stopFailed(source) + BaseCommand.failure(e), null, null, null, false);
             }
         }
         String purposeDone = null;
@@ -2431,7 +2528,7 @@ public class Tui {
                 purposeDone = (purpose.isEmpty() ? "Cleared the purpose of " : "Set the purpose of ") + source;
             } catch (Exception | Error e) {
                 // The rename still goes ahead: a stop the person agreed to must not be for nothing
-                purposeFailed = "Failed to set the purpose: " + BaseCommand.failure(e);
+                purposeFailed = purposeFailed(source) + BaseCommand.failure(e);
             }
         }
         if (newName == null) return new EditOutcome(null, purposeDone, purposeFailed, null, false);
@@ -2439,18 +2536,22 @@ public class Tui {
             rename(source, newName);
             return new EditOutcome(null, purposeDone, purposeFailed, "Renamed " + source + " to " + newName, true);
         } catch (Exception | Error e) {
-            return new EditOutcome(null, purposeDone, purposeFailed, "Failed to rename: " + BaseCommand.failure(e), false);
+            return new EditOutcome(null, purposeDone, purposeFailed, renameFailed(source) + BaseCommand.failure(e), false);
         }
     }
 
     /** Show what an edit did, on the UI thread, and refresh the listing it changed. */
-    private void finishEdit(String source, String newName, String purpose, EditOutcome outcome) {
+    private void finishEdit(String source, boolean stopFirst, String newName, String purpose, EditOutcome outcome) {
         renaming.remove(source);
         if (!outcome.renamed() && renamedSinceListing != null && renamedSinceListing.from().equals(source)) {
             renamedSinceListing = null;
         }
+        // A failed stop ended the edit before it tried the purpose
+        boolean triedPurpose = purpose != null && outcome.stopFailed() == null;
+        java.util.function.Predicate<String> ended =
+                message -> endedByEdit(message, source, stopFirst, triedPurpose, newName != null);
         if (outcome.stopFailed() != null) {
-            statusMessage = outcome.stopFailed();
+            showOutcome(ActionResult.error(outcome.stopFailed()), ended);
             return;
         }
         if (newName != null) {
@@ -2466,9 +2567,11 @@ public class Tui {
             } else if (outcome.purposeDone() != null) {
                 message = outcome.purposeDone() + ". " + message;
             }
-            statusMessage = message;
+            boolean done = outcome.renamed() && outcome.purposeFailed() == null;
+            showOutcome(done ? ActionResult.ok(message) : ActionResult.error(message), ended);
         } else {
-            statusMessage = outcome.purposeFailed() != null ? outcome.purposeFailed() : outcome.purposeDone();
+            showOutcome(outcome.purposeFailed() != null ? ActionResult.error(outcome.purposeFailed())
+                    : ActionResult.ok(outcome.purposeDone()), ended);
         }
         // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose.
         // It skips the debounce, since until it lands the row names an instance a rename removed.
@@ -2551,6 +2654,32 @@ public class Tui {
         return true;
     }
 
+    private static String destroyFailed(String target) {
+        return "Failed to destroy " + target + ": ";
+    }
+
+    private static String lockFailed(String target) {
+        return "Failed to take the lock of " + target + ": ";
+    }
+
+    private static String destroying(String target) {
+        return "Destroying " + target;
+    }
+
+    private static String notDestroyed(String target) {
+        return target + " was not destroyed: ";
+    }
+
+    /** How the failure to destroy {@code target} begins, whichever way it was tried: the next try ends them all. */
+    private static String[] destroyFailures(String target) {
+        return new String[]{failedStatus(destroying(target)), destroyFailed(target), lockFailed(target), notDestroyed(target)};
+    }
+
+    /** {@link #destroyFailures} for a stop: its own key's, or the one a rename makes first. */
+    private static String[] stopFailures(String target) {
+        return new String[]{failedStatus(stopping(target)), stopFailed(target)};
+    }
+
     /**
      * Destroys {@code target} in a background task. {@code before} runs in it just before the
      * delete, which it stops by throwing, {@code deleted} right after it, and {@code after} once
@@ -2558,7 +2687,7 @@ public class Tui {
      */
     private void destroyInBackground(String target, Runnable before, Runnable deleted, Runnable after,
                                      java.util.function.Consumer<String> ended) {
-        execInBackground("Destroying " + target, "Destroyed " + target, target, "Destroyed " + target,
+        execInBackground(destroying(target), "Destroyed " + target, target, "Destroyed " + target,
                 Metadata.OP_DELETING,
                 () -> {
                     before.run();
@@ -2583,6 +2712,8 @@ public class Tui {
             int busyHere = 0;
             int lockedElsewhere = 0;
             String failure = null;
+            // How an earlier try's failure on what this one tried again begins
+            var ended = new ArrayList<String>();
             // One settle of the pool's accounting at the end, not one per instance (#2061)
             try (var batch = incus.deleteBatch()) {
                 for (var name : names) {
@@ -2595,7 +2726,8 @@ public class Tui {
                         lockOpt = lockManager.tryAcquire(name, Metadata.OP_DELETING);
                     } catch (java.io.UncheckedIOException e) {
                         backgroundTasks.releaseClaim(name);
-                        failure = "Failed to take the lock of " + name + ": " + e.getCause().getMessage();
+                        failure = lockFailed(name) + e.getCause().getMessage();
+                        ended.addAll(List.of(destroyFailures(name)));
                         break;
                     }
                     if (lockOpt.isEmpty()) {
@@ -2603,6 +2735,7 @@ public class Tui {
                         lockedElsewhere++;
                         continue;
                     }
+                    ended.addAll(List.of(destroyFailures(name)));
                     try (var lock = lockOpt.get()) {
                         if (incus.exists(name)) {
                             incus.setPendingOperation(name, Metadata.OP_DELETING);
@@ -2612,10 +2745,14 @@ public class Tui {
                                 InstanceLifecycle.removeHostIntegration(InstanceName.of(name), drawing);
                                 destroyed++;
                             } catch (Exception e) {
-                                failure = "Failed to destroy " + name + ": " + e.getMessage();
-                                // Now, so the failure stays on the line should clearing the mark throw too
-                                setStatusMessage(failure);
-                                incus.clearPendingOperation(name);
+                                failure = destroyFailed(name) + e.getMessage();
+                                try {
+                                    incus.clearPendingOperation(name);
+                                } catch (RuntimeException clearing) {
+                                    // The summary below is not reached
+                                    setFailureMessage(failure);
+                                    throw clearing;
+                                }
                                 refreshAfterBackground();
                                 break;
                             }
@@ -2627,7 +2764,11 @@ public class Tui {
             }
             if (destroyed > 0) InstanceDestroyer.refreshProxy();
             var msg = destroyBatchSummary(kind, destroyed, busyHere, lockedElsewhere, failure);
-            if (msg != null) setStatusMessage(msg);
+            if (msg != null) {
+                var beginnings = ended.toArray(String[]::new);
+                if (failure != null || busyHere > 0 || lockedElsewhere > 0) setFailureMessage(msg, beginnings);
+                else setStatusMessage(msg, beginnings);
+            }
             refreshAfterBackground();
         });
     }
@@ -2734,6 +2875,8 @@ public class Tui {
 
     private static final String NO_POOL_TO_CLEAN = "There is no copy-on-write storage pool to clean.";
 
+    private static final String CLEAN_FAILED = "Failed to clean the pool: ";
+
     /**
      * Enter in the cleanup dialog with something checked: clean it off the UI thread, so a slow Incus
      * never freezes the TUI (#3448), while the dialog says so, and then show what it did.
@@ -2746,6 +2889,7 @@ public class Tui {
             try {
                 var result = dialog.clean(client);
                 onUiThread.add(() -> {
+                    withdraw(message -> beginsWithAny(message, CLEAN_FAILED));
                     if (result == null) {
                         mode = Mode.BROWSE;
                         setStatusMessage(NO_POOL_TO_CLEAN);
@@ -2759,7 +2903,7 @@ public class Tui {
                 var why = e instanceof RuntimeException failed ? BaseCommand.failure(failed) : e.toString();
                 onUiThread.add(() -> {
                     mode = Mode.BROWSE;
-                    setStatusMessage("Failed to clean the pool: " + why);
+                    setFailureMessage(CLEAN_FAILED + why, CLEAN_FAILED);
                 });
             } finally {
                 landed();
@@ -2827,11 +2971,8 @@ public class Tui {
         motion.beginFrame();
         // Apply background task state BEFORE layout/rendering so this frame uses fresh data
         backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
-        String pending = pendingStatusMessage.getAndSet(null);
-        if (pending != null) {
-            if (holdingStatus) deferredStatus = pending;
-            else statusMessage = pending;
-        }
+        showPendingStatus();
+        requeueReplaced();
         // Announce warnings that arrived since the last frame, from whichever thread raised them.
         // Unless the dialog is open, which shows them already.
         if (mode != Mode.WARNINGS) {
@@ -2879,6 +3020,7 @@ public class Tui {
         if (view.shows(Panel.TEMPLATES)) mainScreen.renderTemplateTable(frame, chunks.get(2));
         if (view.shows(Panel.INSTANCES)) mainScreen.renderInstanceTable(frame, chunks.get(3), tableState);
         mainScreen.renderToolbar(frame, chunks.get(4), tableState, hasStatus);
+        if (mode == Mode.BROWSE) keptDrawn = keptOnLine;
 
         // Before a dialog is drawn: what moves on the main screen is never drawn across it
         motion.process(frame.buffer());
@@ -3586,6 +3728,8 @@ public class Tui {
             statusMessage = busy(instance);
             return;
         }
+        // Names the change, so that another change of this instance does not end this failure
+        var failed = "Failed to change the accounts of " + instance + " (" + describeAccountChanges(changes) + "): ";
         backgroundTasks.submit("Switching accounts of " + instance, "Switched accounts of " + instance,
                 instance, () -> {
                     try {
@@ -3595,9 +3739,9 @@ public class Tui {
                         change.restarts().forEach(restart -> drawing.warn(lines(restart)));
                         // Codex takes a ChatGPT session up only at a start (#3348)
                         if (!change.stopped()) change.atStart().values().forEach(note -> drawing.warn(lines(note)));
-                        setStatusMessage(accountChangeStatus(instance, changes, change));
+                        setStatusMessage(accountChangeStatus(instance, changes, change), failed);
                     } catch (RuntimeException e) {
-                        setStatusMessage("Failed to change the accounts of " + instance + ": " + e.getMessage());
+                        setFailureMessage(failed + e.getMessage(), failed);
                         throw e;
                     } finally {
                         backgroundTasks.releaseClaim(instance);
@@ -3849,6 +3993,19 @@ public class Tui {
         String what() {
             return "'" + label + "' on " + instance;
         }
+
+        String progress() {
+            return "Running " + what();
+        }
+
+        String stillRunning() {
+            return "Still running " + what();
+        }
+
+        /** Whether {@code message} is this action's own line saying that it runs. */
+        boolean isNamedBy(String message) {
+            return progress().equals(message) || stillRunning().equals(message);
+        }
     }
 
     /**
@@ -3869,13 +4026,12 @@ public class Tui {
     private void runInTui(ToolAction action, ActionContext context) {
         var running = new RunningAction(context.instanceName(), action.toolName(), action.id(), action.label(), action.repoPath());
         if (runningActions.containsKey(running)) {
-            showStatus("Still running " + running.what());
+            showStatus(running.stillRunning());
             return;
         }
         var finished = new java.util.concurrent.CompletableFuture<ActionResult>();
         runningActions.put(running, finished);
-        var progress = "Running " + running.what();
-        showStatus(progress);
+        showStatus(running.progress());
         long startedIn = session;
         readForDialog(() -> {
             ActionResult result;
@@ -3891,7 +4047,7 @@ public class Tui {
             var landed = result;
             onUiThread.add(() -> {
                 runningActions.remove(running);
-                showActionResult(landed, progress, startedIn);
+                showActionResult(landed, running, startedIn);
             });
             landed();
         });
@@ -3899,31 +4055,89 @@ public class Tui {
         runUiTasks();
     }
 
+    /** What each action's last try failed with, while that is shown or waits: its next try ends it. UI thread only. */
+    private final Map<RunningAction, String> failedActions = new java.util.HashMap<>();
+
     /**
      * Show what an action did. In a later session than the one it started in, a line that is
      * already taken says what the person just came back from, so it stays: a failure goes to the
      * warning log, which is announced once the line is free. Text to copy waits for the next key
      * instead, since the log would redact it.
      */
-    private void showActionResult(ActionResult result, String progress, long startedIn) {
-        boolean lineFree = !holdingStatus && (statusMessage == null || statusMessage.equals(progress));
-        if (startedIn != session && !lineFree) {
-            if (result.toCopy()) {
-                holdingStatus = true;
-                deferredStatus = statusToCopy = result.message();
-            } else if (!result.success()) {
-                warningLog.add(result.message());
-            }
-            return;
+    private void showActionResult(ActionResult result, RunningAction ended, long startedIn) {
+        var earlier = failedActions.remove(ended);
+        // Another instance's action may have failed in the same words, which stay true
+        var over = earlier == null || failedActions.containsValue(earlier) ? null : earlier;
+        if (!result.success() && result.message() != null) failedActions.put(ended, result.message());
+        if (replaceEnded(result, message -> ended.isNamedBy(message) || (over != null && over.equals(message)))) return;
+        if (startedIn == session || (!statusHeld() && statusMessage == null)) showStatus(result);
+        else if (result.toCopy()) waitForKey(result);
+        else if (!result.success()) {
+            failedActions.remove(ended);
+            warningLog.add(result.message());
         }
-        showStatus(result.message());
-        statusToCopy = result.toCopy() ? result.message() : null;
     }
 
-    /** Put {@code message} on the status line, or behind a held one until the next key (#1497). */
+    /**
+     * What {@code ended} matches is no longer true now that {@code result} is known, such as that
+     * something runs or that an earlier try failed: it waits no longer, and on the status line
+     * {@code result} takes its place, even when others wait.
+     *
+     * @return whether {@code result} is on the line now
+     */
+    private boolean replaceEnded(ActionResult result, java.util.function.Predicate<String> ended) {
+        requeueReplaced();
+        waitingStatus.removeIf(waiting -> ended.test(waiting.message()));
+        if (holdingStatus || !ended.test(statusMessage)) return false;
+        waitingStatus.remove(result);
+        putOnStatusLine(result);
+        return true;
+    }
+
+    /** Takes back what {@code ended} matches, which is no longer true, when no message says so in its place. */
+    private void withdraw(java.util.function.Predicate<String> ended) {
+        requeueReplaced();
+        waitingStatus.removeIf(waiting -> ended.test(waiting.message()));
+        if (showsKept() && ended.test(statusMessage)) releaseHeldStatus();
+    }
+
+    private static boolean beginsWithAny(String message, String... beginnings) {
+        return message != null && java.util.Arrays.stream(beginnings).anyMatch(message::startsWith);
+    }
+
+    /** Shows {@code result}, in place of the messages {@code ended} matches. */
+    private void showOutcome(ActionResult result, java.util.function.Predicate<String> ended) {
+        if (!replaceEnded(result, ended)) showStatus(result);
+    }
+
     private void showStatus(String message) {
-        if (holdingStatus) deferredStatus = message;
-        else statusMessage = message;
+        showStatus(ActionResult.ok(message));
+    }
+
+    /** Put {@code result} on the status line, or behind a held one until a key frees it (#1497). */
+    private void showStatus(ActionResult result) {
+        requeueReplaced();
+        if (statusHeld()) waitForKey(result);
+        else putOnStatusLine(result);
+    }
+
+    private void waitForKey(ActionResult result) {
+        // Shown again, the same text would look as if the key had done nothing
+        if (mustBeSeen(result) && (result.equals(keptOnLine) || waitingStatus.contains(result))) return;
+        var last = waitingStatus.peekLast();
+        if (last != null && !mustBeSeen(last) && !mustBeSeen(result)) waitingStatus.removeLast();
+        waitingStatus.add(result);
+    }
+
+    /** The TUI has quit: a failure or text to copy that still waited for a key must not vanish with it. */
+    private void printWaitingResults() {
+        showPendingStatus();
+        requeueReplaced();
+        // No key ended the one on the line: it may have gone there just now, never drawn
+        if (keptOnLine != null) waitingStatus.addFirst(keptOnLine);
+        keptOnLine = null;
+        waitingStatus.stream().filter(Tui::mustBeSeen).forEach(RunCommand::report);
+        waitingStatus.clear();
     }
 
     /**
@@ -3946,7 +4160,7 @@ public class Tui {
             });
             var result = finished.getNow(null);
             if (result == null) BuildOutput.warn(format("%s did not finish before isx exited", what));
-            else if (!result.success() || result.toCopy()) RunCommand.report(result);
+            else if (mustBeSeen(result)) RunCommand.report(result);
         });
         runningActions.clear();
     }
@@ -4009,6 +4223,11 @@ public class Tui {
                 || destroysChecking.contains(instance.name());
     }
 
+    /** How the failure of the background task {@code displayName} begins, which its next try ends. */
+    private static String failedStatus(String displayName) {
+        return displayName + " failed: ";
+    }
+
     /**
      * Execute an operation in the background using a virtual thread.
      * Two coordination layers:
@@ -4032,14 +4251,17 @@ public class Tui {
             return;
         }
 
+        var failed = failedStatus(displayName);
+        var earlier = Metadata.OP_DELETING.equals(pendingOp) ? destroyFailures(targetName)
+                : Metadata.OP_STOPPING.equals(pendingOp) ? stopFailures(targetName) : new String[]{failed};
         backgroundTasks.submit(displayName, completedDisplayName, targetName, () -> {
             Optional<InstanceLockManager.LockHandle> lockOpt;
             try {
                 lockOpt = lockManager.tryAcquire(targetName, pendingOp);
             } catch (java.io.UncheckedIOException e) {
                 backgroundTasks.releaseClaim(targetName);
-                var why = "Failed to take the lock of " + targetName + ": " + e.getCause().getMessage();
-                setStatusMessage(why);
+                var why = lockFailed(targetName) + e.getCause().getMessage();
+                setFailureMessage(failed + why, earlier);
                 ended.accept(why);
                 refreshAfterBackground();
                 throw e;
@@ -4047,7 +4269,7 @@ public class Tui {
             if (lockOpt.isEmpty()) {
                 backgroundTasks.releaseClaim(targetName);
                 var why = targetName + " is in use by another isx process. Try again when it is done.";
-                setStatusMessage(why);
+                setFailureMessage(failed + why, earlier);
                 ended.accept(why);
                 refreshAfterBackground();
                 throw new IllegalStateException("In use by another isx process");
@@ -4061,11 +4283,11 @@ public class Tui {
                         refreshAfterBackground();
                     }
                     action.run();
-                    setStatusMessage(successMessage);
+                    setStatusMessage(successMessage, earlier);
                     ended.accept(null);
                 } catch (Throwable t) {
                     var why = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                    setStatusMessage("Failed: " + why);
+                    setFailureMessage(failed + why, earlier);
                     ended.accept(why);
                     throw t;
                 } finally {
@@ -4090,9 +4312,25 @@ public class Tui {
     /**
      * Set a status message from a background thread.
      * The message will be applied in the render loop.
+     *
+     * @param ended how the messages begin that this one makes untrue, which no key may show any more:
+     *              its own progress, and the failure of an earlier try
      */
-    void setStatusMessage(String msg) {
-        pendingStatusMessage.set(msg);
+    void setStatusMessage(String msg, String... ended) {
+        pendingStatusMessages.add(new PostedStatus(ActionResult.ok(msg), List.of(ended)));
+    }
+
+    /** {@link #setStatusMessage} for a failure, which stays until seen as an action's does. */
+    void setFailureMessage(String msg, String... ended) {
+        pendingStatusMessages.add(new PostedStatus(ActionResult.error(msg), List.of(ended)));
+    }
+
+    /** Puts what background threads posted on the status line, or behind a held one; each frame does. */
+    void showPendingStatus() {
+        for (var next = pendingStatusMessages.poll(); next != null; next = pendingStatusMessages.poll()) {
+            var ended = next.ended().toArray(String[]::new);
+            showOutcome(next.result(), message -> beginsWithAny(message, ended));
+        }
     }
 
     private static String validateInstanceName(String name) {
@@ -5113,7 +5351,8 @@ public class Tui {
                             Tui.this.endWorkshop(instance, id, recordedId, done);
                         }
                         @Override public void endFailed(String instance, String why) {
-                            setStatusMessage(instance + " was not destroyed: " + why);
+                            // In place of what the background destroy posted, or one failure would take two keys
+                            setFailureMessage(notDestroyed(instance) + why, destroyFailures(instance));
                         }
                         @Override public void build(List<String> templates, WorkshopModal.AfterSave after) {
                             if (mode != Mode.WORKSHOP) {
@@ -5208,13 +5447,30 @@ public class Tui {
                 errorMessage = message;
                 mode = Mode.ERROR;
             } else {
-                statusMessage = "Failed to refresh from Incus: " + message;
+                refreshFailed(message);
             }
             return true;
         }
+        withdrawRefreshFailure();
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
         return true;
+    }
+
+    /** The failed refresh the status line shows or holds back; null when none, or once one succeeded. UI thread only. */
+    private ActionResult refreshFailure;
+
+    private void refreshFailed(String why) {
+        withdrawRefreshFailure();
+        refreshFailure = ActionResult.error("Failed to refresh from Incus: " + why);
+        showStatus(refreshFailure);
+    }
+
+    /** A refresh succeeded, so an earlier one's failure is no longer true: no key shows it, and quitting does not print it. */
+    private void withdrawRefreshFailure() {
+        if (refreshFailure == null) return;
+        withdraw(refreshFailure.message()::equals);
+        refreshFailure = null;
     }
 
     /** The proxy and appliance checks, off the UI thread; tests override it to count calls. */
@@ -5388,12 +5644,13 @@ public class Tui {
             // just one status line until a refresh succeeds again.
             lastDataLoadMs = System.currentTimeMillis();
             if (!liveRefreshErrorShown) {
-                statusMessage = "Failed to refresh from Incus: " + snapshot.error().getMessage();
+                refreshFailed(snapshot.error().getMessage());
                 liveRefreshErrorShown = true;
             }
             return;
         }
         liveRefreshErrorShown = false;
+        withdrawRefreshFailure();
         preservingSelection(tableState, () -> loader.applyLiveInstances(snapshot.instances(), snapshot.poolUsage()));
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
@@ -5788,9 +6045,24 @@ public class Tui {
 
     private final InFlight proxyRestart = new InFlight();
     volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
+    /** What the status line said of the last restart's failure; null when it has not failed. */
+    volatile String proxyRestartFailure;
     private final InFlight deferredBuildCheck = new InFlight();
     /** Whether the bridge's DNS overrides were checked this session; package-private for a test that starts after it. */
     volatile boolean dnsVerified;
+    private static final String UPDATING_DNS = "Updating the bridge DNS overrides";
+    private static final String DNS_FAILED = "Failed to update the bridge DNS overrides: ";
+    private static final String RESTARTING_PROXY = "Restarting the proxy";
+    private static final String PROXY_ON_OLD_ADDRESS = "Proxy on an old bridge address: restarting its service";
+    private static final String PROXY_NOT_RUNNING = "Proxy not running: restarting its service";
+    private static final String PROXY_ANSWERS = "Proxy answers, waiting to set up DNS";
+    private static final String PROXY_WAITING = "Proxy running, waiting to set up DNS";
+    private static final String PROXY_NOT_READY = "Proxy is not ready: ";
+    private static final String PROXY_NOT_RESTARTED = "Proxy not restarted: ";
+    private static final String PROXY_RESTART_FAILED = "Failed to restart the proxy: ";
+    /** How every line begins that says a restart is under way or failed: each step of one ends them all. */
+    private static final String[] PROXY_RESTART_LINES = {RESTARTING_PROXY, PROXY_ON_OLD_ADDRESS, PROXY_NOT_RUNNING,
+            PROXY_ANSWERS, PROXY_WAITING, PROXY_NOT_READY, PROXY_NOT_RESTARTED, PROXY_RESTART_FAILED};
 
     /**
      * Once a session, rewrite the bridge's DNS overrides when they are stale. Off the UI thread,
@@ -5810,11 +6082,11 @@ public class Tui {
                 // Unreadable is not incomplete: a write would fail the same way.
                 return;
             }
-            setStatusMessage("Updating the bridge DNS overrides");
+            setStatusMessage(UPDATING_DNS, DNS_FAILED);
             Thread.ofPlatform().daemon().name("dns-auto-heal").start(() -> {
                 try {
                     ProxyConfig.writeBridgeDns(incus, loaded);
-                    setStatusMessage("Bridge DNS overrides updated");
+                    setStatusMessage("Bridge DNS overrides updated", UPDATING_DNS, DNS_FAILED);
                 } catch (Exception | Error e) {
                     dnsRepairFailed(e);
                 }
@@ -5827,7 +6099,7 @@ public class Tui {
 
     /** Says why the DNS repair failed, and lets the next read of the proxy try it again. */
     private void dnsRepairFailed(Throwable e) {
-        setStatusMessage("Failed to update the bridge DNS overrides: " + BaseCommand.failure(e));
+        setFailureMessage(DNS_FAILED + BaseCommand.failure(e), UPDATING_DNS, DNS_FAILED);
         dnsVerified = false;
     }
 
@@ -5869,37 +6141,42 @@ public class Tui {
      */
     private boolean proxyBlocks(ProxyRead proxy) {
         var proxyStatus = proxy.status();
-        if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) return false;
+        if (proxyStatus == ProxyHealthCheck.ProxyStatus.RUNNING) {
+            endProxyRestartLines();
+            return false;
+        }
         if (proxyStatus == ProxyHealthCheck.ProxyStatus.WAITING_FOR_DNS) {
-            setStatusMessage("Proxy running, waiting to set up DNS");
+            setStatusMessage(PROXY_WAITING, PROXY_RESTART_LINES);
             return true;
         }
         if (proxyRestart.running()) {
-            setStatusMessage("Restarting the proxy");
+            setStatusMessage(RESTARTING_PROXY, PROXY_RESTART_LINES);
             return true;
         }
         if (proxy.restartCanHelp()) {
             proxyRestartStatus = null;
+            proxyRestartFailure = null;
             setStatusMessage(proxyStatus == ProxyHealthCheck.ProxyStatus.STALE_GATEWAY
-                    ? "Proxy on an old bridge address: restarting its service"
-                    : "Proxy not running: restarting its service");
+                    ? PROXY_ON_OLD_ADDRESS : PROXY_NOT_RUNNING, PROXY_RESTART_LINES);
             proxyRestart.start(r -> Thread.ofPlatform().daemon().name("proxy-auto-restart").start(r), () -> {
                 try {
                     // Why a restart failed to the log; the status line says that it did
                     if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
-                        setStatusMessage("Proxy answers, waiting to set up DNS");
+                        setStatusMessage(PROXY_ANSWERS, PROXY_RESTART_LINES);
                         // It answers before its DNS is set up, and a deferred build starts only on a proxy that is ready
-                        setStatusMessage(ProxyHealthCheck.waitForDns(incus, drawing)
-                                ? "Proxy is running again"
-                                : "Proxy is not ready: 'isx proxy status' says why");
+                        if (ProxyHealthCheck.waitForDns(incus, drawing)) {
+                            setStatusMessage("Proxy is running again", PROXY_RESTART_LINES);
+                        } else {
+                            proxyRestartFailed(PROXY_NOT_READY + "'isx proxy status' says why");
+                        }
                     } else if (!Environment.hasBeenInitialized()) {
                         // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
-                        setStatusMessage("Proxy not restarted: run 'isx init' first.");
+                        proxyRestartFailed(PROXY_NOT_RESTARTED + "run 'isx init' first.");
                     } else {
-                        setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
+                        proxyRestartFailed(PROXY_RESTART_FAILED + "'isx proxy status' says why");
                     }
                 } catch (RuntimeException | Error e) {
-                    setStatusMessage("Failed to restart the proxy: " + BaseCommand.failure(e));
+                    proxyRestartFailed(PROXY_RESTART_FAILED + BaseCommand.failure(e));
                 }
                 try {
                     proxyRestartStatus = ProxyHealthCheck.check(incus);
@@ -5913,6 +6190,17 @@ public class Tui {
         errorMessage = String.join("\n", ProxyHealthCheck.explanation(proxyStatus));
         mode = Mode.ERROR;
         return true;
+    }
+
+    /** The proxy serves: what a restart said of it, posted but not yet shown included, is no longer true. */
+    private void endProxyRestartLines() {
+        showPendingStatus();
+        withdraw(message -> beginsWithAny(message, PROXY_RESTART_LINES));
+    }
+
+    private void proxyRestartFailed(String why) {
+        proxyRestartFailure = why;
+        setFailureMessage(why, PROXY_RESTART_LINES);
     }
 
     /**

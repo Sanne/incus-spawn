@@ -28,6 +28,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TuiBackgroundRefreshTest {
 
     private TuiRunner runner;
+    private dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxy = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
     private final java.util.concurrent.atomic.AtomicInteger healthChecks = new java.util.concurrent.atomic.AtomicInteger();
 
     @AfterEach
@@ -55,7 +58,7 @@ class TuiBackgroundRefreshTest {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(100, 24))
                 .shutdownHook(false).noTick().build());
         var tui = new Tui() {
-            @Override dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) { return dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING; }
+            @Override dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus proxyStatus(dev.incusspawn.incus.BridgeRead bridge, dev.incusspawn.config.SpawnConfig config) { return proxy; }
             @Override String displayVersion() { return "1.2.3"; }
             @Override String currentVersion() { return "1.2.3"; }
             @Override void refreshHealth() { healthChecks.incrementAndGet(); }
@@ -168,6 +171,170 @@ class TuiBackgroundRefreshTest {
         assertEquals("Running", tui.entries.getFirst().status());
     }
 
+    /** Later failed refreshes stay quiet, so the first one's message is the only one there is. */
+    @Test
+    void aFailedRefreshBehindAnotherFailureIsNotLostToTheNextLetterTyped() throws Exception {
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(new FakeIncusDaemon(), fetches, false);
+        tui.incus = new IncusClient() {
+            @Override public JqValue listJson() { throw new IllegalStateException("no answer"); }
+        };
+        tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('/'), runner);
+        tui.setFailureMessage("A failed");
+        TuiSnapshot.render(100, 24, tui::render);
+
+        tui.refreshAfterBackground();
+        tui.handleEvent(TickEvent.of(1), runner);
+        fetches.removeFirst().run();
+        tui.handleEvent(TickEvent.of(2), runner);
+        tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('d'), runner);
+        assertEquals("A failed", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage);
+    }
+
+    /** Incus answers again: a key must not then say that it does not. */
+    @Test
+    void aFailedRefreshIsNotShownOnceALaterOneSucceeded() throws Exception {
+        for (boolean behindAnother : List.of(true, false)) {
+            var fetches = new ArrayList<Runnable>();
+            var daemon = new FakeIncusDaemon();
+            var tui = openTui(daemon, fetches, false);
+            if (behindAnother) tui.setFailureMessage("A failed");
+            TuiSnapshot.render(100, 24, tui::render);
+            tui.incus = new IncusClient() {
+                @Override public JqValue listJson() { throw new IllegalStateException("no answer"); }
+            };
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(1), runner);
+            fetches.removeFirst().run();
+            tui.handleEvent(TickEvent.of(2), runner);
+            assertEquals(behindAnother ? "A failed" : "Failed to refresh from Incus: no answer", tui.statusMessage);
+
+            tui.incus = daemon.client();
+            tui.lastLiveRefreshMs = 0;
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(3), runner);
+            fetches.removeFirst().run();
+            tui.handleEvent(TickEvent.of(4), runner);
+            if (behindAnother) {
+                assertEquals("A failed", tui.statusMessage);
+                tui.releaseHeldStatus();
+            }
+            assertNull(tui.statusMessage);
+            runner.close();
+        }
+    }
+
+    /** The build that waited for the proxy repeats what the restart said, so one failure takes one key. */
+    @Test
+    void aBuildThatWaitedForAFailedProxyRestartAddsNoSecondMessage() throws Exception {
+        var tui = openTui(new FakeIncusDaemon(), new ArrayList<>(), false);
+        tui.proxyRestartFailure = "Proxy not restarted: run 'isx init' first.";
+        tui.setFailureMessage(tui.proxyRestartFailure);
+        tui.proxyRestartStatus = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
+        tui.deferredBuildForBranch = true;
+
+        tui.handleEvent(TickEvent.of(1), runner);
+        tui.showPendingStatus();
+        assertEquals("Proxy not restarted: run 'isx init' first.", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
+    }
+
+    /** From the details, where no key ends the failure: the proxy came up meanwhile, and the line must say so. */
+    @Test
+    void theProxysProgressReplacesAnEarlierRestartsFailure() throws Exception {
+        var tui = openTui(new FakeIncusDaemon().instance("ws", "container", "Running", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                Metadata.NETWORK_MODE, "proxy")), new ArrayList<>(), false);
+        proxy = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.WAITING_FOR_DNS;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        tui.setFailureMessage("Failed to restart the proxy: 'isx proxy status' says why");
+        TuiSnapshot.render(100, 24, tui::render);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F2), runner);
+        tui.handleEvent(TickEvent.of(1), runner);
+        TuiSnapshot.render(100, 24, tui::render);
+        assertEquals("Proxy running, waiting to set up DNS", tui.statusMessage);
+    }
+
+    /** The proxy serves by the time the shell is asked for: the failed restart must not show after the shell. */
+    @Test
+    void aShellThatGoesAheadEndsTheProxyRestartsFailure() throws Exception {
+        var tui = openTui(new FakeIncusDaemon().instance("ws", "container", "Running", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                Metadata.NETWORK_MODE, "proxy")), new ArrayList<>(), false);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        tui.setFailureMessage("Failed to restart the proxy: 'isx proxy status' says why");
+        TuiSnapshot.render(100, 24, tui::render);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F2), runner);
+        tui.handleEvent(TickEvent.of(1), runner);
+        TuiSnapshot.render(100, 24, tui::render);
+        // This host's own advisories may be there instead
+        assertNotEquals("Failed to restart the proxy: 'isx proxy status' says why", tui.statusMessage);
+    }
+
+    /** The restart stopped waiting too early: the build goes ahead, and its failure must not show after it. */
+    @Test
+    void aBuildThatGoesAheadEndsTheProxyRestartsFailure() throws Exception {
+        var tui = openTui(new FakeIncusDaemon(), new ArrayList<>(), false);
+        tui.setFailureMessage("Proxy is not ready: 'isx proxy status' says why");
+        tui.proxyRestartStatus = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
+        tui.deferredBuildForBranch = true;
+
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.PendingAction.BUILD_THEN_BRANCH, tui.pendingAction());
+        TuiSnapshot.render(100, 24, tui::render);
+        assertNull(tui.statusMessage);
+    }
+
+    /** Tried again from the details, where no key ends the first try's failure. */
+    @Test
+    void anAccountChangeThatWorksOnTheSecondTryReplacesItsFailure() throws Exception {
+        var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");
+        java.nio.file.Files.createDirectories(config.getParent());
+        java.nio.file.Files.writeString(config, """
+                claude:
+                  accounts:
+                    one:
+                      type: api-key
+                      apiKey: "sk-ant-api03-test"
+                    two:
+                      type: api-key
+                      apiKey: "sk-ant-api03-test"
+                  default: one
+                """);
+        var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        tui.handleEvent(TickEvent.of(1), runner);
+
+        daemon.refuseNextWrite();
+        pinTheSecondAccount(tui);
+        assertTrue(tui.statusMessage.startsWith("Failed to change the accounts of ws (claude="), tui.statusMessage);
+
+        pinTheSecondAccount(tui);
+        assertTrue(tui.statusMessage.startsWith("ws: claude="), tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
+    }
+
+    private void pinTheSecondAccount(Tui tui) {
+        assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode());
+        tui.handleEvent(KeyEvent.ofChar('a'), runner);
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode());
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        tui.handleEvent(TickEvent.of(3), runner);
+        TuiSnapshot.render(100, 24, tui::render);
+    }
+
     /** A light refresh that ends in an Error, such as running out of memory, must not stop every later one (#3626). */
     @Test
     void aLightRefreshThatEndsInAnErrorDoesNotStopTheNext() throws Exception {
@@ -248,6 +415,16 @@ class TuiBackgroundRefreshTest {
         }
         var screen = TuiSnapshot.toText(TuiSnapshot.render(120, 24, tui::render));
         assertTrue(screen.contains("Failed to update the bridge DNS overrides: java.lang.OutOfMemoryError"), screen);
+
+        // A repair that works ends the failure: no key shows it after that
+        tui.incus = new FakeIncusDaemon().client();
+        tui.tryFixStaleDns(new dev.incusspawn.config.SpawnConfig());
+        Eventually.await("the repair is said", () -> {
+            tui.showPendingStatus();
+            return "Bridge DNS overrides updated".equals(tui.statusMessage);
+        });
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
     }
 
     /** A refresh Incus failed leaves the rows as they were, so the listing cannot answer for what it missed. */

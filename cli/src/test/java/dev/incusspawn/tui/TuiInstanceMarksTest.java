@@ -300,6 +300,53 @@ class TuiInstanceMarksTest {
         assertEquals(List.of("alpha stop"), daemon.stateActions());
     }
 
+    /** Keys can arrive faster than frames, and a key bound to nothing still brings the next failure up. */
+    @Test
+    void aWaitingFailureStaysUntilAFrameShowedIt() {
+        var tui = tui();
+        tui.setFailureMessage("A failed");
+        tui.setFailureMessage("B failed");
+        assertTrue(screen(tui).contains("A failed"));
+        assertTrue(tui.handleEvent(KeyEvent.ofChar('x'), runner), "the line changed, so it is drawn");
+        press(tui, DOWN);
+        assertTrue(screen(tui).contains("B failed"), screen(tui));
+        press(tui, DOWN);
+        assertNull(tui.statusMessage);
+    }
+
+    /** A batch, the workshop and a rename word the same failure in their own way. */
+    @Test
+    void aSecondTryEndsTheFailureOfAnotherRoute() {
+        for (var failure : List.of("Failed to destroy alpha: refused", "alpha was not destroyed: refused",
+                "Failed to stop alpha: refused")) {
+            var stop = failure.contains("stop");
+            var tui = tui();
+            press(tui, TAB);
+            tui.setFailureMessage("X failed");
+            tui.setFailureMessage(failure);
+            screen(tui);
+            if (stop) press(tui, KeyEvent.ofKey(KeyCode.F7));
+            else press(tui, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'));
+            runQueued();
+            screen(tui);
+            assertEquals(stop ? "Stopped alpha" : "Destroyed alpha", tui.statusMessage);
+        }
+    }
+
+    /** Incus refuses both for one reason: each failure names its instance, so neither passes for the other. */
+    @Test
+    void destroysRefusedForTheSameReasonAreEachShown() {
+        var tui = tui();
+        daemon.refuseDeletes();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'),
+                DOWN, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'));
+        runQueued();
+        screen(tui);
+        assertTrue(tui.statusMessage.startsWith("Destroying alpha failed: "), tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertTrue(tui.statusMessage.startsWith("Destroying beta failed: "), tui.statusMessage);
+    }
+
     /**
      * A stop that fails before the next frame does not take the line from the "Not stopped …"
      * notice (#1497): the notice holds it until the next key, and the failure shows after that.
@@ -319,7 +366,7 @@ class TuiInstanceMarksTest {
         press(tui, DOWN);
         var after = screen(tui);
         assertFalse(after.contains("no longer running or gone"), after);
-        assertTrue(after.contains("Failed: Failed to stop alpha"), "the failure shows after the next key:\n" + after);
+        assertTrue(after.contains("Stopping alpha failed: Failed to stop alpha"), "the failure shows after the next key:\n" + after);
     }
 
     @Test

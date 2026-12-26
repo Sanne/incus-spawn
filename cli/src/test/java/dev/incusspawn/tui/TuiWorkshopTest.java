@@ -460,6 +460,34 @@ class TuiWorkshopTest {
         assertEquals(1, store.loadRequired(SESSION).stagedEntries().size());
     }
 
+    /** The background destroy says why it failed, and so does the closed dialog's end: one message is enough. */
+    @Test
+    void aDestroyThatFailsAfterTheDialogClosedTakesOneKey() throws Exception {
+        store.createSession(SESSION, ReadTier.METADATA, "workshop-0123abcd", "tpl-agent", null);
+        stageCreate(SESSION, "tpl-web");
+        var tui = tui(false);
+        daemon.instance("workshop-0123abcd", "container", "Running",
+                Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.WORKSHOP_SESSION, SESSION));
+        saveTheOnlyProposal(tui);
+        daemon.writeAfterRead("workshop-0123abcd", () -> {
+            try {
+                stageCreate(SESSION, "tpl-two");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        press(tui, KeyEvent.ofKey(KeyCode.ENTER), KeyEvent.ofKey(KeyCode.ESCAPE));
+        for (int i = 6; i < 10; i++) {
+            tui.handleEvent(TickEvent.of(i), runner);
+            screen(tui);
+        }
+
+        assertTrue(tui.statusMessage.startsWith("workshop-0123abcd was not destroyed: "), tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
+    }
+
     /** Another terminal may end the workshop first: an instance that took its name stays, and the session goes. */
     @Test
     void anInstanceThatTookTheNameAfterTheFirstCheckIsNotDestroyed() throws Exception {
