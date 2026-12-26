@@ -51,6 +51,18 @@ class FlockInstanceLockManagerTest {
         lock2.get().close();
     }
 
+    /** The lock a save of config.yaml takes lies beside the instances' own (#3775). */
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
+    void anInstanceNamedConfigDoesNotHoldOffASaveOfConfigYaml() {
+        try (var held = new FlockInstanceLockManager().tryAcquire("config", "deleting").orElseThrow()) {
+            var config = dev.incusspawn.config.SpawnConfig.load();
+            config.setPreferredAgent("claude");
+            config.save();
+        }
+        assertEquals("claude", dev.incusspawn.config.SpawnConfig.load().getPreferredAgent());
+    }
+
     @Test
     void isHeldByOtherWhenNoLockFile() {
         var mgr = new FlockInstanceLockManager(lockDir);
