@@ -820,7 +820,7 @@ It waits for what people need after template-level remotes, since remote names a
 9. Install image-defined tools (resolved from YAML/Java)
 10. Clone declared repos (with reference optimization — see below)
 11. Configure terminal title (`PROMPT_COMMAND` in `.bashrc` sets `isx:<hostname>`)
-12. Pre-trust cloned repo directories in `.claude.json` and `.codex/config.toml` (when the corresponding tool is installed)
+12. Pre-trust cloned repo directories in `.claude.json`, `.codex/config.toml` and Antigravity CLI's `settings.json` (when the corresponding tool is in the chain)
 13. Write the agent instructions (`/etc/isx/agent-instructions.md`, linked into each agent's location) — see below
 14. Clean caches (dnf, /tmp)
 15. Tag metadata (version, SHA, definition fingerprint, CA fingerprint, build source), stop
