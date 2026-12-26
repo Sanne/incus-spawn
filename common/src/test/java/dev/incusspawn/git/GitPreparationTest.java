@@ -562,6 +562,21 @@ class GitPreparationTest {
         }
     }
 
+    @Execution(CONCURRENT) @Test void aTagDeletedAfterTheEarlyReadIsLeftOut() throws Exception {
+        start();
+        var url = server.url(remote);
+        var request = new GitPreparation.Request(url, null, null);
+        try (var first = prepare(host, null)) { }
+        commitBinary(remote, "makes the early read miss");
+        var refs = preparation.readRemote(url, null, s -> {});
+        var guest = guestReading(null);
+        git(remote, "tag", "-d", "v1");
+        try (var next = preparation.prepare(request, refs, s -> {});
+                var tagged = preparation.withTags(request, next, guest, s -> {})) {
+            assertFalse(tags(tagged.repository()).containsKey("refs/tags/v1"));
+        }
+    }
+
     @Execution(CONCURRENT) @Test void anEarlyReadThatNamedNoBranchIsReadAgain() throws Exception {
         start();
         var url = server.url(remote);

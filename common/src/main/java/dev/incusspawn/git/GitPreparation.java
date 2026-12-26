@@ -449,7 +449,19 @@ public final class GitPreparation {
             guest.forEach((name, tag) -> (held.contains(tag.id()) ? refs : fetch).put(name, tag.id()));
             // Hardlinks of the immutable packs; Git adds files and replaces refs, never rewriting one in place.
             PreparationCache.copyTree(repo, tagged, true);
-            if (!fetch.isEmpty()) addTagObjects(request.url(), tagged, work, fetch, refs, phase);
+            if (!fetch.isEmpty()) {
+                try {
+                    addTagObjects(request.url(), tagged, work, fetch, refs, phase);
+                } catch (GitCommandException failed) {
+                    if (Thread.currentThread().isInterrupted() || failed instanceof TransferStopped) throw failed;
+                    // One tag deleted since the host's reading fails the whole fetch: read again and leave it out.
+                    hostTags = advertisement(prior.lease.path, request.url(), request.branch(), phase).tags();
+                    var now = hostTags;
+                    if (!fetch.entrySet().removeIf(e -> !e.getValue().equals(now.get(e.getKey())))) throw failed;
+                    delete(work.resolve("fetch.git"));
+                    if (!fetch.isEmpty()) addTagObjects(request.url(), tagged, work, fetch, refs, phase);
+                }
+            }
             if (refs.isEmpty()) {
                 delete(tagged);
                 return prior;
