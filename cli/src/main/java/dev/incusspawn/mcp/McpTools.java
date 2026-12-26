@@ -1615,19 +1615,23 @@ final class McpTools {
         var statuses = new java.util.concurrent.ConcurrentHashMap<String, Object>();
         Tasks.forEachInstance(finishedByInstance, (instance, listForInstance) -> {
             RuntimeException unanswered = null;
+            var unread = new ArrayList<Tasks.Task>();
             for (var t : listForInstance) {
                 // One that did not answer for a task would take as long for each of the others
                 if (unanswered != null) {
                     statuses.put(t.id(), unanswered);
+                    unread.add(t);
                     continue;
                 }
                 try {
                     statuses.put(t.id(), tasks.status(t, 0));
                 } catch (RuntimeException e) {
                     statuses.put(t.id(), e);
+                    unread.add(t);
                     if (Tasks.timedOut(e)) unanswered = e;
                 }
             }
+            if (!unread.isEmpty()) tasks.recordEnds(instance, unread);
         });
         var sb = new StringBuilder();
         var finished = new ArrayList<String>();

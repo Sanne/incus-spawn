@@ -154,7 +154,7 @@ A run becomes `current` only once `systemd-run` succeeded, and a reservation is 
 Their state is the files under `~/.isx-mcp/tasks/<id>/`, named only through `TaskScripts.TASKS_DIR` and never `$HOME`, which a login profile may change (design/mcp.md "Tasks run as systemd units in the guest"), and unit state is read with `sudo -n systemctl` (an unprivileged session cannot reach the system bus in a container).
 Poll with `TaskScripts.states()` (one cheap exec per instance), not `status()`, which carries the output tail.
 An `unknown` answer (systemd not reachable) never changes a task's recorded state, and an instance that cannot be probed only loses its tasks once it is gone (`Tasks.forgetInstance`, also called by `destroy_instance`).
-Only what the caller's agent asked to run goes through `InstanceBackend.execUnbounded`; a script of isx's own goes through `Tasks.run` or `Tasks.execControl` with a limit, and a poll of task states through `Tasks.read` (no login shell).
+Only what the caller's agent asked to run goes through `InstanceBackend.execUnbounded`; a script of isx's own goes through `Tasks.run` or `Tasks.execControl` with a limit, and a read of task states through `Tasks.read` or a `TaskWait` (no login shell).
 A script past its limit is never read as lost or as not started: check `Tasks.timedOut` wherever a failure would undo or conclude something (design/mcp.md "An instance that does not answer holds up its own tasks").
 "gone" means a 404 (`InstanceBackend.metadata()` throws on any other failure).
 A stale task must neither free a slot early nor block every later task.
@@ -213,10 +213,19 @@ Only the newest `TaskWatcher.MAX_TOMBSTONES` tombstones are kept, so a long sess
 Which of the two comes from `McpSession.whyNotHeld()`/`hold()`.
 Every way out of the session's registry is `abandon(name, why)` (`destroy`, a 404 and a failed create are `GONE`, another session's stamp and `release()` are `RELEASED`), so a destroy racing a poll round is never reported as an adoption, and forgetting costs no request.
 `Tasks.forgetIfUnheld` decides and forgets under the lock `adopt` takes, and tells the watcher inside it, so an adoption completing meanwhile never has its tasks forgotten behind it.
-The poller (`Tasks.watchRound`) runs `TaskScripts.watch()`, one exec per instance, for tasks last reported running; every `SLOW_EVERY`th round it also covers finished agents (`attached`) and calls `McpSession.hold()` per instance, whose one read says held, gone (`lost`) or released.
-Every per-instance fan-out of the poller, `wait_any` and `list_instances` goes through `Tasks.forEachInstance`, which caps how many run at once and rethrows what an action threw; never hand-write another executor for one (`busyElsewhere`'s bounded `probeElsewhere` probes are apart).
+The poller waits in `Tasks.untilWatchedEnds` until a task it last reported running ends, or one is launched or adopted, and then runs a round (`Tasks.watchRound`): `TaskScripts.watch()`, one exec per instance; its slow rounds, every `SLOW_EVERY` intervals, also cover finished agents (`attached`) and call `McpSession.hold()` per instance, whose one read says held, gone (`lost`) or released.
+Every per-instance fan-out of the poller's rounds and `list_instances` goes through `Tasks.forEachInstance`, which caps how many run at once and rethrows what an action threw; never hand-write another executor for one (`busyElsewhere`'s bounded `probeElsewhere` probes are apart).
 An instance whose watch exec failed (stopped, unreachable) is skipped until the next slow round (`unanswered`).
 Tests run rounds themselves (`autoPoll = false`), never on the timer.
+
+**Waiting for a task (#3745).**
+Everything that waits for a task to end goes through `TaskWait`, one exec per instance that blocks in the guest (`TaskScripts.untilOneEnds`); never add a loop that polls.
+Its stdin is a `TaskWait.Hold`, which must be released on every way out: that ends the guest's command, and an exec whose stdin never ends returns two seconds late.
+A wait's execs are given up on `Tasks.WAIT_EXEC_SLACK` after the time they block (`InstanceBackend.probeHeld`), since a paused guest does not see its stdin end, and need no login shell, since a profile may hang.
+The script must keep its own commands off that stdin (it is on descriptor 4), since `sudo` would read it.
+A wait records nothing (`markStates`, `TaskRunLog`): it does not know the exit code, and the end line is written once.
+The status read after it records the end, and a caller whose status read fails calls `Tasks.recordEnds`.
+A blocked exec takes one of `Tasks.MAX_BLOCKED_EXECS` slots without waiting for it, and an instance that gets none is polled.
 
 **A coordinator in an instance (#915).**
 `isx branch --mcp-client`, or the TUI branch dialog's MCP control box (#1811), makes a coordinator, as does a branch left to the default of a template that makes coordinators (#1812: `coordinator.isx-control-capability`, else `coordinator.control-over` not being empty, from the nearest layer whose `coordinator:` says either, `ImageDef.resolveCoordinatorDefault`; an explicit false beside a non-empty list warns at load, `ImageDef.coordinatorProblems`; off for a project-local definition or a source built with one, as GUI is).

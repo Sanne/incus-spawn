@@ -424,6 +424,18 @@ class IncusInstanceBackendTest {
     }
 
     @Test
+    void aHeldProbeRunsAsAgentuserWithoutItsLoginShell() {
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
+                .instance("dev", "container", "Running", java.util.Map.of()).execOutput("wait for it", "end\n");
+        var out = new java.io.ByteArrayOutputStream();
+        assertEquals(0, new IncusInstanceBackend(daemon.client(), mock(InstanceLockManager.class))
+                .probeHeld("dev", "wait for it", java.io.InputStream.nullInputStream(), out, java.time.Duration.ofSeconds(10)));
+        assertEquals("end\n", out.toString(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(java.util.List.of(java.util.List.of("sh", "-c", "wait for it")),
+                daemon.execs().stream().map(e -> e.command()).toList());
+    }
+
+    @Test
     void endingARunNeedsNoLoginShellAndIsTriedAgainWhenItCouldNotAttach() {
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
                 .instance("dev", "container", "Running", java.util.Map.of())

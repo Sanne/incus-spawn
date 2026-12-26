@@ -108,6 +108,14 @@ class TasksSilentInstanceTest {
     }
 
     @Test
+    void aHangingLoginProfileHidesNoTasksEndFromAWait() throws Exception {
+        backend.hangingProfile.add(silent);
+        guest = "finished";
+        assertEquals(Map.of(inSilent.id(), "done"), tasks.awaitAny(List.of(inSilent), 5, new ToolContext(message -> {})));
+        assertEquals(1, backend.heldLimits.size(), "by the exec that blocks, not a poll");
+    }
+
+    @Test
     void aWaitForASilentInstanceEndsSayingNothingIsKnown() {
         backend.hanging.add(silent);
         var refused = assertThrows(ToolError.class, () -> tasks.await(inSilent, 0, new ToolContext(message -> {})));

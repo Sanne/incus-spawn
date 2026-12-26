@@ -1897,6 +1897,28 @@ class DelegationToolsTest {
                 .filter(l -> l.pathText("kind", "").equals("task")).toList();
     }
 
+    @Test
+    void aTaskSeenToEndByAWaitIsNotLoggedAsLostWhenItsStatusCannotBeRead() throws Exception {
+        for (var wait : List.of("wait_any", "task_status")) {
+            taskState = "running";
+            var first = delegateFresh();
+            var instance = tasks.require(first).task().instance();
+            var second = call("exec", "{\"instance\":\"" + instance + "\",\"command\":\"make\",\"background\":true}")
+                    .path("structuredContent").path("task_id").asText();
+            taskState = "finished";
+            backend.hangingProfile.add(instance);
+            var ended = wait.equals("wait_any") ? List.of(first, second) : List.of(first);
+            call(wait, wait.equals("wait_any") ? "{\"task_ids\":[\"" + first + "\",\"" + second + "\"]}"
+                    : "{\"task_id\":\"" + first + "\",\"wait_seconds\":5}");
+            tasks.forgetInstance(instance);
+            for (var id : ended) {
+                assertEquals(List.of("finished"), taskLines().stream()
+                        .filter(l -> l.pathText("op", "").equals("end") && l.pathText("task_id", "").equals(id))
+                        .map(l -> l.pathText("state", "")).toList(), wait + " " + id);
+            }
+        }
+    }
+
     private static String describe(JqValue line) {
         return line.pathText("op", "") + " " + line.pathText("task_id", "") + "#" + line.path("run").asLong(0)
                 + " " + line.pathText("task_kind", "") + " " + line.pathText("activity", "")

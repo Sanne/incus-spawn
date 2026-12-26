@@ -2,6 +2,7 @@ package dev.incusspawn.mcp;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -12,12 +13,13 @@ import java.util.function.Consumer;
  * state: {@code running}, {@code finished}, {@code lost}, {@code attached}, or {@code released}
  * (another session adopted its instance). It remembers what it last reported per task, and the
  * paths that learn a task's state at no extra cost feed it, so a transition is reported once
- * however it was seen. A poller fills in the rest: tasks last reported running, or never, every
- * {@link #INTERVAL_MS}, and every {@link #SLOW_EVERY}th round also finished agents (a person
- * may join their conversation) and whether the session still holds each instance.
+ * however it was seen. A poller fills in the rest: a round as soon as a task last reported running
+ * ends ({@link TaskWait}), and every {@link #SLOW_EVERY} intervals of {@link #INTERVAL_MS} a slow
+ * one, which also looks at finished agents (a person may join their conversation) and whether the
+ * session still holds each instance: no process exit tells it either.
  *
  * <p>Nothing is polled or sent for a client that did not opt in: Claude Code would pay an exec
- * per instance every two seconds for messages it drops.
+ * held in each instance for messages it drops.
  */
 final class TaskWatcher {
 
@@ -41,6 +43,7 @@ final class TaskWatcher {
     static final int MAX_TOMBSTONES = 1024;
 
     private final Consumer<Boolean> poll;
+    private final Waiter waiter;
     /**
      * What was last reported per task. A forgotten task keeps a tombstone (marked, since
      * {@code lost} is also an ordinary state a later run moves on from): a reading taken before
@@ -49,15 +52,23 @@ final class TaskWatcher {
      */
     private final Map<String, Reported> last = new LinkedHashMap<>();
     private int tombstoneCount;
+    /** How many changes {@link #last} has taken: what tells the loop that a round got somewhere. */
+    private long changes;
     private volatile BiConsumer<String, JqValue> sink;
     private volatile boolean enabled;
     private Thread poller;
     /** False in tests, which run each round themselves. */
     volatile boolean autoPoll = true;
 
-    /** {@code poll} runs one round; its argument says whether it is a slow one. */
-    TaskWatcher(Consumer<Boolean> poll) {
+    /** Waits until there may be something to report, true, or for {@code millis}, false. */
+    interface Waiter {
+        boolean untilOneEnds(long millis) throws InterruptedException;
+    }
+
+    /** {@code poll} runs one round; its argument says whether it is a slow one. {@code waiter} waits between them. */
+    TaskWatcher(Consumer<Boolean> poll, Waiter waiter) {
         this.poll = poll;
+        this.waiter = waiter;
     }
 
     /** Where notifications go: the method and its params. */
@@ -82,18 +93,48 @@ final class TaskWatcher {
         poller = null;
     }
 
-    /** Poll until stopped; the first round and every {@link #SLOW_EVERY}th is a slow one. */
+    /**
+     * Run a round whenever a task ended, and a slow one every {@link #SLOW_EVERY} intervals, until
+     * stopped; the first is slow, one interval after the start.
+     */
     private void loop() {
-        for (int round = 0; enabled; round++) {
+        var interval = Duration.ofMillis(INTERVAL_MS).toNanos();
+        var nextSlow = System.nanoTime() + interval;
+        var lastEarly = System.nanoTime();
+        // Whether the last early round changed nothing: a task that reads as ended and cannot be
+        // reported (its round's exec failed, say) would end every wait at once, and must not spin.
+        var stuck = false;
+        while (enabled) {
             try {
-                Thread.sleep(INTERVAL_MS);
-                if (enabled) poll.accept(round % SLOW_EVERY == 0);
+                // Before the wait: a task_status may report the end first, and the round then has nothing left to say.
+                var before = changes();
+                var early = waiter.untilOneEnds(Math.max(0, (nextSlow - System.nanoTime()) / 1_000_000L));
+                if (early) {
+                    if (stuck) Thread.sleep(Duration.ofNanos(Math.max(0, lastEarly + interval - System.nanoTime())));
+                    lastEarly = System.nanoTime();
+                }
+                if (!enabled) return;
+                var slow = System.nanoTime() - nextSlow >= 0;
+                try {
+                    poll.accept(slow);
+                } finally {
+                    // From its end: one that waits out a silent instance may take longer than the intervals,
+                    // and counted from its start the next would be due at once, for good.
+                    if (slow) nextSlow = System.nanoTime() + SLOW_EVERY * interval;
+                }
+                if (early) stuck = changes() == before;
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {
                 McpLog.log("watching tasks: " + e.getMessage());
+                lastEarly = System.nanoTime();
+                stuck = true;
             }
         }
+    }
+
+    private synchronized long changes() {
+        return changes;
     }
 
     /** What was last reported for the task, or null if nothing has been. */
@@ -116,7 +157,9 @@ final class TaskWatcher {
             return;
         }
         var now = new Reported(state, run, exit);
-        if (!now.equals(last.put(taskId, now))) send(taskId, instance, now);
+        if (now.equals(last.put(taskId, now))) return;
+        changes++;
+        send(taskId, instance, now);
     }
 
     /**
@@ -138,6 +181,7 @@ final class TaskWatcher {
         var tombstone = new Reported(reason, was == null ? 0 : was.run(), null, true);
         last.put(taskId, tombstone);
         tombstoneCount++;
+        changes++;
         evictOldestTombstones();
         if (was == null || was.forgotten()) return;
         if (RELEASED.equals(reason) || RUNNING.equals(was.state())) send(taskId, instance, tombstone);

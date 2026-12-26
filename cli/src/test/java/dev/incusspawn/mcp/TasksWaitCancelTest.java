@@ -7,10 +7,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,6 +49,12 @@ class TasksWaitCancelTest {
     @Test
     void cancellingWaitAnyEndsItAtOnce() throws Exception {
         assertEndsPromptlyOnCancel(ctx -> tasks.awaitAny(List.of(task), 60, ctx));
+    }
+
+    @Test
+    void aGuestThatPrintsALotFirstDoesNotEndTheWait() throws Exception {
+        backend.responder = script -> "noise\n".repeat(5000) + task.id() + " running 1\n";
+        assertEquals(Map.of(task.id(), TaskWatcher.RUNNING), tasks.awaitAny(List.of(task), 1, new ToolContext(null)));
     }
 
     private interface Waiting {

@@ -506,6 +506,12 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     @Override
+    public int probeHeld(String name, String script, InputStream hold, OutputStream stdout, Duration limit) {
+        return GuestExec.in(incus, name).within(limit).as(AGENT_UID, AGENT_UID, AGENT_HOME, "sh", "-c", script)
+                .piped(hold, stdout, OutputStream.nullOutputStream()).orThrow().exitCode();
+    }
+
+    @Override
     public IncusClient.ExecResult endRun(String name, String script, Duration limit) {
         return GuestExec.in(incus, name).within(limit).as(AGENT_UID, AGENT_UID, AGENT_HOME, "sh", "-c", script)
                 .stream(OutputStream.nullOutputStream(), OutputStream.nullOutputStream()).orThrow();
