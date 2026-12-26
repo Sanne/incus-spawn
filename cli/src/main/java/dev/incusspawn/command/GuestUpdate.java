@@ -162,10 +162,11 @@ final class GuestUpdate {
 
     /**
      * Attaches the shared DNF cache volume to a stopped update copy before it starts, warning when
-     * it is unavailable. Even then the device may be on the copy, so every update detaches it.
+     * it is unavailable. Even then the device may be on the copy, so every update detaches it. A
+     * copy that runs {@code untrusted} code never gets it ({@link GuestProvisioning#attachDnfCache}).
      */
-    static void attachDnfCache(IncusClient incus, InstanceName copy) {
-        GuestProvisioning.warnDnfCacheUnavailable(new GuestProvisioning(incus).attachDnfCache(copy.value()));
+    static void attachDnfCache(IncusClient incus, InstanceName copy, boolean untrusted) {
+        GuestProvisioning.warnDnfCacheUnavailable(new GuestProvisioning(incus).attachDnfCache(copy.value(), untrusted));
     }
 
     /**

@@ -1,9 +1,12 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalText;
+
+import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.ArrayList;
 import java.util.Map;
@@ -31,6 +34,20 @@ public final class DnfCacheDevice {
 
     /** How wide the warning's detail lines are: the build's frame (#2588). */
     private static final int DETAIL_WIDTH = 56;
+
+    /**
+     * Whether a copy of {@code template}, as Incus returns it, may mount the volume (#3744): what
+     * an earlier build or update left in it runs as root from its boot, and could change what every
+     * later build reads. Not for a template with an untrusted lineage or a project's definition in
+     * its build, nor one marked {@link Metadata#DNF_CACHE_WITHHELD}. Asked of the template, since
+     * its copy is stamped untrusted while it is built or updated.
+     */
+    public static boolean allowedFor(JqValue template) {
+        var config = template.path("config");
+        return HostIntegration.trustedConfig(config)
+                && !Metadata.TYPE_PROJECT.equals(config.pathText(Metadata.TYPE, ""))
+                && config.pathText(Metadata.DNF_CACHE_WITHHELD, "").isEmpty();
+    }
 
     /**
      * Whether a start failed on this device: Incus names the device in quotes when it cannot
