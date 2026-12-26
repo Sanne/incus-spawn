@@ -194,6 +194,14 @@ public final class InstanceListing {
                                 McpStanding mcp, boolean mcpCaller, JqValue metadata) {
         public MachineType machineType() { return MachineType.fromIncus(runtime); }
 
+        /** Copy with an address read apart from the listing. */
+        InstanceInfo withIpv4(String newIpv4) {
+            return new InstanceInfo(name, status, project, profile, created, runtime, parent, limitsCpu, limitsMemory,
+                    rootSize, newIpv4, networkMode, architecture, buildVersion, definitionSha, type, buildSourceJson,
+                    pendingOp, defaultAction, diskUsage, referencedBytes, instanceMode, kvmEnabled, mcp, mcpCaller,
+                    metadata);
+        }
+
         /** The external tool that controls it ({@code isx branch --owner}, #1720), or null. */
         public String owner() { return stamp(Metadata.OWNER); }
 
