@@ -4445,15 +4445,21 @@ public class InitCommand extends BaseCommand {
                         current, current)) chosen.add(name);
             }
         }
-        // Keep hand-approved templates this step does not ask about, in their order.
-        var updated = new java.util.ArrayList<String>();
-        approved.stream().filter(n -> !candidates.contains(n) || chosen.contains(n)).forEach(updated::add);
-        chosen.stream().filter(n -> !updated.contains(n)).forEach(updated::add);
-        if (updated.equals(approved)) {
+        // Only the answers that change an approval: templates this step does not ask about are kept,
+        // and one removed from the file since it was read is not approved again by an unchanged answer (#3769).
+        var approve = chosen.stream().filter(n -> !approved.contains(n)).toList();
+        var withdraw = candidates.stream().filter(n -> approved.contains(n) && !chosen.contains(n)).toList();
+        if (approve.isEmpty() && withdraw.isEmpty()) {
             BuildOutput.step("The approved templates stay as they were.");
         } else {
-            mcp.setTemplates(updated);
-            mcp.save();
+            List<String> updated;
+            try {
+                updated = McpConfig.changeTemplates(approve, withdraw).templates();
+            } catch (McpConfig.Invalid e) {
+                BuildOutput.warn(format("%s.", lines(failure(e))), literal("Your answers were not saved."),
+                        literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
+                return;
+            }
             if (updated.isEmpty()) {
                 BuildOutput.ok("Saved: you have not approved a template");
             } else {

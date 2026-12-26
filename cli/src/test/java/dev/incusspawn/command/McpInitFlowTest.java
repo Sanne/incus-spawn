@@ -33,6 +33,8 @@ class McpInitFlowTest {
         boolean registrationWorks = true;
         String isx = "/home/u/.local/bin/isx";
         Set<String> built = Set.of();
+        /** What mcp.yaml becomes, once, while the step asks about its templates: a person's edit in an editor. */
+        String editedMeanwhile;
         final List<String> registrations = new ArrayList<>();
         final List<String> registeredAgain = new ArrayList<>();
 
@@ -84,6 +86,14 @@ class McpInitFlowTest {
 
         @Override
         boolean templateBuilt(String name) {
+            if (editedMeanwhile != null) {
+                try {
+                    seedMcp(editedMeanwhile);
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                editedMeanwhile = null;
+            }
             return built.contains(name);
         }
     }
@@ -328,6 +338,36 @@ class McpInitFlowTest {
         run(host, ScriptedPrompts.lines("t", "n", "y"));
         assertEquals(List.of("tpl-agent-java"), approved());
         assertEquals(5, McpConfig.load().maxInstances(), "the other settings survive");
+    }
+
+    /** #3769: a template a person removed while the step asked must not be approved again by its save. */
+    @Test
+    void anEditDuringTheQuestionsStaysAndARemovedApprovalIsNotRestored() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-dev, tpl-agent]\n");
+        host.editedMeanwhile = "templates: [tpl-minimal]\nmax-instances: 2\norphan-grace-hours: 1\n";
+        // Enter keeps tpl-agent, which the edit has removed; tpl-agent-java is approved.
+        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "", "y")));
+        assertEquals(List.of("tpl-minimal", "tpl-agent-java"), approved());
+        assertEquals(2, McpConfig.load().maxInstances());
+        assertEquals(1, McpConfig.load().orphanGraceHours());
+        assertTrue(out.contains("Approved templates saved\ntpl-minimal, tpl-agent-java."), "it lists what the file now approves: " + out);
+    }
+
+    /** #3769: the limits of a file that cannot be read are not replaced by those read before the questions. */
+    @Test
+    void anEditThatLeavesTheFileInvalidIsReportedAndNothingIsSaved() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\n");
+        var edited = "templates: [tpl-agent]\nmax-instance: 2\n";
+        host.editedMeanwhile = edited;
+        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "y", "y")));
+        assertMcpUnchanged(edited);
+        assertTrue(out.contains("unknown key max-instance"), out);
+        assertTrue(out.contains("Your answers were not saved."), out);
+        assertFalse(out.contains("Approved templates saved"), out);
     }
 
     @Test

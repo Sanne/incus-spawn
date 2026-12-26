@@ -421,6 +421,11 @@ Unknown keys are refused rather than ignored because ignoring them drops a restr
 Retired keys (`McpConfig.RETIRED`) are the one exception: they restricted nothing that still exists, so they load and are named instead.
 Values that were only checked on use (the summary model) are checked at load for the same reason, so a bad one stops every call rather than only the one that reads it.
 `isx init`'s step is the only writer, run by `isx mcp setup` too: it writes the file only when an approval changes, owner-only into a temporary file renamed over it (over a symlink's target, so a dotfiles link stays a link) (a session reading meanwhile sees one policy or the other, never a truncated file), and leaves an invalid one alone.
+A save applies the approvals the person changed to the file as it is then, read and written under a lock (`McpConfig.changeTemplates`), never the policy read before the questions (#3769).
+So a limit edited while the questions waited stays, and a template removed meanwhile is not approved again unless this run approved it anew.
+That is the file's only writer, and it takes the change rather than a loaded policy, so no caller can write an old copy back.
+What it gives up: an editor takes no lock, so an edit saved in the instant between the read and the rename is still lost; and a template approved in the file meanwhile stays approved, even when the person answered No to it here, since the answer changed nothing they were shown.
+The step lists the approvals the file holds after the save, so the person sees both.
 `isx mcp setup` runs that step alone (#2077), so an agent-driven install (#2072) can end by handing the person this one step instead of all of `isx init`.
 The step offers every template that installs a coding agent (`ToolSetup.codingAgent()`), not only those `delegate` can run (#2178).
 The agent-driven install builds a template with the installing agent in it, whichever agent that is, and the person must be able to approve it.
