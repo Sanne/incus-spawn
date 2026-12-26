@@ -1,5 +1,6 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 
 import java.io.IOException;
@@ -233,7 +234,19 @@ public final class HostLock implements AutoCloseable {
 
     private record Key(Path path, IOException unusable) {}
 
+    /**
+     * Refuses a lock file an instance's name could meet (#3798): right in {@link Environment#lockDir()}
+     * the lock of an instance is {@code <instance>.lock}, and no instance name starts with a dot.
+     */
+    private static void requireApartFromInstances(Path lockFile) {
+        if (Environment.lockDir().equals(lockFile.getParent()) && !lockFile.getFileName().toString().startsWith(".")) {
+            throw new IllegalArgumentException(lockFile + " is the lock file of an instance of that name;"
+                    + " start isx's own with a dot or put it in a subdirectory");
+        }
+    }
+
     private static Key key(Path lockFile) {
+        requireApartFromInstances(lockFile);
         try {
             // fcntl locks a file, not a path: two spellings of one directory must share a lock
             OwnDirectory.create(lockFile.getParent());

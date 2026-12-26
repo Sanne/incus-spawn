@@ -1,5 +1,6 @@
 package dev.incusspawn.util;
 
+import dev.incusspawn.Environment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,6 +33,18 @@ class HostLockTest {
 
     private HostLock acquire(List<String> log) {
         return HostLock.acquire(lockFile(), "testing", log::add);
+    }
+
+    /** An instance may have any name without a dot, and its own lock is {@code <name>.lock} in that directory (#3798). */
+    @Test
+    void aLockAnInstancesNameCouldMeetIsRefused() {
+        var locks = Environment.lockDir();
+        assertThrows(IllegalArgumentException.class,
+                () -> HostLock.acquire(locks.resolve("ca.lock"), "testing", s -> {}));
+        assertThrows(IllegalArgumentException.class,
+                () -> HostLock.acquireShared(locks.resolve("ca.lock"), "testing", s -> {}, s -> {}));
+        HostLock.acquire(locks.resolve(".ca.lock"), "testing", s -> {}).close();
+        HostLock.acquire(locks.resolve("trust/ca.lock"), "testing", s -> {}).close();
     }
 
     @Test
