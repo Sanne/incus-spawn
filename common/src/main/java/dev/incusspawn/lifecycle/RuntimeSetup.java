@@ -15,6 +15,7 @@ import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.proxy.ProofToken;
+import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.ssh.HostKeys;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
@@ -315,20 +316,7 @@ public final class RuntimeSetup {
      * Returns null unless {@code staticGateway} parses as a numeric IP address.
      */
     static String resolvConfFix(String staticGateway) {
-        if (staticGateway == null || staticGateway.isBlank()) return null;
-        try {
-            var gw = java.net.InetAddress.ofLiteral(staticGateway.strip()).getHostAddress();
-            // Bounded like ProxyConfig.readResolvConf: root in the guest may have put a FIFO or a
-            // link to an endless file there, and this runs in every start's readiness exec, whose
-            // limit, IncusClient.READY_SCRIPT_LIMIT, is far longer. A read cut short is rewritten
-            // like any wrong file, only once rm removed it, so a FIFO rm cannot remove (one
-            // bind-mounted there) is never opened for a write, which would block as long as the read.
-            return "timeout 5 head -c 4096 /etc/resolv.conf 2>/dev/null"
-                    + " | grep -qxF 'nameserver " + gw + "'"
-                    + " || { rm -f /etc/resolv.conf && printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf; }";
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return ProxyConfig.resolvConfFix(staticGateway);
     }
 
     /**

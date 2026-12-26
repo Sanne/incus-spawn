@@ -224,7 +224,7 @@ class InstancePrepTest {
                 Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")));
         dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
         var daemon = new FakeIncusDaemon().container(NAME, stamps).ipFiltering(NAME, "true")
-                .execOutput("resolv.conf", "nameserver 10.166.11.1\n");
+                .servesExecs();
         var incus = org.mockito.Mockito.spy(daemon.client());
         org.mockito.Mockito.doReturn("").when(incus).waitForReady(org.mockito.ArgumentMatchers.eq(NAME),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
@@ -291,8 +291,7 @@ class InstancePrepTest {
         assertTrue(started.guestScripts().get(0).contains("nameserver %s\\n' '10.99.0.1'"),
                 started.guestScripts().get(0));
         var execs = started.daemon().execs().toString();
-        assertTrue(execs.contains(", /etc/resolv.conf]"), "the shell read resolv.conf: " + execs);
-        assertTrue(execs.contains("'nameserver 10.166.11.1"), "rewritten to the bridge's gateway: " + execs);
+        assertTrue(execs.contains("= 'nameserver 10.166.11.1' ]"), "checked against the bridge's gateway: " + execs);
     }
 
     private record ShellStart(FakeIncusDaemon daemon, List<String> guestScripts) {}
@@ -341,7 +340,7 @@ class InstancePrepTest {
                         Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")))
                 .ipFiltering(NAME, "true")
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"))
-                .execOutput("resolv.conf", "nameserver 127.0.0.1\n");
+                .servesExecs();
         try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
             InstancePrep.prepareWithInstance(daemon.client(), InstanceName.of(NAME), RecordingOutput.QUIET);
             assertEquals(1, health.asked(), "the drift check judges the health check's own answer");
