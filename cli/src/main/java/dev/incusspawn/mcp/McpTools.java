@@ -556,7 +556,12 @@ final class McpTools {
         if (agent == DelegateAgent.CLAUDE || brief.skill() == null) return brief.text();
         if (!SKILL_NAME.matcher(brief.skill()).matches())
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, agent.label + " skill must be an installed skill name without a command namespace or path");
-        return "Use the installed skill at ~/.agents/skills/" + brief.skill() + "/SKILL.md.\nArguments: " + brief.args();
+        return "Use the installed skill at " + skillFile(brief.skill()) + ".\nArguments: " + brief.args();
+    }
+
+    /** Where the build installs {@code skill}: absolute, since a login profile may change {@code HOME}. */
+    private static String skillFile(String skill) {
+        return GuestProvisioning.expandHome("~/.agents/skills/" + skill + "/SKILL.md");
     }
 
     private static StreamJsonEvents.Summary summarize(Tasks.Task task, Printed output, int keep) {
@@ -1369,7 +1374,7 @@ final class McpTools {
                     () -> {
                         checkAgent(instance, template, account, profile.model(), agent);
                         if (agent != DelegateAgent.CLAUDE && prompt.skill() != null) {
-                            var skillPath = "$HOME/.agents/skills/" + prompt.skill() + "/SKILL.md";
+                            var skillPath = skillFile(prompt.skill());
                             if (backend.exec(instance, TaskScripts.isReadableFile(skillPath), null,
                                     java.io.OutputStream.nullOutputStream(), java.io.OutputStream.nullOutputStream()) != 0)
                                 throw new ToolError(ToolError.Code.REFUSED, agent.label + " skill '" + prompt.skill()
