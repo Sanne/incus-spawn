@@ -481,7 +481,7 @@ Tool definitions under a search path were neither fingerprinted nor watched, so 
 Each `/health` request is answered from a fingerprint taken after it arrived, and reports drift when it differs in any entry; a file added or removed changes the set of entries.
 So a command that asks once, right after `isx account add` or an edit, is told of it.
 The fingerprint is taken on a worker (`MitmProxy.driftCheck`): while one is being taken, every request that arrives waits for the next, which starts when it ends and answers them all.
-A flood of `/health` thus keeps at most two scans on the worker pool, one running and one waiting, rather than one each ahead of DNS lookups and cache disk work.
+A flood of `/health` thus keeps at most two scans on the worker pool, one running and one waiting, rather than one each ahead of TLS handshakes and cache disk work.
 This avoids the cost of re-parsing configuration on every health poll.
 It used to compare mtimes against the wall-clock time of the load instead.
 A file with a future mtime (`cp -p` from a machine whose clock ran ahead, a clock stepped back, a restored backup) then read as drifted after every restart, so every command restarted the proxy until the clock caught up (#818).
@@ -1595,12 +1595,59 @@ The limit still bounds what a runaway client can open, since each upstream conne
 isx sets no descriptor limit of its own, so a host that fills the pool needs the proxy's limit above twice its size.
 The native image raises its soft limit to the hard one as it starts, on macOS to at most `OPEN_MAX` (GraalVM's `PosixNativeLibrarySupport.initializeBuiltinLibraries`), so launchd's default soft limit does not cap the native proxy.
 An idle connection closes after the keep-alive timeout, so the larger pool costs nothing while it is not used.
+WebSocket sessions have a client of their own, with the same limit per host; Vert.x's default was lower, and a session past it was accepted from the client but never reached upstream until another ended.
 A cache download sets a connect timeout, and Vert.x bounds the wait for a pooled connection with it too.
 A wait that times out while every connection of the pool is open is not taken as the host being out of reach (`Upstream.waitedForAFullPool`), since the host answered each of those connections.
 It keeps the address and starts no backoff, where a connect failure drops the address and, on a cached repository's domain, starts the backoff ("Maven/Gradle cache integrity", its *Offline* item).
 Given up: a cached repository that accepts connections and then stalls until every one of them is taken starts no backoff, so its cached copies are not served unconfirmed while it does.
 The proxy logs that every connection was in use at most once per `Upstream.POOL_WARNING_INTERVAL_NANOS`, both when such a wait times out and when a request with no connect timeout, a model call, finds every connection open (`Upstream.warnIfWaitingForAFullPool`).
 `Upstream` counts the open connections per address and host itself (`withConnectHandler`), since Vert.x fails the wait with the same `TimeoutException` as a TLS handshake that hangs.
+
+## What may hold a shared worker (#3644)
+The proxy hands blocking work to one pool of worker threads, shared by every instance: TLS handshakes, the caches' disk work, session files.
+A job that waits for something that may not answer holds its worker until it gives up.
+If each request can start one, a burst from one instance holds them all, and every other instance's cache hits and new connections wait.
+That was fixed one place at a time: the confirmed cache's evictions, refused callers (`ListingWait`) and `initialize` requests to `isx mcp`.
+
+**The rule: work that waits on anything but the disk or the processor never takes a shared worker per request.**
+It shares one job (`SingleFlight`, `ListingWait`), or it runs on threads of its own.
+The jobs that remain on the pool follow it:
+
+- Waits for Incus, `gcloud`, the previous `isx mcp` process and the configuration scan run one at a time, or one per instance, however many requests ask.
+- A sign-in's session file is read without a lock, and a refresh, which takes the file's lock, is shared per token.
+- Minting a certificate is processor time, once per name, and `InterceptedCertOptions.MAX_ON_DEMAND_CERTS` bounds the names.
+- The caches' jobs read, hash and write files, so each ends as fast as the disk serves it.
+
+**Name lookups were the exception, and have threads of their own** (`Upstream.lookUp`).
+The JVM's resolver blocks, for many seconds when a name server does not answer.
+Callers for one name share its lookup, but an instance may ask for any name under an intercepted domain, and each new name took a worker.
+A name a client chose, and for which DNS has not answered yet, may be made up, so at most `Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE` of those are looked up at a time.
+Every other name has `Upstream.LOOKUPS_AT_ONCE` other threads, so a burst of made-up names does not delay it:
+
+- The intercepted domains themselves, such as `api.anthropic.com`.
+- A host under one that DNS has answered for before, such as `api.github.com` or `api.githubcopilot.com` under their wildcards.
+  `Upstream` remembers the most recently looked up `Upstream.MAX_DNS_HOSTS` of them until the proxy restarts, and a refresh that fails does not make it forget one.
+- The host of a cached download's redirect (`Upstream.requestToGivenHost`), since a registry may redirect to a name under its own domain, as quay.io does.
+  Such a lookup does not join one of the same host that a client's own request waits for among the made-up names.
+
+A name that may be made up and waited longer than a connect may take is refused without a lookup, so names whose clients have left do not hold up the ones asked later.
+Given up: all instances share those few threads.
+While one instance floods them with names that hang, another's first request to a host under an intercepted domain waits, and may fail.
+That includes `api.github.com` and `api.githubcopilot.com` when nothing has reached them since the proxy started.
+Telling the instances apart there would mean carrying the caller through every upstream request, for a case that ends with the flood.
+A client whose names are answered once and hang later can still hold the other threads, which takes control of a name server under an intercepted domain.
+
+**A WebSocket's host is looked up before the dial.**
+Vert.x's WebSocket client takes a name, not an address, and resolves it on the event loop with the JVM's blocking resolver, since Quarkus leaves Vert.x's own resolver out by default.
+One name that hung there stopped every connection of the proxy.
+So `MitmProxy.handleWebSocketUpgrade` first waits for `Upstream.lookUp`, and the dial then finds the answer the JVM keeps (30 seconds in the native image, design/host-resources.md).
+It asks the JVM each time rather than the proxy's own DNS cache, which keeps an answer longer than the JVM does.
+Given up: the dial asks the name server again, on the event loop, when the JVM's answer expires between the lookup and the dial.
+That takes an answer in its last moments, or a dial that Vert.x queued because the host's connections were all in use.
+
+**Neither one bound per instance nor a gate on new blocking jobs was added.**
+A bound per instance on every job would make ordinary bursts queue, such as a build's hundreds of small cache hits, to protect against waits that no longer reach the pool.
+A gate can see that a job blocks, not what it waits for, so it would ask for a comment at each of dozens of calls and catch nothing by itself.
 
 ## Upstream rate limits are counted per domain (#2303)
 A registry that answers 429 to the host's address makes a build inside an instance slow or failing, behind isx's proxy, so the user reasonably suspects isx.

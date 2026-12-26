@@ -665,7 +665,7 @@ The pieces, and why each is the way it is:
   What it gives up: an `initialize` after an ended session can wait the grace and a few seconds more before it is answered.
   That wait holds up only the instance's own starts: other instances' `initialize` and the proxy's stop do not wait behind it.
 - *One start at a time per instance, and one waiting* (#3628).
-  A start holds a worker thread for as long as the previous process takes to end, and DNS lookups and cache disk work of every instance run on the same workers.
+  A start holds a worker thread for as long as the previous process takes to end, and TLS handshakes and cache disk work of every instance run on the same workers.
   So while an instance's `initialize` starts, its next one waits without a worker, and any further one is answered 429 with `Retry-After`.
   One that waits loses its place when its client leaves, so a client that gave up and tries again is not refused because of its own earlier request.
   What it gives up: when three or more agents in one instance connect at the same moment, some must send their `initialize` again.

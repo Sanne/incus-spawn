@@ -871,7 +871,7 @@ class ArtifactCacheHandler {
                 .setURI(redirectPath)
                 .setConnectTimeout(Math.min(Upstream.UPSTREAM_CONNECT_TIMEOUT_MILLIS, upstream.timeoutLeftMillis(started)));
 
-        upstream.requestWithAsyncDns(redirectOptions).onSuccess(redReq -> {
+        upstream.requestToGivenHost(upstream.upstreamClient, redirectOptions).onSuccess(redReq -> {
             redReq.idleTimeout(upstream.timeoutLeftMillis(started));
             // With its port when not 443, as the target's own Host names it
             redReq.putHeader("Host", dev.incusspawn.util.Authority.of(redirectHost, redirectPort));
@@ -1316,7 +1316,7 @@ class ArtifactCacheHandler {
                     .setConnectTimeout(resumeTimeoutMillis(Upstream.UPSTREAM_CONNECT_TIMEOUT_MILLIS));
             var headers = io.vertx.core.MultiMap.caseInsensitiveMultiMap().setAll(from.headers());
             var resumeAt = received;
-            upstream.requestWithAsyncDns(options).onSuccess(req -> {
+            upstream.requestToGivenHost(upstream.upstreamClient, options).onSuccess(req -> {
                 req.idleTimeout(resumeTimeoutMillis(idleMillis()));
                 req.headers().setAll(headers);
                 req.putHeader("Range", "bytes=" + resumeAt + "-");
@@ -2939,7 +2939,7 @@ class ArtifactCacheHandler {
                 .setSsl(mirror.tls())
                 .setURI(mirror.path())
                 .setConnectTimeout(Math.min(Upstream.UPSTREAM_CONNECT_TIMEOUT_MILLIS, wait));
-        upstream.requestWithAsyncDns(options).onSuccess(req -> {
+        upstream.requestToGivenHost(upstream.upstreamClient, options).onSuccess(req -> {
             req.idleTimeout(wait);
             req.putHeader("Host", mirror.authority());
             askForStoredBytes(req.headers());
@@ -3351,7 +3351,7 @@ class ArtifactCacheHandler {
         // The body is read, and a sidecar served, as sent: asked for as stored, like a download
         var options = probeOptions(HttpMethod.GET, host, port, uri).setSsl(tls).putHeader("Accept-Encoding", "identity");
         // Plain http over HTTP/1.1, never the probe client's h2c upgrade, which a home server may not expect (#3188)
-        return upstream.requestWithAsyncDns(tls ? upstream.probeClient : upstream.upstreamClient, options)
+        return upstream.requestToGivenHost(tls ? upstream.probeClient : upstream.upstreamClient, options)
                 .compose(req -> afterConnect(upstream.sendProbe(req, (resp, read) -> {
                     var location = resp.getHeader("Location");
                     if (HttpRedirect.isRedirect(resp.statusCode()) && location != null) {
