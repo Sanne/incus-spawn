@@ -641,7 +641,7 @@ public final class OverlayValidator {
             after = ToolReach.proxy(parsed.getProxy());
             for (var ns : after.namespaces()) {
                 if (!AccountResolver.accountNames(config, ns).isEmpty()) continue;
-                missing.add(new CredentialCheck.Missing(ns, "isx account add " + ns, List.of(), false));
+                missing.add(CredentialCheck.missingAccount(ns, entry.name(), tools.allToolSetups()));
             }
         }
         var before = entry.operation() == Operation.EDIT && live != null ? ToolReach.of(live) : List.<TemplateReach>of();

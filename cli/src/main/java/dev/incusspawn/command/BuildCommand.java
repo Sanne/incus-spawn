@@ -3376,6 +3376,13 @@ public class BuildCommand extends BaseCommand {
      */
     boolean askForAccounts = true;
 
+    /**
+     * The namespaces whose account the caller asked for just before this build and that still have
+     * none, as {@code isx workshop review} does (#3606): the build does not ask for a credential of
+     * those again, whichever tool reads it, but warns of it. It asks for the others.
+     */
+    Set<String> accountsAsked = Set.of();
+
     /** Whether {@link #warnUnbranchable} warns about missing accounts; false in {@code isx init}, whose closing box lists them. */
     boolean warnMissingAccounts = true;
 
@@ -3401,7 +3408,9 @@ public class BuildCommand extends BaseCommand {
     private void warnMissing(Collection<String> templates, Map<String, ImageDef> defs) {
         var missing = missingCredentials(templates, defs);
         if (missing == null) return;
-        if (!missing.isEmpty() && asksForAccounts() && askedForMissing(missing)) {
+        var toAsk = new LinkedHashMap<>(missing);
+        toAsk.keySet().removeIf(credential -> accountsAsked.contains(credential.namespace()));
+        if (!toAsk.isEmpty() && asksForAccounts() && askedForMissing(toAsk)) {
             missing = missingCredentials(templates, defs);
             if (missing == null) return;
         }

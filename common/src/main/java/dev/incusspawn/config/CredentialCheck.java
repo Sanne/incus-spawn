@@ -40,19 +40,21 @@ public final class CredentialCheck {
      * account add <namespace>} when one step owns it (#1469), else {@code isx init}. {@code
      * notes} are what the tools needing it say of it ({@link ToolSetup#credentialNote}), each once.
      * {@code asked} is false for a tool's own {@linkplain ToolSetup#credentialRemedy remedy}, which
-     * a branch or a build never runs as a step: it is only named (#2525).
+     * a branch or a build never runs as a step: it is only named (#2525). {@code namespace} is the
+     * one whose account lacks it, {@code ""} when not known or fixed by a remedy.
      *
-     * <p>Its identity is the credential and its command: notes only add to what is said of it, so
+     * <p>Its identity is the credential, its command and its namespace: two keys of one tool may share
+     * a description and a command. Notes only add to what is said of it, so
      * one credential is one entry however many tools and templates need it.
      */
-    public record Missing(String credential, String command, List<String> notes, boolean asked) {
+    public record Missing(String credential, String command, List<String> notes, boolean asked, String namespace) {
         public Missing {
             // A blank note says nothing, and must not count as one
             notes = notes.stream().filter(n -> !n.isBlank()).distinct().toList();
         }
 
         public Missing(String credential, String command, List<String> notes) {
-            this(credential, command, notes, true);
+            this(credential, command, notes, true, "");
         }
 
         public Missing(String credential, String command) {
@@ -61,17 +63,18 @@ public final class CredentialCheck {
 
         /** This credential, said of with {@code notes} instead. */
         Missing withNotes(List<String> notes) {
-            return new Missing(credential, command, notes, asked);
+            return new Missing(credential, command, notes, asked, namespace);
         }
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Missing m && credential.equals(m.credential) && command.equals(m.command);
+            return other instanceof Missing m && credential.equals(m.credential) && command.equals(m.command)
+                    && namespace.equals(m.namespace);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(credential, command);
+            return Objects.hash(credential, command, namespace);
         }
     }
 
@@ -134,6 +137,21 @@ public final class CredentialCheck {
         return "isx init";
     }
 
+    /**
+     * {@code namespace}, which holds no account and which {@code toolName} reads, as missing: with the
+     * command of the step that owns it, else of the tool's own step, which asks for a key it reads
+     * from a namespace no step owns.
+     */
+    public static Missing missingAccount(String namespace, String toolName, Map<String, ToolSetup> allTools) {
+        var command = namespaceOwner(namespace, allTools) != null ? ACCOUNT_ADD + namespace : stepCommand(toolName, allTools);
+        return new Missing(namespace, command, List.of(), false, namespace);
+    }
+
+    /** What {@code isx account add} takes to configure {@code missing}; null when its command is another. */
+    public static String accountAddName(Missing missing) {
+        return missing.command().startsWith(ACCOUNT_ADD) ? missing.command().substring(ACCOUNT_ADD.length()) : null;
+    }
+
     /** The command {@link Missing} names when one step configures it, before the step's name. */
     private static final String ACCOUNT_ADD = "isx account add ";
 
@@ -145,8 +163,8 @@ public final class CredentialCheck {
      * it trusts, whatever tools found the gap.
      */
     public static String stepTool(Missing missing, Map<String, ToolSetup> allTools) {
-        if (!missing.asked() || !missing.command().startsWith(ACCOUNT_ADD)) return null;
-        return credentialTool(missing.command().substring(ACCOUNT_ADD.length()), allTools);
+        var name = missing.asked() ? accountAddName(missing) : null;
+        return name == null ? null : credentialTool(name, allTools);
     }
 
     /**
@@ -174,9 +192,9 @@ public final class CredentialCheck {
         var owner = namespaceOwner(namespace, allTools);
         var tool = allTools.get(toolName);
         if (tool != null && hasCredentialStep(tool) && !toolName.equals(owner)) {
-            return new Missing(credential, stepCommand(toolName, allTools), notes);
+            return new Missing(credential, stepCommand(toolName, allTools), notes, true, namespace);
         }
-        return new Missing(credential, owner != null ? ACCOUNT_ADD + namespace : "isx init", notes);
+        return new Missing(credential, owner != null ? ACCOUNT_ADD + namespace : "isx init", notes, true, namespace);
     }
 
     /**
@@ -396,7 +414,9 @@ public final class CredentialCheck {
             var problem = tool.credentialProblem(config, params, selection);
             if (problem.isEmpty()) continue;
             var remedy = tool.credentialRemedy(config, params, selection);
-            var gap = remedy != null ? new Missing(problem, remedy.command(), remedy.notes(), false)
+            // A remedy's problem may be with another namespace than own, and nothing asks for it: it names none,
+            // or two tools with the same problem would count as two
+            var gap = remedy != null ? new Missing(problem, remedy.command(), remedy.notes(), false, "")
                     : missing(problem, own, name, allTools, tool.credentialNote(params));
             problems.add(Map.entry(gap, own));
             if (gap.notes().isEmpty() && !own.isEmpty()) needed.add(own);

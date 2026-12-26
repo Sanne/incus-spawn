@@ -1434,6 +1434,7 @@ Every apply also holds one lock across all sessions, which `StagingApplier.apply
 The entry points that skip that lock or that comparison are package-private, kept for tests, so a later caller cannot apply without them.
 That lock is taken before a session's own lock and never inside it.
 An apply and build writes the files, then runs `isx build` on the templates it wrote, which asks for an account they lack as any build does.
+It does not ask again for an account the review has just asked about: while that account is missing, it only warns (#3606).
 A build that fails leaves the files written and exits non-zero, naming the `isx build` to run again.
 `isx build` also reads the working directory's `.incus-spawn/`, whose definition of a name takes the place of the person's.
 So when the project there defines a template of a written file's chain, parents included, or a tool that chain uses, the files are written but not built, and the review says to build them from another directory.

@@ -1,6 +1,8 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountWarnings;
+import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
@@ -10,6 +12,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.DestinationPolicy;
@@ -111,6 +114,10 @@ class WorkshopReview {
     List<String> failedBuilds;
     /** Read requests the person chose to decide later in this review, by kind and name. */
     private final Set<String> deferredReads = new HashSet<>();
+    /** The namespaces this review asked an account for and that still have none, which its build does not ask for again. */
+    private final Set<String> accountsAsked = new HashSet<>();
+    /** The keys, by their config.yaml path, that the steps this review offered ask for. */
+    private final Set<String> keysAsked = new HashSet<>();
 
     /**
      * @param prompts     where answers are read, or null without a terminal: the review is then
@@ -164,11 +171,16 @@ class WorkshopReview {
     /** What this review said already of an account a tool cannot use: its account step hands it on to its build. */
     private final AccountWarnings accountWarnings = new AccountWarnings();
 
-    /** Runs {@code isx account add <namespace>}'s step at this terminal; its exit code. */
-    int addAccount(String namespace) throws Exception {
-        var init = new InitCommand();
+    /** Runs {@code isx account add <name>}'s step at this terminal, never a project's; its exit code. */
+    int addAccount(String name) throws Exception {
+        var init = accountSetup();
         init.credentials.accountWarnings = accountWarnings;
-        return init.addCredential(namespace);
+        return init.addCredential(name, init.trustedToolLoader());
+    }
+
+    /** Whose credential steps {@link #addAccount} runs. */
+    InitCommand accountSetup() {
+        return new InitCommand();
     }
 
     /** Opens {@code file} in the person's editor; its exit code. */
@@ -266,14 +278,16 @@ class WorkshopReview {
     }
 
     /**
-     * Builds {@code templates}, which asks for an account they lack first; whether it succeeded.
+     * Builds {@code templates}, which first asks for an account they lack, unless this review
+     * already asked for it and it was not set up ({@link #offerAccounts}); whether it succeeded.
      * {@code built} gains each template it put in place, a parent it built first included, and not
      * one whose rebuild the person declined, which is no failure.
      */
     boolean build(List<String> templates, Set<String> built) {
-        var build = new BuildCommand();
+        var build = newBuild();
         build.names = new ArrayList<>(templates);
         build.accountWarnings = accountWarnings;
+        build.accountsAsked = Set.copyOf(accountsAsked);
         build.suggestWorkshop = namesWorkshop();
         try {
             return build.doExecute().getResultValue() == 0;
@@ -289,6 +303,11 @@ class WorkshopReview {
             failedBuilds = List.copyOf(build.reportedFailures);
             BuildOutput.abandonStep();
         }
+    }
+
+    /** The build {@link #build} runs. */
+    BuildCommand newBuild() {
+        return new BuildCommand();
     }
 
     /** {@code path} as a person reads it: under the home directory, from {@code ~}. */
@@ -1050,25 +1069,95 @@ class WorkshopReview {
 
     /**
      * For each tool just written whose proxy needs an account no namespace holds yet, offers to set
-     * one up, where Enter declines. The proxy reads the new tool files by itself.
+     * one up, where Enter declines: one question per step, since a tool's own step sets up every
+     * namespace it alone reads. The proxy reads the new tool files by itself.
      */
     private void offerAccounts(ApplyResult.Applied applied, OverlayValidationResult checked) {
-        var namespaces = new LinkedHashSet<String>();
+        var steps = new LinkedHashMap<CredentialCheck.Missing, Set<String>>();
         for (var change : applied.changes()) {
             if (change.entry().kind() != DefinitionKind.TOOL || change.operation() == Operation.DELETE) continue;
-            checked.forEntry(change.entry().id()).ifPresent(v -> v.missingCredentials().forEach(m -> namespaces.add(m.credential())));
+            checked.forEntry(change.entry().id()).ifPresent(v -> v.missingCredentials().forEach(m -> {
+                var step = steps.keySet().stream().filter(s -> s.command().equals(m.command())).findFirst().orElse(m);
+                steps.computeIfAbsent(step, s -> new LinkedHashSet<>()).add(m.namespace());
+            }));
         }
-        for (var namespace : namespaces) {
-            if (prompts == null || !BaseCommand.askYesNo(prompts, "Set up an account for '" + namespace + "' now?", false)) {
-                BuildOutput.note(format("'isx account add %s' sets up its account.", line(namespace)));
-                continue;
+        steps.forEach(this::offerAccount);
+    }
+
+    /**
+     * Offers the step {@code missing} names, which sets up an account in each of {@code needed}, for
+     * those an earlier step of this review neither asked about in vain nor set up.
+     */
+    private void offerAccount(CredentialCheck.Missing missing, Set<String> needed) {
+        var name = CredentialCheck.accountAddName(missing);
+        if (prompts == null || name == null) {
+            // Nothing is asked, so the build may still ask
+            BuildOutput.note(format("'%s' sets up its account.", line(missing.command())));
+            return;
+        }
+        var namespaces = withoutAccount(needed, name);
+        var keys = missingKeys(namespaces, name);
+        namespaces.removeAll(accountsAsked);
+        if (namespaces.isEmpty()) {
+            // Asked about for another tool; a key that question did not cover is still named
+            if (!keysAsked.containsAll(keys)) {
+                BuildOutput.note(format("'%s' sets up the account %s needs.", line(missing.command()), line(name)));
             }
+            return;
+        }
+        keysAsked.addAll(keys);
+        var named = OutputFormat.andList(namespaces.stream().map(ns -> "'" + ns + "'").toList());
+        if (!BaseCommand.askYesNo(prompts, "Set up an account for " + named + " now?", false)) {
+            BuildOutput.note(format("'%s' sets up its account.", line(missing.command())));
+        } else {
             try {
-                addAccount(namespace);
+                addAccount(name);
             } catch (Exception e) {
                 BuildOutput.warn(format("The account was not set up: %s", TerminalText.lines(messageOf(e))));
             }
         }
+        // A namespace that got its account can lack only a key this question did not cover, which the build asks for
+        accountsAsked.addAll(withoutAccount(namespaces, name));
+    }
+
+    /**
+     * Those of {@code namespaces} that hold no account, nor every key {@code step}'s tool reads there:
+     * keys in a namespace no tool declares are no account of it, since nothing says what one looks like.
+     */
+    private Set<String> withoutAccount(Set<String> namespaces, String step) {
+        var config = config();
+        var without = new LinkedHashSet<String>();
+        for (var ns : namespaces) {
+            if (!AccountResolver.accountNames(config, ns).isEmpty()) continue;
+            var keys = keysOf(step, Set.of(ns));
+            if (keys.isEmpty() || keys.stream().anyMatch(key -> isMissing(config, key))) without.add(ns);
+        }
+        return without;
+    }
+
+    /** The {@code config.yaml} paths of the secrets {@code step}'s tool reads in {@code namespaces} that hold no value. */
+    private Set<String> missingKeys(Set<String> namespaces, String step) {
+        var config = config();
+        var keys = keysOf(step, namespaces);
+        keys.removeIf(key -> !isMissing(config, key));
+        return keys;
+    }
+
+    private static boolean isMissing(SpawnConfig config, String key) {
+        return AccountResolver.navigate(config.tree(), key).isBlank();
+    }
+
+    /** The {@code config.yaml} paths of the secrets {@code step}'s tool reads in {@code namespaces}. */
+    private Set<String> keysOf(String step, Set<String> namespaces) {
+        var allTools = tools(config()).allToolSetups();
+        var tool = allTools.get(CredentialCheck.credentialTool(step, allTools));
+        var keys = new LinkedHashSet<String>();
+        if (tool == null || tool.proxy() == null) return keys;
+        var proxy = tool.proxy();
+        for (var entry : proxy.getConfiguration().values()) {
+            if (entry.isSecret() && namespaces.contains(proxy.namespaceOf(entry))) keys.add(proxy.fullConfigPath(entry));
+        }
+        return keys;
     }
 
     /** A name for a first instance of {@code template}: its name without the {@code tpl-} prefix, then {@code -1}. */
