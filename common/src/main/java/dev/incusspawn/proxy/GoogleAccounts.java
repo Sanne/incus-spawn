@@ -11,7 +11,7 @@ import java.util.Set;
  *
  * <p>A {@code gemini} account of {@code type: google} holds no key in {@code config.yaml}: its
  * credential is the Google session Antigravity CLI signs in to through the proxy, kept in
- * {@link GoogleSessionStore}. While any such account exists, the four hosts below are intercepted
+ * {@link GoogleSessionStore}. While any such account exists, the hosts below are intercepted
  * for every instance; an instance whose {@code gemini} account is an API key only ever gets the relay.
  */
 public final class GoogleAccounts {
@@ -24,12 +24,18 @@ public final class GoogleAccounts {
     public static final String TOKEN = "oauth2.googleapis.com";
     /** Where Antigravity CLI asks who signed in ({@code GET /oauth2/v2/userinfo}). */
     public static final String USERINFO = "www.googleapis.com";
+    /** Google's Security Token Service: Workforce Identity sign-ins exchange their code here (#2715). */
+    public static final String STS = "sts.googleapis.com";
     /** The Code Assist backend Antigravity CLI's personal plans use. */
     public static final String BACKEND = "daily-cloudcode-pa.googleapis.com";
     /** The production Code Assist host, which Gemini CLI uses and agy may fall back to. */
     public static final String BACKEND_PROD = "cloudcode-pa.googleapis.com";
-    /** The hosts the proxy intercepts while any such account exists, for every instance. */
-    public static final Set<String> DOMAINS = Set.of(TOKEN, USERINFO, BACKEND, BACKEND_PROD);
+    /**
+     * The hosts the proxy intercepts while any such account exists, for every instance.
+     * {@code accounts.google.com} is left out on purpose: intercepting it would open it to every
+     * {@code --proxy-only} instance, for a deprecated token endpoint (design/proxy.md, #2715).
+     */
+    public static final Set<String> DOMAINS = Set.of(TOKEN, USERINFO, STS, BACKEND, BACKEND_PROD);
     /** The hosts a proven request is relayed to with the session's token. */
     public static final Set<String> BACKENDS = Set.of(BACKEND, BACKEND_PROD);
 

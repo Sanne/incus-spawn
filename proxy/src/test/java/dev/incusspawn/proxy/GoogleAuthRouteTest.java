@@ -99,7 +99,7 @@ class GoogleAuthRouteTest {
 
         vertx = Vertx.vertx(new io.vertx.core.VertxOptions().setAddressResolverOptions(
                 new io.vertx.core.dns.AddressResolverOptions().setHostsValue(Buffer.buffer(
-                        "127.0.0.1 oauth2.googleapis.com www.googleapis.com daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com\n"))));
+                        "127.0.0.1 oauth2.googleapis.com www.googleapis.com sts.googleapis.com daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com\n"))));
         var ca = CertificateAuthority.loadOrCreate();
         stub = vertx.createHttpServer(new HttpServerOptions().setSsl(true)
                         .setKeyCertOptions(NpmCacheProxyTest.keyCert(ca, GoogleAccounts.BACKEND)))
@@ -685,15 +685,202 @@ class GoogleAuthRouteTest {
         assertNull(store.read("work"));
     }
 
-    @Test
-    void anExchangeThatIsNotAgysIsRelayedUntouched() throws Exception {
+    // --- Sign-ins isx does not keep (#2715) ---
+
+    private static final String FORM = "Content-Type: application/x-www-form-urlencoded\r\n";
+    private static final String JSON = "Content-Type: application/json\r\n";
+    private static final String STS_EXCHANGE = "/v1/oauthtoken";
+
+    static ChatGptRouteTest.Reply post(String host, String target, String headers, String body) throws Exception {
+        return send(host, "POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\n" + headers, body);
+    }
+
+    static Map<String, String> othersExchange() {
         var form = exchangeForm("4/0Aother");
         form.put("client_id", "another-client.apps.googleusercontent.com");
-        var reply = token(form(form));
+        return form;
+    }
 
-        assertEquals(200, reply.status());
-        assertTrue(json(reply).pathText("access_token", "").startsWith("ya29.real-"));
+    static String grant(String type) {
+        return form(Map.of("grant_type", type, "client_id", "another-client", "device_code", "AH-1"));
+    }
+
+    /** Every request that asks Google for tokens isx does not keep: host, target, headers, body. */
+    static java.util.List<String[]> signInsNotKept() {
+        var others = form(othersExchange());
+        var list = new java.util.ArrayList<String[]>();
+        list.add(new String[]{GoogleAccounts.TOKEN, "/token", FORM, others});
+        for (var target : new String[]{"/oauth2/v3/token", "/oauth2/v4/token"}) {
+            list.add(new String[]{GoogleAccounts.USERINFO, target, FORM, others});
+            list.add(new String[]{GoogleAccounts.USERINFO, target, FORM, form(exchangeForm("4/0Aagy"))});
+        }
+        list.add(new String[]{GoogleAccounts.STS, STS_EXCHANGE, FORM, others});
+        for (var type : new String[]{"urn:ietf:params:oauth:grant-type:device_code", "http://oauth.net/grant_type/device/1.0",
+                "a-grant-isx-does-not-know", ""}) {
+            list.add(new String[]{GoogleAccounts.TOKEN, "/token", FORM, grant(type)});
+        }
+        list.add(new String[]{GoogleAccounts.TOKEN, "/device/code", FORM, "client_id=another-client&scope=openid"});
+        return list;
+    }
+
+    /** Token requests the proxy cannot read as the form it judges, on the hosts #2941 did not cover. */
+    static java.util.List<String[]> unreadable() {
+        var others = form(othersExchange());
+        var json = "{\"grant_type\":\"authorization_code\",\"code\":\"4/0Ajson\"}";
+        var list = new java.util.ArrayList<String[]>();
+        for (var target : new String[]{"//oauth2/v4/token", "/./oauth2/v4/token", "/oauth2/%764/token", "/foo/../oauth2/v4/token",
+                "/oauth2/v4/token?alt=json", "/%6fauth2/v4/token", "/oauth2%2Fv4%2Ftoken", "https://www.googleapis.com/oauth2/v4/token"}) {
+            list.add(new String[]{GoogleAccounts.USERINFO, target, FORM, others});
+        }
+        list.add(new String[]{GoogleAccounts.USERINFO, "/oauth2/v4/token", JSON, json});
+        list.add(new String[]{GoogleAccounts.USERINFO, "/oauth2/v4/token", FORM + "Content-Encoding: gzip\r\n", others});
+        list.add(new String[]{GoogleAccounts.STS, STS_EXCHANGE, JSON, json});
+        list.add(new String[]{GoogleAccounts.STS, "/" + STS_EXCHANGE, FORM, others});
+        list.add(new String[]{GoogleAccounts.STS, "//v1/token", FORM, others});
+        return list;
+    }
+
+    private static void assertAll(java.util.List<String[]> requests, int status, boolean relayed) throws Exception {
+        for (var r : requests) {
+            seen.clear();
+            var reply = post(r[0], r[1], r[2], r[3]);
+            var what = r[0] + " " + r[1] + " " + r[3];
+            assertEquals(status, reply.status(), what + " -> " + reply.body());
+            assertEquals(relayed ? 1 : 0, seen.size(), what + " -> " + seen);
+        }
         assertNull(store.read(ACCOUNT));
+    }
+
+    @Test
+    void aSignInIsxDoesNotKeepIsRefusedOnAGoogleAccountAndRelayedOnAKeyAccount() throws Exception {
+        assertAll(signInsNotKept(), 403, false);
+        var refusal = json(post(GoogleAccounts.TOKEN, "/token", FORM, form(othersExchange()))).pathText("error_description", "");
+        assertTrue(refusal.contains("instance 'worker' uses a Google account") && refusal.contains("isx account set worker gemini="), refusal);
+        bind(SECRET, SECRET, "work");
+        assertAll(signInsNotKept(), 200, true);
+    }
+
+    @Test
+    void aTokenRequestTheProxyCannotReadIsRefusedAtEveryTokenHostOnAGoogleAccountOnly() throws Exception {
+        assertAll(unreadable(), 400, false);
+        bind(SECRET, SECRET, "work");
+        assertAll(unreadable(), 200, true);
+    }
+
+    @Test
+    void anOversizedTokenRequestIsRefusedAtEveryTokenHost() throws Exception {
+        var padded = form(othersExchange()) + "&pad=" + "x".repeat(70_000);
+        assertEquals(413, post(GoogleAccounts.USERINFO, "/oauth2/v4/token", FORM, padded).status());
+        assertEquals(413, post(GoogleAccounts.STS, STS_EXCHANGE, FORM, padded).status());
+        assertTrue(seen.isEmpty(), seen.toString());
+    }
+
+    @Test
+    void anInstanceOnAGoogleAccountStillReachesGooglesOtherApis() throws Exception {
+        var relayed = new java.util.ArrayList<String[]>();
+        relayed.add(new String[]{GoogleAccounts.USERINFO, "/drive/v3/files", JSON, "{\"name\":\"notes\"}"});
+        relayed.add(new String[]{GoogleAccounts.USERINFO, "/upload/storage/v1/b/bucket/o?name=oauth2/v4/token", JSON,
+                "{\"pad\":\"" + "x".repeat(70_000) + "\"}"});
+        // Workload Identity Federation exchanges a credential the guest already holds
+        relayed.add(new String[]{GoogleAccounts.STS, "/v1/token", JSON, "{\"subjectToken\":\"mine\"}"});
+        for (var host : new String[][]{{GoogleAccounts.TOKEN, "/token"}, {GoogleAccounts.USERINFO, "/oauth2/v4/token"}}) {
+            relayed.add(new String[]{host[0], host[1], FORM, form(refreshForm("1//my-own"))});
+            for (var type : new String[]{"jwt-bearer", "token-exchange"}) {
+                relayed.add(new String[]{host[0], host[1], FORM, grant("urn:ietf:params:oauth:grant-type:" + type)});
+            }
+        }
+        assertAll(relayed, 200, true);
+    }
+
+    @Test
+    void aPlaceholderIsNeverTakenOrRelayedByAHostThatDoesNotServeIt() throws Exception {
+        var session = store.create(ACCOUNT, real(3600));
+        var bearer = GooglePlaceholders.accessToken(digest());
+        for (var r : new String[][]{{GoogleAccounts.TOKEN, "GET", "/v1internal:foo"}, {GoogleAccounts.TOKEN, "POST", "/token"},
+                {GoogleAccounts.STS, "POST", "/v1internal:foo"}, {GoogleAccounts.STS, "POST", "/v1/token"}}) {
+            assertEquals(403, backend(r[0], r[1], r[2], bearer).status(), String.join(" ", r));
+        }
+        var refresh = form(refreshForm(GooglePlaceholders.refreshToken(digest())));
+        for (var pin : new String[]{null, "work"}) {
+            bind(SECRET, SECRET, pin);
+            assertEquals(400, post(GoogleAccounts.USERINFO, "/oauth2/v4/token", FORM, refresh).status());
+            assertEquals(400, post(GoogleAccounts.STS, STS_EXCHANGE, FORM, refresh).status());
+        }
+        assertTrue(seen.isEmpty(), "neither the proof nor the real token leaves: " + seen);
+        assertEquals(session, store.read(ACCOUNT));
+    }
+
+    @Test
+    void aPinToAnAccountThatIsGoneIsRefusedNotTakenForAKeyAccount() throws Exception {
+        bind(SECRET, SECRET, "removed");
+        assertAll(signInsNotKept(), 403, false);
+        assertAll(unreadable(), 400, false);
+        assertAll(java.util.List.<String[]>of(new String[]{GoogleAccounts.TOKEN, "/token", FORM, form(exchangeForm("4/0Agone"))},
+                new String[]{GoogleAccounts.TOKEN, "/token", FORM, form(refreshForm("1//my-own"))}), 403, false);
+    }
+
+    /** macOS: every instance has one address, so what runs beside the caller decides. */
+    @Test
+    void onMacOsASignInIsxDoesNotKeepIsRelayedOnlyWhileNoInstanceOnAGoogleAccountRuns() throws Exception {
+        var keyed = listed("keyed", "10.166.11.3", OTHER_SECRET, OTHER_SECRET, "work");
+        for (var pin : new String[]{ACCOUNT, "removed"}) {
+            var worker = listed(INSTANCE, "10.166.11.2", SECRET, SECRET, pin);
+            macOs(worker, keyed);
+            assertAll(signInsNotKept(), 403, false);
+            assertAll(unreadable(), 400, false);
+
+            macOs(worker.replace("\"Running\"", "\"Stopped\""), keyed);
+            assertAll(java.util.List.<String[]>of(signInsNotKept().getFirst(), signInsNotKept().getLast()), 200, true);
+            assertAll(java.util.List.<String[]>of(unreadable().getFirst()), 200, true);
+        }
+    }
+
+    @Test
+    void onMacOsAnInstanceStartedSinceTheLastListingIsSeenBeforeASignInIsRelayed() throws Exception {
+        var keyed = listed("keyed", "10.166.11.3", OTHER_SECRET, OTHER_SECRET, "work");
+        for (var request : java.util.List.<String[]>of(signInsNotKept().getFirst(), unreadable().getFirst())) {
+            macOs(keyed);
+            listing = "[" + keyed + "," + listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null) + "]";
+            var reply = post(request[0], request[1], request[2], request[3]);
+            assertTrue(reply.status() == 403 || reply.status() == 400, reply.status() + " " + reply.body());
+            assertTrue(seen.isEmpty(), seen.toString());
+        }
+    }
+
+    /** With no good listing the proxy cannot say that no Google-account instance sent it, on macOS or at an unknown address on Linux. */
+    @Test
+    void aSignInIsRefusedWhileTheInstancesCannotBeListed() throws Exception {
+        var fail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        for (var macOs : new boolean[]{true, false}) {
+            proxy.proofIdentifies = (remote, local) -> macOs;
+            for (var listedBefore : new boolean[]{false, true}) {
+                var registry = new InstanceRegistry(new IncusClient() {
+                    @Override
+                    public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
+                        if (fail.get()) throw new dev.incusspawn.incus.IncusException("incus unreachable");
+                        return JqValues.parse("[]");
+                    }
+                }, CLOCK::epochMillis);
+                fail.set(!listedBefore);
+                registry.refresh();
+                fail.set(true);
+                proxy.useInstanceRegistry(registry);
+                assertAll(java.util.List.<String[]>of(signInsNotKept().getFirst(), unreadable().getFirst(),
+                        new String[]{GoogleAccounts.TOKEN, "/token", FORM, form(exchangeForm("4/0Aunlisted"))}), 403, false);
+            }
+        }
+    }
+
+    @Test
+    void aPathIsUnderOauth2HoweverAServerCouldReadIt() {
+        for (var under : new String[]{"/oauth2/v4/token", "/a/%2e%2e/oauth2/v4/token", "/%252fa/../..//oauth2/x", "/.//oauth2//../oauth2/x",
+                "/./oauth2//../v4/token", "\\\\oauth2/v4/token", "/oauth2;a=b/v4/token", "http://www.googleapis.com//oauth2/v4/token#x"}) {
+            assertTrue(GoogleAuthRoute.isUnderOauth2(under), under);
+        }
+        for (var other : new String[]{"/drive/v3/files", "/storage/v1/b/oauth2/o", "/x?/../oauth2/v4/token", "/oauth2x/token", "/a%zz%", "*",
+                "http://www.googleapis.com", "/upload/a%20b%2Fc"}) {
+            assertFalse(GoogleAuthRoute.isUnderOauth2(other), other);
+        }
     }
 
     @Test

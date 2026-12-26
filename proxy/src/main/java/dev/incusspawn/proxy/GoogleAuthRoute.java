@@ -38,7 +38,9 @@ import java.util.regex.Pattern;
  * Only requests that <em>claim</em> to be isx's -- an isx access placeholder as the bearer, or
  * an isx refresh placeholder in a token request -- are served, plus the one request that creates
  * a session: agy's exchange of the code the user pasted after signing in, from an instance on
- * such an account. Everything else to these hosts is relayed untouched, so a sign-in in an
+ * such an account. Any other sign-in from such an instance is refused, at each host that issues
+ * Google tokens ({@link #isTokenRequest}, #2715): relayed, Google's real tokens would land in the
+ * guest. Everything else to these hosts is relayed untouched, so a sign-in in an
  * instance whose account is an API key sees a transparent proxy. A claimed request has to pass,
  * each failure answered here and never relayed: its shape ({@link ChatGptRoute#shapeProblem},
  * 400); its path, {@code /v1internal...} on the Code Assist hosts and {@code /oauth2/v2/userinfo}
@@ -79,8 +81,11 @@ final class GoogleAuthRoute {
 
     static final String TOKEN = GoogleAccounts.TOKEN;
     static final String USERINFO = GoogleAccounts.USERINFO;
+    static final String STS = GoogleAccounts.STS;
     /** Antigravity CLI's OAuth client id, public in every sign-in URL it prints: a request naming another is not agy's. */
     static final String AGY_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+    /** The OAuth clients whose sign-in isx keeps on the host: a code exchange or refresh of any other is not agy's. */
+    static final Set<String> KEPT_CLIENT_IDS = Set.of(AGY_CLIENT_ID);
     /** Where agy's sign-in sends the browser; the code shown there is what the user pastes. */
     static final String AGY_REDIRECT_URI = "https://antigravity.google/oauth-callback";
     static final long REFRESH_WINDOW_SECONDS = 300;
@@ -96,6 +101,10 @@ final class GoogleAuthRoute {
     /** The Code Assist API: one of its methods, or a resource under it. */
     private static final Pattern BACKEND_PATH = Pattern.compile("/v1internal(:[A-Za-z0-9]+|/[A-Za-z0-9/._-]+)");
     private static final Set<String> USERINFO_PATHS = Set.of("/oauth2/v1/userinfo", "/oauth2/v2/userinfo", "/oauth2/v3/userinfo");
+    /** Where each host issues tokens, as written: Workload Identity's {@code /v1/token} on {@link #STS} is not judged. */
+    private static final Map<String, Set<String>> TOKEN_PATHS = Map.of(TOKEN, Set.of("/token"),
+            USERINFO, Set.of("/oauth2/v3/token", "/oauth2/v4/token"), STS, Set.of("/v1/oauthtoken"));
+    private static final String DEVICE_CODE_PATH = "/device/code";
     private static final Set<HttpMethod> BACKEND_METHODS = Set.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
             HttpMethod.PATCH, HttpMethod.DELETE);
     /** The form agy's code exchange and refresh send, key for key. */
@@ -161,11 +170,19 @@ final class GoogleAuthRoute {
      */
     void handle(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone,
                 Consumer<InstanceRegistry.Caller> identified, long started) {
-        if (domain.equals(TOKEN) && req.method() == HttpMethod.POST) {
-            var odd = unreadableTokenRequest(req);
+        if (claimsBearer(req)) {
+            handleClaimed(req, domain, sourceAddress, byProofAlone, identified, started);
+            return;
+        }
+        if (isTokenRequest(req, domain)) {
+            Runnable relay = () -> proxy.upstream.relayRequest(req, domain, started);
+            if (domain.equals(TOKEN) && DEVICE_CODE_PATH.equals(req.path())) {
+                refuseForGoogleCaller(req, domain, sourceAddress, byProofAlone, identified, null, relay);
+                return;
+            }
+            var odd = unreadableTokenRequest(req, domain);
             if (odd != null) {
-                refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, odd,
-                        () -> proxy.upstream.relayRequest(req, domain, started));
+                refuseForGoogleCaller(req, domain, sourceAddress, byProofAlone, identified, odd, relay);
                 return;
             }
             // A token request is never this large; one relayed unread would be the one way an
@@ -175,14 +192,16 @@ final class GoogleAuthRoute {
                 ChatGptRoute.tooLarge(req);
                 return;
             }
-            ChatGptRoute.readTokenRequest(req).onSuccess(body -> handleTokenRequest(req, body, sourceAddress, byProofAlone, identified));
+            ChatGptRoute.readTokenRequest(req).onSuccess(body -> handleTokenRequest(req, domain, body, sourceAddress, byProofAlone, identified));
             return;
         }
+        proxy.upstream.relayRequest(req, domain, started);
+    }
+
+    /** A request whose bearer claims to be isx's: served with the session's token, or answered here. */
+    private void handleClaimed(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone,
+                               Consumer<InstanceRegistry.Caller> identified, long started) {
         var digest = GooglePlaceholders.digestOf(ChatGptRoute.bearer(req.getHeader("Authorization")));
-        if (digest == null && !claimsBearer(req)) {
-            proxy.upstream.relayRequest(req, domain, started);
-            return;
-        }
         // Everything a claimed request is judged on is in its head: its body is not read until
         // the caller has proved it may send one, and then it streams, never held whole
         if (!allowed(req, domain, sourceAddress)) {
@@ -210,9 +229,11 @@ final class GoogleAuthRoute {
             refuse(resp, 400, "invalid_request", problem);
             return false;
         }
-        var ok = domain.equals(USERINFO)
-                ? req.method() == HttpMethod.GET && USERINFO_PATHS.contains(req.path())
-                : BACKEND_METHODS.contains(req.method()) && BACKEND_PATH.matcher(req.path()).matches();
+        // Each host by name: the session's token has the cloud-platform scope, so a host this
+        // does not name (the token hosts) must never be sent it, whatever the path
+        var ok = GoogleAccounts.BACKENDS.contains(domain)
+                ? BACKEND_METHODS.contains(req.method()) && BACKEND_PATH.matcher(req.path()).matches()
+                : domain.equals(USERINFO) && req.method() == HttpMethod.GET && USERINFO_PATHS.contains(req.path());
         if (!ok) {
             var what = req.method() + " " + req.path();
             warnOnce("Refusing " + domain + " " + what + " for " + describe(sourceAddress)
@@ -298,18 +319,75 @@ final class GoogleAuthRoute {
         return !current.isEmpty() && current.equals(recorded);
     }
 
-    /** {@code instance}'s effective {@code gemini} account when it is a Google one, else null. */
+    /**
+     * {@code instance}'s effective {@code gemini} account when it is a Google one, else null. Null
+     * too for a pin that names no usable account: where that must not pass for a key account, ask
+     * {@link #standingOf}.
+     */
     private String googleAccountOf(InstanceRegistry.InstanceAccounts instance) {
         if (instance == null) return null;
-        var tree = configTree;
-        String account;
         try {
-            account = AccountResolver.effectiveAccount(tree, GoogleAccounts.NAMESPACE, shape,
-                    instance.accountsByNamespace().get(GoogleAccounts.NAMESPACE));
+            return googleAccount(instance);
         } catch (AccountResolver.UnknownAccountException e) {
             return null;
         }
+    }
+
+    private String googleAccount(InstanceRegistry.InstanceAccounts instance) {
+        var tree = configTree;
+        var account = AccountResolver.effectiveAccount(tree, GoogleAccounts.NAMESPACE, shape,
+                instance.accountsByNamespace().get(GoogleAccounts.NAMESPACE));
         return GoogleAccounts.isGoogleAccount(tree, account) ? account : null;
+    }
+
+    /** What a caller is to a sign-in isx does not keep: only {@link #OTHER}'s is relayed. */
+    private enum Standing {
+        /** An instance on a key account: its Google sign-ins are its own. */
+        OTHER,
+        /** An instance on a Google account. */
+        GOOGLE,
+        /** An instance whose pinned account is gone or incomplete, which may have been a Google one. */
+        UNUSABLE_PIN,
+        /** On macOS, any instance, while one that is not {@link #OTHER} runs. */
+        PERHAPS_GOOGLE,
+        /** Nobody the proxy can judge: the instances could not be listed. */
+        UNLISTED
+    }
+
+    /** @param caller the instance at the address, or null when the address names none */
+    private record Judged(Standing standing, InstanceRegistry.Caller caller) {}
+
+    private Standing standingOf(InstanceRegistry.InstanceAccounts instance) {
+        try {
+            return googleAccount(instance) == null ? Standing.OTHER : Standing.GOOGLE;
+        } catch (AccountResolver.UnknownAccountException e) {
+            return Standing.UNUSABLE_PIN;
+        }
+    }
+
+    /**
+     * Who sends a token request isx will not keep. Null, which {@link CallerCheck#identify} takes
+     * to list the instances once more, for an address the registry does not name: on Linux at
+     * once, and where a proof alone may identify (macOS), where every instance has that address,
+     * only while no running instance could be on a Google account.
+     */
+    private Judged judge(InstanceRegistry registry, String sourceAddress, boolean byProofAlone) {
+        var resolved = registry.resolve(sourceAddress);
+        if (resolved != null) return new Judged(standingOf(resolved.accounts()), resolved);
+        if (!byProofAlone) return null;
+        var running = registry.runningInstances();
+        if (!running.listed()) return new Judged(Standing.UNLISTED, null);
+        return running.instances().stream().allMatch(i -> standingOf(i) == Standing.OTHER) ? null
+                : new Judged(Standing.PERHAPS_GOOGLE, null);
+    }
+
+    /**
+     * Whether a listing numbered {@code wanted} or later succeeded: only then is an address the
+     * registry does not name, asked again, no instance's. A listing that failed or hung may have
+     * missed an instance on a Google account.
+     */
+    private static boolean listedFrom(InstanceRegistry registry, long wanted) {
+        return registry.listedFrom(wanted) && registry.runningInstances().listed();
     }
 
     // --- Backend and userinfo ---
@@ -334,16 +412,94 @@ final class GoogleAuthRoute {
     // --- Token requests ---
 
     /**
-     * Why the proxy could not read a POST to the token host as the form it judges, or null when it
-     * can: a path other than {@code /token} or {@code /revoke} as written (Google also answers
-     * {@code //token} and {@code /%74oken}), a query on {@code /token}, a {@code Content-Encoding},
-     * or a body that is not one form. Any of them could carry agy's code exchange past
-     * {@link #signIn}, or a revocation's look-alike, and with it the instance's proof, to Google.
+     * Whether {@code req} may be asking Google for tokens, and so is read and judged: every POST
+     * to {@link #TOKEN}; every POST under {@code /oauth2/} on {@link #USERINFO}, which serves
+     * Drive, Cloud Storage and other APIs too; and on {@link #STS} every POST but Workload
+     * Identity's {@code /v1/token}, which exchanges a credential the guest already holds.
      */
-    private static String unreadableTokenRequest(HttpServerRequest req) {
+    private static boolean isTokenRequest(HttpServerRequest req, String domain) {
+        if (req.method() != HttpMethod.POST) return false;
+        if (domain.equals(TOKEN)) return true;
         var uri = req.uri();
-        var isToken = "/token".equals(uri);
-        var isRevoke = uri != null && (uri.equals("/revoke") || uri.startsWith("/revoke?"));
+        if (domain.equals(STS)) return !"/v1/token".equals(uri) && !uri.startsWith("/v1/token?");
+        return domain.equals(USERINFO) && isUnderOauth2(uri);
+    }
+
+    /**
+     * Whether a server could read {@code uri}'s path as one under {@code /oauth2/}: as written, or
+     * once percent-decoded (more than once too), its slashes merged or not, its dot segments
+     * resolved. Google answers paths spelled in such ways, as {@link #unreadableTokenRequest} says.
+     */
+    static boolean isUnderOauth2(String uri) {
+        var path = uri;
+        for (var i = 0; i < path.length(); i++) {
+            if (path.charAt(i) == '?' || path.charAt(i) == '#') {
+                path = path.substring(0, i);
+                break;
+            }
+        }
+        if (!path.startsWith("/")) {
+            // Absolute form, http://host/path, which a server must accept too
+            var scheme = path.indexOf("://");
+            var start = scheme < 0 ? 0 : path.indexOf('/', scheme + 3);
+            path = start < 0 ? "/" : path.substring(start);
+        }
+        for (var round = 0; round < 4; round++) {
+            var plain = path.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+            if (plain.startsWith("/oauth2/") || resolveDots(plain, false).startsWith("/oauth2/")
+                    || resolveDots(plain, true).startsWith("/oauth2/")) return true;
+            var decoded = percentDecode(path);
+            if (decoded.equals(path)) return false;
+            path = decoded;
+        }
+        // Still encoded after this many rounds: no client writes a path so, and it is not judged safe
+        return true;
+    }
+
+    /** {@code path} without its dot segments and {@code ;parameters}, and with {@code merge} without empty segments. */
+    private static String resolveDots(String path, boolean merge) {
+        var kept = new java.util.ArrayList<String>();
+        var segments = path.split("/", -1);
+        for (var i = 1; i < segments.length; i++) {
+            var semicolon = segments[i].indexOf(';');
+            var segment = semicolon < 0 ? segments[i] : segments[i].substring(0, semicolon);
+            if (segment.equals("..")) {
+                if (!kept.isEmpty()) kept.removeLast();
+            } else if (!segment.equals(".") && !(merge && segment.isEmpty() && i < segments.length - 1)) {
+                kept.add(segment);
+            }
+        }
+        return "/" + String.join("/", kept);
+    }
+
+    /** {@code path} with each valid percent escape decoded once, and an invalid one left as it is. */
+    private static String percentDecode(String path) {
+        if (path.indexOf('%') < 0) return path;
+        var out = new StringBuilder(path.length());
+        for (var i = 0; i < path.length(); i++) {
+            if (path.charAt(i) == '%' && i + 2 < path.length()
+                    && HexFormat.isHexDigit(path.charAt(i + 1)) && HexFormat.isHexDigit(path.charAt(i + 2))) {
+                out.append((char) HexFormat.fromHexDigits(path, i + 1, i + 3));
+                i += 2;
+            } else {
+                out.append(path.charAt(i));
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Why the proxy could not read a token request as the form it judges, or null when it
+     * can: a path other than the host's {@link #TOKEN_PATHS} or {@code /revoke} as written (Google
+     * also answers {@code //token} and {@code /%74oken}), a query on a token path, a
+     * {@code Content-Encoding}, or a body that is not one form. Any of them could carry a code
+     * exchange past {@link #handleTokenRequest}, or a revocation's look-alike, and with it the
+     * instance's proof, to Google.
+     */
+    private static String unreadableTokenRequest(HttpServerRequest req, String domain) {
+        var uri = req.uri();
+        var isToken = TOKEN_PATHS.get(domain).contains(uri);
+        var isRevoke = domain.equals(TOKEN) && (uri.equals("/revoke") || uri.startsWith("/revoke?"));
         if (!isToken && !isRevoke) return "unrecognised token endpoint request";
         if (!req.headers().getAll("Content-Encoding").isEmpty()) return "encoded token request is not allowed";
         if (isToken || Upstream.hasBody(req)) {
@@ -356,31 +512,64 @@ final class GoogleAuthRoute {
     }
 
     /**
-     * A token request the proxy could not read ({@code why}): refused for a caller whose sign-in
-     * {@link #signInAccount} would hold to a Google account, or could not place, since relayed it
-     * could bring Google's real tokens into that guest. Relayed untouched, by {@code relay}, for
-     * any other caller (an instance on a key account, a host process), whose request it is.
+     * A token request isx does not keep: refused for a caller on a Google account, and for one
+     * that could be or that the proxy cannot place, since relayed it could bring Google's real
+     * tokens into that guest (#2715). Relayed untouched, by {@code relay}, for any other caller
+     * (an instance on a key account, a host process), whose request it is.
+     *
+     * @param unreadable why the proxy could not read the request, answered with a 400; null for
+     *                   one it read, or need not read, as a sign-in isx does not keep, a 403
      */
-    private void refuseForGoogleCaller(HttpServerRequest req, String sourceAddress, boolean byProofAlone,
-                                       Consumer<InstanceRegistry.Caller> identified, String why, Runnable relay) {
+    private void refuseForGoogleCaller(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone,
+                                       Consumer<InstanceRegistry.Caller> identified, String unreadable, Runnable relay) {
         var registry = proxy.instanceRegistry();
         if (registry == null) {
-            refuseUnread(req, 403, "forbidden", "the proxy has not listed the instances yet; try again in a few seconds");
+            refuseUnread(req, 403, "forbidden", NOT_LISTED);
             return;
         }
         // Paused before anything waits, as Upstream.relayRequest needs a body it may yet relay
         if (!req.isEnded()) req.pause();
-        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
-            if (signIn == null || signIn.account() == null) {
+        var wanted = registry.nextListing();
+        CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> judge(r, sourceAddress, byProofAlone), found -> {
+            var judged = found != null ? found
+                    : new Judged(listedFrom(registry, wanted) ? Standing.OTHER : Standing.UNLISTED, null);
+            if (judged.standing() == Standing.OTHER) {
                 relay.run();
                 return;
             }
-            var google = !signIn.account().isEmpty();
-            if (google) identified.accept(signIn.caller());
-            warnOnce("Refusing a Google token request from " + describe(sourceAddress) + ": " + why
-                    + (google ? ", and the instance's gemini account is a Google one" : ", and " + signIn.why()) + " (#2443)");
-            refuseUnread(req, 400, "invalid_request", why);
+            if (judged.caller() != null) identified.accept(judged.caller());
+            warnOnce("Refusing a Google token request to " + domain + req.path() + " from " + describe(sourceAddress) + ": "
+                    + (unreadable == null ? "a sign-in isx does not keep" : unreadable) + ", and " + switch (judged.standing()) {
+                        case GOOGLE -> "the instance's gemini account is a Google one";
+                        case UNUSABLE_PIN -> "the gemini account the instance is pinned to is missing or incomplete";
+                        case PERHAPS_GOOGLE -> "a running instance uses a Google account, or a gemini account that is missing or incomplete";
+                        default -> "the proxy could not list the instances";
+                    } + " (#2715)");
+            if (judged.standing() == Standing.UNLISTED) {
+                refuseUnread(req, 403, "forbidden", NOT_LISTED);
+            } else if (unreadable != null) {
+                refuseUnread(req, 400, "invalid_request", unreadable);
+            } else {
+                refuseUnread(req, 403, "forbidden", judged.standing() == Standing.PERHAPS_GOOGLE ? PERHAPS_GOOGLE_REFUSAL
+                        : signInRefusal(judged.standing(), judged.caller().accounts().instanceName()));
+            }
         });
+    }
+
+    private static final String NOT_LISTED = "the proxy could not list the instances; try again in a few seconds";
+    private static final String PERHAPS_GOOGLE_REFUSAL = "isx did not send this sign-in to Google: a running instance uses"
+            + " a Google account, or a gemini account that is missing or incomplete, and on macOS the proxy cannot tell which"
+            + " instance sent the sign-in. Stop that instance, or move it to a Gemini API key account, then sign in again."
+            + " 'isx account list' shows the accounts";
+
+    private static String signInRefusal(Standing standing, String instance) {
+        return "isx did not send this sign-in to Google: " + (standing == Standing.UNUSABLE_PIN
+                ? "the gemini account instance '" + instance + "' is pinned to is missing or incomplete. Choose another"
+                        + " on the host: isx account set " + instance + " gemini=<account>"
+                : "instance '" + instance + "' uses a Google account, whose sign-in stays on the host, and isx keeps only"
+                        + " Antigravity CLI's sign-in there. To use another Google login in this instance, first move it off"
+                        + " the Google account, for example to a Gemini API key account: isx account set " + instance
+                        + " gemini=<an API key account>");
     }
 
     /** Refuses {@code req}, leaving the rest of its body unread and its connection to close. */
@@ -405,21 +594,41 @@ final class GoogleAuthRoute {
         return true;
     }
 
-    /** A token request whose body is read: agy's code exchange, a claimed refresh or revocation, or somebody else's, relayed. */
-    private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone,
+    /** What a token request that claims no placeholder asks for: the one place that decides which sign-ins isx keeps. */
+    private enum Grant {
+        /** A code exchange of a client isx keeps the sign-in of ({@link #KEPT_CLIENT_IDS}). */
+        KEPT_SIGN_IN,
+        /** Tokens for a secret the guest already holds, so the answer gives it nothing isx withholds. */
+        GUEST_SECRET,
+        /** Anything else: another client's code exchange, a device code, a grant isx does not know. */
+        OTHER;
+
+        private static final Set<String> GUEST_SECRETS = Set.of("refresh_token",
+                "urn:ietf:params:oauth:grant-type:jwt-bearer", "urn:ietf:params:oauth:grant-type:token-exchange");
+
+        static Grant of(String domain, Map<String, String> form) {
+            var type = form.getOrDefault("grant_type", "");
+            if (GUEST_SECRETS.contains(type)) return GUEST_SECRET;
+            return domain.equals(TOKEN) && type.equals("authorization_code")
+                    && KEPT_CLIENT_IDS.contains(form.getOrDefault("client_id", "")) ? KEPT_SIGN_IN : OTHER;
+        }
+    }
+
+    /** A token request whose body is read: a claimed refresh or revocation, a sign-in to keep or refuse, or somebody else's, relayed. */
+    private void handleTokenRequest(HttpServerRequest req, String domain, Buffer body, String sourceAddress, boolean byProofAlone,
                                     Consumer<InstanceRegistry.Caller> identified) {
+        Runnable relay = () -> proxy.upstream.relayBuffered(req, domain, body);
         var form = parseForm(body);
-        var revoke = "/revoke".equals(req.path());
+        var revoke = domain.equals(TOKEN) && "/revoke".equals(req.path());
         // A revocation may name its token in the query alone; any other empty form is unreadable
         if (form.isEmpty() && (!revoke || body.length() > 0)) {
-            refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, "malformed token request",
-                    () -> proxy.upstream.relayBuffered(req, TOKEN, body));
+            refuseForGoogleCaller(req, domain, sourceAddress, byProofAlone, identified, "malformed token request", relay);
             return;
         }
         if (revoke) {
             var token = form.getOrDefault("token", queryValue(req, "token"));
             if (!GooglePlaceholders.claims(token)) {
-                proxy.upstream.relayBuffered(req, TOKEN, body);
+                relay.run();
                 return;
             }
             // A guest's sign-out must never end the host's session: answered here, whatever it names
@@ -428,24 +637,38 @@ final class GoogleAuthRoute {
             req.response().putHeader("Content-Type", "application/json").end("{}");
             return;
         }
-        var grant = form.getOrDefault("grant_type", "");
-        if (grant.equals("authorization_code")) {
-            signIn(req, body, form, sourceAddress, byProofAlone, identified);
+        if (GooglePlaceholders.claims(form.get("refresh_token"))) {
+            claimedRefresh(req, domain, form, sourceAddress, byProofAlone, identified);
             return;
         }
-        if (!GooglePlaceholders.claims(form.get("refresh_token"))) {
-            proxy.upstream.relayBuffered(req, TOKEN, body);
-            return;
+        switch (Grant.of(domain, form)) {
+            case KEPT_SIGN_IN -> signIn(req, domain, body, form, sourceAddress, byProofAlone, identified);
+            case GUEST_SECRET -> {
+                // Nothing here could be a sign-in, so a caller the registry does not name is not waited for
+                var registry = proxy.instanceRegistry();
+                var caller = registry == null ? null : registry.resolve(sourceAddress);
+                if (caller != null && standingOf(caller.accounts()) == Standing.UNUSABLE_PIN) {
+                    refuseForGoogleCaller(req, domain, sourceAddress, byProofAlone, identified, null, relay);
+                } else {
+                    relay.run();
+                }
+            }
+            case OTHER -> refuseForGoogleCaller(req, domain, sourceAddress, byProofAlone, identified, null, relay);
         }
+    }
+
+    /** A refresh naming an isx placeholder: served as agy's own at {@link #TOKEN}, refused as any other, never relayed. */
+    private void claimedRefresh(HttpServerRequest req, String domain, Map<String, String> form, String sourceAddress,
+                                boolean byProofAlone, Consumer<InstanceRegistry.Caller> identified) {
         var resp = req.response();
-        if (!grant.equals("refresh_token") || !form.keySet().equals(REFRESH_KEYS)
-                || !AGY_CLIENT_ID.equals(form.get("client_id"))) {
-            warnOnce("Refusing a Google token request from " + describe(sourceAddress)
+        if (!domain.equals(TOKEN) || !"refresh_token".equals(form.get("grant_type")) || !form.keySet().equals(REFRESH_KEYS)
+                || !KEPT_CLIENT_IDS.contains(form.get("client_id"))) {
+            warnOnce("Refusing a Google token request to " + domain + " from " + describe(sourceAddress)
                     + ": not the refresh request isx recognises (#2443)");
             refuse(resp, 400, "invalid_request", "unrecognised token request");
             return;
         }
-        var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
+        var problem = ChatGptRoute.shapeProblem(req.headers(), domain, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
         if (problem != null) {
             refuse(resp, 400, "invalid_request", problem);
             return;
@@ -459,22 +682,23 @@ final class GoogleAuthRoute {
      * account, whose session Google's answer becomes; relayed untouched for any other caller, whose
      * own sign-in this is.
      */
-    private void signIn(HttpServerRequest req, Buffer body, Map<String, String> form, String sourceAddress,
+    private void signIn(HttpServerRequest req, String domain, Buffer body, Map<String, String> form, String sourceAddress,
                         boolean byProofAlone, Consumer<InstanceRegistry.Caller> identified) {
-        if (!AGY_CLIENT_ID.equals(form.get("client_id"))) {
-            proxy.upstream.relayBuffered(req, TOKEN, body);
-            return;
-        }
         var registry = proxy.instanceRegistry();
         if (registry == null) {
             // As proven() does: with nobody to tell a Google-account instance from another, a
             // relayed exchange could hand one real tokens
-            refuse(req.response(), 403, "forbidden", "the proxy has not listed the instances yet; try again in a few seconds");
+            refuse(req.response(), 403, "forbidden", NOT_LISTED);
             return;
         }
+        var wanted = registry.nextListing();
         CallerCheck.identify(vertx, proxy.upstream.clock, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
+            if (signIn == null && !listedFrom(registry, wanted)) {
+                refuse(req.response(), 403, "forbidden", NOT_LISTED);
+                return;
+            }
             if (signIn == null || signIn.account() == null) {
-                proxy.upstream.relayBuffered(req, TOKEN, body);
+                proxy.upstream.relayBuffered(req, domain, body);
                 return;
             }
             var account = signIn.account();
@@ -493,7 +717,7 @@ final class GoogleAuthRoute {
                 refuse(req.response(), 400, "invalid_request", "unrecognised code exchange");
                 return;
             }
-            var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
+            var problem = ChatGptRoute.shapeProblem(req.headers(), domain, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
             if (problem != null) {
                 refuse(req.response(), 400, "invalid_request", problem);
                 return;
@@ -518,7 +742,8 @@ final class GoogleAuthRoute {
     /**
      * The account a sign-in from {@code sourceAddress} is for. At an address the registry names:
      * that instance's Google account, or {@link #RELAY} for an instance on a key account, whose
-     * sign-in is its own. At an address it does not name, where a proof alone may identify (macOS):
+     * sign-in is its own; one whose pin names no usable account is refused, since that account may
+     * have been a Google one. At an address it does not name, where a proof alone may identify (macOS):
      * the one instance that proved itself and was told to sign in within
      * {@link #SIGN_IN_WINDOW_MILLIS} (agy's first request on a seeded token file is a refresh with
      * the proof, refused with {@link #NOT_SIGNED_IN} when the account has no session). No such
@@ -528,6 +753,9 @@ final class GoogleAuthRoute {
     private SignIn signInAccount(InstanceRegistry registry, String sourceAddress, boolean byProofAlone) {
         var resolved = registry.resolve(sourceAddress);
         if (resolved != null) {
+            if (standingOf(resolved.accounts()) == Standing.UNUSABLE_PIN) {
+                return SignIn.refused(signInRefusal(Standing.UNUSABLE_PIN, resolved.accounts().instanceName()));
+            }
             var account = googleAccountOf(resolved.accounts());
             return account == null ? RELAY : new SignIn(account, resolved.accounts().instanceName(), sourceAddress, resolved, null);
         }
