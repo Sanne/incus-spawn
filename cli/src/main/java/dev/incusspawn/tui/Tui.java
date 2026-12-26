@@ -4625,7 +4625,7 @@ public class Tui {
                                 merges.put(row.name(), step.known());
                                 if (step.call() == null) complete.add(row.name());
                             } catch (RuntimeException e) {
-                                warnOnce(MERGE_FAILED + row.name(), "Could not merge " + row.name() + "'s sessions: " + e.getMessage());
+                                warnOnce(MERGE_FAILED + row.name(), "Could not merge " + row.name() + "'s sessions: " + BaseCommand.failure(e));
                             }
                         }
                         if (!merges.isEmpty() && !publishOverview(read, r -> r.withMerges(merges))) return;
@@ -4864,7 +4864,7 @@ public class Tui {
                             message -> warnOnce("merger " + message, message));
                     worked("cache");
                 } catch (RuntimeException e) {
-                    warnOnce("cache", "Could not merge the instances' sessions: " + e.getMessage());
+                    warnOnce("cache", "Could not merge the instances' sessions: " + BaseCommand.failure(e));
                 }
                 return new OverviewSetup(host, merger);
             } catch (RuntimeException e) {

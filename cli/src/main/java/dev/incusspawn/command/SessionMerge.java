@@ -341,7 +341,7 @@ public final class SessionMerge {
                     return made;
                 } catch (IOException | RuntimeException e) {
                     // The message is the client's or the provider's, which never holds the key sent
-                    failed.accept("Could not merge " + instance.name() + "'s sessions: " + e.getMessage());
+                    failed.accept("Could not merge " + instance.name() + "'s sessions: " + BaseCommand.failure(e));
                     return null;
                 } finally {
                     calls.release();
