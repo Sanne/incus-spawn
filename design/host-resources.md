@@ -209,6 +209,9 @@ The rules:
   So a line break or a NUL is refused in every mode, and `|`, `,` and `:` in an `overlay` target.
   The directory of an overlay's layers is refused the same way where it is computed (`overlayDir`), as a backstop.
   This gives up overlay targets with those characters, which `readonly` and `copy` still take.
+- **An overlay target's `..` may not climb above `/`.**
+  The kernel stops at `/`, so `/../../dpkg` mounts at `/dpkg`, but the overlay's layers are kept at the path as written, which here would be `/var/lib/dpkg`.
+  Normalizing the path instead would attach a new branch's host files at another directory than the one its template's boot service reads.
 - **Existing instances still start.**
   The start path (`prepareForStart`) does not check: such an instance has been working with that mount, and failing its start would be a surprise with no rebuild on that path.
 - **An absolute source without `path:` is also its target.**

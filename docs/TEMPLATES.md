@@ -476,6 +476,7 @@ The `~/.gitconfig` entry mounts your git configuration read-only, the default mo
 Use `/home/agentuser`, `/opt`, `/srv` or `/mnt` instead, or `mode: copy`.
 
 No resource's path in the instance may contain a line break or a NUL character, and an `overlay` path may not contain `|`, `,` or `:` either.
+The `..` of an `overlay` path may not climb above `/`.
 
 ### Entry fields
 

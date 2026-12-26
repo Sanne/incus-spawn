@@ -275,6 +275,24 @@ class HostResourceSetupTest {
         }
     }
 
+    /** {@code /../../dpkg} is the target {@code /dpkg}, but its layers would be kept in {@code /var/lib/dpkg}. */
+    @Test
+    void anOverlayTargetClimbingAboveTheRootIsRefused() {
+        for (var bad : List.of("/../../dpkg", "/../opt/x", "/opt/../../x", "/../overlays/x")) {
+            var e = assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                    () -> HostResourceSetup.requireAllowedMountTarget(
+                            new ImageDef.HostResource("~/src", bad, "overlay")), bad);
+            assertTrue(e.getMessage().contains("climbs above '/'"), e.getMessage());
+            // The other modes keep nothing beside their target.
+            assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                    new ImageDef.HostResource("~/src", bad, "readonly")), bad);
+        }
+        for (var good : List.of("/opt/a/../x", "/opt//x/", "/opt/x..y", "~/../agentuser/x")) {
+            assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                    new ImageDef.HostResource("~/src", good, "overlay")), good);
+        }
+    }
+
     @Test
     void collectEffectiveRejectsInjectedOverlayConfLine() {
         var injected = new ImageDef.HostResource(

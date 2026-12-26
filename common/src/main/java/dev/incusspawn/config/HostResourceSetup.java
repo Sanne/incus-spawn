@@ -162,7 +162,20 @@ public final class HostResourceSetup {
             throw new IllegalArgumentException("An overlay host-resource path cannot contain a line break, "
                     + "a NUL character, '|', ',' or ':': " + shown(containerPath));
         }
+        if (climbsAboveRoot(containerPath)) {
+            throw new IllegalArgumentException("An overlay host-resource path cannot climb above '/' with '..': "
+                    + shown(containerPath));
+        }
         return OVERLAY_BASE + containerPath;
+    }
+
+    /**
+     * Whether a {@code ..} of the path goes above {@code /}. The instance reads such a path as if it
+     * stopped at {@code /}, but appended to {@link #OVERLAY_BASE} it leaves the target's own directory there.
+     */
+    private static boolean climbsAboveRoot(String path) {
+        var layers = Path.of(OVERLAY_BASE + path).normalize();
+        return !layers.equals(Path.of(OVERLAY_BASE + Path.of(path).normalize()));
     }
 
     private static boolean hasLineBreakOrNul(String path) {
@@ -307,7 +320,7 @@ public final class HostResourceSetup {
     /**
      * Refuses a mount target inside {@link #FORBIDDEN_MOUNT_ROOTS} or {@code /} itself, a line break
      * or NUL in any resource's target, and in an overlay's target the characters that separate the
-     * fields of its configuration. Enforced where a template is built, validated, or branched; not
+     * fields of its configuration and a {@code ..} that climbs above {@code /}. Enforced where a template is built, validated, or branched; not
      * when an existing instance starts, since it has been working with that mount and there is no
      * rebuild on that path. {@link #resolveContainerPath} stays without these checks, since the TUI
      * shows a template's paths with it, a refused template's included.
@@ -328,6 +341,12 @@ public final class HostResourceSetup {
                     + "' would be mounted (overlay) at " + shown(path) + ", which contains '|', ',' or ':'.\n"
                     + "  Those characters separate the settings of an overlay mount. Choose a path without them,\n"
                     + "  or use 'mode: readonly' or 'mode: copy'.");
+        }
+        if ("overlay".equals(hr.getMode()) && climbsAboveRoot(path)) {
+            throw new ForbiddenMountTargetException("Host-resource '" + shown(hr.getSource())
+                    + "' would be mounted (overlay) at " + shown(path) + ", whose '..' climbs above '/'.\n"
+                    + "  The overlay's own files would then be kept outside their directory in the instance.\n"
+                    + "  Write the path without '..': " + shown(Path.of(path).normalize()) + ".");
         }
     }
 
