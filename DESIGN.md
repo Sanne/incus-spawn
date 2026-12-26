@@ -220,6 +220,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
 - [Identifiers derived from names](design/derived-names.md)
   - One encoding that cannot collide
   - File names on a case-insensitive disk
+  - Names isx fixes and names a person gives
   - Where isx derives an identifier, and which can collide
 - [Storage and copy-on-write](design/storage.md)
   - Storage and COW

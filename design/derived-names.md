@@ -63,6 +63,36 @@ On Linux every copy whose name has an upper-case letter is, such as each `*.Fina
 While the first start after the change walks each Linux cache, its requests are not cached (docs/dev/PERFORMANCE-NOTES.md "The cache sweep for names kept case apart").
 An encoded name such as `^j^s^o^n^stream` is harder to read than the package's own.
 
+## Names isx fixes and names a person gives
+
+An encoding keeps two given names apart, but not a given name from one isx chose for something of its own in the same place.
+That happened twice.
+A build deleted a person's instance named `web-failed-build`, the name it keeps a failed build of `web` under (#3224).
+An instance named `ca` shared its lock file with isx's lock on its CA (#3775).
+
+Each place where the two meet has one of three answers:
+- **isx's own name is one no given name can be.**
+  An instance name holds only letters, digits and `-`, so a leading dot is enough: isx's locks beside the instances' own, `.links` beside the instances' zmx directories, and `.lock`, `.orphaned` and `.tailscale` in the herdr, hc and Rex records.
+  A workshop session's ID holds no dot either, so `.apply.lock` and `<id>.open.lock` are never another session's lock.
+  A host resource's device starts with `hr-`, which no other device of isx's does.
+- **The given name is refused.**
+  A tool cannot declare an MCP server named `isx`, a person cannot name an account `inherit`, and a template's name cannot end in `-rebuilding` or `-failed-build`.
+- **What isx made is told by a stamp, not by its name.**
+  A build's instances have to be instance names, so no spelling sets them apart, and a build deletes only one that carries its stamp (design/instances.md "Lifecycle locking").
+
+**The locks directory has a check, the rest have none** (#3798).
+Of these places it is the one that keeps getting new names of isx's own, each from someone who had to know the rule.
+`HostLock`, which takes every lock of isx's own, refuses a file directly in `Environment.lockDir()` whose name has no leading dot.
+So a new lock with such a name fails the first time any test or command takes it.
+The other places are few and already apart, and a check that covered them all would have to tell a name isx fixed from any other string, which is why the derivations have none either.
+
+The alternatives for the locks:
+- The written rule alone, in `.claude/rules/commands.md`: it holds only for whoever reads it, and all three locks of #3775 were added after the static IP lock had its dot and the reason was written down.
+- A subdirectory for the instances' locks: during an upgrade an isx from before the move and one from after it could both work on any one instance.
+- One method that makes every path of isx's own locks: it is one more thing to know, and a path built without it would still be accepted.
+
+What it gives up: the check is made when a lock is taken, not when isx is compiled, so a lock no test takes is only refused in use, as an error that names the file.
+
 ## Where isx derives an identifier, and which can collide
 
 The inventory taken for #3196, with what each site does now.
