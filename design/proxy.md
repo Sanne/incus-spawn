@@ -742,6 +742,7 @@ quay.io does not limit anonymous pulls except under abuse, and ghcr.io publishes
   A miss is fetched with the client's own headers, streamed to it, and committed through `VerifiedArtifactStore` only when the bytes hash to the digest, with the response's `Content-Type` beside it as `.type`, the copy's media type.
   For a tag, the digest is the answer's `Docker-Content-Digest`; an answer without one is relayed uncached.
   The media type matters: a client tells an index from a single-platform manifest by it, so a copy is never served as `application/octet-stream`.
+  A copy whose stored type is missing or is no legal header value, as a crash can leave it, counts as no copy, so the next pull fetches the manifest and writes both again.
 - A tag is a name that can move, and one repository may be private.
   Every hit, by tag or by digest, is confirmed with a `HEAD` carrying the client's own headers, its `Authorization` and `Accept` included.
   A tag's copy is served only when the `HEAD`'s `Docker-Content-Digest` names a stored copy, and a digest's when the `HEAD` answers 200.
