@@ -1524,6 +1524,9 @@ After a failed build or a discard, the agent still has work to do, so the person
 Enter returns, and the end is a typed choice that names the instance, since it alone cannot be undone (#3485).
 Read requests answered with nothing else waiting return to the agent without a question; `isx workshop review` of a kept session asks first.
 After each exit of the agent one read checks that the instance still holds the session; one destroyed meanwhile is said to be gone, its proposals reviewed without a return, and never called kept (#3476).
+Keeping the instance reads it again, since it may have been destroyed while the question was open (#3600).
+One renamed meanwhile is kept under its new name, and when Incus does not answer that look, isx says neither kept nor gone and leaves the session.
+A session with nothing waiting ends there only when neither the instance nor a copy is left.
 An instance another isx is destroying carries the `deleting` mark before it stops, so the same read tells the launcher that the workshop was ended in another terminal.
 The launcher says so and exits, without a question or a destroy of its own (#3512).
 The mark counts only while another isx holds the instance's lock: one left by a destroy that was killed leaves the instance to the launcher.

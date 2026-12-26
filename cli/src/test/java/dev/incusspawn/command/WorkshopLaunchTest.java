@@ -17,6 +17,8 @@ import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -93,6 +95,10 @@ class WorkshopLaunchTest {
     boolean askedAboutVms;
     /** How often the launcher asked whether its instance still holds the session. */
     int instanceReads;
+    /** Where the instance stands once a question was open: what every read after the agent's exit finds. */
+    WorkshopLaunch.Standing standingAfterQuestion;
+    /** Incus answers the read of the instance, then not the listing. */
+    boolean listingFails;
     /** Whether the workshop's instance was destroyed behind the launcher's back. */
     boolean instanceGone;
     /** Whether another isx is destroying the workshop's instance, which still holds the session. */
@@ -253,16 +259,19 @@ class WorkshopLaunchTest {
             }
             @Override Standing standing(String instance, String session) {
                 instanceReads++;
+                if (instanceReads > 1 && standingAfterQuestion != null) return standingAfterQuestion;
                 if (instanceGone || renamedTo != null && !renamedTo.equals(instance)) return Standing.GONE;
                 return instanceEnding ? Standing.ENDING : Standing.HELD;
             }
             @Override String idOf(String instance) { return recordsId ? "uuid-own" : null; }
             @Override io.hyperfoil.tools.jjq.value.JqValue listing() {
+                if (listingFails) throw new dev.incusspawn.incus.IncusException("Incus does not answer");
                 var daemon = new dev.incusspawn.incus.FakeIncusDaemon();
                 try {
                     var session = store.listSessions().getFirst();
                     for (var copy : copies) daemon.container(copy, stamped(session, "uuid-" + copy));
-                    if (!instanceGone) daemon.container(renamedTo != null ? renamedTo : "workshop-" + session.substring(0, 8), stamped(session, "uuid-own"));
+                    var gone = instanceGone || standingAfterQuestion == WorkshopLaunch.Standing.GONE;
+                    if (!gone) daemon.container(renamedTo != null ? renamedTo : "workshop-" + session.substring(0, 8), stamped(session, "uuid-own"));
                 } catch (IOException e) {
                     throw new java.io.UncheckedIOException(e);
                 }
@@ -278,7 +287,7 @@ class WorkshopLaunchTest {
             }
             @Override boolean destroy(String instance) {
                 destroyed.add(instance);
-                return true;
+                return standingAfterQuestion == null && (renamedTo == null || renamedTo.equals(instance));
             }
             @Override IncusClient incus() {
                 if (copyNeverRequested) throw new dev.incusspawn.incus.IncusException("Incus does not answer");
@@ -1295,7 +1304,7 @@ class WorkshopLaunchTest {
         assertTrue(store.listSessions().isEmpty());
     }
 
-    /** The instance is read once per exit of the agent, however often the menu asks again. */
+    /** The instance is read once per exit of the agent, however often the menu asks again; only keeping it reads once more. */
     @Test
     void theInstanceIsReadOncePerExitOfTheAgent() throws Exception {
         run("24-one-read-per-exit", options(), "x", "y", "3");
@@ -1373,6 +1382,98 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("no longer exists"), run.text());
         assertTrue(store.listSessions().isEmpty(), run.text());
         assertTrue(reviewsOfferingReturn.isEmpty());
+    }
+
+    /** Destroyed while "What now?" was open: choosing to keep it never calls it kept (#3600). */
+    @Test
+    void anInstanceDestroyedWhileTheMenuIsOpenIsNotCalledKept() throws Exception {
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("80-gone-at-the-menu", options(), "2");
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("no longer exists, and its agent with it."), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertFalse(run.text().contains("--resume workshop-"), run.text());
+        assertTrue(store.listSessions().isEmpty(), "nothing waits, so the session ends: " + run.text());
+    }
+
+    /** Renamed while the review was open, with nothing left waiting: it is kept under its new name, and so is its session. */
+    @Test
+    void anInstanceRenamedBeforeItIsKeptKeepsItsSession() throws Exception {
+        agent = this::stage;
+        reviews.add(session -> {
+            renamedTo = "my-workshop";
+            return takesAll(WorkshopReview.Outcome.LEFT).run(session);
+        });
+
+        var run = run("83-renamed-before-the-keep", options(), "2");
+
+        assertFalse(run.text().contains("no longer exists"), run.text());
+        assertTrue(run.text().contains("isx workshop --resume my-workshop"), run.text());
+        assertEquals(1, store.listSessions().size(), "the session leads to the renamed instance: " + run.text());
+    }
+
+    /** Renamed, and then being destroyed by another isx under its new name: never called kept. */
+    @ParameterizedTest
+    @ValueSource(strings = {"2"})
+    void anInstanceRenamedAndBeingDestroyedIsNotCalledKept(String choice) throws Exception {
+        agent = this::stage;
+        reviews.add(session -> {
+            renamedTo = "my-workshop";
+            instanceEnding = true;
+            return takesAll(WorkshopReview.Outcome.LEFT).run(session);
+        });
+
+        var run = run("94-renamed-and-ending-choice-" + choice, options(), choice);
+
+        assertTrue(run.text().contains("The workshop in my-workshop was ended in another terminal"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+    }
+
+    /** Gone by its name, and Incus then fails to list the rest: neither kept nor ended, whatever was chosen. */
+    @ParameterizedTest
+    @ValueSource(strings = {"2"})
+    void anInstanceThatCannotBeLookedUpIsNeitherKeptNorEnded(String choice) throws Exception {
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+        attachFailsAt = 2;
+        listingFails = true;
+        agent = this::stage;
+        reviews.add(takesAll(WorkshopReview.Outcome.LEFT));
+
+        var run = run("89-lookup-fails-choice-" + choice, options(), choice);
+
+        assertTrue(run.text().contains("could not check whether it was renamed either"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertFalse(run.text().contains("--resume workshop-"), run.text());
+        assertFalse(run.text().contains("Workshop ended"), run.text());
+        assertEquals(1, store.listSessions().size(), run.text());
+    }
+
+    /** The same for the question a review left with proposals asks: they stay, and are not reviewed again at once. */
+    @Test
+    void anInstanceDestroyedWhileAskedToKeepItLeavesItsProposals() throws Exception {
+        agent = this::stage;
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("81-gone-at-the-keep", options(), "");
+
+        assertTrue(run.text().contains("no longer exists, and its agent with it."), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertTrue(run.text().contains("Its proposals stay staged."), run.text());
+        assertEquals(List.of(true), reviewsOfferingReturn, "the review just left is not opened again");
+        assertEquals(1, store.listSessions().size());
+    }
+
+    @Test
+    void anInstanceBeingDestroyedWhileTheMenuIsOpenIsSaidToBeEnded() throws Exception {
+        standingAfterQuestion = WorkshopLaunch.Standing.ENDING;
+
+        var run = run("82-ending-at-the-menu", options(), "2");
+
+        assertTrue(run.text().contains("was ended in another terminal"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertTrue(destroyed.isEmpty(), run.text());
     }
 
     /** A workshop ended whole in another terminal is not destroyed a second time (#3512). */
