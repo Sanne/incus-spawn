@@ -826,17 +826,25 @@ public final class BranchFlow {
             copyConfig.put(Metadata.AIRGAP_MASKED, masks.stamp());
             copyDevices.putAll(masks.devices());
         }
-        BuildOutput.stepStart(format("Copying %s", source));
-        incus.copy(source.value(), name.value(), copyPlan, copyConfig, copyDevices);
-        BuildOutput.stepDone();
-        try {
-            copied.run();
-            return configureAndStart(incus, preflight, delivered, placeholders.join().placeholders());
-        } catch (RuntimeException | Error e) {
-            // A proxy-only copy is restricted from the copy request on, but it may not be fully
-            // configured, and anyone could start it under the name chosen for a working one (#1979)
-            if (networkMode == NetworkMode.PROXY_ONLY) removeFailedCopy(incus, name, e);
-            throw e;
+        // The lock's bound is made of the ready timeouts, and the preflight's read of config.yaml has them
+        if (preflight.settings() != null) incus.readyTimeoutsFrom(preflight.settings());
+        // Before the copy, which is listed as soon as it is made: another isx that starts it or opens
+        // a shell in it waits, rather than give it a second secret or restart a VM whose agent is not
+        // up yet (#3617)
+        try (var lock = InstanceLifecycle.secretLock(incus, name.value(), preflight.defaults().machineType(),
+                "branching " + name, BuildOutput.bound())) {
+            BuildOutput.stepStart(format("Copying %s", source));
+            incus.copy(source.value(), name.value(), copyPlan, copyConfig, copyDevices);
+            BuildOutput.stepDone();
+            try {
+                copied.run();
+                return configureAndStart(incus, preflight, delivered, placeholders.join().placeholders(), lock);
+            } catch (RuntimeException | Error e) {
+                // A proxy-only copy is restricted from the copy request on, but it may not be fully
+                // configured, and anyone could start it under the name chosen for a working one (#1979)
+                if (networkMode == NetworkMode.PROXY_ONLY) removeFailedCopy(incus, name, e);
+                throw e;
+            }
         }
     }
 
@@ -867,10 +875,16 @@ public final class BranchFlow {
         BuildOutput.step(format("Removed %s, the copy of the failed branch.", name));
     }
 
-    /** The branch after its copy: configured and, unless the request says otherwise, started. */
+    /**
+     * The branch after its copy: configured and, unless the request says otherwise, started.
+     *
+     * @param secretLock the instance's {@link InstanceLifecycle#secretLock}, let go of as soon as the
+     *                   boot is recorded, since what follows needs it no more
+     */
     private static Created configureAndStart(IncusClient incus, Preflight preflight,
                                                                 InstanceSecret.Delivery secret,
-                                                                List<ProofToken.Placeholder> placeholders) {
+                                                                List<ProofToken.Placeholder> placeholders,
+                                                                InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var source = InstanceName.of(req.source());
@@ -930,7 +944,7 @@ public final class BranchFlow {
         // shell takes the terminal or a failed branch's cleanup looks for its remotes
         RuntimeSetup.RuntimeConfig started;
         try {
-            started = startConfigured(incus, preflight, secret, placeholders, machineType, configured);
+            started = startConfigured(incus, preflight, secret, placeholders, machineType, configured, secretLock);
         } catch (RuntimeException | Error e) {
             // The failure may have struck mid-step, and the remotes' own step must not nest in it
             BuildOutput.abandonStep();
@@ -958,7 +972,8 @@ public final class BranchFlow {
     private static RuntimeSetup.RuntimeConfig startConfigured(IncusClient incus, Preflight preflight,
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
-                                                              MachineType machineType, JqValue configured) {
+                                                              MachineType machineType, JqValue configured,
+                                                              InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
@@ -986,7 +1001,7 @@ public final class BranchFlow {
         // The grant is the request's own: a copy never carries its source's (configureBranch)
         var sshEntry = new RuntimeSetup.SshHostEntry[] {RuntimeSetup.SshHostEntry.NONE};
         try {
-            startedAndReady(incus, preflight, prefetched, started, secret, placeholders, machineType, sshEntry);
+            startedAndReady(incus, preflight, prefetched, started, secret, placeholders, machineType, secretLock, sshEntry);
         } catch (RuntimeException | Error e) {
             // Written before a failed branch's cleanup removes it, and not offered for a branch that failed
             try {
@@ -1005,21 +1020,23 @@ public final class BranchFlow {
      * The started branch's setup, its boot's record, and its CA, nameserver and identities, while
      * its SSH entry is written beside them ({@link RuntimeSetup#configureSshHostEntry}), handed
      * out in {@code sshEntry} as soon as it starts, so the caller finishes it however this ends.
+     * {@code secretLock} is let go of once the boot is recorded.
      */
     private static void startedAndReady(IncusClient incus, Preflight preflight, RuntimeSetup.RuntimeConfig prefetched,
                                         JqValue started, InstanceSecret.Delivery secret,
                                         List<ProofToken.Placeholder> placeholders, MachineType machineType,
-                                        RuntimeSetup.SshHostEntry[] sshEntry) {
+                                        InstanceLifecycle.SecretLock secretLock, RuntimeSetup.SshHostEntry[] sshEntry) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
-        var booted = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
+        var booted = InstanceLifecycle.withCurrentProofs(secretLock, incus, name.value(), secret, current -> {
             sshEntry[0] = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
             // Or the first shell would take this boot for one isx did not start.
             return InstanceLifecycle.recordSecretBoot(incus, name.value(), machineType, current.proofGeneration());
         });
+        secretLock.close();
         // A VM records no boot; its read after the start answers the same questions: nothing
         // since has written the CA fingerprint or the gateway
         if (booted == null) booted = started;

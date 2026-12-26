@@ -28,9 +28,9 @@ import static org.mockito.ArgumentMatchers.*;
 class CredentialProofLifecycleTest {
     @Test void startsRotateOnlyTheBootSecretAndPreserveTheCredentialGrant() {
         var daemon = new FakeIncusDaemon().container("box", Map.of());
-        var first = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box");
+        var first = HeldSecretLock.rotate(daemon.client(), "box");
         var stamp = daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText();
-        var second = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box");
+        var second = HeldSecretLock.rotate(daemon.client(), "box");
         assertNotEquals(first.secret(), second.secret());
         assertEquals(first.proofSecret(), second.proofSecret());
         assertEquals(first.proofGeneration(), second.proofGeneration());
@@ -70,7 +70,7 @@ class CredentialProofLifecycleTest {
         var beforeReset = daemon.instance("box");
         CredentialProofReset.reset(daemon.client(), "box", (name, generation, hash) -> true);
         var after = daemon.instance("box").path("config");
-        var delivered = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box", beforeReset, Map.of(), ProofToken.declaredWithConfig());
+        var delivered = HeldSecretLock.rotate(daemon.client(), "box", beforeReset, ProofToken.declaredWithConfig());
         var current = daemon.instance("box").path("config");
         assertEquals(after.path(Metadata.INSTANCE_PROOF_ID), current.path(Metadata.INSTANCE_PROOF_ID));
         assertEquals(after.path(Metadata.INSTANCE_PROOF_SHA256), current.path(Metadata.INSTANCE_PROOF_SHA256));
@@ -116,12 +116,16 @@ class CredentialProofLifecycleTest {
         var finish = new CountDownLatch(1);
         var resetAttempted = new CountDownLatch(1);
         var acknowledged = new CountDownLatch(1);
-        var delivery = CompletableFuture.runAsync(() -> InstanceLifecycle.withCurrentProofs(daemon.client(), "box", planned, current -> {
-            entered.countDown();
-            try { assertTrue(finish.await(10, TimeUnit.SECONDS)); }
-            catch (InterruptedException e) { throw new AssertionError(e); }
-            return null;
-        }));
+        var delivery = CompletableFuture.runAsync(() -> {
+            try (var lock = HeldSecretLock.take(daemon.client(), "box")) {
+                InstanceLifecycle.withCurrentProofs(lock, daemon.client(), "box", planned, current -> {
+                    entered.countDown();
+                    try { assertTrue(finish.await(10, TimeUnit.SECONDS)); }
+                    catch (InterruptedException e) { throw new AssertionError(e); }
+                    return null;
+                });
+            }
+        });
         CompletableFuture<Void> reset = null;
         try {
             assertTrue(entered.await(10, TimeUnit.SECONDS));
@@ -145,17 +149,17 @@ class CredentialProofLifecycleTest {
     @Test void migrationAndChangedDeclarationsRereadBeforeWritingProofState() {
         var daemon = new FakeIncusDaemon().container("box", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE));
         var beforeMigration = daemon.instance("box");
-        var first = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box");
+        var first = HeldSecretLock.rotate(daemon.client(), "box");
         CredentialProofReset.reset(daemon.client(), "box", (name, generation, hash) -> true);
         var currentId = daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_ID).asText();
-        var started = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box", beforeMigration, Map.of(), ProofToken.declaredWithConfig());
+        var started = HeldSecretLock.rotate(daemon.client(), "box", beforeMigration, ProofToken.declaredWithConfig());
         assertEquals(currentId, started.proofGeneration());
         assertNotEquals(first.proofSecret(), started.proofSecret());
 
         var instance = daemon.instance("box");
         var changed = new ProofToken.Declared(new dev.incusspawn.config.SpawnConfig(),
                 java.util.List.of(new ProofToken.Placeholder("NEW_TOKEN", "new_", "new")));
-        var updated = InstanceLifecycle.rotateInstanceSecret(daemon.client(), "box", instance, Map.of(), changed);
+        var updated = HeldSecretLock.rotate(daemon.client(), "box", instance, changed);
         assertEquals(started.proofSecret(), updated.proofSecret());
         var verifiers = ProofVerifier.parse(daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText());
         assertEquals(java.util.Set.of("new"), verifiers.keySet());

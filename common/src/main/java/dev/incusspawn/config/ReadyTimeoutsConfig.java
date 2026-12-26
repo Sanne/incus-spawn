@@ -43,11 +43,16 @@ public record ReadyTimeoutsConfig(String container, String vm, String proxy) {
     /** Load from config.yaml; returns {@link ReadyTimeouts#DEFAULT} when absent or unreadable. */
     public static ReadyTimeouts fromConfig() {
         try {
-            var config = SpawnConfig.load().readyTimeouts();
-            return config != null ? config.resolve() : ReadyTimeouts.DEFAULT;
+            return resolvedFrom(SpawnConfig.load());
         } catch (Exception e) {
             return ReadyTimeouts.DEFAULT;
         }
+    }
+
+    /** What {@code config} sets; {@link ReadyTimeouts#DEFAULT} when it sets none. */
+    public static ReadyTimeouts resolvedFrom(SpawnConfig config) {
+        var timeouts = config.readyTimeouts();
+        return timeouts != null ? timeouts.resolve() : ReadyTimeouts.DEFAULT;
     }
 
     /** Resolve to a {@link ReadyTimeouts}, filling in defaults for unset values. */

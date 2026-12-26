@@ -108,8 +108,10 @@ class StaticAddressOnStartTest {
     void anAirgappedBoxGivenItsSecretLateDropsItsCopiedStaticFile() {
         for (var mode : new NetworkMode[] {NetworkMode.AIRGAP, NetworkMode.FULL}) {
             var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.NETWORK_MODE, mode.name()));
-            InstanceLifecycle.giveSecretHeld(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), null, false,
-                    RecordingOutput.QUIET);
+            try (var lock = HeldSecretLock.take(daemon.client(), NAME)) {
+                InstanceLifecycle.giveSecretHeld(lock, daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), null,
+                        false, RecordingOutput.QUIET);
+            }
             var deliveries = daemon.execs().stream().map(e -> String.join(" ", e.command()))
                     .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
             assertFalse(deliveries.isEmpty(), "the secret's exec ran");
