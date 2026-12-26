@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -1407,9 +1408,9 @@ class UpdateAllCommandTest {
         var order = inOrder(incus);
         order.verify(incus).ensureStorageVolume("default", dev.incusspawn.lifecycle.DnfCacheDevice.NAME,
                 dev.incusspawn.lifecycle.DnfCacheDevice.VOLUME_CONFIG);
-        order.verify(incus).deviceAdd(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME, "disk",
-                "pool=default", "source=" + dev.incusspawn.lifecycle.DnfCacheDevice.NAME,
-                "path=" + GuestProvisioning.DNF_CACHE_PATH);
+        order.verify(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(HostShare.class),
+                eq("pool=default"), eq("source=" + dev.incusspawn.lifecycle.DnfCacheDevice.NAME),
+                eq("path=" + GuestProvisioning.DNF_CACHE_PATH));
         order.verify(incus).start(COPY);
         order.verify(incus).shellExec(COPY, DNF_UPDATE);
         order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
@@ -1425,7 +1426,7 @@ class UpdateAllCommandTest {
         assertEquals(0, update(incus));
 
         var order = inOrder(incus);
-        order.verify(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+        order.verify(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(HostShare.class), any(String[].class));
         order.verify(incus).start(COPY);
         order.verify(incus).shellExec(COPY, "sh", "-c",
                 dev.incusspawn.incus.Container.unmountIfMounted(GuestProvisioning.DNF_CACHE_PATH));
@@ -1453,7 +1454,7 @@ class UpdateAllCommandTest {
         doAnswer(inv -> {
             inv.callRealMethod();
             throw new IncusException("connection reset");
-        }).when(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(HostShare.class), any(String[].class));
 
         assertEquals(0, update(incus));
 
@@ -1494,7 +1495,7 @@ class UpdateAllCommandTest {
             assertEquals(0, update(incus), untrusted::toString);
 
             verify(incus, never().description(untrusted.toString())).deviceAdd(anyString(),
-                    eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(String[].class));
+                    eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(HostShare.class), any(String[].class));
             verify(incus).shellExec(COPY, DNF_UPDATE);
         }
     }
@@ -1512,7 +1513,7 @@ class UpdateAllCommandTest {
         assertEquals(0, new UpdateAllCommand().updateTemplates(incus, resolved, Map.of(NAME, def)));
         assertEquals(0, update(incus), "a later update, outside the project");
 
-        verify(incus, never()).deviceAdd(anyString(), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(HostShare.class), any(String[].class));
     }
 
     /** Runs {@code script} the way {@code su - agentuser -c} does, one bash command line, with {@code home} for agentuser's home. */

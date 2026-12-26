@@ -17,6 +17,7 @@ import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.ExecOutputTooLargeException;
 import dev.incusspawn.incus.ExecTimeLimitException;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
@@ -1672,12 +1673,14 @@ public final class InstanceLifecycle {
         var hostPath = HostResourceSetup.hostPathOfDeviceSource(source);
         if (hostPath == null || !Files.isDirectory(hostPath)) return;
         incus.updateFresh(name, new InstanceUpdate().unset(Metadata.INBOX_SOURCE)
-                .replaceDevice(INBOX_DEVICE, Map.of("type", "disk", "source", source, "path", INBOX_PATH, "readonly", "true")));
+                .replaceDevice(INBOX_DEVICE, INBOX_SHARE, Map.of("type", "disk", "source", source, "path", INBOX_PATH, "readonly", "true")));
         // A warning, not a note: a note is not kept off a terminal, and a mount is never silent
         out.warn(format("The inbox %s is back, so it is mounted again at ~/inbox, read-only.", line(hostPath)));
     }
 
     static final String INBOX_DEVICE = "inbox";
+
+    static final HostShare INBOX_SHARE = HostShare.withAny("a person names the directory for this instance, read-only");
     static final String INBOX_PATH = "/home/agentuser/inbox";
 
     private static volatile String cachedUid;

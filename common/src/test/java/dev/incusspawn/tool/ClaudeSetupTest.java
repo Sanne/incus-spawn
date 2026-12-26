@@ -3,6 +3,7 @@ package dev.incusspawn.tool;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -822,7 +823,7 @@ class ClaudeSetupTest {
 
         new ClaudeSetup(releaseFeed(tempDir)).installBinary(Container.forBuildSteps(incus, CONTAINER));
 
-        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-claude"), eq("disk"), any(String[].class));
+        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-claude"), eq("disk"), any(HostShare.class), any(String[].class));
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
                 contains("cp -- '/mnt/isx-download-file/claude' '/home/agentuser/.local/share/claude/versions/2.1.12'"));
         verify(incus).deviceRemove(CONTAINER, "dl-file-claude");
@@ -840,7 +841,7 @@ class ClaudeSetupTest {
 
         verify(incus).filePush(tempDir.resolve("claude").toString(), CONTAINER,
                 "/home/agentuser/.local/share/claude/versions/2.1.12");
-        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(HostShare.class), any(String[].class));
     }
 
     /** A download cache serving release 2.1.12 of Claude Code for linux-x64. */

@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import org.junit.jupiter.api.Test;
@@ -92,7 +93,7 @@ class RepoClonerReferenceTest {
         doAnswer(inv -> {
             deviceNames.add(inv.getArgument(1));
             return inv.callRealMethod();
-        }).when(incus).deviceAdd(eq(VM), anyString(), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(VM), anyString(), eq("disk"), any(HostShare.class), any(String[].class));
         var clones = java.util.Collections.synchronizedList(new ArrayList<String>());
         var primes = new AtomicInteger();
         var primesWhileAttached = new AtomicInteger();

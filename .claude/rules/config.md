@@ -41,6 +41,7 @@ Their `image_url` may only replace an image their own project imported (`incus-s
 Project-local tools cannot declare `proxy:`: wherever served tools are read (`ToolProxyResolver.proxyToolSetups()`), a project-local tool counts as the trusted definition of its name, or as absent, and only its warning is said (`warnProjectLocalProxy`).
 A local skill source (`./dir`, `/dir`) of a project-local template or tool is resolved against the project and confined to it on real paths, symlinks included, at build (`HostResourceSetup.confinedSkillSource`, `SkillInstaller.ProjectTools`, #2354).
 Any new capability that reaches host state outside the project, such as host paths, host-only sources, or credentials, needs the same gate.
+A device states it: `deviceAdd` and `replaceDevice` take a `HostShare`, `withTrusted(untrusted, why)` for what an untrusted instance must not have, and `withAny(why)` only with a reason that is true of a cloned project's instance (#3811, design/host-resources.md "A device says who may have it").
 Host routes (#936) are one: only `config.yaml`'s `host-routes:` declares them, and a project-local instance never passes one.
 `coordinator:` (#1812) is another: a project-local definition's is ignored with a warning at load and in `TemplateValidator`, makes no coordinator by default, and gives a coordinator no scope (`McpScope`).
 See design/host-resources.md "Project-local templates are confined to their project".

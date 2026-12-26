@@ -4,6 +4,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.config.AgentContextGenerator;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.tool.AntigravitySetup;
@@ -1205,7 +1206,7 @@ class GuestProvisioningTest {
 
         verify(incus).ensureStorageVolume("cow", GuestProvisioning.DNF_CACHE_VOLUME,
                 Map.of("security.shifted", "true"));
-        verify(incus).deviceAdd(eq("b"), eq("dnf-cache"), eq("disk"),
+        verify(incus).deviceAdd(eq("b"), eq("dnf-cache"), eq("disk"), any(HostShare.class),
                 eq("pool=cow"), eq("source=" + GuestProvisioning.DNF_CACHE_VOLUME),
                 eq("path=" + GuestProvisioning.DNF_CACHE_PATH));
         verify(incus, never()).pollUntilReady(anyString(), anyInt(), any(String[].class));
@@ -1218,7 +1219,7 @@ class GuestProvisioningTest {
         doThrow(new RuntimeException("pool gone")).when(incus).ensureStorageVolume(anyString(), anyString(), anyMap());
 
         assertEquals("pool gone", dnfCacheCommand(incus).attachDnfCache("b", false));
-        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
     }
 
     @Test

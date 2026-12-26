@@ -5,6 +5,7 @@ import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.git.GitPreparation;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -181,7 +182,7 @@ class RepoClonerHostSourceTest {
         var incus = RepoClonerTest.guest();
         var deviceSource = new java.util.concurrent.atomic.AtomicReference<Path>();
         doAnswer(inv -> {
-            String[] args = (String[]) inv.getRawArguments()[3];
+            String[] args = (String[]) inv.getRawArguments()[4];
             for (var arg : args) if (arg.startsWith("source=")) {
                 var path = dev.incusspawn.config.HostResourceSetup.hostPathOfDeviceSource(arg.substring(7));
                 deviceSource.set(path);
@@ -190,7 +191,7 @@ class RepoClonerHostSourceTest {
             }
             assertTrue(List.of(args).contains("readonly=true"));
             return null;
-        }).when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(HostShare.class), any(String[].class));
         when(incus.execInContainer(eq("test"), eq("agentuser"), anyString())).thenAnswer(inv -> {
             String script = inv.getArgument(2);
             script = script.replaceAll("\\{ ! command -v mountpoint .*?; \\} && ", "")

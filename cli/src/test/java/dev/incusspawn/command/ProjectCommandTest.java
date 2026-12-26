@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.config.ProjectConfig;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -611,7 +612,7 @@ class ProjectCommandTest {
         assertEquals(0, update.update(incus, config(null)));
 
         verify(incus).shellExec(BUILD, GuestUpdate.systemUpdateCommand());
-        verify(incus, never()).deviceAdd(anyString(), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(HostShare.class), any(String[].class));
     }
 
     /** A failed build can still hold the device (#2849): a project template made from it never boots with it. */
@@ -619,7 +620,7 @@ class ProjectCommandTest {
     void aCreateLosesTheSharedDnfCacheItsParentHeld() {
         var cache = dev.incusspawn.lifecycle.DnfCacheDevice.NAME;
         var incus = parentWhoseGuestAnswers(OK);
-        incus.deviceAdd(PARENT, cache, "disk", "pool=default", "source=" + cache, "path=" + GuestProvisioning.DNF_CACHE_PATH);
+        incus.deviceAdd(PARENT, cache, "disk", HostShare.withAny("a parent left with it"), "pool=default", "source=" + cache, "path=" + GuestProvisioning.DNF_CACHE_PATH);
         var heldAtStart = new java.util.ArrayList<Boolean>();
         doAnswer(inv -> {
             heldAtStart.add(incus.instanceMetadata(BUILD).path("devices").has(cache));

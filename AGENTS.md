@@ -49,6 +49,7 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - Latency on the path from `isx branch` to typing in the agent is never noise.
   Work the start or the agent's first screen does not need runs beside the start or after it, never in sequence before it.
 - Project-local `.incus-spawn/` definitions are untrusted.
+  A device put on an instance says who may have it with a `HostShare`.
 - The project spans several repositories (images, templates, Homebrew, apt); a fix that belongs in one opens its PR there.
 
 ## Where the details are

@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.HostResourceSetup;
@@ -181,13 +182,16 @@ class RepoCloner {
         private final Container container;
         private final RepoReference[] refs;
         private final MachineType machineType;
+        private final boolean projectLocal;
         private final HotplugSlots slots;
         private final java.util.Set<Integer> attached = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-        DeviceMounts(Container container, RepoReference[] refs, MachineType machineType, int planned) {
+        DeviceMounts(Container container, RepoReference[] refs, MachineType machineType, int planned,
+                     boolean projectLocal) {
             this.container = container;
             this.refs = refs;
             this.machineType = machineType;
+            this.projectLocal = projectLocal;
             this.slots = new HotplugSlots(machineType == MachineType.VM
                     ? Math.min(planned, VM_HOTPLUG_SLOTS) : Integer.MAX_VALUE);
         }
@@ -203,7 +207,11 @@ class RepoCloner {
                     synchronized (this) {
                         var uncovered = staged && uncoverStagingDirectory();
                         try {
-                            incus.deviceAdd(container.name(), ref.deviceName(), "disk", refArgs.toArray(String[]::new));
+                            // Asks about the template being built alone: one of the user's own with a
+                            // project-local parent or tool still passes (#3843)
+                            incus.deviceAdd(container.name(), ref.deviceName(), "disk",
+                                    HostShare.withTrusted(projectLocal, "it would read a checkout of the user's"),
+                                    refArgs.toArray(String[]::new));
                         } catch (Exception e) {
                             if (uncovered) coverStagingDirectory();
                             throw e;
@@ -417,7 +425,7 @@ class RepoCloner {
             int rawReferences = (int) java.util.stream.IntStream.range(0, refs.length)
                     .filter(i -> !repos.get(i).isHostSource() && rawReference(refs[i])).count();
             var referencesDetached = new java.util.concurrent.CountDownLatch(rawReferences);
-            var mounts = new DeviceMounts(container, refs, machineType, planned.length);
+            var mounts = new DeviceMounts(container, refs, machineType, planned.length, projectLocal);
 
             // Phase 2 (parallel, bounded): clone each repo from its reference (local)
             // or the remote (fallback), restore the fetch refspec, then prime it —

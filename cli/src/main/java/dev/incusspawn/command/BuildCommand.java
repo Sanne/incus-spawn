@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.Printed;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -3046,7 +3047,7 @@ public class BuildCommand extends BaseCommand {
     /** The pre-boot container settings and {@code /dev/net/tun}, shared by both build paths so they cannot drift. */
     private void prepareContainerBeforeBoot(String buildName, boolean includeRawIdmap) {
         incus.configUpdate(buildName, containerSecurityConfig(includeRawIdmap));
-        incus.deviceAdd(buildName, "tun", "unix-char",
+        incus.deviceAdd(buildName, "tun", "unix-char", HostShare.withAny("a node that opens a tunnel in the container's own network"),
                 "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
     }
 

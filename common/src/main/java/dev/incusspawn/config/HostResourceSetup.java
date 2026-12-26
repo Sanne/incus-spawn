@@ -8,6 +8,7 @@ import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
@@ -763,7 +764,7 @@ public final class HostResourceSetup {
                         reports.add(() -> warnIfMissing(hr));
                         continue;
                     }
-                    update.replaceDevice(names.of(hr), readonlyDevice(hr, machineType, resolveContainerPath(hr.getSource(), hr.getPath())));
+                    update.replaceDevice(names.of(hr), CONFINED, readonlyDevice(hr, machineType, resolveContainerPath(hr.getSource(), hr.getPath())));
                     reports.add(() -> noteReadonlyMounted(hr));
                 }
                 case "overlay" -> {
@@ -773,7 +774,7 @@ public final class HostResourceSetup {
                         reports.add(() -> warnIfMissing(hr));
                         continue;
                     }
-                    update.replaceDevice(names.of(hr), readonlyDevice(hr, machineType,
+                    update.replaceDevice(names.of(hr), CONFINED, readonlyDevice(hr, machineType,
                             overlayDir(resolveContainerPath(hr.getSource(), hr.getPath())) + "/lower"));
                 }
                 case "copy" -> reports.add(() -> noteVmCopyFallback(hr)); // already baked into the template
@@ -962,10 +963,14 @@ public final class HostResourceSetup {
         }
     }
 
+    /** Who gets a host resource: {@link #verifyConfined} runs on each before its device is made. */
+    private static final HostShare CONFINED = HostShare.withAny("a project's own source is confined to the project,"
+            + " and any other is one the user's own template shares, read-only, with every template built on it");
+
     private static void addDevice(IncusClient incus, String container, String name, Map<String, String> device) {
         var props = device.entrySet().stream().filter(e -> !e.getKey().equals("type"))
                 .map(e -> e.getKey() + "=" + e.getValue()).toArray(String[]::new);
-        incus.deviceAdd(container, name, device.get("type"), props);
+        incus.deviceAdd(container, name, device.get("type"), CONFINED, props);
     }
 
     /**

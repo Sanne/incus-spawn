@@ -2103,10 +2103,12 @@ public class IncusClient {
     /**
      * {@link #copy(String, String, CopyPlan, Map)} with {@code devices} set on the copy in the same
      * request, each replacing the source's device of that name whole, and laid over the plan's
-     * {@link CopyPlan#addressedNics}. A device given here keeps no address unless it names one.
+     * {@link CopyPlan#addressedNics}. A device given here keeps no address unless it names one,
+     * and shares nothing of the host ({@link HostShare#NONE}).
      */
     public void copy(String source, String target, CopyPlan plan, Map<String, String> configOverrides,
                      Map<String, Map<String, String>> deviceOverrides) {
+        deviceOverrides.forEach((name, device) -> HostShare.NONE.requireFits(name, device.get("type")));
         var http = http();
         if (plan.targetPool() == null) {
             throw new IncusException("No target storage pool for copy — " + plan.fullCopyReason());
@@ -2869,9 +2871,10 @@ public class IncusClient {
     }
 
     /**
-     * Add a device to a container/VM.
+     * Add a device to a container/VM. {@code share} says who may have what it gives of the host.
      */
-    public void deviceAdd(String container, String deviceName, String type, String... props) {
+    public void deviceAdd(String container, String deviceName, String type, HostShare share, String... props) {
+        share.requireFits(deviceName, type);
         var device = new LinkedHashMap<String, String>();
         device.put("type", type);
         for (var prop : props) {
