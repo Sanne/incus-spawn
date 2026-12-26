@@ -263,7 +263,7 @@ class HostResourceSetupTest {
 
     @Test
     void overlayModeRejectsDelimiterCharactersInMountTarget() {
-        for (var bad : List.of("/opt/a|b", "/opt/a,b", "/opt/a:b")) {
+        for (var bad : List.of("/opt/a|b", "/opt/a,b", "/opt/a:b", "/opt/a\\b", "/\\.\\./\\.\\./dpkg")) {
             var overlay = new ImageDef.HostResource("~/src", bad, "overlay");
             assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
                     () -> HostResourceSetup.requireAllowedMountTarget(overlay), bad);
@@ -273,6 +273,21 @@ class HostResourceSetupTest {
             assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
                     new ImageDef.HostResource("~/src", bad, "copy")), bad);
         }
+    }
+
+    /** Writing the overlay configuration strips its end, so the boot service would mount at {@code /etc}. */
+    @Test
+    void anOverlayTargetEndingInWhitespaceIsRefused() {
+        for (var bad : List.of("/etc ", "/opt/x\t", "/opt/x/ ")) {
+            var e = assertThrows(HostResourceSetup.ForbiddenMountTargetException.class,
+                    () -> HostResourceSetup.requireAllowedMountTarget(
+                            new ImageDef.HostResource("~/src", bad, "overlay")), bad);
+            assertTrue(e.getMessage().contains("ends in whitespace"), e.getMessage());
+            assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                    new ImageDef.HostResource("~/src", bad, "readonly")), bad);
+        }
+        assertDoesNotThrow(() -> HostResourceSetup.requireAllowedMountTarget(
+                new ImageDef.HostResource("~/src", "/opt/a b", "overlay")));
     }
 
     /** {@code /../../dpkg} is the target {@code /dpkg}, but its layers would be kept in {@code /var/lib/dpkg}. */
