@@ -913,7 +913,8 @@ An unusable lock file (a home without working `fcntl` locks) degrades both sides
 
 **Post-launch readiness.**
 `startLocked()` only spawns the hypervisor process — it cannot detect an immediate crash or a guest that never reaches Incus.
-Every code path that launches the VM verifies readiness within the lock scope: `start()` and `restart()` call `awaitReady()` (polling `waitUntilReady(60)` with `BuildOutput` step output); `ensureRunningLocked()` does its own inline wait with `System.err` output and recovery logic.
+Every code path that launches the VM verifies readiness within the lock scope: `start()`, `restart()`, `ensureRunningLocked()` and `resetDataDisk()` call `awaitReady()`, which polls `waitUntilReady()` and reports one `BuildOutput` step.
+A VM that already ran and does not answer goes through `recoverReachability()` instead.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
 ## Running one command: `isx exec`
