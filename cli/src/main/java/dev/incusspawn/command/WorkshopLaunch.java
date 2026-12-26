@@ -1104,10 +1104,10 @@ class WorkshopLaunch {
             // Init keeps a tpl-agent of the person's own, so it alone would not help here
             BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", name),
                     format("'isx templates edit %s' lets you add one.", name),
-                    format("'isx init' writes %s with your agent once yours is gone.", name), another, runs);
+                    literal("Once yours is gone, 'isx init agent' writes one with your agent."), another, runs);
         } else {
             BuildOutput.error(format("the workshop starts from %s, which you do not have.", name),
-                    format("'isx init' writes %s with your agent.", name), another, runs);
+                    format("'isx init agent' writes %s with your agent.", name), another, runs);
         }
         return Offer.REFUSED;
     }
@@ -1174,7 +1174,7 @@ class WorkshopLaunch {
             qualifying.add(line(name).text() + (built.containsKey(name) ? " (built)" : ""));
         }
         if (qualifying.isEmpty()) {
-            details.add(format("'isx init' writes %s with your agent.", line(DEFAULT_SOURCE)));
+            details.add(format("'isx init agent' writes %s with your agent.", line(DEFAULT_SOURCE)));
         } else {
             details.add(format("Templates with an agent: %s.", line(String.join(", ", qualifying))));
         }
@@ -1242,7 +1242,7 @@ class WorkshopLaunch {
      * own file name. {@code confineToRoot} is the project of a project's file, which is not read when
      * it links out of it, and null for a file of the person's.
      */
-    private static String likelyName(Path file, Path confineToRoot) {
+    static String likelyName(Path file, Path confineToRoot) {
         try {
             // It may have failed to load for being a FIFO, which must not be opened here either
             var declared = DECLARED_NAME.matcher(new String(DefinitionFiles.readBytes(file, confineToRoot), StandardCharsets.UTF_8));

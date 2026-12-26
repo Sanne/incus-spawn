@@ -1467,10 +1467,10 @@ A full read first names each file in which `SecretRedactor` finds a credential, 
 The session's manifest is written before the branch, since the workshop server refuses an instance whose session it cannot find.
 The instance is `workshop-` and the first eight characters of the session's id, branched with the `workshop-session` stamp in the copy request, full network and no coordinator grant.
 It starts from `--from`, else from `tpl-agent` alone, which must have an agent the workshop runs (`WorkshopAgent`).
-A `tpl-agent` that is defined with an agent but not built is offered as a build, and otherwise the launcher stops and names `isx init` and `--from` (#3520).
+A `tpl-agent` that is defined with an agent but not built is offered as a build, and otherwise the launcher stops and names `isx init agent` and `--from` (#3520, #3604).
 No other template stands in, and isx does not ask which one to take.
 A build in a project's directory takes the project's definitions, so the launcher offers none there when the project replaces the template, one it builds on, or a tool that chain uses.
-A person who ran `isx init` has a `tpl-agent`, and a newcomer could not answer that question, since choosing takes the knowledge the workshop is there to supply.
+A person who ran `isx init` at a terminal and chose an agent has a `tpl-agent`, and a newcomer could not answer that question, since choosing takes the knowledge the workshop is there to supply.
 A lean, known start also makes the agent's checks mean something: in a large template the packages a project needs are often installed already, so a check there passes for a template that then fails to build on the host.
 What this gives up: a person who has no `tpl-agent` on purpose passes `--from` every time.
 A template whose definition has an agent and whose last build does not is refused with the rebuild named.

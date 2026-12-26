@@ -120,7 +120,7 @@ public class InitCommand extends BaseCommand {
             description = "Say what init would change on the host and who must do each step, without changing anything")
     boolean plan;
 
-    @Argument(description = "Run one step alone: credentials, search-paths, code-directories or mcp")
+    @Argument(description = "Run one step alone: agent, credentials, search-paths, code-directories or mcp")
     String only;
 
     // Output for scripts (#1036): see OutputFormat for what plain and json promise.
@@ -1171,15 +1171,16 @@ public class InitCommand extends BaseCommand {
      * to branch, so the box lists only what is left on it, never the Quick Start again (#2598).
      */
     static TerminalText[] nextSteps(Services services, String failedService, boolean templateBuilt) {
-        return nextSteps(services, failedService, templateBuilt, false);
+        return nextSteps(services, failedService, templateBuilt, false, DEFINE_TEMPLATE);
     }
 
     /**
      * As {@link #nextSteps(Services, String, boolean)}, where {@code declined} says the person
      * answered no to the services: the header then states it without a warning's mark, since a
-     * warning must not contradict the person's last answer (.claude/rules/interface-text.md).
+     * warning must not contradict the person's last answer (.claude/rules/interface-text.md), and
+     * {@code templateStep} is the step that gets the person a tpl-agent, null when they have one.
      */
-    static TerminalText[] nextSteps(Services services, String failedService, boolean templateBuilt, boolean declined) {
+    static TerminalText[] nextSteps(Services services, String failedService, boolean templateBuilt, boolean declined, String templateStep) {
         // A re-run may have changed nothing, so the header says how the computer stands, never that
         // a setup just completed; it is set up only once no service step is left
         var warning = concat(literal("   "), TerminalText.styled(BOLD + YELLOW, literal("!")));
@@ -1207,7 +1208,7 @@ public class InitCommand extends BaseCommand {
         if (templateBuilt) {
             steps.add("Branch a template: isx branch <name> --from <template>");
         } else {
-            steps.add("Define tpl-agent:  https://isx.run/docs#quick-start");
+            if (templateStep != null) steps.add(templateStep);
             steps.add("Build it:          isx build tpl-agent");
             steps.add("Branch it:         isx branch my-first --from tpl-agent");
         }
@@ -1222,6 +1223,17 @@ public class InitCommand extends BaseCommand {
             lines.add(literal("   Or launch the TUI:    isx"));
         }
         return lines.toArray(TerminalText[]::new);
+    }
+
+    /** The step to a tpl-agent for a run without a terminal, where nobody can answer {@code isx init agent}. */
+    static final String DEFINE_TEMPLATE = "Define tpl-agent:  https://isx.run/docs#quick-start";
+
+    /** The step to a tpl-agent at a terminal (#3604). */
+    static final String WRITE_TEMPLATE = "Write tpl-agent:   isx init agent";
+
+    /** The closing box's step to a tpl-agent, or null when the person has one. */
+    private String templateStep() {
+        return hasAgentTemplate() ? null : prompts() == null ? DEFINE_TEMPLATE : WRITE_TEMPLATE;
     }
 
     /** {@code text} with its first letter a capital, to start a sentence. */
@@ -1306,7 +1318,7 @@ public class InitCommand extends BaseCommand {
      * The steps a person runs when they need them, by name ({@code isx init <step>}), and from the
      * menu a re-run shows (#2407): each asks a question only an established user can answer.
      */
-    static final List<String> DEFERRED = List.of("credentials", "search-paths", "code-directories", "mcp", "podman");
+    static final List<String> DEFERRED = List.of("agent", "credentials", "search-paths", "code-directories", "mcp", "podman");
 
     /**
      * The steps of {@link #DEFERRED} this platform has: on macOS not {@code podman}, since the
@@ -1323,6 +1335,7 @@ public class InitCommand extends BaseCommand {
 
     /** What each of {@link #DEFERRED} is for, in one line of the menu. */
     static final Map<String, String> PURPOSE = Map.of(
+            "agent", "Your coding agent, its account and its template tpl-agent",
             "credentials", "The accounts isx adds to the requests of instances",
             "search-paths", "Where isx finds templates and tools of your own",
             "code-directories", "Your Git repositories, for fast clones and remotes",
@@ -1339,11 +1352,12 @@ public class InitCommand extends BaseCommand {
     boolean automatic;
 
     /** The macOS subset of {@link #DEFERRED}: no {@code podman}, so macOS binaries prune {@code HostSetup}. */
-    private static final List<String> DEFERRED_MACOS = List.of("credentials", "search-paths", "code-directories", "mcp");
+    private static final List<String> DEFERRED_MACOS = List.of("agent", "credentials", "search-paths", "code-directories", "mcp");
 
     /** The step of {@link #DEFERRED_MACOS} named {@code id}. */
     InitStep deferredStepMacOs(String id) {
         return switch (id) {
+            case "agent" -> agentTemplateStep();
             case "credentials" -> credentialSetup();
             case "mcp" -> mcpStep();
             case "search-paths" -> searchPathsStep();
@@ -1378,6 +1392,7 @@ public class InitCommand extends BaseCommand {
                     literal("These steps run alone:"), format("%s.", line(String.join(", ", allowed))));
             return 1;
         }
+        if (id.equals("agent")) return setUpAgentTemplate();
         if (id.equals("credentials")) {
             if (prompts() == null) {
                 BuildOutput.error("'isx init credentials' needs a terminal to ask in.");
@@ -1395,6 +1410,84 @@ public class InitCommand extends BaseCommand {
         totalKnown = true;
         begin(lookup.apply(id));
         return 0;
+    }
+
+    /** The step {@code agent}, which {@link #runOne} runs, read for the menu: done once there is a tpl-agent. */
+    private InitStep agentTemplateStep() {
+        var step = agentStep();
+        return new InitStep(step.id(), step.title(), step.hint(), this::setUpAgentTemplate, () -> hasAgentTemplate()
+                ? InitPlan.Assessment.done() : new InitPlan.Assessment(InitPlan.State.OPTIONAL, true, List.of(InitPlan.Change.write(
+                        "Write " + ExampleTemplate.NAME, InitPlan.Who.NONE, ExampleTemplate.file().toString())), null));
+    }
+
+    /** Whether a trusted definition is named tpl-agent, which isx then never writes. */
+    private boolean hasAgentTemplate() {
+        return trustedTemplates().containsKey(ExampleTemplate.NAME);
+    }
+
+    /**
+     * {@code isx init agent} (#3604): the first run's agent and account questions and the
+     * {@code tpl-agent.yaml} it writes, on a host whose init completed without them. It builds
+     * nothing, and asks nothing when there is a tpl-agent, which is the person's.
+     *
+     * @return the exit code
+     */
+    private int setUpAgentTemplate() throws Exception {
+        var name = ExampleTemplate.NAME;
+        if (prompts() == null) {
+            BuildOutput.error("'isx init agent' needs a terminal to ask in.");
+            return 1;
+        }
+        // Before the first question, as a first run: a broken config.yaml also hides the search paths a tpl-agent may be in
+        var config = SpawnConfig.loadToChange("run 'isx init agent' again");
+        if (hasAgentTemplate()) {
+            BuildOutput.step(format("You already have %s, and isx never changes it.", line(name)));
+            BuildOutput.step(format("'isx templates edit %s' opens it in your editor.", line(name)));
+            return 0;
+        }
+        // Before any question: isx writes over no file, one it cannot read as tpl-agent included
+        if (Files.exists(ExampleTemplate.file(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return refuseTemplateFile(ExampleTemplate.file());
+        // Nor beside one in a search path or under another file name: the build refuses until that one is fixed
+        for (var failed : ImageDef.loadTrustedLayers(config.getSearchPaths(), warning -> {}).parseFailures()) {
+            if (name.equals(WorkshopLaunch.likelyName(failed, null))) return refuseTemplateFile(failed);
+        }
+        currentStep = 0;
+        totalSteps = 1;
+        totalKnown = false;
+        // Which kinds of account an agent can use, as the first run offers them
+        credentials.firstRun = true;
+        try {
+            begin(agentStep());
+            totalKnown = true;
+            if (chosenAgent == null) return 0;
+            if (agentGaps().isEmpty()) {
+                sayAccountNotAsked();
+            } else {
+                totalSteps++;
+                begin(agentCredentialStep(chosenAgent));
+            }
+            warnOfFirstTemplateAccounts();
+            if (!ExampleTemplate.write(ExampleTemplate.file(), chosenAgent, ExampleTemplate.hasGitHubAccount(SpawnConfig.load()), agentParams)) {
+                return refuseTemplateFile(ExampleTemplate.file());
+            }
+            BuildOutput.gap();
+            BuildOutput.ok(format("Wrote %s, a template with %s", line(name), line(ExampleTemplate.title(chosenAgent))));
+            BuildOutput.step(format("'isx build %s' builds it.", line(name)));
+            return 0;
+        } finally {
+            credentials.firstRun = false;
+            credentials.closeHttpClient();
+            // The menu's next step is not about this agent
+            chosenAgent = null;
+        }
+    }
+
+    /** Refuses to write tpl-agent.yaml for {@code file}, which is there already and which isx does not read as a tpl-agent. */
+    private static int refuseTemplateFile(Path file) {
+        BuildOutput.error(format("isx did not write %s: its file is there already.", line(ExampleTemplate.NAME)),
+                fitted("isx cannot read a template named " + ExampleTemplate.NAME + " from it. Fix it or move it away,"
+                        + " then run 'isx init agent' again.", file.toString()));
+        return 1;
     }
 
     @FunctionalInterface
@@ -2074,18 +2167,7 @@ public class InitCommand extends BaseCommand {
             totalKnown = !all;
             var gaps = chosenAgent == null ? Map.<CredentialCheck.Missing, List<String>>of() : agentGaps();
             if (gaps.isEmpty()) {
-                if (chosenAgent != null && agentQuestionAsked && chosenAgent.credentialNamespaces(agentParams).isEmpty()) {
-                    // A local provider or another gateway: warn against pasting keys inside the machine
-                    var provider = OutputFormat.oneLine(agentParams.getOrDefault("provider", "that provider"));
-                    // In plain words: the first run has not introduced the proxy (#2528)
-                    Lines.step("If " + provider + " uses an API key, keep it on " + dev.incusspawn.Platform.thisComputer()
-                            + ". A custom isx tool can add it to each request from there:");
-                    BuildOutput.step(TerminalText.link("https://isx.run/docs/tools#proxy-credentials"));
-                    recap.add(new Answered("Its account", "not managed here", Mark.DONE));
-                } else if (chosenAgent != null) {
-                    BuildOutput.note(format("%s's account is set up already.", line(ExampleTemplate.title(templateAgent()))));
-                    recap.add(new Answered("Its account", "set up already", Mark.DONE));
-                }
+                if (chosenAgent != null) recap.add(new Answered("Its account", sayAccountNotAsked(), Mark.DONE));
             } else {
                 begin(agentCredentialStep(templateAgent()));
                 noCredential = !agentGaps().isEmpty();
@@ -2623,7 +2705,7 @@ public class InitCommand extends BaseCommand {
         chosenAgent = suggested == null ? chooseAgent(prompts, agents) : confirmAgent(prompts, agents, suggested, found);
         if (chosenAgent == null) {
             BuildOutput.step("Skipped the agent for now.");
-            BuildOutput.step("Your first instance is a plain Linux system.");
+            BuildOutput.step(alone ? "isx did not write a template." : "Your first instance is a plain Linux system.");
             return;
         }
         var config = firstRunConfig();
@@ -2758,7 +2840,7 @@ public class InitCommand extends BaseCommand {
             options.add(ExampleTemplate.title(agent)
                     + (found.contains(agent.name()) ? " (found on " + dev.incusspawn.Platform.thisComputer() + ")" : ""));
         }
-        options.add("None for now\nA plain instance, without an agent or an account.");
+        options.add("None for now\n" + (alone ? "isx does not write a template." : "A plain instance, without an agent or an account."));
         var answer = prompts.choose("isx can set up these agents:", options, null, null);
         while (true) {
             if (answer == null) return null;
@@ -2877,6 +2959,21 @@ public class InitCommand extends BaseCommand {
         var config = SpawnConfig.load();
         return CredentialCheck.warningsByTemplate(config, List.of(firstTemplateName()),
                 withFirstTemplate(trustedTemplates(), config), trustedToolLoader().allToolSetups());
+    }
+
+    /** Says why {@link #chosenAgent}'s account is not asked for, when it lacks none; returns the recap's word for it. */
+    private String sayAccountNotAsked() {
+        if (agentQuestionAsked && chosenAgent.credentialNamespaces(agentParams).isEmpty()) {
+            // A local provider or another gateway: warn against pasting keys inside the machine
+            var provider = OutputFormat.oneLine(agentParams.getOrDefault("provider", "that provider"));
+            // In plain words: the first run has not introduced the proxy (#2528)
+            Lines.step("If " + provider + " uses an API key, keep it on " + dev.incusspawn.Platform.thisComputer()
+                    + ". A custom isx tool can add it to each request from there:");
+            BuildOutput.step(TerminalText.link("https://isx.run/docs/tools#proxy-credentials"));
+            return "not managed here";
+        }
+        BuildOutput.note(format("%s's account is set up already.", line(ExampleTemplate.title(templateAgent()))));
+        return "set up already";
     }
 
     /** The step that sets up the account {@code agent} spends, and verifies it; the person may skip it. */
@@ -4921,7 +5018,7 @@ public class InitCommand extends BaseCommand {
     /** Linux's closing box after a re-run: the next steps, naming a service whose install failed (#2597). */
     TerminalText[] linuxClosingSteps(boolean serviceInstalled, boolean continued) {
         var next = new ArrayList<>(List.of(nextSteps(linuxServices(serviceInstalled), failedService(), anyTemplateBuilt(),
-                declined.contains("proxy-service"))));
+                declined.contains("proxy-service"), templateStep())));
         if (continued) next.addAll(groupPending());
         return next.toArray(TerminalText[]::new);
     }
@@ -4930,7 +5027,7 @@ public class InitCommand extends BaseCommand {
     TerminalText[] macOsClosingSteps(boolean servicesInstalled) {
         return nextSteps(servicesInstalled ? Services.INSTALLED
                 : skipped.contains("macos-services") ? Services.INSTALL_VM_AND_PROXY : Services.START_VM_AND_PROXY,
-                failedService(), anyTemplateBuilt(), declined.contains("macos-services"));
+                failedService(), anyTemplateBuilt(), declined.contains("macos-services"), templateStep());
     }
 
     /** What the closing box names as not set up, when this run's service install failed; else null. */

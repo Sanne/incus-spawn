@@ -77,12 +77,12 @@ class InitDeferredStepsTest {
         // Linux's menu, whichever platform runs the test
         init.macOsRun = false;
         init.rerun = true;
-        init.prompts = ScriptedPrompts.lines("2", "mcp", "9", "");
+        init.prompts = ScriptedPrompts.lines("3", "mcp", "9", "");
         var recorded = RecordingOutput.during(init::offerMenu);
         assertEquals(List.of("search-paths", "mcp"), init.ran);
         var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
-        assertTrue(said.contains("1  credentials       set up"), said.toString());
-        assertTrue(said.contains("Type a number from 1 to 5, or a step's name."), said.toString());
+        assertTrue(said.contains("2  credentials       set up"), said.toString());
+        assertTrue(said.contains("Type a number from 1 to 6, or a step's name."), said.toString());
     }
 
     /** A Mac's menu has no Podman step, since its Linux VM restricts no user namespaces (#3010). */
@@ -95,7 +95,7 @@ class InitDeferredStepsTest {
         var recorded = RecordingOutput.during(init::offerMenu);
         assertEquals(List.of(), init.ran);
         var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
-        assertTrue(said.contains("Type a number from 1 to 4, or a step's name."), said.toString());
+        assertTrue(said.contains("Type a number from 1 to 5, or a step's name."), said.toString());
     }
 
     @Test
@@ -137,8 +137,8 @@ class InitDeferredStepsTest {
 
     @Test
     void theMenuTakesANumberOrAName() {
-        assertEquals("credentials", InitCommand.menuChoice("1", InitCommand.DEFERRED));
-        assertEquals("mcp", InitCommand.menuChoice("4", InitCommand.DEFERRED));
+        assertEquals("credentials", InitCommand.menuChoice("2", InitCommand.DEFERRED));
+        assertEquals("mcp", InitCommand.menuChoice("5", InitCommand.DEFERRED));
         assertEquals("search-paths", InitCommand.menuChoice("search-paths", InitCommand.DEFERRED));
         assertEquals("mcp", InitCommand.menuChoice("MCP", InitCommand.DEFERRED));
         assertNull(InitCommand.menuChoice("0", InitCommand.DEFERRED));
