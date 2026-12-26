@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.tui.InstanceDetailView;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -425,22 +426,62 @@ class ListCommandOutputTest {
         // Whether a coordinator instance still holds its workers is read from the same listing.
         var mcp = mcpDaemon();
         list(cmd("json"), mcp);
-        assertEquals(List.of("GET /1.0/instances?recursion=2"), mcp.requests());
+        assertEquals(List.of("GET /1.0/instances?recursion=1"), mcp.requests());
     }
 
     @Test
     void listingFromTheCliReadsIncusOnce() {
-        // The listing a script may poll: one read, no pool probes, no per-instance reads. Names
-        // need no live state, so -q (which completion runs on every TAB) skips recursion=2.
+        // The listing a script may poll: one read, no pool probes, no per-instance reads, and at
+        // recursion=1, since recursion=2 has Incus gather every running instance's live state.
         // More is a latency regression; fewer is an improvement -- lower the budget.
         for (var format : new String[] {null, "plain", "json"}) {
             daemon.clearRequests();
             list(cmd(format));
-            assertEquals(List.of("GET /1.0/instances?recursion=2"), daemon.requests(), String.valueOf(format));
+            assertEquals(List.of("GET /1.0/instances?recursion=1"), daemon.requests(), String.valueOf(format));
         }
         daemon.clearRequests();
         list(quiet());
         assertEquals(List.of("GET /1.0/instances?recursion=1"), daemon.requests());
+    }
+
+    @Test
+    void onlyARunningInstanceWithoutAnAddressStampIsAskedForItsAddress() {
+        var clone = Map.of(Metadata.TYPE, Metadata.TYPE_CLONE);
+        var daemon = new FakeIncusDaemon()
+                .instance("old", "container", "Running", clone).dhcpAnswers("old", "10.166.11.77")
+                .instance("paused", "container", "Frozen", clone).dhcpAnswers("paused", "10.166.11.78")
+                .instance("ready", "container", "Ready", clone).dhcpAnswers("ready", "10.166.11.79")
+                .instance("off", "container", "Stopped", clone)
+                .instance("sealed", "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                        Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()))
+                .instance("stamped", "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                        Metadata.STATIC_IP, "10.166.11.20"));
+        assertEquals(List.of("old 10.166.11.77", "paused 10.166.11.78",
+                "ready 10.166.11.79", "off -", "sealed -", "stamped 10.166.11.20"),
+                list(cmd("plain"), daemon).lines().map(l -> l.split("\t")).map(f -> f[0] + " " + f[2]).toList());
+        assertEquals(List.of("GET /1.0/instances?recursion=1", "GET /1.0/instances/old/state",
+                "GET /1.0/instances/paused/state", "GET /1.0/instances/ready/state"), daemon.requests());
+
+        // Names show no address, and an instance filtered out is not shown at all
+        daemon.clearRequests();
+        list(quiet(), daemon);
+        var stopped = cmd("plain");
+        stopped.status = "stopped";
+        list(stopped, daemon);
+        assertEquals(List.of("GET /1.0/instances?recursion=1", "GET /1.0/instances?recursion=1"), daemon.requests());
+    }
+
+    /** The TUI lists at recursion=2, whose live state holds a guest's own bridges too, in name order. */
+    @Test
+    void anInstanceRunningDockerIsListedAtItsOwnAddress() {
+        var live = """
+                "state": {"network": {
+                  "docker0": {"addresses": [{"family": "inet", "scope": "global", "address": "172.17.0.1"}]},
+                  "eth0": {"addresses": [{"family": "inet", "scope": "global", "address": "10.166.11.20"}]}}}""";
+        var entries = InstanceListing.collectEntries("""
+                [{"name": "docker", "status": "Running", "config": {"%s": "clone", "%s": "10.166.11.20"}, %s}]"""
+                .formatted(Metadata.TYPE, Metadata.STATIC_IP, live));
+        assertEquals("10.166.11.20", entries.getFirst().ipv4());
     }
 
     /** A rex instance's URL over Tailscale (#3394), from what the proxy published: none without it. */

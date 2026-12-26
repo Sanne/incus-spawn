@@ -1783,7 +1783,7 @@ public final class FakeIncusDaemon implements IncusTransport {
 
     /** A frozen guest is paused, not stopped: it keeps its process and its addresses. */
     private static boolean holdsLiveState(String status) {
-        return status.equals("Running") || status.equals("Frozen");
+        return status.equals("Running") || status.equals("Ready") || status.equals("Frozen");
     }
 
     private static JqObject inet(String address) {

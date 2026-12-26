@@ -118,7 +118,8 @@ Sessions in a layout no reader knows are only found (`UnreadSessions`, first amo
 A reader is written from session files the agent itself wrote; with no account at hand, the agent is run against a local stand-in model (Copilot's `COPILOT_PROVIDER_BASE_URL` with `COPILOT_OFFLINE`, Gemini CLI's `GOOGLE_GEMINI_BASE_URL`, Bob's `BOB_GATEWAY_URL`), as the fixtures in `cli/src/test/resources/agent-sessions/` were.
 So `untouched` (`AgentSessions.Summary`) needs every read to have succeeded and nothing to say the instance was used; a reader that failed names its agent as not read and leaves the others' sessions shown (`AgentSessions.merge`).
 Two or more closing messages are merged by one model call on the instance's own Claude account (`SessionMerge.target`, no call without one), cached per incarnation against a hash of the whole question (`SessionMerge.Cache`).
-`isx list` outside the TUI (`ListCommand.printListing`) reads the instance listing once (`-q` at `recursion=1`, since completion runs it on every TAB) and never loads definitions.
+`isx list` outside the TUI (`ListCommand.printListing`) reads the instance listing once, at `recursion=1`, and never loads definitions.
+A column that needs live state (`recursion=2`) would make every listing wait for each running instance; only a running instance without an address stamp is asked for its own state (design/terminal.md "Output for scripts").
 Templates are excluded by the `base` type, never by the `tpl-` prefix (which is why `BranchFlow` stamps `clone` in the copy request: a half-made branch must not pass for a template).
 The prefix is only a convention: `isx doctor` reads the type too, and `isx templates new`/`edit` use a name as given (design/templates.md).
 Its request count is pinned.

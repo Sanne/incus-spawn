@@ -5,6 +5,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -105,9 +106,9 @@ public class ListCommand extends BaseCommand {
         var outputFormat = OutputFormat.resolve(format, plain);
         var wanted = statusFilter(status);
 
-        // Names and states need no live state: recursion=1 spares Incus gathering network and
-        // disk usage for every running instance, on every TAB the completion scripts answer.
-        var all = collectEntries(quiet ? incus.listJsonConfig() : incus.listJson());
+        // recursion=1: at recursion=2 Incus gathers the network and disk state of every running
+        // instance, and all this needs of that is the address isx itself assigned and stamped.
+        var all = collectEntries(incus.listJsonConfig());
         var instances = all.stream()
                 .filter(i -> !Metadata.TYPE_BASE.equals(i.type()))
                 .filter(i -> wanted == null || wanted.equalsIgnoreCase(i.status()))
@@ -116,6 +117,7 @@ public class ListCommand extends BaseCommand {
             instances.forEach(i -> out.println(i.name()));
             return !all.isEmpty();
         }
+        instances = instances.stream().map(i -> withLiveAddressIfUnstamped(incus, i)).toList();
         switch (outputFormat) {
             case PLAIN, JSON -> outputFormat.print(out, listingRecords(instances, zone));
             case TABLE -> {
@@ -134,6 +136,19 @@ public class ListCommand extends BaseCommand {
             }
         }
         return !all.isEmpty();
+    }
+
+    /**
+     * A running instance without an address stamp (one branched before isx assigned addresses, on
+     * DHCP) is asked for the address it holds. An airgapped one has no network card to ask about.
+     */
+    private static InstanceInfo withLiveAddressIfUnstamped(IncusClient incus, InstanceInfo instance) {
+        // Any other status can hold an address: a Frozen guest is paused, and Incus reports a
+        // running guest that announced itself ready over /dev/incus as Ready
+        var up = !"Stopped".equalsIgnoreCase(instance.status());
+        if (!up || !instance.ipv4().isEmpty() || NetworkMode.isAirgapped(instance.metadata())) return instance;
+        var live = incus.getContainerIpv4(instance.name());
+        return live == null ? instance : instance.withIpv4(live);
     }
 
     static String statusFilter(String status) {
