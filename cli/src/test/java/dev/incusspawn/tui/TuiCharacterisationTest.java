@@ -786,6 +786,19 @@ class TuiCharacterisationTest {
                 && tui.statusMessage.endsWith("Renamed vm-1 to vm-1-b"), tui.statusMessage);
     }
 
+    /** An Error after Incus renamed it, such as while its kept reading moves, is no failed rename (#3663). */
+    @Test
+    void anErrorAfterTheRenameStillSaysRenamed() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        tui.overviewKept = () -> { throw new StackOverflowError("test"); };
+        press(tui, TAB, DOWN, KeyEvent.ofKey(KeyCode.F6));
+        typeText(tui, "-b");
+        press(tui, ENTER);
+        editEnds(tui);
+        assertEquals("Renamed vm-1 to vm-1-b", tui.statusMessage);
+    }
+
     /** #2621: p in the details edits the purpose and comes back to the details. */
     @Test
     void pInTheDetailsEditsThePurposeAndReturnsToThem() {

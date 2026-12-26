@@ -20,6 +20,7 @@ class ReferencedBackfillTest {
         boolean inconsistentBefore;
         boolean inconsistentAfter;
         boolean stampFails;
+        Error probeError;
         Map<String, Long> sizes = Map.of("tpl-a", 100L, "tpl-b", 200L);
         final Set<String> swapping = new HashSet<>();
         final List<String> events = new ArrayList<>();
@@ -41,6 +42,7 @@ class ReferencedBackfillTest {
         @Override
         public Map<String, Long> probe(boolean sync) {
             events.add(sync ? "probe sync" : "probe");
+            if (probeError != null) throw probeError;
             return sizes;
         }
 
