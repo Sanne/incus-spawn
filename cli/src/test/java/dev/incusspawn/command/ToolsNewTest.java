@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -222,6 +224,38 @@ class ToolsNewTest {
         assertEquals(other, Files.readString(stored("mine")));
         assertTrue(run.out().events(RecordingOutput.Kind.ERROR).getFirst().msg().contains("defines tool 'foo'"),
                 run.out().events().toString());
+    }
+
+    @Test
+    void replaceNeverRemovesAFileThatCannotBeRead() throws Exception {
+        // Refused for its size, so which tool it defines is not known
+        var tools = Files.createDirectories(Environment.configDir().resolve("tools"));
+        var big = "name: foo\n#" + "x".repeat(DefinitionFiles.MAX_BYTES);
+        Files.writeString(tools.resolve("mine.yaml"), big);
+        var cmd = from("mine", "name: mine\n");
+        cmd.replace = true;
+        var run = run(cmd);
+        assertEquals(1, run.exit());
+        assertEquals(big, Files.readString(stored("mine")));
+        assertTrue(run.out().events(RecordingOutput.Kind.ERROR).getFirst().msg().startsWith("Could not read " + stored("mine")),
+                run.out().events().toString());
+
+        // A link whose file is not there now, such as a dotfiles checkout
+        Files.delete(stored("mine"));
+        Files.createSymbolicLink(stored("mine"), tools.resolve("not-there"));
+        cmd = from("mine", "name: mine\n");
+        cmd.replace = true;
+        assertEquals(1, run(cmd).exit());
+        assertTrue(Files.isSymbolicLink(stored("mine")));
+        // Without --replace it is a file already there, like any other
+        var plain = run(from("mine", "name: mine\n"));
+        assertTrue(plain.out().events(RecordingOutput.Kind.ERROR).getFirst().msg().startsWith("File already exists"),
+                plain.out().events().toString());
+
+        // The path alone would not say why
+        assertEquals("Could not read x.yaml (permission denied), so isx cannot tell what --replace would remove;"
+                        + " delete the file, then run this command again",
+                TemplatesCommand.unreadableTarget(Path.of("x.yaml"), new AccessDeniedException("x.yaml")));
     }
 
     @Test

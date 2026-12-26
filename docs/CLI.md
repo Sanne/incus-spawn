@@ -740,7 +740,7 @@ It never prompts, so a script or an agent can run it.
 | `--project` | Create it in the project-local directory (`.incus-spawn/images/`) |
 | `--full` | Start from every field, each with a note and commented out, instead of the short file |
 | `--from <file>` | Take the whole definition from this file, or `-` for stdin, check it and store it |
-| `--replace` | With `--from`, replace the template's own file when it has one; isx never replaces a built-in template or a template defined in another file |
+| `--replace` | With `--from`, replace the template's own file when it has one; isx never replaces a built-in template, a template defined in another file, or a file it cannot read |
 | `--format=<format>` | With `--from`, `table` (the default), `plain` or `json`; see [Template check fields](#template-check-fields) |
 
 With an invalid definition, isx does not write a file and exits 1.
@@ -853,7 +853,7 @@ It never prompts, so a script or an agent can run it.
 |--------|--------------|
 | `--project` | Create it in the project-local directory (`.incus-spawn/tools/`) |
 | `--from <file>` | Take the whole definition from this file, or `-` for stdin, check it and store it |
-| `--replace` | With `--from`, replace the tool's own file when it has one; isx never replaces a built-in tool or a tool defined in another file |
+| `--replace` | With `--from`, replace the tool's own file when it has one; isx never replaces a built-in tool, a tool defined in another file, or a file it cannot read |
 | `--format=<format>` | With `--from`, `table` (the default), `plain` or `json`, as `isx tools validate` prints; `json` adds `written` |
 
 ### `isx tools validate`

@@ -24,6 +24,7 @@ import org.aesh.command.option.Option;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -413,14 +414,22 @@ public class ToolsCommand extends BaseCommand {
                             + (replace ? "--replace would remove" : "a new tool cannot replace");
                 }
             }
-            if (replace && Files.exists(target)) {
+            // A link whose file is not there now, such as a dotfiles checkout, counts too
+            if (replace && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 // A file whose tool another layer overrides is not listed above under its own path
-                var inFile = Validate.nameIn(target);
+                String inFile;
+                try {
+                    inFile = Validate.nameIn(target);
+                } catch (IOException e) {
+                    return TemplatesCommand.unreadableTarget(target, e);
+                }
                 if (inFile != null && !inFile.equals(name)) {
-                    return "File " + target + " defines tool '" + inFile + "', which --replace would remove";
+                    // inFile may be the name of a file the loader refused, which holds anything
+                    return "File " + target + " defines tool '" + OutputFormat.oneLine(inFile)
+                            + "', which --replace would remove";
                 }
             }
-            if (Files.exists(target) && !replace) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !replace) {
                 return "File already exists: " + target + (fromFile
                         ? "; add --replace to replace it"
                         : "; edit it, or replace it with --from and --replace");
@@ -754,10 +763,12 @@ public class ToolsCommand extends BaseCommand {
             return checkText(yaml, fileName, loader, findings);
         }
 
-        /** The name {@code file} gives, or null when it cannot be read, does not parse or gives none. */
-        private static String nameIn(Path file) {
+        /** The name {@code file} gives, or null when it does not parse or gives none; throws when it cannot be read. */
+        private static String nameIn(Path file) throws java.io.IOException {
+            // Decoded first: a file that is not UTF-8 cannot be read, rather than names nothing
+            var yaml = DefinitionFiles.decode(DefinitionFiles.readNamed(file));
             try {
-                return Jjq.toolDef(DefinitionFiles.readNamed(file)).getName();
+                return Jjq.toolDef(yaml).getName();
             } catch (java.io.IOException | RuntimeException e) {
                 return null;
             }
