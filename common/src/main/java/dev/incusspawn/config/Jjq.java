@@ -104,7 +104,10 @@ public final class Jjq {
     }
 
     public static SpawnConfig spawnConfig(java.nio.file.Path file) throws IOException {
-        var bytes = Files.readAllBytes(file);
+        return spawnConfig(Files.readAllBytes(file));
+    }
+
+    public static SpawnConfig spawnConfig(byte[] bytes) throws IOException {
         // Bytes that are not UTF-8 go to jjq, which refuses them: decoded leniently, a malformed
         // byte would read as U+FFFD and the next save would write that
         String yaml;

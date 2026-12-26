@@ -151,6 +151,25 @@ class GitHubAuthFlowTest {
         assertTrue(init.opened.isEmpty(), "the token page is printed, never opened");
     }
 
+    /** Another terminal's 'isx account add' finishes while this one waits for its answer (#3618). */
+    @Test
+    void anAccountAnotherCommandAddsDuringTheQuestionStays() {
+        var init = new FakeInit() {
+            @Override
+            GitHubVerifyResult verifyGitHubToken(String token, Prompts prompts, java.util.function.Predicate<String> keepLogin) {
+                var other = SpawnConfig.load();
+                NamespaceAccounts.put(other, "openai", "default", "apiKey", "sk-other");
+                other.save();
+                return super.verifyGitHubToken(token, prompts, keepLogin);
+            }
+        };
+        init.acceptAgentPat();
+        run(init, SpawnConfig.load(), declineBrowser().secret(AGENT_PAT).line(FINISHED));
+
+        assertEquals(AGENT_PAT, saved("github.accounts.default.token"));
+        assertEquals("sk-other", saved("openai.accounts.default.apiKey"));
+    }
+
     /**
      * readPassword() echoes nothing, and the token itself must never reach the terminal: its
      * check and save say it arrived (#2528).

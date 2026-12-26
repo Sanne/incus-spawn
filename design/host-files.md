@@ -165,6 +165,50 @@ The gate reads source text, so a write through a helper of another library is no
 For the same reason it sees a `PrintWriter` or `PrintStream` write a file only when its first argument is a literal name, a `new File` or a `toFile()`, since one built on a stream looks the same.
 A channel whose options are held in a constant, such as the event log appender's, is not seen either.
 
+## Saving config.yaml keeps what changed meanwhile
+
+A command that asks a question holds the `config.yaml` it read for as long as the person takes to answer.
+`isx account add claude` waited for the browser, `isx account add github` in another terminal saved its token, and the first command then wrote back the file it had read, without the GitHub account and without a word (#3618).
+An edit made in an editor meanwhile was lost the same way.
+
+**`SpawnConfig.save()` applies the change, not the file.**
+A loaded configuration remembers the bytes it was read from.
+A save takes `.config.lock`, reads the file again, and writes as before when the bytes are the same.
+When they differ, `ConfigMerge` compares what was loaded, what this command made of it and what the file holds now, and writes the current file with only this command's changes in it.
+The lock is held for that read and write alone, never while a question waits.
+
+**Where both changed the same key, the later save wins and says so.**
+The person answered it last, so its value is the one they expect, and a warning names the key without its value.
+An account counts as one key, since half of one credential beside half of another is neither.
+So does an item of a tool's list, such as one Jira site, or one site's API token could be sent to another's address.
+A credential still in the flat, pre-accounts layout is compared as the account `default`, so a command that only added an account does not bring back a token replaced or removed since.
+When one side removed the account the other made the default, the first usable account becomes the default, and a warning names it.
+A list, such as `searchPaths`, keeps what each side added and drops what each side removed.
+The default isx gives a namespace's first account is nobody's answer, so it gives way when the file has an account there by then.
+An account this command renamed takes the values the file holds for it now, such as a token replaced meanwhile.
+The order this command gave a list, and the place of an account it renamed, are kept, since both decide what applies.
+"Replace all accounts" removes the accounts the question listed, not one added since.
+
+**A file that is missing, empty or only comments removed nothing.**
+An editor may empty the file before it writes it, or move it away first, so a save that finds it so writes this command's whole configuration and warns.
+What that gives up: a person who deletes the file during a question gets its settings back, and is told.
+A file isx saved after the last account was removed still has its keys, so it is not taken for an emptied one.
+
+**A file that no longer parses stops the save.**
+It is left as it is, and the error says that nothing was saved.
+
+The alternatives:
+
+- Collect each flow's answers first, then load, change and save under the lock.
+  About twenty places save the file, several of them in the middle of a flow, and each new one would have to follow the rule by itself.
+- Refuse to save a file that changed.
+  That loses no account, but it throws away the sign-in the person just finished.
+
+What it gives up: an editor takes no lock, so an edit saved in the instant between the read and the rename is still lost.
+An editor that still shows the file as it was before isx saved writes that back, unless it notices that the file changed.
+The questions of a flow describe the file as it was when the flow began.
+On a home whose files cannot be locked, two saves in the same instant can still collide, and isx warns that it goes on without the lock.
+
 ## A delete says why the path is isx's
 
 isx has deleted files that were the person's, or still in use: an SSH key it could not read (#3053), a key with a passphrase (#3081), the zmx directories of running instances (#2926).

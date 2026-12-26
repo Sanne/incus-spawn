@@ -27,6 +27,101 @@ public final class NamespaceAccounts {
 
     private NamespaceAccounts() {}
 
+    /**
+     * Bring three readings of one file to one layout before they are compared: where any of them
+     * holds a namespace's accounts under {@code accounts:}, a flat credential in the others is
+     * {@linkplain #materialize moved} there too. Otherwise the move itself reads as a change, and
+     * a command that only added an account would bring back a flat credential replaced since.
+     */
+    static void alignLayouts(SpawnConfig... readings) {
+        for (var namespace : withAccounts(readings)) {
+            AccountShape shape = null;
+            for (var config : readings) {
+                if (AccountResolver.hasAccountsBlock(config.tree(), namespace)) continue;
+                if (shape == null) shape = AccountResolver.shapeOf(config, namespace);
+                materialize(config, namespace, shape);
+            }
+        }
+    }
+
+    /**
+     * Give {@code before} and {@code now} the names {@code changed} gave its accounts, so a rename
+     * keeps what the file says of the account now, such as a token replaced since. A rename reads
+     * as one account gone and another there with the same values.
+     *
+     * @return the accounts, dotted, that were renamed here and are gone from {@code now}
+     */
+    static List<String> alignRenames(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        var gone = new java.util.ArrayList<String>();
+        for (var namespace : withAccounts(before)) {
+            var old = accounts(before, namespace);
+            var ours = accounts(changed, namespace);
+            for (var to : ours.keys()) {
+                if (old.has(to)) continue;
+                var from = old.keys().stream()
+                        .filter(name -> !ours.has(name) && old.getField(name).equals(ours.getField(to))).toList();
+                // Two accounts with the same values do not say which was renamed
+                if (from.size() != 1) continue;
+                var theirs = accounts(now, namespace);
+                if (!theirs.has(from.get(0))) {
+                    gone.add(String.join(".", namespace, AccountResolver.ACCOUNTS_KEY, from.get(0)));
+                } else if (!theirs.has(to) && !(namesSignInOnly(old.getField(from.get(0)))
+                        && !theirs.getField(from.get(0)).equals(old.getField(from.get(0))))) {
+                    rename(before, namespace, from.get(0), to);
+                    rename(now, namespace, from.get(0), to);
+                }
+            }
+        }
+        return gone;
+    }
+
+    /**
+     * Whether an account holds its {@code type:} alone, as a sign-in kept on the host does. Every such
+     * account reads the same, so a new sign-in looks like a rename and must not take another's values.
+     */
+    private static boolean namesSignInOnly(io.hyperfoil.tools.jjq.value.JqValue account) {
+        return account instanceof io.hyperfoil.tools.jjq.value.JqObject object
+                && object.size() == 1 && object.has("type");
+    }
+
+    /**
+     * Take back the default {@link #put} gave a namespace's first account when {@code now} has one
+     * already: nobody chose it, and adding an account later must not re-point the default.
+     * One that replaced other accounts was chosen, so it stays.
+     */
+    static void dropAutomaticDefaults(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        for (var namespace : withAccounts(changed)) {
+            var name = AccountResolver.defaultName(changed.tree(), namespace);
+            if (AccountResolver.defaultName(before.tree(), namespace).isBlank()
+                    && names(changed, namespace).equals(List.of(name))
+                    && accounts(before, namespace).keys().stream().allMatch(name::equals)
+                    && (!accounts(now, namespace).keys().isEmpty()
+                        || !AccountResolver.defaultName(now.tree(), namespace).isBlank())) {
+                changed.removeConfigPath(namespace + "." + AccountResolver.DEFAULT_KEY);
+            }
+        }
+    }
+
+    /** The {@code accounts:} block, empty when there is none. */
+    private static io.hyperfoil.tools.jjq.value.JqObject accounts(SpawnConfig config, String namespace) {
+        var tree = config.tree();
+        return AccountResolver.hasAccountsBlock(tree, namespace)
+                && tree.getField(namespace).getField(AccountResolver.ACCOUNTS_KEY) instanceof io.hyperfoil.tools.jjq.value.JqObject accounts
+                ? accounts : io.hyperfoil.tools.jjq.value.JqObject.builder(0).build();
+    }
+
+    /** The namespaces that hold an {@code accounts:} block in any of {@code configs}. */
+    static java.util.Set<String> withAccounts(SpawnConfig... configs) {
+        var namespaces = new java.util.LinkedHashSet<String>();
+        for (var config : configs) {
+            var tree = config.tree();
+            for (var key : ((io.hyperfoil.tools.jjq.value.JqObject) tree).keys()) {
+                if (AccountResolver.hasAccountsBlock(tree, key)) namespaces.add(key);
+            }
+        }
+        return namespaces;
+    }
+
     /** Accounts configured under a namespace, in file order, usable or not. */
     public static List<String> names(SpawnConfig config, String namespace) {
         return AccountResolver.accountNames(config, namespace);
@@ -38,7 +133,7 @@ public final class NamespaceAccounts {
     }
 
     /**
-     * Move a flat credential into {@code accounts.default} and point the default at it, so
+     * Move a flat credential into {@code accounts.default} and, when there is no default, point it there, so
      * whatever is written next lands beside it rather than replacing it.
      *
      * <p>Only the keys the namespace's {@link AccountShape} names as its credential move.
@@ -63,7 +158,8 @@ public final class NamespaceAccounts {
         for (var key : shape.flatKeys()) {
             config.removeConfigPath(namespace + "." + key);
         }
-        setDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
+        // One that is set, such as inherit, is somebody's choice
+        if (AccountResolver.defaultName(tree, namespace).isBlank()) setDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
     }
 
     /**
@@ -115,7 +211,11 @@ public final class NamespaceAccounts {
                 AccountResolver.defaultName(config.tree(), namespace));
         // Taken whole: an account name may hold dots, which removeConfigPath reads as nesting
         config.removeConfigSegments(namespace, AccountResolver.ACCOUNTS_KEY, account);
-        if (!wasDefault) return;
+        if (wasDefault) moveDefault(config, namespace, shape);
+    }
+
+    /** Point the default at the first usable account in file order, else the first account, else remove it. */
+    static void moveDefault(SpawnConfig config, String namespace, AccountShape shape) {
         var usable = AccountResolver.usableAccountNames(config.tree(), namespace, shape);
         var remaining = usable.isEmpty() ? names(config, namespace) : usable;
         if (remaining.isEmpty()) {
