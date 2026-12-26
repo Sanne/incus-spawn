@@ -290,6 +290,7 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
   A pipe named `*.yaml` or `*.yml` is still refused, because the check of a cloned repository's files must not hang on a planted one; that gives up a named pipe a person made with such a name.
   A named file inside a project's `.incus-spawn/` is confined to that project, so a check never passes what a build there refuses.
   The exception is a `.incus-spawn/` the person listed as a search path, which the loader trusts.
+  The working directory's own is never that exception, by path or by name, since the project's layer confines it whatever the search paths say.
 - **No GUI by default.**
   A branch's GUI passthrough mounts the host's Wayland and audio sockets and hands over its GPU.
   So a project-local `gui: true` (the definition's own, any ancestor in its chain, or any the source was built from via `BuildSource.usedProjectLocal()`) or an untrusted lineage does not turn it on by default.

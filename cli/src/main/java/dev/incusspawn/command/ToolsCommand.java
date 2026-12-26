@@ -734,10 +734,7 @@ public class ToolsCommand extends BaseCommand {
          * search path may be a project's {@code .incus-spawn/}, whose files are then trusted.
          */
         private static String checkLoaded(Path file, ToolDefLoader loader, List<Finding> findings) {
-            var projectTools = ToolDefLoader.projectToolsDir().toAbsolutePath().normalize();
-            var confine = projectTools.equals(file.toAbsolutePath().normalize().getParent())
-                    ? DefinitionFiles.projectRootOf(projectTools) : null;
-            return checkRead(file, () -> DefinitionFiles.readBytes(file, confine), loader, findings);
+            return checkRead(file, () -> DefinitionFiles.readLoaded(file, ToolDefLoader.projectToolsDir()), loader, findings);
         }
 
         private interface Read {
