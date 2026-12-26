@@ -496,6 +496,8 @@ jobs:
           VERSION=${GITHUB_REF_NAME#v}
           sha() { sha256sum "$1" | cut -d' ' -f1; }
 
+          # The clone's .git/config holds the token: gone before a later step runs copr-cli's packages.
+          trap 'rm -rf /tmp/homebrew-tap' EXIT
           git clone https://x-access-token:${TAP_TOKEN}@github.com/Sanne/homebrew-tap.git /tmp/homebrew-tap
           FORMULA="Formula/${{ needs.channel.outputs.homebrew_formula }}"
 
