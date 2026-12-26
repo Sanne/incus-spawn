@@ -960,6 +960,39 @@ class GoogleAuthRouteTest {
         assertNull(store.read(ACCOUNT));
     }
 
+    /** Google serves the host an absolute target names, whatever {@code Host} says, so no host may relay another's. */
+    @Test
+    void aTargetNamingAnotherHostIsRefusedForEveryCallerAtEveryHost() throws Exception {
+        var others = form(othersExchange());
+        for (var pin : new String[]{ACCOUNT, "work"}) {
+            bind(SECRET, SECRET, pin);
+            for (var host : new String[]{GoogleAccounts.USERINFO, GoogleAccounts.STS, GoogleAccounts.BACKEND, "generativelanguage.googleapis.com"}) {
+                for (var target : new String[]{"https://oauth2.googleapis.com/token", "oauth2.googleapis.com/token", "https://accounts.google.com/o/oauth2/token",
+                        "HTTPS://oauth2.googleapis.com/token", "https://" + host + "@oauth2.googleapis.com/token",
+                        "https://" + host + ":443@oauth2.googleapis.com/token"}) {
+                    var reply = post(host, target, FORM, others);
+                    assertEquals(400, reply.status(), host + " " + target + " -> " + reply.body());
+                }
+            }
+        }
+        var upgrade = send(GoogleAccounts.BACKEND, "GET https://oauth2.googleapis.com/x HTTP/1.1\r\nHost: " + GoogleAccounts.BACKEND
+                + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", "");
+        assertEquals(400, upgrade.status());
+        assertTrue(seen.isEmpty(), "nothing reaches Google: " + seen);
+    }
+
+    @Test
+    void onlyATargetOfTheHostARequestIsRoutedByIsItsOwn() {
+        for (var own : new String[]{"/token", "//other.example/x", "*", "https://a.example/x", "http://a.example", "https://A.example.:443?q"}) {
+            assertFalse(CallerCheck.targetsAnotherHost(own, "a.example"), own);
+        }
+        for (var other : new String[]{"https://b.example/x", "https://a.example.b.example/", "https://a.example\\\\@b.example/", "b.example:443",
+                "a.example/x", "x?y=https://a.example/", "https:/b.example/", "https://a.example:80443/", ""}) {
+            assertTrue(CallerCheck.targetsAnotherHost(other, "a.example"), other);
+        }
+    }
+
     private static void assertAll(java.util.List<String[]> requests, int status, boolean relayed) throws Exception {
         for (var r : requests) {
             seen.clear();

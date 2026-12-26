@@ -677,6 +677,7 @@ Key design:
   For the same reason every other sign-in from an instance on a Google account, or on a `gemini` pin that names no usable account, is refused at each token host (#2715).
   `GoogleAuthRoute.Grant` is the one place that decides which grants pass: a client whose sign-in isx keeps goes in `KEPT_CLIENT_IDS`, and a grant is let through only when it spends a secret the guest already holds.
   A new token host goes in `GoogleAccounts.DOMAINS` and `TOKEN_PATHS`, and must stay out of `BACKENDS`, since the session's `cloud-platform` token is sent to every host there.
+  A new route that relays is reached only after `MitmProxy`'s `CallerCheck.targetsAnotherHost` check, for HTTP and WebSocket alike: an absolute-form target names the host the server serves, whatever `Host` says.
   Never take an unknown address for a key account's: on macOS ask `InstanceRegistry.runningInstances()`, and refuse when the listing failed.
   The boundary at the backend is the host and the `/v1internal` prefix, not a method list, since the session's token reaches only those hosts and every method there is the user's own Antigravity data; userinfo is `GET /oauth2/v*/userinfo` alone.
   A refresh is agy's own form with the real refresh token swapped in, sent only when the token is due; isx holds no Google client secret, and `GoogleAuthRoute.KEPT_CLIENTS` pins whose requests it keeps and the exact scopes each may name (#3805).

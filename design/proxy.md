@@ -1433,6 +1433,9 @@ The requests judged are:
 - `sts.googleapis.com`: every one but `/v1/token`, where Workload Identity Federation exchanges a credential the guest already holds, and `/v1/introspect`.
   `gcloud auth login --cred-file` asks the second whose the token it just got is, and fails without an answer; it issues no token.
 
+A target in absolute form, such as `POST https://oauth2.googleapis.com/token` sent to `www.googleapis.com`, is refused (400) when it names another host than the request is routed by, since Google serves the host in the target.
+`MitmProxy.routeRequest` checks this for every intercepted host and every caller, Google's or not: relayed, such a request also took a `--proxy-only` instance to hosts isx does not intercept.
+
 The proxy keeps a list of the grants it lets through, not of those it refuses, so a grant Google adds is refused until somebody has judged it (`GoogleAuthRoute.Grant`).
 A refresh of the guest's own token, `jwt-bearer` and `token-exchange` are relayed: each spends a secret the guest already has.
 A code exchange is kept only at `oauth2.googleapis.com/token` and only for the clients in `KEPT_CLIENT_IDS`, so agy's own exchange sent to another host is refused too.
