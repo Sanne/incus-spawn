@@ -372,7 +372,7 @@ A refused proof that was checked against an instance's and did not match any of 
 One from an address no instance has was never checked: `refused_address_misses`, the proxy's problem.
 Both count only requests whose credential looks like a proof, so the host's own traffic is in neither.
 `registry_stale` says the last listing failed, or the listing under way has run past a caller's refresh wait (a hung Incus does not throw an error), so refusals meanwhile count in neither: until one succeeds, a failure refuses every proof, and a hang any new or renewed one.
-Nor do refusals from a snapshot that may lack the caller's proofs: with no registry yet, after a refresh that timed out or listed nothing new (one coalesced onto a stalled listing gives up at its deadline), or from a stale snapshot, since they are no instance's to renew.
+Nor do refusals from a snapshot that may lack the caller's proofs: with no registry yet, after a wait that ended with no listing started since the request arrived (one behind a stalled listing gives up at its deadline), or from a stale snapshot, since they are no instance's to renew.
 `last_address_miss_at` says when the last address miss was.
 `unplaced_running` names the running instances no request has been attributed to; stopped instances and templates own addresses too, so the registry says which are running.
 Each instance's `identified_by_proof` says a request of it was named by its proof or secret alone, which only macOS allows.

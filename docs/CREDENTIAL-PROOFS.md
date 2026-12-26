@@ -144,8 +144,9 @@ The guest delivery version is `4`, and the container boot marker includes `proof
 The proxy checks a proof against its listing of instances, which it refreshes at a bounded rate.
 
 - The proxy refreshes its listing at most once per second, and all requests share that refresh.
-- A request with an unrecognized proof waits asynchronously for the next permitted shared refresh, then the proxy retries verification.
-- Waiting is bounded to six seconds, including that one-second interval, and a stalled listing does not accumulate more worker jobs.
+- A request with an unrecognized proof first waits for the refresh already under way, if there is one, and goes on as soon as that proves it.
+  The proxy asks for another refresh only when that one does not prove the request, or when none was under way.
+- Each request waits at most six seconds, including that one-second interval, and a stalled listing does not accumulate more worker jobs.
 - The proxy relays a request that carries an independent credential immediately.
 
 ### Builds

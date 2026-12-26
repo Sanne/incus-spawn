@@ -200,7 +200,8 @@ Key design:
   HTTP and WebSocket account refusals log the instance and reason, including the missing pinned account.
   Unexpected credential-refusal and WebSocket setup failures log the exception class only, since exception messages can contain authentication values.
   WebSocket failures after acceptance name relay setup.
-  Unrecognized proofs wait for the next permitted listing on a shared timer and worker, with a bounded wait; independent credentials pass through immediately.
+  Unrecognized proofs wait for a listing on one shared worker (`ListingWait`), each request until a deadline of its own; independent credentials pass through immediately.
+  Such a request is answered by the first listing that proves it, one already under way included, and refused only by a listing that started after it arrived or at its deadline (`MitmProxy.awaitListing`).
   A failed listing clears credential verifiers and acknowledgement state.
   The proxy keeps one `IncusClient`, which connects again after a failed connection, so a proxy launchd started before the Mac's VM answered recovers without a restart (#2386).
   While the listing fails or hangs, host-only `/health` carries `incusError` (`InstanceRegistry.listingProblem`), which `isx proxy status` flags as credentials not injected and its record reports as `incus_error`.
@@ -213,7 +214,7 @@ Key design:
   `/activity` counts refused injections, including anonymous and independent pass-through.
   It also counts claimed proofs apart (#1586): `refused_proofs` were checked and matched nothing, `refused_address_misses` came from an address no instance has and were never checked.
   The host's own credentials claim no proof, so they are in neither.
-  Refusals while the last listing failed count in neither (`registry_stale` says so, and also while a listing has hung past `InstanceRegistry.LISTING_HUNG_AFTER_MS`, `listingUnavailable`), nor do refusals with no registry, from an address a stale listing lacks, after a refresh that timed out or listed nothing new (`provenOrWarn`'s `viewBefore`), or from a stale snapshot (`refusedProof`'s `current`).
+  Refusals while the last listing failed count in neither (`registry_stale` says so, and also while a listing has hung past `InstanceRegistry.LISTING_HUNG_AFTER_MS`, `listingUnavailable`), nor do refusals with no registry, from an address a stale listing lacks, after a wait that ended with no listing started since the request arrived (`provenOrWarn`'s `wanted`), or from a stale snapshot (`refusedProof`'s `current`).
   `last_address_miss_at` is when the last miss was; `isx doctor` fails only on a recent one with no traffic placed since.
   `unplaced_running` names the running instances with no traffic attributed, and each instance's `identified_by_proof` says its proof or secret alone named it (`ApiActivity.proofFlow`).
   None of these are on `/health`.

@@ -81,6 +81,8 @@ class CredentialProofProxyTest {
     static WebSocketClient wsClient;
     static int upstreamPort;
     static volatile CompletableFuture<Received> received;
+    static final java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<Received>> receivedByPath
+            = new java.util.concurrent.ConcurrentHashMap<>();
     /** Upstream answers the next plain HTTP request with a 401, as Vertex does a stale token. */
     static volatile boolean unauthorizedOnce;
     static final AtomicInteger upstreamRequests = new AtomicInteger();
@@ -149,8 +151,11 @@ class CredentialProofProxyTest {
                         return;
                     }
                     receivedHeaders = io.vertx.core.MultiMap.caseInsensitiveMultiMap().addAll(req.headers());
-                    received.complete(new Received(req.uri(), req.getHeader("Host"), req.getHeader("Authorization"),
-                            req.getHeader("x-api-key"), req.getHeader("x-goog-api-key"), body.toString()));
+                    var got = new Received(req.uri(), req.getHeader("Host"), req.getHeader("Authorization"),
+                            req.getHeader("x-api-key"), req.getHeader("x-goog-api-key"), body.toString());
+                    var byPath = receivedByPath.remove(req.path());
+                    if (byPath != null) byPath.complete(got);
+                    received.complete(got);
                     req.response().end("{}");
                 })).webSocketHandler(ws -> {
                     received.complete(new Received(ws.uri(), ws.headers().get("Host"), ws.headers().get("Authorization"),
@@ -239,6 +244,7 @@ class CredentialProofProxyTest {
         registry = new InstanceRegistry(new IncusClient() {
             @Override public JqValue listJsonConfig() {
                 listings.incrementAndGet();
+                var currentStamp = stamp;
                 var hold = holdListing;
                 if (hold != null) {
                     listingEntered.complete(null);
@@ -247,7 +253,7 @@ class CredentialProofProxyTest {
                 if (failListings) throw new IllegalStateException("Incus unavailable");
                 var config = JqObject.builder(3).put(Metadata.STATIC_IP, address)
                         .put(Metadata.INSTANCE_PROOF_ID, generation)
-                        .put(Metadata.INSTANCE_PROOF_SHA256, stamp);
+                        .put(Metadata.INSTANCE_PROOF_SHA256, currentStamp);
                 if (account != null) config.put(Metadata.accountKey("claude"), account);
                 if (geminiAccount != null) config.put(Metadata.accountKey("gemini"), geminiAccount);
                 if (openaiAccount != null) config.put(Metadata.accountKey("openai"), openaiAccount);
@@ -1033,7 +1039,11 @@ class CredentialProofProxyTest {
             assertEquals("Bearer own-credential", independent.get(2, TimeUnit.SECONDS).authorization());
             passTheRefreshDeadline();
             assertEquals(200, waiting.get(8, TimeUnit.SECONDS));
-            for (int i = 0; i < 3; i++) assertEquals(200, http(GITHUB, "Authorization", invalid));
+            for (int i = 0; i < 3; i++) {
+                var later = send("/later", invalid);
+                passTheRefreshDeadline();
+                assertEquals(invalid, later.get(8, TimeUnit.SECONDS));
+            }
             assertEquals(before + 1, listings.get(), "the stalled worker remains shared even after its waiters time out");
         } finally {
             holdListing.complete(null);
@@ -1138,6 +1148,115 @@ class CredentialProofProxyTest {
     private long requestsInFlight() {
         var incarnations = registry.incarnations();
         return proxy.apiActivity.snapshot(incarnations.byName(), incarnations.view()).of("outer-instance").traffic().total().inFlight();
+    }
+
+    /** Sends {@code authorization} in the background; answers the Authorization header upstream received for it. */
+    private CompletableFuture<String> send(String path, String authorization) {
+        var got = new CompletableFuture<Received>();
+        receivedByPath.put(path, got);
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                assertEquals(200, http(HttpMethod.GET, GITHUB, path, "Authorization", authorization));
+                return got.get(10, TimeUnit.SECONDS).authorization();
+            } catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+        });
+    }
+
+    /** Waits until {@code requests} refused requests have each set the timer of their whole wait. */
+    private void awaitWaiting(int requests) throws Exception {
+        Eventually.await(requests + " requests wait for a listing", () -> clock.dueTimes(
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS - 500),
+                Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS + InstanceRegistry.MISS_REFRESH_INTERVAL_MS))
+                .size() == requests);
+    }
+
+    /** Stamps a new proof on the instance, as a reset does; answers the header that carries it. */
+    private String rotateProof() {
+        var rotated = "68".repeat(32);
+        stamp = ProofVerifier.stamp(rotated, ProofToken.declared());
+        return "Bearer gho_isx_" + ProofToken.derive(rotated, "github");
+    }
+
+    /** A listing that read Incus before the proof was stamped does not answer the request carrying it. */
+    @Test void aNewProofJoiningAnInFlightListingWaitsForAFreshListing() throws Exception {
+        serve(claude("api-key"));
+        var hold = new CompletableFuture<Void>();
+        holdListing = hold;
+        var invalid = "Bearer gho_isx_" + "9".repeat(ProofToken.DIGEST_HEX_CHARS);
+        try {
+            var first = send("/first", invalid);
+            listingEntered.get(3, TimeUnit.SECONDS);
+            var second = send("/second", rotateProof());
+            awaitWaiting(2);
+            holdListing = null;
+            hold.complete(null);
+            assertEquals(invalid, first.get(10, TimeUnit.SECONDS));
+            assertEquals("Bearer ghp_outer", second.get(10, TimeUnit.SECONDS),
+                    "a newer proof must not be answered by an older in-flight listing");
+        } finally {
+            hold.complete(null);
+        }
+    }
+
+    /** Two requests at once on a stale snapshot: the listing the first started answers the second too. */
+    @Test void aValidProofJoiningAnInFlightListingGoesOnAsSoonAsItProvesIt() throws Exception {
+        serve(claude("api-key"));
+        // A wait for another listing would show as a timer of its own
+        clock.passListingWaitsUpTo(Duration.ZERO);
+        clockAhead = InstanceRegistry.STALE_AFTER_MS + 1_000;
+        var hold = new CompletableFuture<Void>();
+        holdListing = hold;
+        int before = listings.get();
+        var valid = "Bearer " + ProofTestSupport.token("github", "gho_");
+        try {
+            var first = send("/first", valid);
+            listingEntered.get(3, TimeUnit.SECONDS);
+            var second = send("/second", valid);
+            awaitWaiting(2);
+            holdListing = null;
+            hold.complete(null);
+            assertEquals("Bearer ghp_outer", first.get(10, TimeUnit.SECONDS));
+            assertEquals("Bearer ghp_outer", second.get(10, TimeUnit.SECONDS));
+            assertEquals(before + 1, listings.get(), "the listing under way proved both");
+            assertEquals(List.of(), clock.dueTimes(Duration.ofMillis(1),
+                    Duration.ofMillis(InstanceRegistry.MISS_REFRESH_INTERVAL_MS + 1)), "neither waits for another listing");
+        } finally {
+            hold.complete(null);
+        }
+    }
+
+    /** With a slow Incus, a request that started the listing with little time left takes nobody down with it. */
+    @Test void aRequestJoiningAListingKeepsItsOwnDeadline() throws Exception {
+        serve(claude("api-key"));
+        var firstListing = new CompletableFuture<Void>();
+        var secondListing = new CompletableFuture<Void>();
+        holdListing = firstListing;
+        int before = listings.get();
+        var invalid = "Bearer gho_isx_" + "9".repeat(ProofToken.DIGEST_HEX_CHARS);
+        try {
+            var starter = send("/starter", invalid);
+            listingEntered.get(3, TimeUnit.SECONDS);
+            var early = send("/early", invalid);
+            awaitWaiting(2);
+            // Half of early's six seconds go to the first listing, one more to the interval after it
+            clock.advance(Duration.ofSeconds(3));
+            var fresh = rotateProof();
+            holdListing = secondListing;
+            firstListing.complete(null);
+            assertEquals(invalid, starter.get(10, TimeUnit.SECONDS));
+            Eventually.await("early starts the second listing", () -> listings.get() == before + 2);
+            var late = send("/late", fresh);
+            awaitWaiting(3);
+            clock.advance(Duration.ofMillis(2_100));
+            assertEquals(invalid, early.get(10, TimeUnit.SECONDS), "early's own deadline has passed");
+            assertFalse(late.isDone(), "late still has most of its wait");
+            secondListing.complete(null);
+            assertEquals("Bearer ghp_outer", late.get(10, TimeUnit.SECONDS));
+            assertEquals(before + 2, listings.get(), "the listing under way proved it");
+        } finally {
+            firstListing.complete(null);
+            secondListing.complete(null);
+        }
     }
 
     @Test void resetAcknowledgementReportsOnlyAppliedStateAndFailureClearsIt() throws Exception {
