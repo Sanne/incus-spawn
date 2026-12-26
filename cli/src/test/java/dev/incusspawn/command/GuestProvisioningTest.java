@@ -1226,7 +1226,7 @@ class GuestProvisioningTest {
         // Attached before start (#828): a VM mounts boot-time devices before incus-agent serves
         // the first exec, so there is nothing to poll for.
         var incus = mock(IncusClient.class);
-        assertNull(dnfCacheCommand(incus).attachDnfCache("b"));
+        assertNull(dnfCacheCommand(incus).attachDnfCache("b", false));
 
         verify(incus).ensureStorageVolume("cow", GuestProvisioning.DNF_CACHE_VOLUME,
                 Map.of("security.shifted", "true"));
@@ -1242,7 +1242,7 @@ class GuestProvisioningTest {
         var incus = mock(IncusClient.class);
         doThrow(new RuntimeException("pool gone")).when(incus).ensureStorageVolume(anyString(), anyString(), anyMap());
 
-        assertEquals("pool gone", dnfCacheCommand(incus).attachDnfCache("b"));
+        assertEquals("pool gone", dnfCacheCommand(incus).attachDnfCache("b", false));
         verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
     }
 

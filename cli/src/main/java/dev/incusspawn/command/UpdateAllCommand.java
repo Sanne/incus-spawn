@@ -10,6 +10,7 @@ import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BuildAccounts;
+import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.lifecycle.HostSideStart;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.proxy.InstanceSecret;
@@ -158,7 +159,10 @@ public class UpdateAllCommand extends BaseCommand {
         var failedSteps = new LinkedHashSet<String>();
         var primesSkipped = new boolean[1];
         var result = TemplateUpdate.run(incus, name, read, copy -> {
-            boolean stopped = runSteps(incus, InstanceName.of(copy), imageDef, defs, failedSteps, primesSkipped);
+            // The definition too: a project's own may share the template's name, and its primes run here (#3744)
+            boolean untrusted = !DnfCacheDevice.allowedFor(read.metadata())
+                    || (imageDef != null && ImageDef.anyProjectLocal(imageDef, defs));
+            boolean stopped = runSteps(incus, InstanceName.of(copy), imageDef, defs, untrusted, failedSteps, primesSkipped);
             if (!stopped) failedSteps.add("stops");
             return failedSteps.isEmpty();
         });
@@ -170,14 +174,14 @@ public class UpdateAllCommand extends BaseCommand {
 
     /**
      * Runs the update's steps in {@code copy}, adding each that failed to {@code failedSteps}, and
-     * stops it however they end.
+     * stops it however they end. An {@code untrusted} one runs without the shared DNF cache.
      *
      * @return whether {@code copy} is stopped
      */
     private boolean runSteps(IncusClient incus, InstanceName copy, ImageDef imageDef, Map<String, ImageDef> defs,
-                             Set<String> failedSteps, boolean[] primesSkipped) {
+                             boolean untrusted, Set<String> failedSteps, boolean[] primesSkipped) {
         // Attach the shared DNF cache before reading the copy so startTemplate sees the current ETag
-        GuestUpdate.attachDnfCache(incus, copy);
+        GuestUpdate.attachDnfCache(incus, copy, untrusted);
         boolean cacheDetached = false;
         var read = incus.readInstance(copy.value());
         var machineType = IncusClient.machineType(read.metadata());

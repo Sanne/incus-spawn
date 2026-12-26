@@ -2150,9 +2150,14 @@ public class BuildCommand extends BaseCommand {
         var parentCanonical = imageDef.getParent();
         var machineType = activeBuild.machineType();
 
+        boolean cacheAllowed;
         // Another isx may be rebuilding the parent: hold it in place from the read to the copy
         try (var parentHeld = TemplateLock.reading(parentSource, BuildOutput.bound())) {
-            var copyPlan = incus.planCopy(parentSource);
+            // Or throw: a parent that could not be read would pass for a trusted one
+            var parent = incus.instanceMetadataOrThrow(parentSource);
+            if (parent == null) throw new IncusException("Parent " + parentSource + " no longer exists");
+            cacheAllowed = DnfCacheDevice.allowedFor(parent);
+            var copyPlan = incus.planCopy(parent);
             if (!copyPlan.cow()) {
                 BuildOutput.warn(format("Deriving will be a full copy, not a copy-on-write clone: %s. Run 'isx doctor' for details.",
                         line(copyPlan.fullCopyReason())));
@@ -2168,7 +2173,8 @@ public class BuildCommand extends BaseCommand {
             InstanceLifecycle.prepareVmBuild(incus, buildName.value(), vmBuildMemory(imageDef, defs));
         }
         var hostResources = HostResourceSetup.collectEffective(imageDef, defs);
-        var dnfCacheWarning = attachBootDevices(buildName.value(), hostResources, machineType);
+        var dnfCacheWarning = attachBootDevices(buildName.value(), hostResources, machineType,
+                !cacheAllowed || runsProjectCode(imageDef, defs));
         var started = startBuild(buildName, imageDef, defs);
         awaitBuildReady(buildName, machineType, started);
 
@@ -2402,7 +2408,7 @@ public class BuildCommand extends BaseCommand {
                 incus.deviceConfigSet(buildName.value(), "root", "size", ResourceLimits.defaultDiskLimit());
                 InstanceLifecycle.prepareVmBuild(incus, buildName.value(), vmBuildMemory(imageDef, defs));
             }
-            var dnfWarning = attachBootDevices(buildName.value(), hostResources, machineType);
+            var dnfWarning = attachBootDevices(buildName.value(), hostResources, machineType, runsProjectCode(imageDef, defs));
             return new Launched(startBuild(buildName, imageDef, defs), dnfWarning);
         });
         var started = launched.started();
@@ -3904,13 +3910,28 @@ public class BuildCommand extends BaseCommand {
      * Attach every disk device the build needs while the instance is still stopped (#828). On a VM
      * a device present at start gets its own PCIe root port, while a hot-plug takes one of only 8
      * spare slots, which repo references need; and incus-agent mounts boot-time devices before it
-     * serves the first exec, so nothing has to poll for them. Returns the DNF cache warning, if any.
+     * serves the first exec, so nothing has to poll for them. Returns the DNF cache warning, if any;
+     * a build that runs {@code untrusted} code goes without that cache.
      */
     private String attachBootDevices(String buildName, List<ImageDef.HostResource> hostResources,
-                                     MachineType machineType) {
-        var dnfCacheWarning = new GuestProvisioning(incus).attachDnfCache(buildName);
+                                     MachineType machineType, boolean untrusted) {
+        var dnfCacheWarning = new GuestProvisioning(incus).attachDnfCache(buildName, untrusted);
         HostResourceSetup.attachBuildDevices(incus, buildName, hostResources, machineType);
         return dnfCacheWarning;
+    }
+
+    /**
+     * Whether a project's own definitions take part in the build of {@code imageDef}: a template of
+     * its chain, or a tool one of them lists or requires, which a project can define under a
+     * built-in tool's name.
+     */
+    boolean runsProjectCode(ImageDef imageDef, Map<String, ImageDef> defs) {
+        if (ImageDef.anyProjectLocal(imageDef, defs)) return true;
+        var projectTools = toolDefLoader.projectLocalToolNames();
+        if (projectTools.isEmpty()) return false;
+        return ImageDef.chain(imageDef, defs).stream()
+                .flatMap(layer -> BuildTools.resolveTools(layer, toolDefLoader, toolSetups, true).stream())
+                .anyMatch(tool -> projectTools.contains(tool.name()));
     }
 
     /** What the tools of {@code imageDef}'s chain are expected to need, or null (#2355). */

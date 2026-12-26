@@ -1258,13 +1258,21 @@ The pinned cache lives beside the unpinned one (`skills-pinned/`), never inside 
 These are subtracted from the current image's package list so derived images only install what's new.
 The build logs both the count being installed and the count already present in ancestors.
 
-**DNF cache sharing**: During builds, `isx update-all` and `isx project update`, a persistent cache is mounted into the stopped build or update copy at `/var/cache/libdnf5` so downloaded RPMs and metadata are reused across builds and template updates.
+**DNF cache sharing**: During the builds and `isx update-all` updates of trusted templates, a persistent cache is mounted into the stopped build or update copy at `/var/cache/libdnf5` so downloaded RPMs and metadata are reused across them.
 Without it, `isx update-all` re-downloaded the same updates for every template in a chain and left each template's own copy of `/var/cache/libdnf5` baked into its rootfs.
 The volume also keeps metadata that has gone stale, which a discarded update's copy used to take with it, so an update whose `dnf update` fails clears the metadata and retries once with `--refresh`, as a build's dnf steps do.
 It does not retry once the rpm transaction began, since the retry could find nothing left to do and publish half-updated packages.
 An update removes the device whatever its attach reported, since Incus may have applied a request whose answer was lost.
 When the running copy refuses the removal, the update tries again once the copy is stopped, and it is discarded only if that fails too: a template with the device would pass it on to every branch.
-`isx project update` removes it right after the system update, so the project's pre-build runs without the volume every build shares, unless the running copy refused the removal; what this gives up is that a pre-build running `dnf install` downloads its packages itself.
+An untrusted template never gets the volume (#3744): a service that a cloned project's setup installed runs as root from the instance's boot, and could delete or alter the metadata and packages that every later trusted build reads.
+dnf's package signature check would refuse a forged package, but altered metadata could fail another template's build or hide an update from it.
+A build is untrusted here when its chain has a project-local template, when it installs a project-local tool, or when its parent is untrusted (`BuildCommand.runsProjectCode`, `DnfCacheDevice.allowedFor`).
+An update by `isx update-all` is untrusted when its template is, or when a project-local definition of that name supplies its primes, and `isx project create` and `isx project update` always are.
+Each of them marks its instance `dnf-cache-withheld` before it starts, and removes the device in the same write if it was copied with one, as from a failed build.
+Every copy keeps the mark: the image still holds what the project's code left, though its definitions may all be trusted.
+What this gives up: each build and update of such a template downloads its metadata and packages again.
+A second volume for untrusted templates would have kept most of the speed, but would have let one project disturb another, and needed its own cleanup and `isx doctor` support.
+A template that a project-local tool was installed in before the mark existed is not known as untrusted until it is built again.
 On every platform the cache is a custom Incus storage volume (`dnf-cache`) on the CoW pool, which works for both instance types: containers get a bind mount, VMs get it over virtiofs.
 VMs are included because each VM build otherwise re-downloads the full repo metadata on its first dnf run (~20s).
 The volume is attached before the build instance starts (`attachDnfCache`; see design/host-resources.md "Devices are attached before start"), which keeps it out of a VM's 8 hotplug slots.

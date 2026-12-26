@@ -1476,6 +1476,45 @@ class UpdateAllCommandTest {
         assertFalse(daemon.instance(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
     }
 
+    /**
+     * #3744: what an untrusted template's build or project setup left in it runs as root from the
+     * copy's boot, so the copy never holds the volume every trusted build reads.
+     */
+    @Test
+    void anUntrustedTemplateIsUpdatedWithoutTheSharedDnfCache() {
+        var projectSource = "{\"definitions\":{},\"projectRoots\":{\"tpl-test\":\"/work/cloned\"}}";
+        for (var untrusted : List.of(
+                Map.of(Metadata.BUILD_SOURCE, projectSource),
+                Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT),
+                Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT),
+                Map.of(Metadata.DNF_CACHE_WITHHELD, "true"))) {
+            var incus = incus();
+            daemon.client().configSetAll(NAME, untrusted);
+
+            assertEquals(0, update(incus), untrusted::toString);
+
+            verify(incus, never().description(untrusted.toString())).deviceAdd(anyString(),
+                    eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(String[].class));
+            verify(incus).shellExec(COPY, DNF_UPDATE);
+        }
+    }
+
+    /** A project's definition named like a trusted template: its primes run in the update, and what they leave stays. */
+    @Test
+    void aTemplateUpdatedWithAProjectsDefinitionNeverGetsTheSharedDnfCacheAgain() {
+        var incus = incus();
+        var def = new ImageDef();
+        def.setName(NAME);
+        def.setProjectRoot(Path.of("/work/cloned"));
+        var resolved = new LinkedHashMap<String, ImageDef>();
+        resolved.put(NAME, def);
+
+        assertEquals(0, new UpdateAllCommand().updateTemplates(incus, resolved, Map.of(NAME, def)));
+        assertEquals(0, update(incus), "a later update, outside the project");
+
+        verify(incus, never()).deviceAdd(anyString(), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), anyString(), any(String[].class));
+    }
+
     /** Runs {@code script} the way {@code su - agentuser -c} does: one bash command line. */
     private static int runAsLoginShell(String script, Path home) throws Exception {
         var pb = new ProcessBuilder("bash", "-c", script).redirectErrorStream(true);
