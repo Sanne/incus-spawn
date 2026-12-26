@@ -222,6 +222,30 @@ class TuiBackgroundRefreshTest {
         }
     }
 
+    /** The DNS repair runs once a session: one that ended in an Error says so and is tried again (#3663). */
+    @Test
+    void aDnsRepairThatEndsInAnErrorIsSaidAndTriedAgain() throws Exception {
+        var tui = openTui(new FakeIncusDaemon(), new ArrayList<>(), false);
+        var writes = new java.util.concurrent.atomic.AtomicInteger();
+        tui.incus = new IncusClient() {
+            @Override public Map<String, String> networkConfig(String network) {
+                return Map.of("ipv4.address", "10.0.0.1/24");
+            }
+            @Override public String networkConfigGet(String network, String key) {
+                writes.incrementAndGet();
+                throw new OutOfMemoryError("test");
+            }
+        };
+
+        for (int repair = 1; repair <= 2; repair++) {
+            int expected = repair;
+            tui.tryFixStaleDns(new dev.incusspawn.config.SpawnConfig());
+            Eventually.await("repair " + repair + " fails", () -> writes.get() == expected && !tui.dnsVerified);
+        }
+        var screen = TuiSnapshot.toText(TuiSnapshot.render(120, 24, tui::render));
+        assertTrue(screen.contains("Failed to update the bridge DNS overrides: java.lang.OutOfMemoryError"), screen);
+    }
+
     /** A refresh Incus failed leaves the rows as they were, so the listing cannot answer for what it missed. */
     @Test
     void theListingIsNotCurrentAfterARefreshIncusFailed() throws Exception {
