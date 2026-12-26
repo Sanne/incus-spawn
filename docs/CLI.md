@@ -96,7 +96,7 @@ Each of these runs one step alone and leaves the rest of the host as it is.
 `credentials` adds, renames or removes an account, as `isx account add` does with no name.
 `search-paths` adds template directories, and offers to fork the community templates.
 `code-directories` adds the directories that hold your repositories.
-`mcp` approves the templates an agent on this host may use, as `isx mcp setup` does.
+`mcp` approves the templates an agent on this host may use, as `isx mcp setup` does, and exits 1 when it could not save your answers.
 
 `podman`, on Linux, lets Podman and Docker run inside instances on a host whose AppArmor restricts user namespaces, as Ubuntu's does.
 It asks first, since lifting the restriction applies to every program on the host.
