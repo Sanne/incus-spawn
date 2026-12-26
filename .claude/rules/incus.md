@@ -237,7 +237,7 @@ Call `awaitReady()` (or the equivalent `waitUntilReady()` loop) for `LAUNCHED` w
 The `ALREADY_RUNNING` path does not probe Incus — that is `ensureRunning()`'s job, with its own recovery logic.
 
 **Instance readiness**: `IncusClient.waitForReady` is the only "wait until it answers exec" -- do not reintroduce a private copy (BuildCommand had one).
-Containers default to 30s, VMs to 120s; both are configurable via `ready-timeouts:` in config.yaml (`ReadyTimeoutsConfig`), loaded eagerly at `IncusClient` construction.
+Containers default to 30s, VMs to 120s; both are configurable via `ready-timeouts:` in config.yaml (`ReadyTimeoutsConfig`), taken from the config.yaml the flow already read (`IncusClient.readyTimeoutsFrom`) or read when first needed.
 Every caller passes the known `MachineType` (#953): builds pass `activeBuild.machineType()`, VM-only code passes `MachineType.VM`, and callers on existing instances pass `incus.machineType(name)`.
 The no-arg overload still learns the type dynamically, but callers should not rely on it -- Incus can return a non-exception failure for a VM whose agent is booting, bypassing the detection.
 For a VM it polls the console log for `VmAgentFailure` signatures and fails fast (after a 20s restart grace) with the matched lines (`VmAgentFailure`, reusable by a future `isx doctor` check).

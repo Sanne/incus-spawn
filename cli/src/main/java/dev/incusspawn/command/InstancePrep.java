@@ -6,7 +6,6 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
-import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
@@ -19,6 +18,7 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.GuiPassthrough;
 import dev.incusspawn.lifecycle.HostIntegration;
+import dev.incusspawn.lifecycle.HostReads;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.lifecycle.InstanceNetwork;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
@@ -26,7 +26,6 @@ import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.tool.ActionResolver;
-import dev.incusspawn.tool.ToolDefLoader;
 
 import java.util.function.BiConsumer;
 
@@ -36,18 +35,21 @@ import java.util.function.BiConsumer;
  */
 public class InstancePrep {
 
-    /** Prepared instance metadata alongside the leaf template it descends from and any bridge subnet diagnostic. */
+    /**
+     * Prepared instance metadata alongside the leaf template it descends from, any bridge subnet
+     * diagnostic, and config.yaml and the tools as the preparation read them.
+     */
     public record Prepared(String templateName, JqValue instance, String subnetDiagnostic,
-                           HostIntegration.Pending integrations, SpawnConfig config) {
+                           HostIntegration.Pending integrations, HostReads reads) {
         /**
-         * The resolver for this instance's tools and actions, on the config the preparation read:
-         * tools and templates come from its search paths, so {@code config.yaml} is not read again.
-         * The templates are loaded only when the instance's build record cannot answer.
+         * The resolver for this instance's tools and actions, on the config.yaml and the tools the
+         * preparation read: neither is read again (#3637). The templates come from the same search
+         * paths, and are loaded only when the instance's build record cannot answer.
          */
         ActionResolver resolver(IncusClient incus) {
-            var searchPaths = config.getSearchPaths();
-            return new ActionResolver(incus, new ToolDefLoader(searchPaths), RuntimeServices.toolSetups(),
-                    () -> ImageDef.loadAll(searchPaths, w -> {}), config);
+            var config = reads.config();
+            return new ActionResolver(incus, reads.tools(), RuntimeServices.toolSetups(),
+                    () -> ImageDef.loadAll(config.getSearchPaths(), w -> {}), config);
         }
 
         /**
@@ -99,7 +101,7 @@ public class InstancePrep {
         Prepared prepared;
         try {
             name = named(typed);
-            prepared = prepareWithInstance(incus, name, BuildOutput.bound(), holdIntegrations);
+            prepared = prepareWithInstance(incus, name, BuildOutput.bound(), holdIntegrations, HostReads.forActions());
         } catch (Refused e) {
             if (!e.reported()) reportRefusal(e.getMessage());
             return null;
@@ -169,12 +171,16 @@ public class InstancePrep {
         return prepareWithInstance(incus, name, out).templateName();
     }
 
-    /** {@link #prepare}, returning the leaf template and the instance metadata read once along the way. */
+    /**
+     * {@link #prepare}, returning the leaf template and the instance metadata read once along the way.
+     * Its {@link Prepared#reads} leave out a project's own tools, so they resolve no actions.
+     */
     public static Prepared prepareWithInstance(IncusClient incus, InstanceName name, Output out) {
-        return prepareWithInstance(incus, name, out, false);
+        return prepareWithInstance(incus, name, out, false, HostReads.forStart());
     }
 
-    private static Prepared prepareWithInstance(IncusClient incus, InstanceName name, Output out, boolean holdIntegrations) {
+    private static Prepared prepareWithInstance(IncusClient incus, InstanceName name, Output out, boolean holdIntegrations,
+                                                HostReads reads) {
         var instance = incus.instanceMetadataOrThrow(name.value());
         if (Jjq.isMissing(instance)) {
             throw noInstance(name.value());
@@ -196,7 +202,6 @@ public class InstancePrep {
 
         var networkMode = config.path(Metadata.NETWORK_MODE).asText("");
         var machineType = IncusClient.machineType(instance);
-        var spawnConfig = SpawnConfig.load();
         String subnetDiagnostic = null;
         if (!NetworkMode.AIRGAP.name().equals(networkMode)) {
             // Started first, they run beside the health check (#3377)
@@ -208,11 +213,11 @@ public class InstancePrep {
                 throw new Refused("the isx proxy is not ready to serve this instance; 'isx doctor' says why.", true);
             }
             subnetDiagnostic = hostChecks.warn(bridge);
-            instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner), bridge, spawnConfig);
+            instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner), bridge, reads);
         }
 
         boolean wasStopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
-        var ready = readyForShell(incus, name, instance, machineType, out, spawnConfig);
+        var ready = readyForShell(incus, name, instance, machineType, reads, out);
         if (!holdIntegrations) ready.integrations().finish(out);
         try {
             if (ready.started() != null) {
@@ -226,7 +231,7 @@ public class InstancePrep {
             ready.integrations().finish(out);
             throw e;
         }
-        return new Prepared(templateName, instance, subnetDiagnostic, ready.integrations(), spawnConfig);
+        return new Prepared(templateName, instance, subnetDiagnostic, ready.integrations(), reads);
     }
 
     /**
@@ -263,22 +268,19 @@ public class InstancePrep {
      */
     public static Ready readyForShell(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
-        return readyForShell(incus, name, instance, machineType, out, null);
+        return readyForShell(incus, name, instance, machineType, HostReads.forStart(), out);
     }
 
+    /** {@link #readyForShell(IncusClient, InstanceName, JqValue, MachineType, Output)} from the command's {@code reads}. */
     private static Ready readyForShell(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
-                                       Output out, SpawnConfig config) {
-        var started = InstanceLifecycle.ensureReady(incus, name, instance, machineType, out);
+                                       HostReads reads, Output out) {
+        var started = InstanceLifecycle.ensureReady(incus, name, instance, machineType, reads, out);
         // The host halves of its tools (#1720), beside the reconcile and the shell: nothing to
         // run once done, read from this instance, and only once it has started
         var integrations = HostIntegration.startedAllInBackground(incus, name, instance);
         try {
             // From the same read: what ensureReady writes is none of what the reconcile looks at
-            if (config != null) {
-                InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, config, out);
-            } else {
-                InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, out);
-            }
+            InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, reads.config(), out);
             ZmxSocketForward.ensureSymlink(name, out);
         } catch (RuntimeException | Error e) {
             integrations.finish(out);
@@ -314,24 +316,21 @@ public class InstancePrep {
      */
     public static JqValue repairBeforeUse(IncusClient incus, InstanceName name, JqValue instance,
                                           MachineType machineType, Notices out) {
-        return repairBeforeUse(incus, name, instance, machineType, out, BridgeRead.of(incus));
+        return repairBeforeUse(incus, name, instance, machineType, out, BridgeRead.of(incus), HostReads.forStart());
     }
 
-    /** @param bridge the flow's one read of the bridge, for resolv.conf's nameserver */
+    /**
+     * @param bridge the flow's one read of the bridge, for resolv.conf's nameserver
+     * @param reads  the flow's one read of config.yaml and the tools, for the CA check and its start
+     */
     static JqValue repairBeforeUse(IncusClient incus, InstanceName name, JqValue instance,
-                                   MachineType machineType, Notices out, BridgeRead bridge) {
-        return repairBeforeUse(incus, name, instance, machineType, out, bridge, null);
-    }
-
-    private static JqValue repairBeforeUse(IncusClient incus, InstanceName name, JqValue instance,
-                                           MachineType machineType, Notices out, BridgeRead bridge,
-                                           SpawnConfig config) {
+                                   MachineType machineType, Notices out, BridgeRead bridge, HostReads reads) {
         boolean stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         boolean mutated = false;
         if (stopped) {
             mutated = fixStaticIpMismatch(incus, name, instance, machineType, out, bridge);
         }
-        var started = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out, config);
+        var started = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out, reads);
         boolean resolvConfSet = false;
         if (started != null) {
             instance = started.instance();
@@ -393,7 +392,7 @@ public class InstancePrep {
     /** @param moved whether {@link #fixStaticIpMismatch} rewrote, or may have rewritten, the instance since {@code instance} was read */
     private static InstanceLifecycle.UseStart fixCaMismatch(IncusClient incus, InstanceName container, JqValue instance,
                                                             boolean stopped, boolean moved, MachineType machineType,
-                                                            Notices out, SpawnConfig config) {
+                                                            Notices out, HostReads reads) {
         // Ensure the container is running so we can push the cert
         InstanceLifecycle.UseStart started = null;
         if (stopped) {
@@ -401,8 +400,8 @@ public class InstancePrep {
             try (var ignored = out.output().header(TerminalText.format("Starting %s", container), null)) {
                 // A moved instance is started from a fresh read: the old one names the old address,
                 // which the readiness wait would pin SSH to
-                started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
-                        : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, out.output());
+                started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, reads, out.output())
+                        : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, reads, out.output());
                 if (started.instance() == null) {
                     started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container.value()), started.nameserver());
                 }
@@ -411,7 +410,7 @@ public class InstancePrep {
 
         // The start's own read of the instance, or the caller's read when already running
         var current = started != null ? started.instance() : instance;
-        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container.value(), current, config,
+        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container.value(), current, reads.config(),
                 warning -> out.output().warn(TerminalText.lines(warning)))) {
             out.repaired().accept(TerminalText.literal("Proxy certificate updated"),
                     TerminalText.format("%s trusts the proxy's current certificate now.", container));

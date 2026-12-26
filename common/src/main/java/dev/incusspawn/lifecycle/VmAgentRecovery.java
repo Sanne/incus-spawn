@@ -11,7 +11,6 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.VmAgentFailure;
 import dev.incusspawn.proxy.InstanceSecret;
-import dev.incusspawn.proxy.ProofToken;
 
 import java.util.HashMap;
 
@@ -43,6 +42,11 @@ public final class VmAgentRecovery {
 
     private VmAgentRecovery() {}
 
+    /** {@link #restartForAgent(IncusClient, InstanceName, HostReads, Output)} with reads of its own. */
+    public static void restartForAgent(IncusClient incus, InstanceName name, Output out) {
+        restartForAgent(incus, name, HostReads.forStart(), out);
+    }
+
     /**
      * Bring VM {@code name}'s unresponsive agent back, restarting the VM if that can help, and
      * wait until it answers; or throw saying why a restart would not help. Progress and warnings
@@ -51,8 +55,8 @@ public final class VmAgentRecovery {
      * <p>Under the instance's secret lock (#1065), as its restart gives it a new secret. After
      * waiting for another isx, which may have just restarted it, it asks the agent again first.
      */
-    public static void restartForAgent(IncusClient incus, InstanceName name, Output out) {
-        try (var lock = InstanceLifecycle.secretLock(incus, name.value(), MachineType.VM, "recovering " + name, out)) {
+    public static void restartForAgent(IncusClient incus, InstanceName name, HostReads reads, Output out) {
+        try (var lock = InstanceLifecycle.secretLock(incus, name.value(), MachineType.VM, "recovering " + name, reads, out)) {
             JqValue instance = null;
             if (lock.waited()) {
                 instance = incus.instanceMetadataOrThrow(name.value());
@@ -60,17 +64,17 @@ public final class VmAgentRecovery {
                 // A probe whose answer could not be read was run by the agent: no restart for it
                 if (!probe.agentDown()) {
                     if (probe.secretMissing()) {
-                        InstanceLifecycle.giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), out);
+                        InstanceLifecycle.giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), reads, out);
                     }
                     return;
                 }
             }
-            restartHeld(incus, name, instance, out);
+            restartHeld(incus, name, instance, reads, out);
         }
     }
 
     /** @param read the instance as read under the lock, or null to read it before the stop */
-    private static void restartHeld(IncusClient incus, InstanceName name, JqValue read, Output out) {
+    private static void restartHeld(IncusClient incus, InstanceName name, JqValue read, HostReads reads, Output out) {
         if (!incus.agentFailureLines(name.value()).isEmpty()) {
             // systemd may still be restarting the agent: waitForReady gives it that grace,
             // then reports the failure it logged.
@@ -93,7 +97,7 @@ public final class VmAgentRecovery {
         }
 
         try (var ignored = out.header(format("Restarting %s", name), literal("VM agent not responding"))) {
-            var declared = ProofToken.declaredInBackground();
+            var declared = reads.declaredInBackground();
             try {
                 incus.stop(name.value(), GRACEFUL_STOP_SECONDS);
             } catch (RuntimeException guestIgnoredShutdown) {

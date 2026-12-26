@@ -219,7 +219,9 @@ What this gives up: a host terminfo entry installed while the TUI runs, and a gu
 Two related savings on the same path: `GuiPassthrough.removeGui()` returns after one read when the instance has no GUI state (it used to rewrite devices and config and push two empty files on every branch) and folds device and config unsets into one update when GUI state is present, and the setup script polls for the network address every 50 ms rather than every 0.5 s, which was ~400 ms of idle time per branch.
 On the `isx shell`, `isx run` and `isx start` path, `InstancePrep.prepareWithInstance()` reads the instance and `config.yaml` once each, passing both through repairs, `readyForUse`, GUI health, `ShellPrep` and `ActionResolver`, only re-reading the instance if a repair or start mutated it.
 The tools and templates `isx shell` and `isx run` resolve actions from are found through that config's search paths, so entering a running instance reads the file once.
-Starting a stopped one reads it again, for the proofs the start delivers and for how long to wait until the guest is ready.
+Starting a stopped one takes the proofs it delivers, and how long to wait until the guest is ready, from the same read and the same scan of the tool directories (`HostReads`, #3637).
+A command that waited for another isx to let go of the instance reads both again, since that wait can last minutes.
+`isx start` and `isx mcp` never read a project's own tools, and a shell's proofs take only the trusted definition of each name, so the directory isx runs from does not decide what an instance is given.
 What reading it before the start gives up: an account changed in another terminal while a stopped instance starts is not seen by this shell's account reconcile, so Git in the instance keeps the old author until the next `isx shell`, while the proxy already uses the new account's token.
 The CA check has the same window: an instance started while `host-ca: propagate` is turned off elsewhere keeps the host's CAs until its next use.
 `isx branch` accepts the same window.
@@ -265,7 +267,7 @@ What this gives up: work moved off the path reports later, so its messages come 
 Code that overlaps the start is harder to reason about than code that runs in sequence, and needs a test for the order it no longer guarantees.
 A feature that would be one line before the start costs more to write this way.
 
-`InstanceLifecycleRequestBudgetTest` pins the Incus requests of these flows, `BranchReadsConfigOnceTest` the reads of config.yaml and the tool scans, and `bench/cli.sh`, `bench/trace-branch.sh` and `bench/claude-start.sh` measure the wait against a real Incus.
+`InstanceLifecycleRequestBudgetTest` pins the Incus requests of these flows, `BranchReadsConfigOnceTest`, `ShellReadsConfigOnceTest` and `StartReadsConfigOnceTest` the reads of config.yaml and the tool scans, and `bench/cli.sh`, `bench/trace-branch.sh` and `bench/claude-start.sh` measure the wait against a real Incus.
 The measurements are in docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and "Claude Code's first screen".
 
 ## Resource Limits (Adaptive)

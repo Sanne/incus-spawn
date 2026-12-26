@@ -186,7 +186,7 @@ public class BranchCommand extends BaseCommand {
         var shellPrep = created.prefetched().toShellPrep();
         // The tools preflight read, so the branch does not scan their directories again (#3374)
         var resolver = new ActionResolver(incus, preflight.tools(),
-                RuntimeServices.toolSetups(), preflight.defs());
+                RuntimeServices.toolSetups(), preflight::defs, preflight.settings());
         if (!shell) {
             var defaultCmd = resolver.defaultCommandForBranch(preflight.template(), preflight.sourceInstance());
             if (defaultCmd != null) {

@@ -31,7 +31,7 @@ import static org.mockito.Mockito.mockStatic;
 
 /**
  * Into a running instance, {@code isx shell} and {@code isx run} read {@code config.yaml} once, in
- * the preparation (a start reads it again, design/instances.md): the
+ * the preparation ({@link StartReadsConfigOnceTest} has the start of a stopped one): the
  * tools and templates their menu and actions come from are found through that read's search paths.
  * The template and its tool are defined only in a search path, so a resolver that lost it finds no
  * action. Everything runs but the shell itself, which needs a terminal.

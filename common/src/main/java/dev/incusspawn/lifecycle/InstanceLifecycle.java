@@ -352,16 +352,8 @@ public final class InstanceLifecycle {
 
     /**
      * As above, from the instance as the caller already read it -- the shell path's, which would
-     * otherwise read it again. Its account pins, stamps and network mode are all this looks at.
-     */
-    public static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, JqValue instance,
-                                                          Output out) {
-        return reconcileAccountIdentities(incus, name, instance, SpawnConfig.load(), null, out);
-    }
-
-    /**
-     * As above, reusing a {@link SpawnConfig} the caller already loaded so interactive prep reads
-     * {@code config.yaml} once.
+     * otherwise read it again -- and config.yaml as it read that. The instance's account pins,
+     * stamps and network mode are all this looks at.
      */
     public static List<String> reconcileAccountIdentities(IncusClient incus, InstanceName name, JqValue instance,
                                                           SpawnConfig config, Output out) {
@@ -658,9 +650,10 @@ public final class InstanceLifecycle {
      * that owns the terminal (the TUI) can route them.
      *
      * @param instance the instance as read, for its status and the pending mark
+     * @param reads    the command's one read of config.yaml and the tools, for a secret it gives
      */
     public static JqValue ensureReady(IncusClient incus, InstanceName name, JqValue instance,
-                                      MachineType machineType, Output out) {
+                                      MachineType machineType, HostReads reads, Output out) {
         var stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         // A running instance too: one branched before #1137 and restarted outside isx runs unrestricted
         if (!stopped) enforceNetworkMode(incus, name, instance, out);
@@ -668,21 +661,21 @@ public final class InstanceLifecycle {
         if (stopped) {
             // A header, as every multi-step operation has: the start's own steps go under it
             try (var ignored = out.header(format("Starting %s", name), null)) {
-                started = startForUse(incus, name, instance, machineType, out);
+                started = startForUseReporting(incus, name, instance, machineType, reads, out).instance();
             }
         } else if (machineType == MachineType.VM) {
             // QEMU may reboot a VM in place, which changes nothing the host can see: only the
             // guest can tell, so the agent probe asks it on the way, for no request of its own
             var probe = probeAgent(incus, name, instance, out);
             if (probe.agentDown()) {
-                VmAgentRecovery.restartForAgent(incus, name, out);
+                VmAgentRecovery.restartForAgent(incus, name, reads, out);
             } else if (probe.secretMissing()) {
-                giveSecretToThisBoot(incus, name, instance, MachineType.VM, out);
+                giveSecretToThisBoot(incus, name, instance, MachineType.VM, reads, out);
             }
         } else {
             // Every container reboot is a start: the instance already read says which boot it is.
             // The step isx mcp and a plain ssh take too (#1975)
-            giveSecretIfMissing(incus, name, instance, out);
+            giveSecretIfMissing(incus, name, instance, reads, out);
         }
         // Only a VM is ever marked
         if (instance.path("config").has(Metadata.NETWORK_PUSH_PENDING)) {
@@ -690,6 +683,11 @@ public final class InstanceLifecycle {
                     out);
         }
         return started;
+    }
+
+    /** {@link #ensureReady(IncusClient, InstanceName, JqValue, MachineType, HostReads, Output)} with reads of its own. */
+    public static JqValue ensureReady(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType, Output out) {
+        return ensureReady(incus, name, instance, machineType, HostReads.forStart(), out);
     }
 
     /**
@@ -709,13 +707,13 @@ public final class InstanceLifecycle {
      */
     public static JqValue startForUse(IncusClient incus, InstanceName name, MachineType machineType,
                                        Output out) {
-        return startForUseReporting(incus, name, machineType, out).instance();
+        return startForUseReporting(incus, name, machineType, HostReads.forStart(), out).instance();
     }
 
     /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)}, with the stopped instance already read. */
     public static JqValue startForUse(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
                                       Output out) {
-        return startForUseReporting(incus, name, instance, machineType, out).instance();
+        return startForUseReporting(incus, name, instance, machineType, HostReads.forStart(), out).instance();
     }
 
     /**
@@ -728,28 +726,28 @@ public final class InstanceLifecycle {
      */
     public record UseStart(JqValue instance, String nameserver) {}
 
-    /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)}, saying what the start did. */
+    /** {@link #startForUse(IncusClient, InstanceName, MachineType, Output)} from the command's {@code reads}, saying what the start did. */
     public static UseStart startForUseReporting(IncusClient incus, InstanceName name, MachineType machineType,
-                                                Output out) {
-        try (var ignored = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
+                                                HostReads reads, Output out) {
+        try (var ignored = secretLock(incus, name.value(), machineType, "starting " + name, reads, out)) {
             // Read under the lock, so a start another isx made while this one waited is seen
             var instance = incus.instanceMetadata(name.value());
-            return isRunning(instance) ? alreadyRunning(incus, name, instance, machineType, out)
-                    : startHeld(incus, name, instance, machineType, out);
+            return isRunning(instance) ? alreadyRunning(incus, name, instance, machineType, reads, out)
+                    : startHeld(incus, name, instance, machineType, reads, out);
         }
     }
 
-    /** {@link #startForUse(IncusClient, InstanceName, JqValue, MachineType, Output)}, saying what the start did. */
+    /** {@link #startForUse(IncusClient, InstanceName, JqValue, MachineType, Output)} from the command's {@code reads}, saying what the start did. */
     public static UseStart startForUseReporting(IncusClient incus, InstanceName name, JqValue instance,
-                                                MachineType machineType, Output out) {
-        try (var lock = secretLock(incus, name.value(), machineType, "starting " + name, out)) {
+                                                MachineType machineType, HostReads reads, Output out) {
+        try (var lock = secretLock(incus, name.value(), machineType, "starting " + name, reads, out)) {
             // The read predates the wait: the holder may have started it, and a second start
             // would replace the secret it just delivered, then fail on a running instance
             if (lock.waited()) {
                 instance = incus.instanceMetadata(name.value());
-                if (isRunning(instance)) return alreadyRunning(incus, name, instance, machineType, out);
+                if (isRunning(instance)) return alreadyRunning(incus, name, instance, machineType, reads, out);
             }
-            return startHeld(incus, name, instance, machineType, out);
+            return startHeld(incus, name, instance, machineType, reads, out);
         }
     }
 
@@ -761,8 +759,8 @@ public final class InstanceLifecycle {
      * @return {@code instance}, for the caller to reuse, with no readiness exec run
      */
     private static UseStart alreadyRunning(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
-                                           Output out) {
-        giveSecretIfStillNeeded(incus, name, instance, machineType, out);
+                                           HostReads reads, Output out) {
+        giveSecretIfStillNeeded(incus, name, instance, machineType, reads, out);
         return new UseStart(instance, null);
     }
 
@@ -777,6 +775,12 @@ public final class InstanceLifecycle {
      *         that ran in the guest and could not be read (warned), and otherwise whether it holds it
      */
     public static BootSecret giveSecretIfMissing(IncusClient incus, InstanceName name, JqValue instance, Output out) {
+        return giveSecretIfMissing(incus, name, instance, HostReads.forStart(), out);
+    }
+
+    /** {@link #giveSecretIfMissing(IncusClient, InstanceName, JqValue, Output)} from the command's {@code reads}. */
+    private static BootSecret giveSecretIfMissing(IncusClient incus, InstanceName name, JqValue instance, HostReads reads,
+                                                  Output out) {
         if (!isRunning(instance)) return BootSecret.NOT_HELD;
         var machineType = IncusClient.machineType(instance);
         if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return BootSecret.HELD;
@@ -787,7 +791,7 @@ public final class InstanceLifecycle {
             if (!probe.answered()) return BootSecret.NOT_HELD;
             if (!probe.secretMissing()) return BootSecret.HELD;
         }
-        return giveSecretToThisBoot(incus, name, instance, machineType, out);
+        return giveSecretToThisBoot(incus, name, instance, machineType, reads, out);
     }
 
     /** What {@link #giveSecretIfMissing} found of a running instance's boot. */
@@ -820,13 +824,13 @@ public final class InstanceLifecycle {
      * @return what isx can tell of the boot's secret now
      */
     private static BootSecret giveSecretToThisBoot(IncusClient incus, InstanceName name, JqValue instance,
-                                                MachineType machineType, Output out) {
-        try (var lock = secretLock(incus, name.value(), machineType, "giving " + name + " a new secret", out)) {
+                                                MachineType machineType, HostReads reads, Output out) {
+        try (var lock = secretLock(incus, name.value(), machineType, "giving " + name + " a new secret", reads, out)) {
             if (lock.waited()) {
-                return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name.value()), machineType, out);
+                return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name.value()), machineType, reads, out);
             }
             return deliver(incus, name, instance, machineType == MachineType.VM ? null : bootOf(instance),
-                    Metadata.isMcpCaller(instance), out);
+                    Metadata.isMcpCaller(instance), reads, out);
         } catch (HostLock.HostLockException | IncusException e) {
             // The wait or the re-read after it; a nesting bug (already held by this thread) still throws
             out.warn(secretNotGiven(name, e.getMessage()), secretNotGivenAdvice(name));
@@ -844,17 +848,17 @@ public final class InstanceLifecycle {
      *         that ran in the guest and could not be read (warned)
      */
     private static BootSecret giveSecretIfStillNeeded(IncusClient incus, InstanceName name, JqValue instance,
-                                                      MachineType machineType, Output out) {
+                                                      MachineType machineType, HostReads reads, Output out) {
         if (!isRunning(instance)) return BootSecret.NOT_HELD;
         if (machineType == MachineType.VM) {
             var probe = probeAgent(incus, name, instance, out);
             if (probe.inconclusive()) return BootSecret.UNREAD;
             if (!probe.answered()) return BootSecret.NOT_HELD;
             return probe.secretMissing()
-                    ? deliver(incus, name, instance, null, Metadata.isMcpCaller(instance), out) : BootSecret.HELD;
+                    ? deliver(incus, name, instance, null, Metadata.isMcpCaller(instance), reads, out) : BootSecret.HELD;
         }
         return secretRecordedForBoot(instance)
-                ? BootSecret.HELD : deliver(incus, name, instance, bootOf(instance), Metadata.isMcpCaller(instance), out);
+                ? BootSecret.HELD : deliver(incus, name, instance, bootOf(instance), Metadata.isMcpCaller(instance), reads, out);
     }
 
     private static boolean isRunning(JqValue instance) {
@@ -905,6 +909,18 @@ public final class InstanceLifecycle {
     }
 
     /**
+     * {@link #secretLock} for a holder that gives the instance a secret from {@code reads}, which
+     * also hold the ready timeouts its bound is made of. After a wait they are read again: the lock
+     * may have been held for minutes.
+     */
+    static HostLock secretLock(IncusClient incus, String name, MachineType machineType, String activity, HostReads reads, Output out) {
+        reads.giveReadyTimeouts(incus);
+        var lock = secretLock(incus, name, machineType, activity, out);
+        if (lock.waited()) reads.readAgain();
+        return lock;
+    }
+
+    /**
      * What a {@link #secretLock} holder may give Incus besides the ready wait: 30 s to stop or
      * restart ({@link IncusClient#stop(String)}, {@link IncusClient#restart}, a forced stop), then
      * 30 s to start ({@link IncusClient#start}).
@@ -916,8 +932,8 @@ public final class InstanceLifecycle {
 
     /** {@link #startForUse}, with its {@link #secretLock} held. */
     private static UseStart startHeld(IncusClient incus, InstanceName name, JqValue instance, MachineType machineType,
-                                      Output out) {
-        var declared = ProofToken.declaredInBackground();
+                                      HostReads reads, Output out) {
+        var declared = reads.declaredInBackground();
         var secret = ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
             prepareForStart(incus, name, instance, out);
             // A VM branched or built before #1238 still has Secure Boot on: it goes in the write the
@@ -1070,18 +1086,19 @@ public final class InstanceLifecycle {
     public static void restartForUse(IncusClient incus, InstanceName name, MachineType machineType,
                                      boolean mcpCaller, JqValue instance, Output out) {
         // A restart is asked for: no re-check after a wait, just not in the middle of another's delivery
-        try (var lock = secretLock(incus, name.value(), machineType, "restarting " + name, out)) {
+        var reads = HostReads.forStart();
+        try (var lock = secretLock(incus, name.value(), machineType, "restarting " + name, reads, out)) {
             // Still restarted, but from what the holder left rather than the listing from before it
             if (lock.waited()) {
                 instance = incus.instanceMetadataOrThrow(name.value());
                 mcpCaller = Metadata.isMcpCaller(instance);
             }
-            restartHeld(incus, name, machineType, mcpCaller, instance, out);
+            restartHeld(incus, name, machineType, mcpCaller, instance, reads, out);
         }
     }
 
     private static void restartHeld(IncusClient incus, InstanceName name, MachineType machineType,
-                                    boolean mcpCaller, JqValue instance, Output out) {
+                                    boolean mcpCaller, JqValue instance, HostReads reads, Output out) {
         if (NetworkMode.isAirgapped(instance)) {
             // Stopped and started as any start for use, from a read after the stop rather than the
             // listing: a network device a profile gained is masked while the instance is down, which
@@ -1089,13 +1106,13 @@ public final class InstanceLifecycle {
             // one restart buys little here.
             AirgapGuard.refusePassthrough(name.value(), instance);
             ZmxSocketForward.aroundStop(name, () -> incus.stop(name.value()));
-            startHeld(incus, name, incus.instanceMetadata(name.value()), machineType, out);
+            startHeld(incus, name, incus.instanceMetadata(name.value()), machineType, reads, out);
             return;
         }
         // Before, not after: once the restart returns the guest is booting, when Incus API calls
         // contend with it. A restart that then fails leaves a guest whose secret no longer
         // matches, which is refused -- the safe way for it to go wrong.
-        var declared = ProofToken.declaredInBackground();
+        var declared = reads.declaredInBackground();
         // To the caller's output: the TUI's log, since it owns the terminal here; a refusal throws, which it reports
         var secret = ProxyOnlyAcl.explaining(incus, name.value(), instance, () -> {
             enforceNetworkMode(incus, name, instance, out);
@@ -1320,8 +1337,8 @@ public final class InstanceLifecycle {
      * @return whether the guest kept the secret; on false, why was warned
      */
     static boolean giveSecretHeld(IncusClient incus, InstanceName name, JqValue instance, String bootedAt,
-                                  boolean mcpCaller, Output out) {
-        return deliver(incus, name, instance, bootedAt, mcpCaller, out) == BootSecret.HELD;
+                                  boolean mcpCaller, HostReads reads, Output out) {
+        return deliver(incus, name, instance, bootedAt, mcpCaller, reads, out) == BootSecret.HELD;
     }
 
     /**
@@ -1330,13 +1347,13 @@ public final class InstanceLifecycle {
      * wait that out again on its next call.
      */
     private static BootSecret deliver(IncusClient incus, InstanceName name, JqValue instance, String bootedAt,
-                                      boolean mcpCaller, Output out) {
+                                      boolean mcpCaller, HostReads reads, Output out) {
         // The same boot isx did not make may hold its zmx mount over a directory the host lost (#2915)
         if (bootedAt != null && bootedWithoutIsx(instance, bootedAt)) remountZmx(incus, name, instance, out);
         String failure;
         var found = BootSecret.NOT_HELD;
         try {
-            var declared = ProofToken.declaredInBackground();
+            var declared = reads.declaredInBackground();
             var secret = rotateInstanceSecret(incus, name.value(), instance,
                     bootedAt == null ? Map.of() : Map.of(Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt)),
                     declared.join());
