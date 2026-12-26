@@ -2,6 +2,7 @@ package dev.incusspawn;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.yaml.JqYaml;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -25,7 +26,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * on a PR that changes one. So a file with a use must be one of the item's files, or a new workflow
  * would be verified by nothing, and every action used must be a member, or the watch would fail.
  * A local action ({@code ./}) and a {@code docker://} image are not a repository's action.
+ * <p>
+ * Tagged since a change to {@code pages.yml} alone runs only the docs gates.
  */
+@Tag("docs")
 class WorkflowActionsPinnedTest {
 
     private static final Path ROOT = Path.of("..");
@@ -38,6 +42,9 @@ class WorkflowActionsPinnedTest {
     private static final Pattern PINNED = Pattern.compile(
             "([A-Za-z0-9-]+/[A-Za-z0-9._-]+)(?:/[A-Za-z0-9._/-]+)?@[0-9a-f]{40}");
     private static final Pattern TAG_COMMENT = Pattern.compile("\\s+#\\s+v[0-9]+(?:\\.[0-9]+)+\\s*");
+
+    private static final Pattern EXACT_VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
+    private static final Pattern INSTANT = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z");
 
     private record Use(String file, int line, String ref, String rest) {}
 
@@ -73,6 +80,35 @@ class WorkflowActionsPinnedTest {
         }
         assertEquals(List.of(), offenders, "pin each action to the commit its release tag names, as "
                 + "owner/repo@<sha> # vX.Y.Z (git ls-remote --tags https://github.com/<owner>/<repo>)");
+    }
+
+    /**
+     * The pinned {@code wrangler-action} installs wrangler from npm beside the Cloudflare token, the
+     * newest 4.x unless told a version (#3804), and wrangler's dependencies float unless npm is given
+     * a cutoff date.
+     */
+    @Test
+    void everyWranglerActionPinsTheWranglerItInstalls() throws IOException {
+        var offenders = new ArrayList<String>();
+        int seen = 0;
+        try (var files = Files.list(GITHUB.resolve("workflows"))) {
+            for (var file : files.filter(f -> YAML_FILE.matcher(f.getFileName().toString()).matches()).sorted().toList()) {
+                for (var job : JqYaml.parse(Files.readString(file)).path("jobs").asMap().values()) {
+                    if (!job.path("steps").isArray()) continue;
+                    for (var step : job.path("steps").asList()) {
+                        if (!step.pathText("uses", "").startsWith("cloudflare/wrangler-action@")) continue;
+                        seen++;
+                        if (!EXACT_VERSION.matcher(step.path("with").pathText("wranglerVersion", "")).matches()
+                                || !INSTANT.matcher(step.path("env").pathText("npm_config_before", "")).matches()) {
+                            offenders.add(file.getFileName() + ": " + step.pathText("name", "?"));
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(seen > 0, "no wrangler-action step found");
+        assertEquals(List.of(), offenders, "give each wrangler-action step an exact wranglerVersion and an "
+                + "npm_config_before date, or npm chooses what runs beside the Cloudflare token");
     }
 
     @Test
