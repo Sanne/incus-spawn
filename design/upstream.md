@@ -328,6 +328,16 @@ The issue's table is the one the run that opened it saw; `upstream.sh releases g
 The six-hourly run plans it like every item until the weekly run of build-side families exists.
 incus-spawn-images pins its own Actions the same way, by hand, until its watch (#2210, the siblings) reads them.
 
+**What an action downloads is pinned beside it** (#3804).
+`wrangler-action` installs wrangler from npm when it runs, by default the newest release of its major, so the commit pin alone let npm choose what runs with the Cloudflare token.
+Each deploy step therefore sets an exact `wranglerVersion`, and `npm_config_before`, a date after which npm takes no published version.
+The date is there for wrangler's dependencies, some of which are ranges that a version pin leaves open.
+The two move together, since npm refuses a wrangler published after the date and the deploy fails.
+Nothing watches them: a box moves both, in every step alike, when it writes an Actions bump that moves `wrangler-action`, or when a deploy needs a newer wrangler.
+What this gives up: a wrangler fix waits for that bump.
+npm's registry is still trusted to serve the same files for a version, since no checksum is kept here.
+A committed lockfile would hold the checksums, but `preview-deploy.yml` would have to check out the repository beside the token to read it.
+
 ## The maven-central source type
 
 A version the poms pin, of an artifact on Maven Central, is watched by a `maven-central` item (#2210): the build plugins and assertj, aesh, jjq and json-schema-validator.

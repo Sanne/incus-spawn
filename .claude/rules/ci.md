@@ -187,6 +187,7 @@ A job that changes state other jobs or the agent runner read, such as the System
 A `uses:` of a repository's action is `owner/repo[/path]@<40 hex> # vX.Y.Z`, never a tag, which can be moved to other code.
 `WorkflowActionsPinnedTest` fails a tag, a missing tag comment, a file with a use that the manifest's `github-actions` item does not list, and an action that is not one of its members.
 The watch opens one issue when a member has a newer release; a box writes the bump with `upstream/engine/upstream.sh apply github-actions <version>`, and `upstream-verify` re-reads each tag.
+A `wrangler-action` step also sets an exact `wranglerVersion` and an `npm_config_before` date, moved together by hand with a bump of that action (#3804).
 A new action is added as a member, its file to the item's `files`, and its commit taken from `git ls-remote --tags`, never from a log.
 `upstream-verify` reads the item's `files` from `main`'s manifest, so a new file that will hold a member's only uses is listed in a PR merged before the one that moves them there (#2873).
 

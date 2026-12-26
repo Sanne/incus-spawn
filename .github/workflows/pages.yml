@@ -48,7 +48,12 @@ jobs:
       # A branch named after the project's production branch deploys to production.
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        env:
+          # npm takes no version published after this, so wrangler's own dependencies stay put too.
+          # It moves together with wranglerVersion (design/upstream.md "The github-action source type").
+          npm_config_before: '2026-12-23T00:00:00Z'
         with:
+          wranglerVersion: '4.177.0'
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy _site --project-name=isx --branch=main
