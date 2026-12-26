@@ -355,6 +355,20 @@ class McpInitFlowTest {
         assertTrue(out.contains("Approved templates saved\ntpl-minimal, tpl-agent-java."), "it lists what the file now approves: " + out);
     }
 
+    /** #3769: a No to a template approved meanwhile changes nothing, so the step says that agents may use it. */
+    @Test
+    void anApprovalAddedDuringTheQuestionsIsListedWhenNoAnswerChangesOne() throws Exception {
+        var host = new Host();
+        host.register();
+        seedMcp("templates: [tpl-agent]\n");
+        var edited = "templates: [tpl-agent, tpl-agent-java]\n";
+        host.editedMeanwhile = edited;
+        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "y", "n")));
+        assertMcpUnchanged(edited);
+        assertFalse(out.contains("stay as they were"), out);
+        assertTrue(out.contains("Approved templates now:\ntpl-agent, tpl-agent-java."), out);
+    }
+
     /** #3769: the limits of a file that cannot be read are not replaced by those read before the questions. */
     @Test
     void anEditThatLeavesTheFileInvalidIsReportedAndNothingIsSaved() throws Exception {

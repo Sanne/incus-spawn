@@ -425,7 +425,7 @@ A save applies the approvals the person changed to the file as it is then, read 
 So a limit edited while the questions waited stays, and a template removed meanwhile is not approved again unless this run approved it anew.
 That is the file's only writer, and it takes the change rather than a loaded policy, so no caller can write an old copy back.
 What it gives up: an editor takes no lock, so an edit saved in the instant between the read and the rename is still lost; and a template approved in the file meanwhile stays approved, even when the person answered No to it here, since the answer changed nothing they were shown.
-The step lists the approvals the file holds after the save, so the person sees both.
+The step lists the approvals the file holds after the save, and after answers that changed none when they are no longer those it showed, so the person sees both.
 `isx mcp setup` runs that step alone (#2077), so an agent-driven install (#2072) can end by handing the person this one step instead of all of `isx init`.
 The step offers every template that installs a coding agent (`ToolSetup.codingAgent()`), not only those `delegate` can run (#2178).
 The agent-driven install builds a template with the installing agent in it, whichever agent that is, and the person must be able to approve it.

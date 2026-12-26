@@ -4450,7 +4450,7 @@ public class InitCommand extends BaseCommand {
         var approve = chosen.stream().filter(n -> !approved.contains(n)).toList();
         var withdraw = candidates.stream().filter(n -> approved.contains(n) && !chosen.contains(n)).toList();
         if (approve.isEmpty() && withdraw.isEmpty()) {
-            BuildOutput.step("The approved templates stay as they were.");
+            sayApprovalsKept(approved);
         } else {
             List<String> updated;
             try {
@@ -4470,6 +4470,27 @@ public class InitCommand extends BaseCommand {
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
                 Lines.WIDTH - 2).forEach(l -> BuildOutput.stepNote(line(l)));
+    }
+
+    /**
+     * No answer changed an approval: says so, or what mcp.yaml approves now when it was edited since
+     * {@code shown} was read, so a No is never followed by silence about a template it approves (#3769).
+     */
+    private static void sayApprovalsKept(List<String> shown) {
+        List<String> now;
+        try {
+            now = McpConfig.load().templates();
+        } catch (McpConfig.Invalid e) {
+            BuildOutput.warn(format("%s.", lines(failure(e))), literal("Fix it, then run '" + MCP_SETUP_COMMAND + "'."));
+            return;
+        }
+        if (Set.copyOf(now).equals(Set.copyOf(shown))) {
+            BuildOutput.step("The approved templates stay as they were.");
+        } else if (now.isEmpty()) {
+            BuildOutput.step("mcp.yaml changed meanwhile: it approves no template now.");
+        } else {
+            sayTemplates(literal("mcp.yaml changed meanwhile. Approved templates now:"), now);
+        }
     }
 
     /**
