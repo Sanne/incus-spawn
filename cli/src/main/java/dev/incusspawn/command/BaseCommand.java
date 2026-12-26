@@ -26,6 +26,9 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw e;
+        } catch (RemovedAtExit.Exiting e) {
+            // Interrupted, which the exit hook has said: no failure of the command
+            return CommandResult.valueOf(130);
         } catch (Exception e) {
             BuildOutput.abandonStep();
             BuildOutput.error(lines(failure(e)));

@@ -126,6 +126,8 @@ class WorkshopLaunch {
     final WorkshopNextSteps nextSteps = new WorkshopNextSteps();
     /** The id Incus gave this workshop's instance: tells it from a copy once the session that recorded it is removed; null when not read. */
     String instanceId;
+    /** What an exit of isx removes while the workshop is set up; null once its agent opens, and on a resume. */
+    private WorkshopSetup setup;
 
     WorkshopLaunch(StagingStore store, Prompts prompts) {
         this.store = store;
@@ -220,10 +222,12 @@ class WorkshopLaunch {
                     List.of(), true, stamps, false);
             var preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), this::askForMissing, sourceInstance);
             try (var block = BuildOutput.branchHeader(instance.shown(), source.shown())) {
-                BranchFlow.create(incus, preflight);
+                branching(copied -> BranchFlow.create(incus, preflight, copied));
                 block.success(format("%s ready", instance));
             }
             return true;
+        } catch (RemovedAtExit.Exiting e) {
+            throw e;
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(lines(BaseCommand.failure(e)));
             return false;
@@ -231,6 +235,23 @@ class WorkshopLaunch {
             BuildOutput.error(lines(BaseCommand.failure(e)));
             return false;
         }
+    }
+
+    /** Runs {@code create}, the branch after its last question, as part of the setup an exit of isx undoes ({@link WorkshopSetup#branching}). */
+    final void branching(java.util.function.Consumer<Runnable> create) {
+        setup.branching(create);
+    }
+
+    /**
+     * The setup is over, or failed and is told of: from here on an exit of isx leaves the instance
+     * and its session.
+     *
+     * @throws RemovedAtExit.Exiting if isx is exiting, once what was made is removed
+     */
+    final void setupOver() {
+        if (setup == null) return;
+        setup.close();
+        setup = null;
     }
 
     /** Runs {@code script} as the agent in {@code instance}, {@code stdin} on its input; null when it exited 0, else why not. */
@@ -268,6 +289,7 @@ class WorkshopLaunch {
         if (prepared == null) return false;
         var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(), RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));
         var prep = prepared.shell(resolver, instance.value()).prep().withCommandOnly(command);
+        setupOver();
         BuildOutput.step(format("Connecting to %s", instance));
         ZmxSocketForward.interactiveShell(incus, instance, "agentuser", prep, ShellMenu.NONE);
         return true;
@@ -325,6 +347,14 @@ class WorkshopLaunch {
         } catch (IOException | RuntimeException e) {
             return Standing.HELD;
         }
+    }
+
+    /**
+     * Destroys {@code instance} when it holds {@code session}; whether none that does is left. By
+     * its name and stamp: a copy a person makes has another name.
+     */
+    boolean destroyUnused(String instance, String session) {
+        return !WorkshopDiscard.holdsSession(incus(), instance, session, null) || destroy(instance);
     }
 
     /** Whether another isx process holds {@code instance}'s lock, as one destroying it does. */
@@ -473,16 +503,21 @@ class WorkshopLaunch {
         // Held until this process ends, however it ends: what says a kept session from an open one (#3478)
         try (var open = store.open(session)) {
             return endingWithNextSteps(() -> launch(options, chosenTarget, session, instance, source, chosenRepo, chosenTier, config));
+        } finally {
+            // However it ended: the TUI goes on after it, and its exit must remove nothing
+            setupOver();
         }
     }
 
     /** Makes {@code session} and its instance, readies it, and gives the person its agent. */
     private int launch(Options options, Target target, String session, InstanceName instance, Source source, WorkshopRepo.Choice repo,
                        ReadTier tier, SpawnConfig config) throws IOException {
-        store.createSession(session, tier, instance.value(), source.template(), repo == null ? null : repo.label(),
-                source.agent().tool, repo == null ? null : repo.dir());
+        setup = WorkshopSetup.of(store, session, instance.shown(), () -> destroyUnused(instance.value(), session), bundleFile(instance.value()));
+        setup.makeSession(() -> store.createSession(session, tier, instance.value(), source.template(), repo == null ? null : repo.label(),
+                source.agent().tool, repo == null ? null : repo.dir()));
         if (target != null && !target.reads().isEmpty()) store.approveReads(session, target.reads());
         if (!branch(InstanceName.of(source.template()), instance, session, target == null ? null : target.name())) {
+            setupOver();
             store.discardSession(session);
             return 1;
         }
@@ -493,6 +528,7 @@ class WorkshopLaunch {
                 store.recordInstance(session, instance.value(), instanceId);
             } catch (NoSuchFileException e) {
                 if (store.load(session).isPresent()) throw e;
+                setupOver();
                 // Discarded in another terminal while the branch ran, which found no instance to destroy
                 sessionRemoved(session, instance);
                 return 0;
@@ -523,6 +559,7 @@ class WorkshopLaunch {
             }
             return converse(session, instance, cd, source.agent(), command);
         } catch (IOException | RuntimeException e) {
+            setupOver();
             // The instance and its session outlive the failure: say how to come back to them or end them
             keptNote(instance, session);
             throw e;
@@ -668,6 +705,7 @@ class WorkshopLaunch {
 
     /** Says where the workshop stands once its instance could not be readied; the exit code. */
     private int notReadied(String session, InstanceName instance) throws IOException {
+        setupOver();
         switch (standing(instance.value(), session)) {
             case GONE -> gone(session, instance);
             case ENDING -> endedElsewhere(session, instance);
@@ -1600,6 +1638,11 @@ class WorkshopLaunch {
         }
     }
 
+    /** Where the host keeps the bundle of a checkout's commits while {@code instance} clones it. */
+    private Path bundleFile(String instance) {
+        return store.stagingRoot().resolve("bundles").resolve(instance + ".bundle");
+    }
+
     /** Clones {@code repo} into the instance's {@code ~/workspace}; whether it is there. A failure is warned of. */
     boolean handOver(String instance, WorkshopRepo.Choice repo) throws IOException {
         var script = WorkshopRepo.guestScript(repo);
@@ -1611,8 +1654,8 @@ class WorkshopLaunch {
             }
             case WorkshopRepo.Snapshot snapshot -> {
                 BuildOutput.stepStart(format("Copying the commits of %s", line(snapshot.checkout().toString())));
-                var dir = OwnDirectory.createPrivate(store.stagingRoot().resolve("bundles"));
-                var file = dir.resolve(instance + ".bundle");
+                var file = bundleFile(instance);
+                var dir = OwnDirectory.createPrivate(file.getParent());
                 try {
                     failure = bundle(snapshot, file);
                     if (failure == null) {

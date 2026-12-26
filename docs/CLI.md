@@ -984,7 +984,8 @@ When you exit the agent, the review opens as before.
 It takes the instance's name, such as `workshop-7147cfe2`, or the start of the session's id, and no other option.
 isx refuses to resume a workshop that is open in another terminal.
 
-If the workshop's setup did not finish, for example because you closed the terminal during a long clone, `--resume` says so and asks before it goes back to the agent.
+If you press Ctrl+C or close the terminal before the agent opens, isx destroys the instance and ends the workshop.
+If the setup did not finish for another reason, for example because the host lost power, `--resume` says so and asks before it goes back to the agent.
 
 ### `isx workshop list`
 

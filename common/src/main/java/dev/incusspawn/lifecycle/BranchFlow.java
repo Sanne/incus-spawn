@@ -707,7 +707,17 @@ public final class BranchFlow {
      * The host integrations have run and been reported when it returns.
      */
     public static RuntimeSetup.RuntimeConfig create(IncusClient incus, Preflight preflight) {
-        var created = createHoldingIntegrations(incus, preflight);
+        return create(incus, preflight, () -> { });
+    }
+
+    /**
+     * {@link #create(IncusClient, Preflight)}, running {@code copied} once Incus has made the copy,
+     * before anything configures or starts it: from then on the instance can be deleted, and a
+     * throw ends the branch there. A delete during the copy can leave an instance Incus no longer
+     * deletes (#3603).
+     */
+    public static RuntimeSetup.RuntimeConfig create(IncusClient incus, Preflight preflight, Runnable copied) {
+        var created = createHoldingIntegrations(incus, preflight, copied);
         created.integrations().finish(BuildOutput.bound());
         return created.runtime();
     }
@@ -725,6 +735,10 @@ public final class BranchFlow {
      * that can fail, so a failed branch never leaves them running.
      */
     public static Created createHoldingIntegrations(IncusClient incus, Preflight preflight) {
+        return createHoldingIntegrations(incus, preflight, () -> { });
+    }
+
+    private static Created createHoldingIntegrations(IncusClient incus, Preflight preflight, Runnable copied) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var source = InstanceName.of(req.source());
@@ -820,6 +834,7 @@ public final class BranchFlow {
         incus.copy(source.value(), name.value(), copyPlan, copyConfig, copyDevices);
         BuildOutput.stepDone();
         try {
+            copied.run();
             return configureAndStart(incus, preflight, delivered, placeholders.join().placeholders());
         } catch (RuntimeException | Error e) {
             // A proxy-only copy is restricted from the copy request on, but it may not be fully
