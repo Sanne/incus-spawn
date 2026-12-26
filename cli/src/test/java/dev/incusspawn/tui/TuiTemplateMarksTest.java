@@ -245,6 +245,20 @@ class TuiTemplateMarksTest {
         assertEquals(List.of("DELETE /1.0/instances/tpl-a", "DELETE /1.0/instances/tpl-minimal"), deletes);
     }
 
+    /** The key that opens the dialog again may bring the earlier failure up, and no key in the dialog ends it. */
+    @Test
+    void aBatchDestroyThatWorksEndsAnEarlierOnesFailure() {
+        var tui = tui();
+        press(tui, SPACE, DOWN, SPACE, DOWN, SPACE);
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        tui.setFailureMessage("Failed to destroy tpl-a: refused");
+        TuiSnapshot.render(80, 24, tui::render);
+        press(tui, KeyEvent.ofChar('y'));
+        while (!queued.isEmpty()) queued.remove().run();
+        TuiSnapshot.render(80, 24, tui::render);
+        assertEquals("Destroyed 2 templates", tui.statusMessage);
+    }
+
     @Test
     void destroyingMarksNoneOfWhichIsBuiltSaysSo() {
         var tui = tui();

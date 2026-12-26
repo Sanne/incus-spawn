@@ -782,8 +782,13 @@ class TuiCharacterisationTest {
         press(tui, ENTER);
         editEnds(tui);
         assertEquals("", daemon.instance("vm-1-b").path("config").path(Metadata.PURPOSE).asText(""));
-        assertTrue(tui.statusMessage.startsWith("Failed to set the purpose: ")
+        assertTrue(tui.statusMessage.startsWith("Failed to set the purpose of vm-1: ")
                 && tui.statusMessage.endsWith("Renamed vm-1 to vm-1-b"), tui.statusMessage);
+        // The failure holds the line: a later task's message waits
+        var failure = tui.statusMessage;
+        tui.setStatusMessage("Stopped beta");
+        TuiSnapshot.render(80, 24, tui::render);
+        assertEquals(failure, tui.statusMessage);
     }
 
     /** An Error after Incus renamed it, such as while its kept reading moves, is no failed rename (#3663). */
@@ -814,6 +819,27 @@ class TuiCharacterisationTest {
         editEnds(tui);
         assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode(), "so does Enter");
         assertEquals("docs", daemon.instance("work-1").path("config").path(Metadata.PURPOSE).asText());
+    }
+
+    /** Tried again from the details, where no key ends the first try's failure. */
+    @Test
+    void aPurposeSetOnTheSecondTryReplacesItsFailure() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F3), KeyEvent.ofChar('p'));
+        typeText(tui, "docs");
+        daemon.refuseNextWrite();
+        press(tui, ENTER);
+        editEnds(tui);
+        assertTrue(tui.statusMessage.startsWith("Failed to set the purpose of work-1: "), tui.statusMessage);
+
+        press(tui, KeyEvent.ofChar('p'));
+        typeText(tui, "docs");
+        press(tui, ENTER);
+        editEnds(tui);
+        assertEquals("Set the purpose of work-1", tui.statusMessage);
+        tui.releaseHeldStatus();
+        assertNull(tui.statusMessage);
     }
 
     /** #2621: declining the stop for a new name typed from the details goes back to the details. */
@@ -1374,6 +1400,19 @@ class TuiCharacterisationTest {
         readsLand(tui, reads);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertTrue(TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render)).contains("Failed to clean the pool: "));
+    }
+
+    /** The key that opens the dialog again may bring the earlier failure up, and no key in the dialog ends it. */
+    @Test
+    void aCleanThatWorksEndsAnEarlierOnesFailure() {
+        var reads = new java.util.ArrayList<Runnable>();
+        var tui = cleanDialog(new FakeIncusDaemon(), reads);
+        tui.setFailureMessage("Failed to clean the pool: refused");
+        TuiSnapshot.render(100, 24, tui::render);
+        press(tui, ENTER);
+        readsLand(tui, reads);
+        assertEquals(Tui.Mode.CLEAN_RESULT, tui.mode());
+        assertNull(tui.statusMessage);
     }
 
     @Test

@@ -187,7 +187,11 @@ With instance marks set, F8 opens `DeleteConfirm.ofSeveral` for them, and F7 / S
 Both list every name they act on through `ModalRenderer.listMessage`: one per line while the dialog fits the screen, wrapped otherwise, never "and N more" (Sanne, #1482).
 On y, `Tui` checks them again, since a refresh may have stopped or busied them while the dialog was open, and stops or restarts those still running.
 Any listed instance it no longer acts on is named, with their count, in the warning log, and announced at once, holding the line (`Tui.holdingStatus`, #1497).
-A held notice keeps the status line until the next key: status messages that arrive meanwhile (a stop failing before the next frame) wait in `deferredStatus` and show after that key, and new warnings wait to be announced.
+A held notice keeps the status line until the next key: status messages that arrive meanwhile (a stop failing before the next frame) wait in `waitingStatus` and show after that key, and new warnings wait to be announced.
+A failure and text to copy by hand hold the line too, as design/terminal.md says (`Tui.waitingStatus`).
+A background thread posts a failure with `setFailureMessage`, never `setStatusMessage`.
+With a try's progress line and with its outcome it passes how the messages begin that these make untrue, its own progress and an earlier try's failure in each wording it can have (`Tui.destroyFailures`), so that no later key shows them.
+Such a failure names its instance and change, or one instance's outcome would remove another's failure unseen.
 `ModalRenderer.confirmLines` widens any confirm dialog for a word too long or text too tall for it; text that still does not fit keeps the buttons and says how many lines are hidden.
 F8 on marked templates (`confirmDestroyMarkedTemplates`) destroys the built ones.
 `Tui.derivedFirst` orders either batch so a row goes after anything derived from it, by the parents the rows record.
