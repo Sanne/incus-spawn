@@ -55,7 +55,7 @@ public final class VmAgentRecovery {
         try (var lock = InstanceLifecycle.secretLock(incus, name.value(), MachineType.VM, "recovering " + name, out)) {
             JqValue instance = null;
             if (lock.waited()) {
-                instance = incus.instanceMetadataOrThrow(name.value());
+                instance = InstanceLifecycle.readAfterWait(incus, name);
                 var probe = InstanceLifecycle.probeAgent(incus, name, instance, out);
                 // A probe whose answer could not be read was run by the agent: no restart for it
                 if (!probe.agentDown()) {

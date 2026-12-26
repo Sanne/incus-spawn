@@ -832,6 +832,13 @@ public final class FakeIncusDaemon implements IncusTransport {
         return client;
     }
 
+    /** As a client on a host is: it reads its ready timeouts from config.yaml once it needs them. */
+    public synchronized IncusClient clientReadingItsTimeouts() {
+        var client = client();
+        client.readyTimeouts(null);
+        return client;
+    }
+
     /**
      * A {@code /wait} on an exec that does not end answers {@code Running} after {@code most}, sooner
      * than the whole seconds it is asked for: a client asks again until its own limit, so a test whose

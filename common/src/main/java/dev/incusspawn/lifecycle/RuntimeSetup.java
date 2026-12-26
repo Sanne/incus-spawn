@@ -163,6 +163,14 @@ public final class RuntimeSetup {
     static final Duration TOOL_READY_KILL_GRACE = Duration.ofSeconds(1);
 
     /**
+     * What a branch's setup may take of the {@link InstanceLifecycle#secretLock} beyond a start's
+     * readiness wait and delivery: its own wait for an answer, its wait for the address, and the
+     * ready waits of the two built-in tools that declare one.
+     */
+    static final Duration SETUP_HOLD = Duration.ofSeconds(SETUP_WAIT_SECONDS).plus(ADDRESS_WAIT)
+            .plus(TOOL_READY_WAIT.plus(TOOL_READY_KILL_GRACE).multipliedBy(2));
+
+    /**
      * How long one run of the setup script may take before it is killed: the delivery's limit,
      * plus every wait the script makes itself, so only a guest that blocks it reaches this.
      */

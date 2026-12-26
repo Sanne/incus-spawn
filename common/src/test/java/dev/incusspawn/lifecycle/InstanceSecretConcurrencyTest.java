@@ -1,6 +1,7 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -39,7 +41,7 @@ import static org.mockito.Mockito.spy;
  * <p>Each test forces the interleaving with a latch that times out: once rotate and deliver are
  * serialized, the forced order cannot happen, and the second process waits for the first instead.
  */
-@ExtendWith(TempHome.class)
+@ExtendWith({TempHome.class, LinuxBranching.class})
 class InstanceSecretConcurrencyTest {
 
     private static final String NAME = "box";
@@ -263,6 +265,127 @@ class InstanceSecretConcurrencyTest {
         var bootedAt = daemon.instance(NAME).pathText("last_used_at", "");
         assertEquals(InstanceLifecycle.secretBootStamp(bootedAt, daemon.instance(NAME).path("config").pathText(Metadata.INSTANCE_PROOF_ID, "")),
                 daemon.instance(NAME).path("config").pathText(Metadata.INSTANCE_SECRET_BOOT, ""));
+    }
+
+    private static FakeIncusDaemon template(String type) {
+        return new FakeIncusDaemon().instance("tpl-dev", type, "Stopped",
+                Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PROFILE, "tpl-dev"));
+    }
+
+    /** As {@link #process}, for the isx that branches {@link #NAME}: its setup script delivers the secret. */
+    private static IncusClient branching(FakeIncusDaemon daemon, Guest guest, Runnable beforeDelivery) {
+        var incus = spy(daemon.client());
+        doAnswer(call -> {
+            beforeDelivery.run();
+            guest.take(call.getArgument(3));
+            return "";
+        }).when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), any(), anyMap(), any(String[].class));
+        return incus;
+    }
+
+    private static void branch(IncusClient incus, Runnable copied) {
+        var request = new BranchFlow.Request("tpl-dev", NAME, false, false, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), true, Map.of());
+        BranchFlow.createHoldingIntegrations(incus, BranchFlow.preflight(incus, request, Map.of()), copied);
+    }
+
+    /**
+     * A shell on a VM another isx is still branching (#3617): the agent of a VM that is booting does
+     * not answer, which must not be taken for a wedged one and restarted under the branch.
+     */
+    @Test
+    void aShellOnAVmStillBranchingWaitsForItsAgentRatherThanRestartItsBoot() throws Exception {
+        var daemon = template("virtual-machine");
+        var guest = new Guest();
+        var agentUp = new java.util.concurrent.atomic.AtomicBoolean();
+        var booting = new CountDownLatch(1);
+        var secondDone = new CountDownLatch(1);
+        var a = branching(daemon, guest, NOTHING);
+        doAnswer(call -> {
+            signalThenHoldBack(booting, secondDone).run();
+            agentUp.set(true);
+            return null;
+        }).when(a).waitForReady(NAME, MachineType.VM);
+        var b = process(daemon, guest, NOTHING, NOTHING);
+        doAnswer(call -> {
+            if (!agentUp.get()) throw new IncusException("VM agent isn't currently running");
+            return new IncusClient.ExecResult(0, "", "");
+        }).when(b).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
+
+        RecordingOutput.during(() -> {
+            try {
+                runBoth(() -> branch(a, NOTHING), () -> {
+                    assertTrue(booting.await(10, TimeUnit.SECONDS));
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), daemon.instance(NAME), MachineType.VM, RecordingOutput.QUIET);
+                }, secondDone);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        assertEquals(List.of(NAME + " start"), daemon.stateActions(), "the branch's boot is the only one");
+        assertGuestHoldsTheRecordedSecret(daemon, guest);
+    }
+
+    /**
+     * A shell on a container another isx is still branching (#3617): as soon as its copy is
+     * listed, or between its start and its secret's delivery.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void aShellDuringABranchsStartLeavesTheBranchsSecretInPlace(boolean onceCopied) throws Exception {
+        var daemon = template("container");
+        var guest = new Guest();
+        var started = new CountDownLatch(1);
+        var secondDone = new CountDownLatch(1);
+        var holdBack = signalThenHoldBack(started, secondDone);
+        var a = branching(daemon, guest, onceCopied ? NOTHING : holdBack);
+        var b = process(daemon, guest, NOTHING, NOTHING);
+
+        RecordingOutput.during(() -> {
+            try {
+                runBoth(() -> branch(a, onceCopied ? holdBack : NOTHING), () -> {
+                    assertTrue(started.await(10, TimeUnit.SECONDS));
+                    InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.QUIET);
+                }, secondDone);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        assertEquals(List.of(NAME + " start"), daemon.stateActions());
+        assertGuestHoldsTheRecordedSecret(daemon, guest);
+        assertEquals(1, guest.deliveries.get(), "the shell finds the boot already holding the branch's secret");
+    }
+
+    /** A failed proxy-only branch removes its copy with the lock held: a shell that waited for it says so. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"container, Stopped", "container, Running", "virtual-machine, Running"})
+    void aShellThatWaitedForAnInstanceSinceRemovedSaysItIsGone(String type, String status) throws Exception {
+        // With its boot, whose secret no stamp records yet: without one it passes for holding it
+        var daemon = new FakeIncusDaemon().instance(NAME, type, status, Map.of()).lastUsedAt(NAME, BOOTED);
+        var listing = daemon.instance(NAME);
+        var machineType = IncusClient.machineType(listing);
+        var held = new CountDownLatch(1);
+        var secondDone = new CountDownLatch(1);
+        var a = daemon.client();
+        var b = process(daemon, new Guest(), NOTHING, NOTHING);
+        doAnswer(call -> {
+            throw new IncusException("VM agent isn't currently running");
+        }).when(b).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
+
+        var failure = assertThrows(ExecutionException.class, () -> runBoth(() -> {
+            try (var lock = InstanceLifecycle.secretLock(a, NAME, machineType, "branching " + NAME, RecordingOutput.QUIET)) {
+                signalThenHoldBack(held, secondDone).run();
+                a.delete(NAME, true);
+            }
+        }, () -> {
+            assertTrue(held.await(10, TimeUnit.SECONDS));
+            InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), listing, machineType, RecordingOutput.QUIET);
+        }, secondDone));
+
+        var cause = assertInstanceOf(IncusException.class, failure.getCause());
+        assertTrue(cause.getMessage().contains("no longer exists"), cause.getMessage());
     }
 
     @Test

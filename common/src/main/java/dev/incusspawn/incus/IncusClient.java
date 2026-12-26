@@ -629,6 +629,11 @@ public class IncusClient {
         return t;
     }
 
+    /** Take the timeouts from {@code config}, which the caller has read, rather than read config.yaml for them. */
+    public void readyTimeoutsFrom(dev.incusspawn.config.SpawnConfig config) {
+        if (readyTimeouts == null) readyTimeouts = ReadyTimeoutsConfig.resolvedFrom(config);
+    }
+
     /** How long {@link #waitForReady} waits for an instance of {@code type}. */
     public Duration readyTimeout(MachineType type) {
         var t = readyTimeouts();
