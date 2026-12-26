@@ -14,6 +14,9 @@ paths:
 **Never call a blocking seam from a key handler or `render`** (#3359, design/terminal.md "Nothing on the UI thread blocks"): an Incus request, a host or guest process, or a read of `config.yaml` goes off the UI thread, through `openWhenRead` or `actWhenRead`, a background task or the reload runners, and its result comes back through `onUiThread` followed by `landed()`, or it waits for the next tick.
 A key that acts once a read answers passes the rest of its work as the `act` of `actWhenRead`, `whenPresent`, `whenShellReady` or `whenProxyServes`, never as code after the call.
 The TUI tests fail when the UI thread reaches one, even when the handler caught the failure, so a read in place shows up as a failing test, never as a freeze a person finds.
+`UiThreadGateTest` fails too when the code of a key, a tick or a frame leads to one, pressed by a test or not (#3657).
+A new helper that runs a task off the UI thread is added to its `OFF`, with only the parameters that are such tasks.
+A new way to post work back to the UI thread, other than `onUiThread`, is added to its `POSTING`.
 A call that must stay says why with `UiThread.allowBlocking("why", ...)`.
 A new executor a test swaps for one that runs in place wraps its task in `UiThread.leaving`, and a new seam that blocks checks `UiThread.check` once, where every caller passes through it.
 
