@@ -140,6 +140,7 @@ Key design:
   `ClaudeConfig`/`GitHubConfig`/`BobConfig`/`OpenaiConfig` extend `SpawnConfig.NamespaceConfig` so an `accounts:` block survives a save -- without it the block deserialized to nothing and the next save **deleted** it.
 - **A job that waits on anything but the disk or the processor never takes a shared worker per request** (design/proxy.md "What may hold a shared worker").
   Share one job through `SingleFlight` or `ListingWait`, or run it on threads of its own; a name lookup goes through `Upstream.lookUp`.
+  Never give Vert.x a host name to dial that was not just looked up there: it resolves on the event loop, and blocks it.
 - **Caller identification.**
   `routeRequest`/`routeWebSocket` read `req.remoteAddress()`; iptables REDIRECT preserves the container's source address, and every branch has a static IP in `Metadata.STATIC_IP`.
   `InstanceRegistry` maps address -> (instance, accounts) from one `listJsonConfig()` call.
