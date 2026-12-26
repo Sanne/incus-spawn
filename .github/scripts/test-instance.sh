@@ -4,7 +4,7 @@
 # git, sudo, systemd, /tmp on disk, a noatime root, DNS, login shell, agent context, npm, TLS
 # certificates, trust variables and tool proxy credentials.
 #
-# Usage: incus file push test-instance.sh <instance>/tmp/
+# Usage: incus file push test-instance.sh net-retry.sh <instance>/tmp/   (--core needs no net-retry.sh)
 #        incus exec <instance> -- bash /tmp/test-instance.sh [--core]
 
 TESTS=0
@@ -290,20 +290,24 @@ echo ""
 
 core_only "$@" && report
 
+# The dnf installs below are run again when Fedora's metalink gives dnf no usable mirror (#3652)
+# shellcheck source=SCRIPTDIR/net-retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/net-retry.sh" || { echo "push net-retry.sh beside this script"; exit 1; }
+
 # --- 7. npm install through proxy (tarball caching) ---
 # Verifies npm registry interception: packument fetch, tarball download,
 # and cache hit on repeat install.
 echo "[7] npm Install (Proxy + Cache)"
 assert "install nodejs/npm through proxy" \
-    dnf install -y -q nodejs npm
+    retry_dnf_outage dnf install -y -q nodejs npm
 assert "npm install a package through proxy" \
-    bash -c "cd /tmp && rm -rf npm-test && mkdir npm-test && cd npm-test && \
+    bash -o pipefail -c "cd /tmp && rm -rf npm-test && mkdir npm-test && cd npm-test && \
         npm init -y --silent >/dev/null 2>&1 && \
         npm install --prefer-online is-odd@3.0.1 2>&1 | tail -1"
 assert "installed package is usable" \
     bash -c "cd /tmp/npm-test && node -e 'require(\"is-odd\")'"
 assert "npm install scoped package through proxy" \
-    bash -c "cd /tmp/npm-test && \
+    bash -o pipefail -c "cd /tmp/npm-test && \
         npm install --prefer-online @sindresorhus/is@5.6.0 2>&1 | tail -1"
 rm -rf /tmp/npm-test
 echo ""
@@ -315,7 +319,7 @@ echo "[8] TLS Certificate Quality (AKI/SKI)"
 # Installed rather than assumed: tpl-minimal ships neither. Asserted so a failure
 # here is reported as a missing tool, not as three confusing cert failures.
 assert "python3 and openssl installable through the proxy" \
-    dnf install -y -q python3 openssl
+    retry_dnf_outage dnf install -y -q python3 openssl
 
 # VERIFY_X509_STRICT is forced rather than relying on the container Python's
 # default, so this pins the regression on any Python (3.13+ enables it itself).

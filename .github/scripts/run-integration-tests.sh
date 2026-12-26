@@ -50,7 +50,7 @@ run_tests() {
     local instance="$1"
     echo ""
     echo "--- Running tests in $instance ---"
-    incus file push "$TEST_SCRIPT" "$instance/tmp/"
+    incus file push "$TEST_SCRIPT" "$SCRIPT_DIR/net-retry.sh" "$instance/tmp/"
     incus exec "$instance" -- bash /tmp/test-instance.sh
 }
 

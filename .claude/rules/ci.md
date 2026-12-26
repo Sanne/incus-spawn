@@ -226,7 +226,8 @@ The gitleaks install retries with `curl --retry 8 --retry-all-errors` before `sh
 A template build that downloads a base image runs as `.github/scripts/net-retry.sh retry_download_outage isx build ...` (sourced in `test-host-distro.sh` and `appliance/test-macos-role.sh`), which runs it again only when isx's own download retries ran out.
 host-distro's HTTPS check passes on a reply from github.com or one of two hosts on other networks (`https_reply_from_any`), so a GitHub outage no longer reads as the host blocking HTTPS.
 `NetRetryScriptTest` holds the helpers and their callers, so a new template build in `test-integration.yml` must go through the retry.
-`test-host-distro.sh` needs `net-retry.sh` pushed beside it.
+`test-host-distro.sh` needs `net-retry.sh` pushed beside it, and so does `test-instance.sh` without `--core`.
+A `dnf install` a CI script runs in a guest goes through `retry_dnf_outage` of the same file, which runs it again only when dnf found no usable mirror (#3652).
 
 **An exec Incus could not attach is tried again, never a command's own failure** (#2084, design/testing.md "Testing").
 Moments after a start, incusd has answered an exec with `Failed to retrieve PID of executing child process` (exit 255): its forkexec helper could not attach to the guest, so nothing ran there.

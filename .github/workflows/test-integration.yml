@@ -1634,7 +1634,7 @@ jobs:
               sleep 0.5
             done'"
           sg incus-admin -c "incus file push .github/scripts/proof-curl.sh test-container/tmp/"
-          sg incus-admin -c "incus file push .github/scripts/test-instance.sh test-container/tmp/"
+          sg incus-admin -c "incus file push .github/scripts/test-instance.sh .github/scripts/net-retry.sh test-container/tmp/"
           source .github/scripts/maven-ci.sh
           PROXY_LOG="$HOME/.local/state/incus-spawn/proxy.log"
           LOG_OFFSET=$(wc -c < "$PROXY_LOG" 2>/dev/null | tr -d " " || echo 0)
@@ -1801,7 +1801,7 @@ jobs:
             sleep 1
           done
           sg incus-admin -c "incus file push .github/scripts/proof-curl.sh test-vm/tmp/"
-          sg incus-admin -c "incus file push .github/scripts/test-instance.sh test-vm/tmp/"
+          sg incus-admin -c "incus file push .github/scripts/test-instance.sh .github/scripts/net-retry.sh test-vm/tmp/"
           sg incus-admin -c "incus exec test-vm --env EXPECT_INSTANCE_NAME=test-vm -- bash /tmp/test-instance.sh"
           sg incus-admin -c "isx account show test-vm"
           sg incus-admin -c "incus file push .github/scripts/test-accounts.sh test-vm/tmp/"
@@ -1854,7 +1854,7 @@ jobs:
           sudo .github/scripts/apt-install.sh nftables
           # isx branch starts it, which delivers the per-start secret the proofs derive from
           sg incus-admin -c "isx branch test-chatgpt --from tpl-test-codex" </dev/null
-          sg incus-admin -c "incus exec test-chatgpt -- dnf install -y -q python3"
+          sg incus-admin -c "bash .github/scripts/net-retry.sh retry_dnf_outage incus exec test-chatgpt -- dnf install -y -q python3"
           sg incus-admin -c "incus exec test-chatgpt -- su - agentuser -c 'codex --version'"
           sg incus-admin -c "bash .github/scripts/test-chatgpt-session.sh test-chatgpt"
 
