@@ -249,7 +249,8 @@ A fresh one-shot rather than the worker's session, which would spend the worker'
 The answer is as untrusted as any output and lossy besides, so the tool descriptions say never to gate a merge on it.
 
 **Fewer calls per tick.**
-`wait_any` blocks until any of several tasks finishes, probing each instance once per two seconds, instead of the coordinator polling N tasks in turn.
+`wait_any` blocks until any of several tasks finishes, instead of the coordinator polling N tasks in turn.
+How it waits is "A wait blocks in the guest" below.
 Its longest wait, which is also its default and the longest `task_status` wait, is set by `McpTools.MAX_WAIT_SECONDS`, a minute under Codex's default deadline for one MCP call (#3218).
 Codex's clock starts first and progress notifications do not extend it, so a wait as long as that deadline would reach the model as a failed call instead of an answer that nothing has finished.
 The registration below raises the deadline only in the entries isx writes, and the margin covers one a person wrote or copied from `isx mcp config`.
@@ -356,13 +357,28 @@ The 1.x TypeScript SDKs validate `structuredContent` against the tool's output s
 Its text is rendered from the parsed structure, with a path holding a control character C-quoted as git quotes it (the structure keeps it verbatim), and `ask` hands the in-guest model git's own quoted, line-based `--numstat`, so no name forges a line in either.
 `task_status` adds when the run started and last wrote output, from the mtimes of its `current` and output files in the same exec.
 
+**A wait blocks in the guest (#3745).**
+`task_status` with a wait, `wait_any` and the watcher below learn that a task ended from one exec per instance, which returns when the first of its tasks ends (`TaskWait`, `TaskScripts.untilOneEnds`).
+A run is a systemd unit, so the guest waits for the unit's main process with util-linux's `waitpid`, and then reads the states by the same rules as every other read.
+The alternative was the poll this replaces: an exec with a login shell in each instance every two seconds, which told the coordinator a second late on average (docs/dev/PERFORMANCE-NOTES.md "Waiting for a task in the guest, against the two-second poll").
+The script reads the states before it blocks too, so a wait that finds a task already over costs the one exec.
+The first task to end ends the wait, and the other instances' execs with it.
+Each blocked exec is held by its stdin, which carries nothing: isx closes it when the wait is over or the client cancels, and it closes by itself when isx dies, so no blocked command stays in the guest.
+A second exec that kills the first was the alternative, and would leave the command behind when isx is killed.
+An instance is polled every two seconds, as before, when its guest has no `waitpid`, when a unit has no main process (a cancel is sweeping), or when no slot is free.
+The slots are `Tasks.MAX_BLOCKED_EXECS`, shared by all of a session's waits and its watcher, because each blocked exec holds its connections to Incus for as long as it blocks.
+On macOS those come out of the ones the launcher allows every isx process and the person's shells together (design/macos-and-vms.md "The launcher's machine").
+A blocked exec also has a time limit, `Tasks.WAIT_EXEC_SLACK` past the time it blocks, since a paused guest does not see its stdin end and would keep the slot for good.
+What this gives up: those connections, and a prompt answer from the instances past the slots.
+The wait records nothing of a task that ended, since it does not know the exit code; the status read or the watcher's round that follows does.
+
 **Told, for a client that asks (#1014).**
 A daemon driving `isx mcp` would rather be told than hold a `wait_any`: `notifications/isx/task_changed` (`{task_id, instance, run, state, exit_code?}`, state `running`, `finished`, `lost`, `attached` or `released`) is sent on every transition.
 Server and client both list `isx/task_changed` under `capabilities.experimental` to switch it on; it starts only once the `initialize` response is out.
 A client that does not ask -- Claude Code -- gets no notification and costs nothing.
-The server only learns task states when asked, so notifying means polling, and an always-on poller would spend an exec per instance every two seconds on messages that are dropped.
+The server only learns task states when asked, so notifying means asking, and an always-on watcher would hold an exec in each instance for messages that are dropped.
 `TaskWatcher` keeps the last state it reported per task and the paths that learn one anyway feed it (launch, `task_status`, forgetting an instance), so a transition is reported once whichever path saw it first.
-The poller fills in the rest, including a task never reported (adopted) or last reported running (cancelled since): an extra exec in adoption would only say it two seconds sooner.
+The poller fills in the rest, including a task never reported (adopted) or last reported running (cancelled since): a round runs as soon as one of them ends or is adopted.
 A cancel in progress must not read as a loss.
 It stops the unit, sweeps the task's processes for two seconds and only then records exit 143, and a unit that is inactive with no exit file is otherwise `lost`.
 So `cancel` stamps `cancelling-<n>` before the stop.
@@ -370,8 +386,11 @@ Every state read calls the run `running` while that stamp is under five minutes 
 A stamp older than that (or from the future) is a cancel that died midway, and the run is lost after all -- once the exit file has been looked at again, since a cancel records its exit before removing its stamp and may finish between a reader's two checks.
 Every state read means `status()` too: it now prints the guest's own `RUN_STATE` rather than the raw unit state for Java to interpret, so the rules are written once.
 A cancel is also the one path that reports at once, and costs nothing: the watch script rides the cancel's own exec, because `stop_instance(force)` stops the instance straight after and a stopped instance cannot be asked.
-An instance the poller cannot exec into (stopped behind the session's back, unreachable) is left until the next slow round rather than costing a failed exec every two seconds with `TaskScripts.watch()` (one exec per instance, re-reading the exit file after asking systemd so a run that just ended is never called lost, and one `Presence` scan only when a finished agent is among the tasks): tasks last reported running every two seconds, as `wait_any` does; every fifth round, finished agents (a person may join or leave) and whether the session still holds each instance, so a set of idle tasks does not become a steady stream of execs and Incus reads.
-The instances of one round, of `wait_any` and of `list_instances` are asked in parallel, at most `Tasks.MAX_CONCURRENT_PROBES` at once, so a session holding many instances does not send an exec to each at the same moment.
+An instance the poller cannot exec into (stopped behind the session's back, unreachable) is left until the next slow round rather than costing a failed exec every two seconds.
+A round runs `TaskScripts.watch()`, one exec per instance, which reads the exit file again after asking systemd, so a run that just ended is never called lost, and scans for `Presence` only when a finished agent is among the tasks.
+Every ten seconds a slow round also looks at finished agents, whose conversation a person may join or leave, and asks whether the session still holds each instance.
+No process exit tells either, so that round stays a poll.
+The instances of one round and of `list_instances` are asked in parallel, at most `Tasks.MAX_CONCURRENT_PROBES` at once, so a session holding many instances does not send an exec to each at the same moment.
 On macOS those execs share the VM's guest connections with the person's own shells.
 What one probe threw is thrown once all have ended, as with a single instance, so a failed probe is never read as a finished task.
 `unknown` is never reported, as it never changes a recorded state.

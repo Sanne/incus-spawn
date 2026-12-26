@@ -354,6 +354,16 @@ class FakeBackend implements InstanceBackend {
         return new dev.incusspawn.incus.IncusClient.ExecResult(exec(name, script, null, null, null), "", "");
     }
 
+    /** The limit of each {@link #execWithin}. */
+    final List<java.time.Duration> execLimits = new CopyOnWriteArrayList<>();
+
+    @Override
+    public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr,
+                          java.time.Duration limit) {
+        execLimits.add(limit);
+        return exec(name, script, stdin, stdout, stderr);
+    }
+
     /** Each {@link #giveSecretIfMissing} call, as {@code <instance>@<execs before it>}: which call came first. */
     final List<String> secretChecks = new CopyOnWriteArrayList<>();
 
@@ -369,12 +379,15 @@ class FakeBackend implements InstanceBackend {
         if (stopped.contains(name)) throw new IllegalStateException("Instance is not running");
         scripts.add(script);
         try {
-            stdins.add(stdin == null ? "" : new String(stdin.readAllBytes(), StandardCharsets.UTF_8));
+            // A wait's stdin only ends with the wait
+            stdins.add(stdin == null || stdin instanceof TaskWait.Hold ? "" : new String(stdin.readAllBytes(), StandardCharsets.UTF_8));
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }
         var answer = instanceResponder != null ? instanceResponder.apply(name, script)
                 : responder != null ? responder.apply(script) : execStdout;
+        // As a guest that cannot block: one reading, then the end
+        if (stdin instanceof TaskWait.Hold) answer += TaskScripts.READ + "\n" + TaskScripts.END + "\n";
         try {
             if (stdout != null) stdout.write(answer.getBytes(StandardCharsets.UTF_8));
         } catch (java.io.IOException e) {

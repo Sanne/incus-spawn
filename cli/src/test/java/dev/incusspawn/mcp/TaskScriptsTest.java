@@ -89,6 +89,8 @@ class TaskScriptsTest {
                     for u in "$@"; do p=$(cat "$HOME/units/$u" 2>/dev/null)
                       if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then [ -n "$q" ] || echo active; else [ -n "$q" ] || echo inactive; rc=3; fi
                     done; exit $rc;;
+                  show) shift 4; for u in "$@"; do p=$(cat "$HOME/units/$u" 2>/dev/null)
+                      [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p" || echo 0; done;;
                   list-units) for f in "$HOME"/units/*; do [ -f "$f" ] || continue; u=${f##*/}
                       case $u in ${@: -1}) kill -0 "$(cat "$f")" 2>/dev/null && echo "$u.service loaded active running";; esac; done; true;;
                   stop) [ -n "$p" ] && kill -TERM -- -"$p" 2>/dev/null; sleep 0.5;;
@@ -520,6 +522,66 @@ class TaskScriptsTest {
         assertEquals("unknown", Tasks.parse(sh(TaskScripts.status("t10-abc", 0), "")).state(), "not lost");
         var pid = Files.readString(home.resolve("units/isx-task-t10-abc-1")).strip();
         sh("kill -TERM -- -" + pid, "");
+    }
+
+    /** The script of a wait, started with its stdin open; it is ended by closing that. */
+    private Process startWait(List<String> ids) throws Exception {
+        assumeTrue(new ProcessBuilder("sh", "-c", "waitpid --help | grep -q -- --count").start().waitFor() == 0,
+                "needs util-linux's waitpid with --count");
+        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.untilOneEnds(ids, 60))).directory(home.toFile());
+        pb.environment().put("HOME", home.toString());
+        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        return pb.start();
+    }
+
+    private static boolean blocks(Process wait) {
+        return wait.descendants().anyMatch(p -> p.info().command().orElse("").endsWith("/waitpid"));
+    }
+
+    @Test
+    void aWaitBlocksUntilTheFirstTaskEnds() throws Exception {
+        sh(TaskScripts.launch("t11-abc", 1, Tasks.COMMAND,
+                TaskScripts.commandRun("t11-abc", work.toString(), Map.of(), "sleep 300")), "");
+        sh(TaskScripts.launch("t12-abc", 1, Tasks.COMMAND, TaskScripts.commandRun("t12-abc", work.toString(),
+                Map.of(), "until [ -e \"$HOME/go\" ]; do sleep 0.05; done")), "");
+        var wait = startWait(List.of("t11-abc", "t12-abc"));
+        try {
+            Eventually.await("the wait to block", () -> blocks(wait));
+            Files.writeString(home.resolve("go"), "");
+            assertTrue(wait.waitFor(20, TimeUnit.SECONDS), "the end of one task ends the wait");
+            assertEquals("t11-abc running\nt12-abc running\nread\nt11-abc running\nt12-abc finished\nread\nend\n",
+                    new String(wait.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        } finally {
+            wait.destroyForcibly();
+            sh(TaskScripts.cancel("t11-abc"), "");
+        }
+    }
+
+    @Test
+    void aWaitNobodyWaitsForLeavesNothingInTheGuest() throws Exception {
+        sh(TaskScripts.launch("t13-abc", 1, Tasks.COMMAND,
+                TaskScripts.commandRun("t13-abc", work.toString(), Map.of(), "sleep 300")), "");
+        var wait = startWait(List.of("t13-abc"));
+        try {
+            Eventually.await("the wait to block", () -> blocks(wait));
+            var left = wait.descendants().toList();
+            wait.getOutputStream().close();
+            assertTrue(wait.waitFor(20, TimeUnit.SECONDS), "the end of its stdin ends the wait");
+            Eventually.await("everything it started to exit", () -> left.stream().noneMatch(ProcessHandle::isAlive));
+        } finally {
+            wait.destroyForcibly();
+            sh(TaskScripts.cancel("t13-abc"), "");
+        }
+    }
+
+    @Test
+    void aWaitDoesNotBlockOnAUnitWithoutAMainProcess() throws Exception {
+        // As while a cancel sweeps: the unit is stopped, and the task still reads as running.
+        var d = Files.createDirectories(home.resolve(".isx-mcp/tasks/t14-abc"));
+        Files.writeString(d.resolve("current"), "1\n");
+        Files.writeString(d.resolve("cancelling-1"), System.currentTimeMillis() / 1000 + "\n");
+        assertEquals("t14-abc running\nread\nend\n", sh(TaskScripts.untilOneEnds(List.of("t14-abc"), 60), ""));
+        assertEquals("t15-abc lost\nread\nend\n", sh(TaskScripts.untilOneEnds(List.of("t15-abc"), 60), ""));
     }
 
     @Test

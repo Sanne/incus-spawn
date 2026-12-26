@@ -19,9 +19,12 @@ import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -164,7 +167,10 @@ final class Tasks {
     /** Instances that did not answer in time, with when ({@link System#nanoTime}) to ask again. */
     private final Map<String, Long> quietUntil = new ConcurrentHashMap<>();
 
-    private final TaskWatcher watcher = new TaskWatcher(this::watchRound);
+    private final TaskWatcher watcher = new TaskWatcher(this::watchRound, this::untilWatchedEnds);
+    /** The watcher's wait under way, null for none, and what {@link #watchedChanged()} says to it. */
+    private volatile TaskWait watching;
+    private final Semaphore watchedChanged = new Semaphore(0);
     /** The runs' start and end lines in the event log. */
     private final TaskRunLog runLog = new TaskRunLog();
     /** Instances whose last watch exec failed: polled again only by the next slow round. */
@@ -491,6 +497,7 @@ final class Tasks {
         // A run recorded as unfinished may have died with a restart: ask systemd.
         refreshStates(instance::equals);
         unread.remove(instance);
+        watchedChanged();
         return adopted;
     }
 
@@ -564,76 +571,173 @@ final class Tasks {
     }
 
     /**
-     * Wait until the task is no longer running or {@code seconds} have passed, polling only
-     * whether it runs, then read its full status once.
+     * Wait until the task is no longer running or {@code seconds} have passed ({@link TaskWait}),
+     * then read its full status once. An instance that cannot be asked fails the call.
      */
     Status await(Task task, int seconds, ToolContext ctx) throws InterruptedException {
-        var deadline = System.nanoTime() + seconds * 1_000_000_000L;
-        var waiter = Thread.currentThread();
-        var sleeping = new java.util.concurrent.atomic.AtomicBoolean();
-        ctx.onCancel(() -> {
-            if (sleeping.get()) waiter.interrupt();
-        });
         // An unknown state may still be running: keep waiting rather than return early.
-        while (!"done".equals(probe(task.instance(), List.of(task.id())).getOrDefault(task.id(), "done"))
-                && !ctx.cancelled()) {
-            long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
-            if (remainingMs <= 0) break;
-            ctx.progress("task " + task.id() + " still running");
-            if (!sleepUntilCancel(Math.min(2000L, remainingMs), sleeping, ctx)) break;
-        }
+        await(List.of(task), seconds, ctx, "task " + task.id() + " still running", (instance, e) -> {
+            throw e;
+        });
         return status(task);
     }
 
     /**
      * Wait until at least one of {@code watched} is no longer running, or {@code seconds} have
-     * passed: one cheap probe per instance every two seconds. Returns each task's last state
-     * ({@code running}, {@code done} or {@code unknown}), in the order given.
+     * passed ({@link TaskWait}). Returns each task's last state ({@code running}, {@code done} or
+     * {@code unknown}), in the order given.
      */
     Map<String, String> awaitAny(List<Task> watched, int seconds, ToolContext ctx) throws InterruptedException {
-        var deadline = System.nanoTime() + seconds * 1_000_000_000L;
-        var waiter = Thread.currentThread();
-        var sleeping = new java.util.concurrent.atomic.AtomicBoolean();
-        ctx.onCancel(() -> {
-            if (sleeping.get()) waiter.interrupt();
+        return await(watched, seconds, ctx, Report.count(watched.size(), "task") + " still running", (instance, e) -> {
+            // Gone: its tasks are over. Merely unreachable: nothing is known.
+            if (!isGone(instance)) return TaskWait.UNKNOWN;
+            forgetInstance(instance);
+            return TaskWait.DONE;
         });
+    }
+
+    private Map<String, String> await(List<Task> watched, int seconds, ToolContext ctx, String progress,
+                                      BiFunction<String, RuntimeException, String> failed) throws InterruptedException {
+        var wait = waitFor(watched, seconds * 1000L, failed);
+        ctx.onCancel(wait::cancel);
+        var states = wait.await(() -> ctx.progress(progress));
+        var ordered = new LinkedHashMap<String, String>();
+        watched.forEach(t -> ordered.put(t.id(), states.get(t.id())));
+        return ordered;
+    }
+
+    /**
+     * How many execs may block in this session's instances at once, over all its waits and the
+     * watcher: each holds an exec's connections to Incus for as long as it blocks, and on macOS those
+     * come out of the ones the VM's launcher allows every isx process and the person's shells
+     * together (design/macos-and-vms.md "The launcher's machine"). Past it, instances are polled.
+     */
+    static final int MAX_BLOCKED_EXECS = 8;
+    private final Semaphore blocking = new Semaphore(MAX_BLOCKED_EXECS);
+    /**
+     * How long a wait's exec may take beyond the time it blocks. A guest that does not answer (a
+     * paused instance, say) does not see its stdin end either: without a limit its exec would keep
+     * its slot and its connections for good.
+     */
+    static final Duration WAIT_EXEC_SLACK = Duration.ofSeconds(30);
+
+    private TaskWait waitFor(List<Task> watched, long millis, BiFunction<String, RuntimeException, String> failed) {
         var byInstance = watched.stream().collect(Collectors.groupingBy(Task::instance,
                 LinkedHashMap::new, Collectors.mapping(Task::id, Collectors.toList())));
-        while (true) {
-            var states = new ConcurrentHashMap<String, String>();
-            forEachInstance(byInstance, (instance, ids) -> {
-                try {
-                    states.putAll(probe(instance, ids));
-                } catch (RuntimeException e) {
-                    // Gone: its tasks are over. Merely unreachable: nothing is known.
-                    var gone = isGone(instance);
-                    ids.forEach(id -> states.put(id, gone ? "done" : "unknown"));
-                    if (gone) forgetInstance(instance);
-                }
+        return new TaskWait(new TaskWait.Guest() {
+            @Override
+            public void untilOneEnds(String instance, List<String> ids, int seconds, TaskWait.Hold hold,
+                                     Consumer<Map<String, String>> reading) {
+                run(instance, TaskScripts.untilOneEnds(ids, seconds), hold, new ReadingLines(ids, hold, reading),
+                        WAIT_EXEC_SLACK.plusSeconds(seconds));
+            }
+
+            @Override
+            public Map<String, String> states(String instance, List<String> ids) {
+                return waitStates(ids, run(instance, TaskScripts.states(ids), null, WAIT_EXEC_SLACK).forParsing().lines().toList());
+            }
+
+            @Override
+            public String failed(String instance, RuntimeException e) {
+                return failed.apply(instance, e);
+            }
+        }, byInstance, blocking, millis);
+    }
+
+    /** What {@link TaskScripts#states} printed, for a wait; a task it did not name is over. */
+    private static Map<String, String> waitStates(List<String> ids, List<String> lines) {
+        var states = new HashMap<String, String>();
+        ids.forEach(id -> states.put(id, TaskWait.DONE));
+        for (var line : lines) {
+            var parts = line.strip().split(" ");
+            if (parts.length != 2 || !states.containsKey(parts[0])) continue;
+            states.put(parts[0], switch (parts[1]) {
+                case "finished", TaskWatcher.LOST -> TaskWait.DONE;
+                case TaskWatcher.RUNNING -> TaskWatcher.RUNNING;
+                default -> TaskWait.UNKNOWN;
             });
-            if (Thread.interrupted()) throw new InterruptedException();
-            var ordered = new LinkedHashMap<String, String>();
-            watched.forEach(t -> ordered.put(t.id(), states.getOrDefault(t.id(), "done")));
-            long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
-            if (ordered.containsValue("done") || remainingMs <= 0 || ctx.cancelled()) return ordered;
-            ctx.progress(Report.count(watched.size(), "task") + " still running");
-            if (!sleepUntilCancel(Math.min(2000L, remainingMs), sleeping, ctx)) return ordered;
+        }
+        return states;
+    }
+
+    /**
+     * The output of {@link TaskScripts#untilOneEnds}, handed over a reading at a time while the
+     * exec still runs. At its last line {@code hold} is released: the exec would otherwise wait
+     * for a stdin nobody ends.
+     */
+    private static final class ReadingLines extends java.io.OutputStream {
+        private final List<String> ids;
+        private final TaskWait.Hold hold;
+        private final Consumer<Map<String, String>> reading;
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private final List<String> lines = new java.util.ArrayList<>();
+
+        ReadingLines(List<String> ids, TaskWait.Hold hold, Consumer<Map<String, String>> reading) {
+            this.ids = ids;
+            this.hold = hold;
+            this.reading = reading;
+        }
+
+        @Override
+        public void write(int b) {
+            if (b != '\n') {
+                // A login profile may print anything first; no line of the script's is near this long.
+                if (line.size() < 1024) line.write(b);
+                return;
+            }
+            var text = line.toString(StandardCharsets.UTF_8);
+            line.reset();
+            switch (text) {
+                case TaskScripts.READ -> {
+                    reading.accept(waitStates(ids, lines));
+                    lines.clear();
+                }
+                case TaskScripts.END -> hold.release();
+                default -> {
+                    if (lines.size() < 1024) lines.add(text);
+                }
+            }
         }
     }
 
-    private static boolean sleepUntilCancel(long millis, java.util.concurrent.atomic.AtomicBoolean sleeping,
-                                            ToolContext ctx) throws InterruptedException {
-        sleeping.set(true);
-        try {
-            if (ctx.cancelled()) return false;
-            Thread.sleep(millis);
-            return !ctx.cancelled();
-        } catch (InterruptedException e) {
-            if (ctx.cancelled()) return false;
-            throw e;
-        } finally {
-            sleeping.set(false);
+    /**
+     * Wait until a task the watcher last reported running ends, or {@code millis} have passed;
+     * whether there is something to report, a task never reported included. An instance that cannot
+     * be asked is left to the next slow round.
+     */
+    boolean untilWatchedEnds(long millis) throws InterruptedException {
+        var deadline = System.nanoTime() + millis * 1_000_000L;
+        while (true) {
+            watchedChanged.drainPermits();
+            var watched = toWatch(false).values().stream().flatMap(List::stream).toList();
+            if (watched.stream().anyMatch(t -> watcher.lastState(t.id()) == null)) return true;
+            var left = Math.max(0, (deadline - System.nanoTime()) / 1_000_000L);
+            if (left == 0) return false;
+            if (watched.isEmpty()) {
+                watchedChanged.tryAcquire(left, TimeUnit.MILLISECONDS);
+                continue;
+            }
+            var wait = waitFor(watched, left, (instance, e) -> {
+                if (isGone(instance)) forgetInstance(instance);
+                else unanswered.add(instance);
+                return null;
+            });
+            watching = wait;
+            if (watchedChanged.availablePermits() > 0) wait.end();
+            try {
+                if (wait.await(() -> { }).containsValue(TaskWait.DONE)) return true;
+            } finally {
+                watching = null;
+            }
         }
+    }
+
+    /** A task was launched or adopted: a wait of the watcher's under way starts again with it. */
+    private void watchedChanged() {
+        if (!watcher.enabled()) return;
+        watchedChanged.release();
+        var wait = watching;
+        if (wait != null) wait.end();
     }
 
     /** The tasks of {@code instance} still running, after asking the instance which have finished. */
@@ -951,15 +1055,7 @@ final class Tasks {
             // passed its own check first: the registry says so now, at no request.
             forgetUnheld();
         }
-        var byInstance = current.stream()
-                .filter(t -> !t.launching() && session.holds(t.instance()) && !unanswered.contains(t.instance()))
-                .filter(t -> {
-                    var state = watcher.lastState(t.id());
-                    return state == null || state.equals(TaskWatcher.RUNNING)
-                            || (slow && AGENT.equals(t.kind()) && TaskWatcher.ATTACHABLE.contains(state));
-                })
-                .collect(Collectors.groupingBy(Task::instance, LinkedHashMap::new, Collectors.toList()));
-        forEachInstance(byInstance, (instance, watched) -> {
+        forEachInstance(toWatch(slow), (instance, watched) -> {
             try {
                 watch(instance, watched);
             } catch (RuntimeException e) {
@@ -968,6 +1064,22 @@ final class Tasks {
                 else unanswered.add(instance);
             }
         });
+    }
+
+    /** The tasks a round asks about, by instance: those of {@link #watchRound}. */
+    private Map<String, List<Task>> toWatch(boolean slow) {
+        List<Task> current;
+        synchronized (this) {
+            current = List.copyOf(tasks.values());
+        }
+        return current.stream()
+                .filter(t -> !t.launching() && session.holds(t.instance()) && !unanswered.contains(t.instance()))
+                .filter(t -> {
+                    var state = watcher.lastState(t.id());
+                    return state == null || state.equals(TaskWatcher.RUNNING)
+                            || (slow && AGENT.equals(t.kind()) && TaskWatcher.ATTACHABLE.contains(state));
+                })
+                .collect(Collectors.groupingBy(Task::instance, LinkedHashMap::new, Collectors.toList()));
     }
 
     /**
@@ -1121,6 +1233,7 @@ final class Tasks {
         }
         runLog.started(launched, note.activity(), note.incarnation());
         watcher.observe(launched.id(), launched.instance(), launched.runs(), TaskWatcher.RUNNING, null);
+        watchedChanged();
         return launched;
     }
 
@@ -1182,22 +1295,32 @@ final class Tasks {
 
     /** Run a control script in the instance and return its stdout; stdin null for none. */
     Printed run(String instance, String script, String stdin) {
+        return run(instance, script, stdin, null);
+    }
+
+    /** {@link #run(String, String, String)}, given up on (throwing) once {@code limit} has passed; null for no limit. */
+    private Printed run(String instance, String script, String stdin, Duration limit) {
         // Grows with what the script prints, as most print a few lines: a preallocated ring of
         // MAX_CONTROL_OUT would cost that much per call, and keeping only a tail would hand the
         // parsers output whose head (headers, stat records) is gone.
         var out = new CappedOutput(MAX_CONTROL_OUT);
-        var err = new dev.incusspawn.util.TailBuffer(MAX_CONTROL_ERR);
-        InputStream in = stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8));
-        var exit = backend.exec(instance, script, in, out, err);
-        if (exit != 0) {
-            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
-                    + "): " + err.text(exit));
-        }
+        run(instance, script, stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, limit);
         if (out.overflowed) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx's task control script in " + instance
                     + " printed more than " + MAX_CONTROL_OUT + " bytes, so its output was not read");
         }
         return Printed.of(out.toString(StandardCharsets.UTF_8));
+    }
+
+    /** {@link #run(String, String, String, Duration)}, with its stdout written to {@code out} as it comes. */
+    private void run(String instance, String script, InputStream in, java.io.OutputStream out, Duration limit) {
+        var err = new dev.incusspawn.util.TailBuffer(MAX_CONTROL_ERR);
+        var exit = limit == null ? backend.exec(instance, script, in, out, err)
+                : backend.execWithin(instance, script, in, out, err, limit);
+        if (exit != 0) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
+                    + "): " + err.text(exit));
+        }
     }
 
     /** Collects up to {@code limit} bytes; past that it drops what it held and keeps nothing more. */

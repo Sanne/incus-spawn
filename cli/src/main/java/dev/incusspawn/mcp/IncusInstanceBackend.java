@@ -493,6 +493,12 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     @Override
+    public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit) {
+        var run = GuestExec.in(incus, name).within(limit).loginShell(AGENT_USER, script);
+        return (stdin == null ? run.stream(stdout, stderr) : run.piped(stdin, stdout, stderr)).orThrow().exitCode();
+    }
+
+    @Override
     public int probe(String name, String script, OutputStream stdout, Duration limit) {
         return incus.execProbe(name, AGENT_UID, AGENT_HOME, script, stdout, limit);
     }

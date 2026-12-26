@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -11,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class TaskWatcherTest {
 
     private final List<String> sent = new ArrayList<>();
-    private final TaskWatcher watcher = new TaskWatcher(slow -> { });
+    private final TaskWatcher watcher = new TaskWatcher(slow -> { }, millis -> false);
 
     TaskWatcherTest() {
         watcher.autoPoll = false;
@@ -81,14 +83,14 @@ class TaskWatcherTest {
 
     @Test
     void aWatcherNobodyStartedKeepsNothing() {
-        var quiet = new TaskWatcher(slow -> { });
+        var quiet = new TaskWatcher(slow -> { }, millis -> false);
         quiet.forget("t1", "i", TaskWatcher.RELEASED);
         assertEquals(null, quiet.lastState("t1"), "no tombstones for a client that did not ask");
     }
 
     @Test
     void nothingIsReportedBeforeStartOrAfterStop() {
-        var quiet = new TaskWatcher(slow -> { });
+        var quiet = new TaskWatcher(slow -> { }, millis -> false);
         quiet.sendTo((method, params) -> sent.add("x"));
         quiet.observe("t1", "i", 1, "running", null);
         watcher.stop();
@@ -104,5 +106,19 @@ class TaskWatcherTest {
         }
         assertEquals("running", watcher.lastState("active"), "active task must never be evicted");
         assertEquals(TaskWatcher.MAX_TOMBSTONES + 1, watcher.trackedCount());
+    }
+
+    @Test
+    void aTaskThatEndedGetsItsRoundAtOnceAndNotASlowOne() throws Exception {
+        var ended = new LinkedBlockingQueue<Boolean>();
+        var rounds = new LinkedBlockingQueue<Boolean>();
+        var live = new TaskWatcher(rounds::add, millis -> ended.take());
+        live.start();
+        try {
+            ended.add(true);
+            assertEquals(false, rounds.poll(TaskWatcher.INTERVAL_MS / 2, TimeUnit.MILLISECONDS));
+        } finally {
+            live.stop();
+        }
     }
 }
