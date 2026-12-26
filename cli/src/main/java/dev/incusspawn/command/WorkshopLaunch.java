@@ -1122,13 +1122,20 @@ class WorkshopLaunch {
             var definitions = definitions();
             var requires = toolRequires();
             // A built template's own tools decide for it: its definition may have changed since
-            var defined = definitions.containsKey(from) && !built.containsKey(from);
-            if (defined && WorkshopAgent.of(chainTools(definitions, requires, from), preferred) == null) {
+            var template = built.get(from);
+            if (template == null && refusedNotLoaded(from, config())) return null;
+            var defined = definitions.containsKey(from);
+            if (template == null && defined && WorkshopAgent.of(chainTools(definitions, requires, from), preferred) == null) {
                 refuseNoAgent(from, definitions, requires, built, preferred);
                 return null;
             }
-            var template = built.get(from);
             if (template == null) {
+                // A build in the project's directory takes its templates too, so one only it defines is not unknown (#3605)
+                if (!defined && projectFile(from) == null) {
+                    BuildOutput.error(format("template '%s' is not defined.", line(from)),
+                            withAnAgent(definitions, requires, built, preferred));
+                    return null;
+                }
                 BuildOutput.error(format("template '%s' is not built.", line(from)), format("'isx build %s' builds it.", line(from)));
                 return null;
             }
@@ -1277,9 +1284,15 @@ class WorkshopLaunch {
     }
 
     /** Refuses {@code from}, which has no agent, naming the templates that have one. */
-    private static void refuseNoAgent(String from, Map<String, ImageDef> definitions, Map<String, List<String>> requires,
+    private void refuseNoAgent(String from, Map<String, ImageDef> definitions, Map<String, List<String>> requires,
             Map<String, Built> built, String preferred) {
-        var details = new ArrayList<TerminalText>();
+        BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", line(from)),
+                withAnAgent(definitions, requires, built, preferred));
+    }
+
+    /** Names the templates that have an agent, defined or built, or how to get one when there is none. */
+    private TerminalText[] withAnAgent(Map<String, ImageDef> definitions, Map<String, List<String>> requires,
+            Map<String, Built> built, String preferred) {
         var qualifying = new ArrayList<String>();
         var names = new java.util.TreeSet<>(definitions.keySet());
         names.addAll(built.keySet());
@@ -1288,23 +1301,23 @@ class WorkshopLaunch {
             if (WorkshopAgent.of(tools, preferred) == null) continue;
             qualifying.add(line(name).text() + (built.containsKey(name) ? " (built)" : ""));
         }
-        if (qualifying.isEmpty()) {
-            var name = line(DEFAULT_SOURCE);
-            if (WorkshopAgent.of(chainTools(definitions, requires, DEFAULT_SOURCE), preferred) != null) {
-                // Only its last build lacks the agent, or it would have qualified
-                details.add(format("The definition of %s has one, but its last build does not.", name));
-                details.add(format("'isx build %s' rebuilds it.", name));
-            } else if (definitions.containsKey(DEFAULT_SOURCE)) {
-                // Init never changes a tpl-agent of the person's own, so it would not help one who has it
-                details.add(format("'isx templates edit %s' lets you add one to %s.", name, name));
-            } else {
-                details.add(format("'isx init agent' writes %s with your agent.", name));
-            }
-        } else {
-            details.add(format("Templates with an agent: %s.", line(String.join(", ", qualifying))));
+        if (!qualifying.isEmpty()) return new TerminalText[] {format("Templates with an agent: %s.", line(String.join(", ", qualifying)))};
+        var name = line(DEFAULT_SOURCE);
+        // Init writes over no file, one that does not load included, and a build would refuse it
+        var broken = notLoaded(config(), DEFAULT_SOURCE);
+        if (broken != null) {
+            return new TerminalText[] {format("The file of template '%s' could not be loaded.", name),
+                    WorkshopReview.shown(broken), literal("'isx templates list' says what to fix in it.")};
         }
-        BuildOutput.error(format("template '%s' has no coding agent the workshop can run.", line(from)),
-                details.toArray(TerminalText[]::new));
+        if (WorkshopAgent.of(chainTools(definitions, requires, DEFAULT_SOURCE), preferred) != null) {
+            // Only its last build lacks the agent, or it would have qualified
+            return new TerminalText[] {format("%s's definition has an agent, but its last build does not.", name),
+                    format("'isx build %s' rebuilds it.", name)};
+        }
+        // Init never changes a tpl-agent of the person's own, so it would not help one who has it
+        return new TerminalText[] {definitions.containsKey(DEFAULT_SOURCE)
+                ? format("'isx templates edit %s' lets you add an agent to %s.", name, name)
+                : format("'isx init agent' writes %s with your agent.", name)};
     }
 
     /** The templates this host can build, which name an agent; a seam for tests. */

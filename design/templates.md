@@ -1483,6 +1483,8 @@ A lean, known start also makes the agent's checks mean something: in a large tem
 What this gives up: a person who has no `tpl-agent` on purpose passes `--from` every time.
 A template whose definition has an agent and whose last build does not is refused with the rebuild named.
 A `--from` is checked for an agent in its definition before whether it is built, so a template that could never hold the workshop is not built first, and the refusal names the templates that qualify (#3490).
+A `--from` that is neither built nor defined is refused as unknown with the same list, never sent to `isx build`, and one that is not built and whose file does not load is named as such (#3605).
+One that is built with an agent is used even when its definition is gone or does not load.
 `--verify-builds` follows the same rule with `tpl-workshop-vm`, which it offers to write and build when that is not built or does not fit, then goes on (#3481).
 Those agents are the ones `McpClientRegistration` registers the workshop server in on every start: Claude Code, Codex, Pi, opencode and Antigravity CLI.
 

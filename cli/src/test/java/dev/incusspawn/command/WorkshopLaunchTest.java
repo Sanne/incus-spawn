@@ -998,6 +998,48 @@ class WorkshopLaunchTest {
         assertFalse(text.contains("isx templates edit") || text.contains("isx init agent"), text);
     }
 
+    /** A --from name that no definition has is said to be unknown, never sent to a build that would refuse it (#3605). */
+    @Test
+    void fromATemplateThatIsNotDefinedIsSaidToBeUnknownNamingOnesThatQualify() throws Exception {
+        writeTemplate("tpl-mine", "tools:\n  - codex\n");
+
+        var run = run("109-from-undefined", new WorkshopLaunch.Options(null, null, "nope", "builtin"));
+
+        assertRefused(run);
+        assertTrue(run.text().contains("template 'nope' is not defined."), run.text());
+        assertFalse(run.text().contains("isx build"), run.text());
+        assertTrue(run.text().contains("tpl-agent (built)"), run.text());
+        assertTrue(run.text().contains("tpl-mine"), run.text());
+    }
+
+    /** A tpl-agent whose file does not load is named to fix, since init writes over no file of the person's. */
+    @Test
+    void fromATemplateThatIsNotDefinedNamesATplAgentThatDoesNotLoad() throws Exception {
+        built = new LinkedHashMap<>();
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-agent.yaml"), "name: tpl-agent\npackages: [\n");
+
+        var run = run("112-from-undefined-broken-tpl-agent", new WorkshopLaunch.Options(null, null, "nope", "builtin"));
+
+        assertRefused(run);
+        assertTrue(run.text().contains("template 'nope' is not defined."), run.text());
+        assertTrue(run.text().contains("The file of template 'tpl-agent' could not be loaded."), run.text());
+        assertFalse(run.text().contains("isx init agent"), run.text());
+    }
+
+    /** What isx build would take is not unknown: the project's own template is still to be built, and a broken file is named. */
+    @Test
+    void fromATemplateOnlyTheProjectHasOrWhoseFileDoesNotLoadIsNotSaidToBeUnknown() throws Exception {
+        projectFiles = Map.of("tpl-proj", tmp.resolve("tpl-proj.yaml"));
+        var project = run("110-from-project", new WorkshopLaunch.Options(null, null, "tpl-proj", "builtin"));
+        assertRefused(project);
+        assertTrue(project.text().contains("'isx build tpl-proj' builds it."), project.text());
+
+        Files.writeString(ImageDef.userImagesDir().resolve("tpl-broken.yaml"), "name: tpl-broken\npackages: [\n");
+        var broken = run("111-from-broken", new WorkshopLaunch.Options(null, null, "tpl-broken", "builtin"));
+        assertRefused(broken);
+        assertTrue(broken.text().contains("the file of template 'tpl-broken' could not be loaded."), broken.text());
+    }
+
     @Test
     void aLocalPathGivenToRepoIsToldToRunTheWorkshopInsideIt() throws Exception {
         var run = run("43-repo-local-path", new WorkshopLaunch.Options(null, tmp.toString(), null, null));
