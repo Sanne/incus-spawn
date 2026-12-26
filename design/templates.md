@@ -879,7 +879,7 @@ Additional differences:
   A fallback no-arg overload still learns the type from the status GET that follows a failed probe.
   But callers should not rely on it.
   Incus may return a non-exception failure (`exit 0` with an error on stdout, as observed for VMs whose agent is booting) that bypasses the detection and applies the 30s container timeout.
-  Both timeouts are configurable via `ready-timeouts:` in config.yaml (see `ReadyTimeoutsConfig`), loaded eagerly at `IncusClient` construction:
+  Both timeouts are configurable via `ready-timeouts:` in config.yaml (see `ReadyTimeoutsConfig`):
   ```yaml
   ready-timeouts:
     container: 60s
