@@ -109,6 +109,7 @@ A lightweight tag, or an annotated one the snapshot already holds, becomes a ref
 Annotated tags are fetched by name, `--stdin` refspecs and `--no-tags`, into a scratch repository whose alternate is the copy, so the snapshot's tip is a have and only tag objects travel.
 Only those fetched at the guest's ID are kept: their tag objects, and any inner tag object of a tag of a tag, are packed and indexed into the copy with `--strict` and no alternate, which proves each target is in the snapshot.
 When the guest's reading shows a tag the host's early reading did not show at that ID, such as a release pushed during preparation, the host reads its own tags once more.
+When the fetch of the tags fails, it also reads them once more, and leaves out a tag deleted or moved since.
 A tag that moved, or one no reading of the host's shows, is left out; the host never fetches an ID, nor a name its own reading does not show.
 Tags whose loose refs would collide once case is folded, the same name or a name where another needs a directory, are left out on every host, since a case-insensitive cache cannot hold them side by side.
 The copy's checksums cover the added pack, and a failure here makes the guest clone from the network.
