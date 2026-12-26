@@ -82,12 +82,12 @@ class StartRequestBudgetTest {
 
     @Test
     void startingARunningContainer() throws Exception {
-        var daemon = daemon("Running").execOutput("resolv.conf", "nameserver 127.0.0.1\n");
+        var daemon = daemon("Running").servesExecs();
         var requests = start(daemon, daemon.client());
 
-        // The read, the one bridge read, then resolv.conf's check: its POST, four WebSockets (its
-        // control and one per fd) and its wait. The CA check and the account reconcile decide from
-        // the read.
+        // The read, the one bridge read, then resolv.conf's check, which repairs a wrong file in
+        // the same exec: its POST, four WebSockets (its control and one per fd) and its wait. The
+        // CA check and the account reconcile decide from the read.
         assertBudget(List.of("GET " + INSTANCE, BRIDGE,
                 "POST " + INSTANCE + "/exec", "GET /1.0/operations/exec-1/wait"), requests);
         assertEquals(8, requests.size(), () -> String.join("\n", requests));
