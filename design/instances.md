@@ -247,7 +247,9 @@ Each piece of work on the path belongs to one of three classes, and its class de
 - Everything else runs beside the start or after the person can type.
   The branch waits for it before it returns only when its own cleanup depends on it, as it does for the host's Git remotes (design/git.md "Auto-remote: added while the branch starts").
   The host halves of a template's tools (herdr, hc, Rex) start once the branch's SSH entry is written and run beside the shell that follows, on `isx shell` and the TUI's shell too (#3376).
-  Their messages are held and printed when the person leaves the shell, and a command without a shell, such as `isx branch --format=json` or `isx mcp`, waits for them before it returns.
+  So do the last two steps of a branch's own start: the durable writes of its SSH entry, and the read and write that record its boot (#3750).
+  The integrations wait for the SSH entry on their own thread, since they read it.
+  Their messages, the `SSH access: ssh <name>` line included, are held and printed when the person leaves the shell, and a command without a shell, such as `isx branch --format=json` or `isx mcp`, waits for them before it returns.
   They start after the branch's last step that can fail, so a failed branch's cleanup never runs while one of them is still adding the instance to its tool.
 
 A branch reads config.yaml and scans the tool directories once, in its preflight, and hands that read to every later step: the proofs, the CA check, the account-identity reconcile and the action's resolver (#3374).
@@ -262,6 +264,8 @@ A check that guards against a rare fault follows the same rule.
 It runs beside the start, or only when something isx already read shows the fault, and it does not add a step that every branch waits for.
 
 What this gives up: work moved off the path reports later, so its messages come after the start's steps and its failure is a warning about an instance that already runs, never the branch's failure.
+An SSH entry that could not be written is such a warning.
+If isx is killed in the few milliseconds before the boot is recorded, the next `isx shell` gives the instance a new secret, as it does after a reboot isx did not make.
 Code that overlaps the start is harder to reason about than code that runs in sequence, and needs a test for the order it no longer guarantees.
 A feature that would be one line before the start costs more to write this way.
 
@@ -821,7 +825,7 @@ This lets a template built from a definition that is no longer in scope (e.g. a 
 ## Lifecycle locking
 
 Multiple `isx` processes can modify VM or proxy state concurrently (e.g. `isx vm restart` in one terminal while `ensureRunning()` auto-starts in another).
-`VmManager`, `ProxyService` and static IP allocation all guard their critical sections with one `HostLock`: an `fcntl` advisory file lock (`FileChannel.tryLock()`), auto-released on process death, behind a per-path in-process `ReentrantLock`.
+`VmManager`, `ProxyService` and static IP allocation all guard their critical sections with one `HostLock`: an `fcntl` advisory file lock (`FileChannel.tryLock()`), auto-released on process death, behind a per-path in-process lock.
 The in-process half is what makes it safe for a multi-threaded TUI: a second `tryLock` from the same JVM throws instead of waiting, and closing any channel on the file drops every lock the process holds on it.
 Each lock used to be open-coded, and only the newest had that half.
 `HostLock` is `AutoCloseable` and not reentrant, so public methods (`start`, `stop`, `restart`, `ensureRunning`, `install`, etc.) acquire it then delegate to private `*Locked()` variants.
@@ -848,6 +852,9 @@ The pause's cap is low for fairness, not only speed.
 The in-process lock is keyed by the lock file's real path, since `fcntl` locks a file rather than a path spelling.
 It is counted by its holders and waiters and dropped with the last of them, so a long-lived process (the proxy, the TUI, `isx mcp`) keeps no entry for an instance that is gone.
 Dropping it any earlier would give the next thread a lock of its own for a file this process still holds.
+A holder can pass the lock to work on another thread without letting go of it (`HostLock.handOver`), as a branch does for the record of its boot (#3750), so the in-process lock is one no thread owns (`StampedLock`).
+Releasing it for the other thread to take again would let in whoever already waits, here a second `isx shell`, before that work is done.
+What this gives up: nested taking by the thread it was handed to is not refused at once, but times out.
 
 **Emptying the cache while isx works in it (#3616).**
 The locks above are in the cache directory, which `isx clean cache`, `isx clean all` and `isx reset` delete.

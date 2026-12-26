@@ -197,7 +197,7 @@ When adding new operations that modify VM state, follow the same pattern: public
 If an operation calls another mutating method (e.g. `restart` calls `stopLocked` + `startLocked`), use the locked variant directly.
 `resetDataDisk` (`isx vm reset`) follows the same shape: stop, wait for the hypervisor to exit, replace the data disk with a blank one of the same size, start, all under one lock.
 
-**Host locks**: every cross-process mutex goes through `HostLock.acquire(file, activity, log)` (`common/.../util/`): an `fcntl` file lock behind a per-path in-process `ReentrantLock` (a second `tryLock` from one JVM throws rather than waits, and closing any channel on the file drops the process's lock), keyed by the file's real path, blocking in `F_SETLKW` on a platform thread the caller ends at its 30 s timeout or an interrupt (design/instances.md "Lifecycle locking").
+**Host locks**: every cross-process mutex goes through `HostLock.acquire(file, activity, log)` (`common/.../util/`): an `fcntl` file lock behind a per-path in-process lock (a second `tryLock` from one JVM throws rather than waits, and closing any channel on the file drops the process's lock), keyed by the file's real path, blocking in `F_SETLKW` on a platform thread the caller ends at its 30 s timeout or an interrupt (design/instances.md "Lifecycle locking").
 `waited()` says whether another holder, thread or process, had it, so a caller whose work that holder may have done re-checks only then (the instance secret lock, #1065).
 A contended wait is logged for a process at once (`Another isx process is`) and for a thread after half a second (`Another isx operation is`), since some callers log through `Warnings::warn`.
 The lock is per user (under `$HOME`).

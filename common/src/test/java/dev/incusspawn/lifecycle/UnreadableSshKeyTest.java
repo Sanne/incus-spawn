@@ -79,10 +79,10 @@ class UnreadableSshKeyTest {
     void aBranchWarnsWithTheChownThatFixesIt() throws IOException {
         makeKeyUnreadable();
         var out = new RecordingOutput();
-        var printed = RecordingOutput.during(() -> RuntimeSetup.configureSshHostEntry(InstanceName.of("dev"), true, "10.0.0.5", List.of()).finish(out));
+        RuntimeSetup.configureSshHostEntry(InstanceName.of("dev"), true, "10.0.0.5", List.of()).finish(out);
         assertUnreadableKeyWarning(out.warnings());
         assertEquals(List.of("Connect with: isx shell dev"),
-                printed.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList(),
+                out.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList(),
                 "the warning says 'ssh' fails, so no line offers it");
     }
 

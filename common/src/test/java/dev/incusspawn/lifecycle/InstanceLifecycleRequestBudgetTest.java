@@ -220,9 +220,9 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
-    void aBranchsCaCheckReusesTheReadThatRecordsItsBoot() {
-        // After the branch's start: the read that finds its boot and the stamp (#1024), then the
-        // CA check with nothing of its own. resolv.conf already ran inside setupRuntime's single
+    void aBranchsCaCheckMakesNoReadOfItsOwn() {
+        // After the branch's start: the read that finds its boot and the stamp (#1024), beside the
+        // CA check, which has no request of its own. resolv.conf already ran inside setupRuntime's single
         // batched exec using the gateway prefetched before the start, so no second exec follows.
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"));
         var incus = spy(daemon.client());
@@ -346,7 +346,7 @@ class InstanceLifecycleRequestBudgetTest {
         // Every request of a container branch from its preflight to its start, with the real
         // health check against a proxy answering on the bridge's address: the other branch budgets
         // replace the check, so a request it or its drift check adds would pass them. After the
-        // start, aBranchsCaCheckReusesTheReadThatRecordsItsBoot pins the rest.
+        // start, aBranchsCaCheckMakesNoReadOfItsOwn pins the rest.
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"))
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"));
         var incus = spy(daemon.client());

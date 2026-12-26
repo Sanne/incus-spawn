@@ -46,7 +46,7 @@ public final class Warnings {
     /**
      * Runs {@code work} with this thread's warnings added to {@code into} rather than reported, and
      * returns its result: for work on a thread of its own whose caller reports them later, in
-     * sequence with its own lines, as a branch's SSH entry does ({@code RuntimeSetup.SshHostEntry}).
+     * sequence with its own lines, as the TUI's stamp revalidation does.
      * A notice of a wait still goes out at once ({@link #warnNow}).
      */
     public static <T> T collected(List<TerminalText> into, Supplier<T> work) {
@@ -61,7 +61,7 @@ public final class Warnings {
 
     /**
      * {@link #collected}, notices of a wait included: for work whose caller cannot print anything
-     * while it runs, such as the host integrations beside a shell (#3376), where a notice drawn at
+     * while it runs, such as the host integrations (#3376) and a branch's SSH entry beside a shell, where a notice drawn at
      * once would land on the agent's screen. Said later, such a notice describes a wait already over.
      */
     public static <T> T collectedWithWaits(List<TerminalText> into, Supplier<T> work) {

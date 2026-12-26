@@ -283,10 +283,10 @@ class InstanceSecretConcurrencyTest {
         return incus;
     }
 
-    private static void branch(IncusClient incus, Runnable copied) {
+    private static BranchFlow.Created branch(IncusClient incus, Runnable copied) {
         var request = new BranchFlow.Request("tpl-dev", NAME, false, false, NetworkMode.AIRGAP,
                 null, null, null, null, List.of(), true, Map.of());
-        BranchFlow.createHoldingIntegrations(incus, BranchFlow.preflight(incus, request, Map.of()), copied);
+        return BranchFlow.createHoldingIntegrations(incus, BranchFlow.preflight(incus, request, Map.of()), copied);
     }
 
     /**
@@ -356,6 +356,47 @@ class InstanceSecretConcurrencyTest {
         assertEquals(List.of(NAME + " start"), daemon.stateActions());
         assertGuestHoldsTheRecordedSecret(daemon, guest);
         assertEquals(1, guest.deliveries.get(), "the shell finds the boot already holding the branch's secret");
+    }
+
+    /**
+     * The branch returns, for its shell to open, while its boot is still being recorded (#3750). A
+     * second shell then waits for the record rather than take the boot for one isx did not make and
+     * replace the secret under the first shell's agent.
+     */
+    @Test
+    void aShellWhileABranchsBootIsBeingRecordedWaitsForTheRecord() throws Exception {
+        var daemon = template("container");
+        var guest = new Guest();
+        var recording = new CountDownLatch(1);
+        var record = new CountDownLatch(1);
+        var a = branching(daemon, guest, NOTHING);
+        doAnswer(call -> {
+            recording.countDown();
+            assertTrue(record.await(10, TimeUnit.SECONDS), "the branch waited for its boot's record");
+            return call.callRealMethod();
+        }).when(a).configSet(eq(NAME), eq(Metadata.INSTANCE_SECRET_BOOT), any());
+        var b = process(daemon, guest, NOTHING, NOTHING);
+
+        RecordingOutput.during(() -> {
+            try (var pool = Executors.newSingleThreadExecutor()) {
+                var created = branch(a, NOTHING);
+                assertTrue(recording.await(10, TimeUnit.SECONDS));
+                assertFalse(created.integrations().isDone());
+                var shell = pool.submit(() -> InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), daemon.instance(NAME),
+                        MachineType.CONTAINER, RecordingOutput.QUIET));
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> shell.get(300, TimeUnit.MILLISECONDS));
+                record.countDown();
+                shell.get(10, TimeUnit.SECONDS);
+                created.integrations().finish(RecordingOutput.QUIET);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            } finally {
+                record.countDown();
+            }
+        });
+
+        assertEquals(1, guest.deliveries.get(), "the second shell replaced the secret of the first");
+        assertTrue(InstanceLifecycle.readyForThisBoot(daemon.instance(NAME)));
     }
 
     /** A failed proxy-only branch removes its copy with the lock held: a shell that waited for it says so. */

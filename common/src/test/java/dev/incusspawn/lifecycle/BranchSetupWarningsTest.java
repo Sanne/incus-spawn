@@ -169,11 +169,11 @@ class BranchSetupWarningsTest {
     }
 
     /**
-     * While another isx holds the SSH config's lock, the branch says it waits as the wait goes on,
-     * not once it is over: only the warnings about the outcome wait for the SSH line (review of #3453).
+     * A wait for the SSH config's lock is said with the SSH line, never while it lasts: the branch's
+     * shell may be on the terminal by then, and the notice would land on the agent's screen (#3750).
      */
     @Test
-    void aWaitForTheSshConfigLockIsSaidWhileItLasts() throws Exception {
+    void aWaitForTheSshConfigLockIsNotSaidOverTheShell() throws Exception {
         Files.createDirectories(Environment.sshDir());
         Files.writeString(Environment.sshKeyFile(), "private\n");
         Files.writeString(Environment.sshPubKeyFile(), "ssh-ed25519 AAAA isx\n");
@@ -186,14 +186,17 @@ class BranchSetupWarningsTest {
                     "testing", line -> {})) {
                 entry = RuntimeSetup.configureSshHostEntry(InstanceName.of("dev-1"), true, "10.166.11.9",
                         List.of(TestHostKeys.key("ssh-ed25519", 9)));
-                dev.incusspawn.util.Eventually.await("the wait said while it lasts",
-                        () -> meanwhile.warnings().stream().anyMatch(w -> w.contains("waiting")));
+                // The last write before the lock: from here on the entry waits for it
+                dev.incusspawn.util.Eventually.await("the entry at the SSH config's lock",
+                        dev.incusspawn.ssh.SshKeyManager::hasSshConfigInclude);
+                // Longer than a wait between threads goes unsaid
+                Thread.sleep(700);
             }
             entry.finish(out);
         }
 
-        assertEquals(List.of(), out.warnings().stream().filter(w -> w.contains("waiting")).toList(),
-                "not said again once the wait is over");
+        assertEquals(List.of(), meanwhile.warnings());
+        assertTrue(out.warnings().stream().anyMatch(w -> w.contains("waiting")), out.warnings()::toString);
         assertTrue(Files.readString(Environment.sshConfigFile()).contains("Host dev-1"));
     }
 
