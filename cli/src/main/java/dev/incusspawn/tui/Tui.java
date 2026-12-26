@@ -151,7 +151,7 @@ public class Tui {
     private final InFlight workshopPoll = new InFlight();
     /** The workshop dialog; made on its first opening, for the store a test may have set. */
     private WorkshopModal workshopModal;
-    /** Set when the workshop dialog's save asked for a build: the next tick lends the terminal to it. */
+    /** Set when the workshop dialog's save asked for a build: the event that ran the save's answer lends the terminal to it. */
     private boolean workshopBuildRequested;
     /** The save whose build has the terminal: once it succeeded, the dialog asks to end that workshop (#3488). */
     private WorkshopModal.AfterSave workshopAfterBuild;
@@ -1307,10 +1307,11 @@ public class Tui {
     }
 
     private boolean dispatchEvent(Event event, TuiRunner tui, TableState tableState) {
-        if (event == Wake.LANDED) return runUiTasks();
+        if (event == Wake.LANDED) {
+            boolean ran = runUiTasks();
+            return workshopBuildRequested ? lendToWorkshopBuild(tui) : ran;
+        }
         if (event instanceof TickEvent) {
-            // First: the branch's build below must not take its place, or be taken for its success
-            if (workshopBuildRequested) return lendToWorkshopBuild(tui);
             // Not over the workshop dialog, whose question after a build would be lost: it waits for the close.
             // Nor beside a clean, which may delete the image the build starts from
             if (deferredBuildForBranch && !proxyRestart.running() && mode != Mode.WORKSHOP && mode != Mode.CLEANING) {
@@ -1354,8 +1355,6 @@ public class Tui {
                     || (warningLog.hasUnannounced() && canAnnounceWarnings());
         }
         if (!(event instanceof KeyEvent key)) return false;
-        // The next tick lends the terminal to the build: a key before it must not put another action in its place
-        if (workshopBuildRequested) return true;
         // Browse mode releases the hold itself, before the key sets its own message
         if (holdingStatus && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
