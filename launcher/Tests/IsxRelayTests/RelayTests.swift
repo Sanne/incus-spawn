@@ -478,8 +478,7 @@ final class RelayTests: XCTestCase {
 
     func testServingEndsWhenTheListenerIsGone() throws {
         let rig = try Rig()
-        rig.close()
-        XCTAssertEqual(rig.served.wait(timeout: .now() + 2), .success, "serve() is still accepting on a closed listener")
+        rig.close() // which fails the test when serve() is still accepting on the closed listener
     }
 
     func testTheSocketIsTheUsersAlone() throws {
@@ -788,19 +787,12 @@ final class Guest: Sendable {
 /// A relay serving a socket in a directory of its own.
 final class Rig: Sendable {
     let guest = Guest()
-    let directory: String
-    let path: String
-    let listener: Int32
     let relay: Relay
-    /// Signalled when `serve` returns.
-    let served = DispatchSemaphore(value: 0)
+    private let server: TestServer
+    var directory: String { server.directory }
+    var path: String { server.path }
 
     init(room: GuestRoom? = nil, asyncQueue: DispatchQueue? = nil) throws {
-        // Under /tmp and not the user's temporary directory, which on macOS is too long a path.
-        var template = Array("/tmp/isx-relay-XXXXXX".utf8CString)
-        guard mkdtemp(&template) != nil else { throw RelayError.system(call: "mkdtemp", path: "/tmp", errno: errno) }
-        directory = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-        path = directory + "/relay.sock"
         let guest = self.guest
         if let asyncQueue {
             relay = Relay(
@@ -817,23 +809,13 @@ final class Rig: Sendable {
                 log: { line in guest.state.withLock { $0.log.append(line) } },
                 room: room)
         }
-        listener = try Relay.listen(at: path)
-        let relay = self.relay, listener = self.listener, served = self.served
-        Thread.detachNewThread {
-            relay.serve(listener: listener)
-            served.signal()
-        }
+        let relay = self.relay
+        server = try TestServer("relay") { relay.serve(listener: $0) }
     }
 
-    func newClient() throws -> Int32 {
-        let client = socket(AF_UNIX, sockStream, 0)
-        guard client >= 0, connect(client) else {
-            throw RelayError.system(call: "connect", path: path, errno: errno)
-        }
-        return client
-    }
+    func newClient() throws -> Int32 { try server.connected() }
 
-    func connect(_ client: Int32) -> Bool { connectSocket(client, to: path) }
+    func connect(_ client: Int32) -> Bool { server.connect(client) }
 
     /// The test's end of the `index`-th connection the relay dialled, once it has.
     func guestEnd(_ index: Int) throws -> Int32 {
@@ -847,52 +829,13 @@ final class Rig: Sendable {
         // The guest refuses every dial from here on, so a connection serve() accepts while the
         // listener closes leaves no guest end open and no dial waiting.
         guest.state.withLock { $0.answering = nil; $0.refuses = true }
-        _ = closeListener(listener, at: path, served: served)
+        server.close()
         // Every connection has to end too: a relay thread closes its descriptors when its
         // connection ends, and one that ends after this returns would close them during the next
         // test, which counts its own descriptors. One waiting for room stops within a second.
         _ = relay.dropAll()
         _ = eventually(within: 2) { let counts = relay.counts; return counts.held == 0 && counts.waiting == 0 }
-        unlink(path)
-        rmdir(directory)
     }
-}
-
-func connectSocket(_ client: Int32, to path: String) -> Bool {
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
-    return withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
-        }
-    }
-}
-
-/// Closes a listener whose serve() runs on another thread, which signals `served` when serve()
-/// returns, and waits for that. Returns whether it returned in time.
-func closeListener(_ listener: Int32, at path: String, served: DispatchSemaphore) -> Bool {
-    // On Linux shutdown() ends serve()'s accept(). On macOS it does not, and close() waits
-    // for that accept() to return, which at times it did not do for over a minute: the hang
-    // of #2265. So the listener is closed on a thread of its own, and until that close
-    // returns, a connection every 50 ms makes the accept() return.
-    shutdown(listener, Int32(SHUT_RDWR))
-    let closed = DispatchSemaphore(value: 0)
-    Thread.detachNewThread {
-        _ = close(listener)
-        closed.signal()
-    }
-    while closed.wait(timeout: .now() + 0.05) == .timedOut {
-        let poke = socket(AF_UNIX, sockStream, 0)
-        _ = connectSocket(poke, to: path)
-        _ = close(poke)
-    }
-    // Not before serve() has returned: where closing the listener ends accept() with an
-    // error serve() retries, it would accept on whatever socket takes this descriptor's
-    // number next, which is the next test's listener (#3708). Signalled again for whoever waits.
-    guard served.wait(timeout: .now() + 2) == .success else { return false }
-    served.signal()
-    return true
 }
 
 /// How long one test may take. The slowest passes in about 8 seconds on a macOS runner, so this
