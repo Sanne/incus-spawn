@@ -27,6 +27,157 @@ public final class NamespaceAccounts {
 
     private NamespaceAccounts() {}
 
+    /**
+     * Bring three readings of one file to one layout before they are compared: where any of them
+     * holds a namespace's accounts under {@code accounts:}, a flat credential in the others is
+     * {@linkplain #materialize moved} there too. Otherwise the move itself reads as a change, and
+     * a command that only added an account would bring back a flat credential replaced since.
+     * So is one removed here: key by key, a credential of another kind set since would stay.
+     */
+    static void alignLayouts(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        var namespaces = withAccounts(before, changed, now);
+        for (var namespace : ((io.hyperfoil.tools.jjq.value.JqObject) before.tree()).keys()) {
+            if (!namespaces.contains(namespace) && removedFlatCredential(before, changed, namespace)) namespaces.add(namespace);
+        }
+        for (var namespace : namespaces) {
+            AccountShape shape = null;
+            for (var config : List.of(before, changed, now)) {
+                if (AccountResolver.hasAccountsBlock(config.tree(), namespace)) continue;
+                if (shape == null) shape = AccountResolver.shapeOf(config, namespace);
+                materialize(config, namespace, shape);
+            }
+        }
+    }
+
+    private static boolean removedFlatCredential(SpawnConfig before, SpawnConfig changed, String namespace) {
+        var was = before.tree().getField(namespace);
+        var is = changed.tree().getField(namespace);
+        // Compared first: the shape of a namespace no built-in tool owns is found by loading every tool
+        if (was == null || !was.isObject() || was.equals(is)) return false;
+        var shape = AccountResolver.shapeOf(before, namespace);
+        return shape.hasFlatCredential(was)
+                && !(is != null && is.isObject() && shape.hasFlatCredential(is));
+    }
+
+    /**
+     * Give {@code before} and {@code now} the names {@code changed} gave its accounts, so a rename
+     * keeps what the file says of the account now, such as a token replaced since. A rename reads
+     * as one account gone and another there with the same values.
+     *
+     * @return the accounts, dotted, that were renamed here and are gone from {@code now}
+     */
+    static List<String> alignRenames(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        var gone = new java.util.ArrayList<String>();
+        for (var namespace : withAccounts(before)) {
+            var old = accounts(before, namespace);
+            var ours = accounts(changed, namespace);
+            for (var to : ours.keys()) {
+                // One given a credential here is new, though a sign-in kept on the host reads as any other
+                if (old.has(to) || changed.edits.hasWritten(namespace, to)) continue;
+                var from = old.keys().stream()
+                        .filter(name -> !ours.has(name) && old.getField(name).equals(ours.getField(to))).toList();
+                // Two accounts with the same values do not say which was renamed
+                if (from.size() != 1) continue;
+                var theirs = accounts(now, namespace);
+                if (!theirs.has(from.get(0))) {
+                    gone.add(String.join(".", namespace, AccountResolver.ACCOUNTS_KEY, from.get(0)));
+                } else if (!theirs.has(to)) {
+                    rename(before, namespace, from.get(0), to);
+                    rename(now, namespace, from.get(0), to);
+                }
+            }
+        }
+        return gone;
+    }
+
+    /**
+     * Take back a default isx picked in {@code changed} when {@code now} has an answer: nobody
+     * chose the pick, and adding an account later must not re-point the default.
+     */
+    static void dropPickedDefaults(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        for (var namespace : List.copyOf(changed.edits.pickedDefaults)) {
+            var was = AccountResolver.defaultName(before.tree(), namespace);
+            var theirs = AccountResolver.defaultName(now.tree(), namespace);
+            var current = accounts(now, namespace);
+            if (was.isBlank()) {
+                // {@link #put} or {@link #replaceAll} picked the namespace's first account, and the file has one, or a default, by now
+                if (!theirs.isBlank()) {
+                    // Written rather than removed: beside a blank "default:" line a removal counts as a change, which would win
+                    writeDefault(changed, namespace, theirs);
+                } else if (!current.keys().isEmpty()) {
+                    changed.removeConfigPath(namespace + "." + AccountResolver.DEFAULT_KEY);
+                }
+            } else if (!theirs.isBlank() && !theirs.equals(was)) {
+                // {@link #remove} moved it, or {@link #replaceAll} kept it, and another was chosen
+                var removedHere = accounts(before, namespace).has(theirs) && !accounts(changed, namespace).has(theirs);
+                if (AccountResolver.INHERIT.equals(theirs) || current.has(theirs) && !removedHere) {
+                    writeDefault(changed, namespace, theirs);
+                }
+            }
+        }
+    }
+
+    /**
+     * Take out of {@code before} the accounts given a credential here whose entry reads as it did,
+     * so they count as changed: a new sign-in leaves {@code type: chatgpt} as it was. So does a
+     * default chosen again.
+     *
+     * @return those, dotted, that are gone from {@code now}
+     */
+    static List<String> forgetRewritten(SpawnConfig before, SpawnConfig changed, SpawnConfig now) {
+        var gone = new java.util.ArrayList<String>();
+        for (var account : changed.edits.written) {
+            var old = accounts(before, account.namespace());
+            if (!old.has(account.name())
+                    || !old.getField(account.name()).equals(accounts(changed, account.namespace()).getField(account.name()))) continue;
+            before.removeConfigSegments(account.namespace(), AccountResolver.ACCOUNTS_KEY, account.name());
+            if (!accounts(now, account.namespace()).has(account.name())) {
+                gone.add(String.join(".", account.namespace(), AccountResolver.ACCOUNTS_KEY, account.name()));
+            }
+        }
+        for (var namespace : changed.edits.chosenDefaults) {
+            if (AccountResolver.defaultName(before.tree(), namespace).equals(AccountResolver.defaultName(changed.tree(), namespace))) {
+                before.removeConfigPath(namespace + "." + AccountResolver.DEFAULT_KEY);
+            }
+        }
+        return gone;
+    }
+
+    /** The pairs of account names that differ only in case, which count as the same name (#3225). */
+    static List<List<String>> sameButForCase(io.hyperfoil.tools.jjq.value.JqValue tree, String namespace) {
+        var names = List.copyOf(accounts(tree, namespace).keys());
+        var pairs = new java.util.ArrayList<List<String>>();
+        for (int i = 0; i < names.size(); i++) {
+            for (int j = i + 1; j < names.size(); j++) {
+                if (names.get(i).equalsIgnoreCase(names.get(j))) pairs.add(List.of(names.get(i), names.get(j)));
+            }
+        }
+        return pairs;
+    }
+
+    /** The {@code accounts:} block, empty when there is none. */
+    private static io.hyperfoil.tools.jjq.value.JqObject accounts(SpawnConfig config, String namespace) {
+        return accounts(config.tree(), namespace);
+    }
+
+    private static io.hyperfoil.tools.jjq.value.JqObject accounts(io.hyperfoil.tools.jjq.value.JqValue tree, String namespace) {
+        return AccountResolver.hasAccountsBlock(tree, namespace)
+                && tree.getField(namespace).getField(AccountResolver.ACCOUNTS_KEY) instanceof io.hyperfoil.tools.jjq.value.JqObject accounts
+                ? accounts : io.hyperfoil.tools.jjq.value.JqObject.builder(0).build();
+    }
+
+    /** The namespaces that hold an {@code accounts:} block in any of {@code configs}. */
+    static java.util.Set<String> withAccounts(SpawnConfig... configs) {
+        var namespaces = new java.util.LinkedHashSet<String>();
+        for (var config : configs) {
+            var tree = config.tree();
+            for (var key : ((io.hyperfoil.tools.jjq.value.JqObject) tree).keys()) {
+                if (AccountResolver.hasAccountsBlock(tree, key)) namespaces.add(key);
+            }
+        }
+        return namespaces;
+    }
+
     /** Accounts configured under a namespace, in file order, usable or not. */
     public static List<String> names(SpawnConfig config, String namespace) {
         return AccountResolver.accountNames(config, namespace);
@@ -63,7 +214,7 @@ public final class NamespaceAccounts {
         for (var key : shape.flatKeys()) {
             config.removeConfigPath(namespace + "." + key);
         }
-        setDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
+        writeDefault(config, namespace, DEFAULT_ACCOUNT_NAME);
     }
 
     /**
@@ -77,12 +228,14 @@ public final class NamespaceAccounts {
             config.removeConfigSegments(accountPath(namespace, account, key));
         } else {
             config.setConfigSegments(accountPath(namespace, account, key), value);
+            config.edits.wrote(namespace, account);
         }
         // The first account written becomes the default. Adding one later must not re-point it --
         // including when there is no default: line and the first in file order is serving.
         if (AccountResolver.defaultName(config.tree(), namespace).isBlank()
                 && names(config, namespace).equals(List.of(account))) {
-            setDefault(config, namespace, account);
+            writeDefault(config, namespace, account);
+            config.edits.pickedDefault(namespace);
         }
     }
 
@@ -99,7 +252,13 @@ public final class NamespaceAccounts {
         }
     }
 
+    /** Set the default somebody chose, which wins over one set in the file meanwhile. */
     public static void setDefault(SpawnConfig config, String namespace, String account) {
+        writeDefault(config, namespace, account);
+        config.edits.choseDefault(namespace);
+    }
+
+    private static void writeDefault(SpawnConfig config, String namespace, String account) {
         config.setConfigByPath(namespace + "." + AccountResolver.DEFAULT_KEY, account);
     }
 
@@ -115,14 +274,27 @@ public final class NamespaceAccounts {
                 AccountResolver.defaultName(config.tree(), namespace));
         // Taken whole: an account name may hold dots, which removeConfigPath reads as nesting
         config.removeConfigSegments(namespace, AccountResolver.ACCOUNTS_KEY, account);
-        if (!wasDefault) return;
+        if (wasDefault) moveDefault(config, namespace, shape);
+    }
+
+    /**
+     * Point the default at the first of {@code preferred} that still serves, else the first usable
+     * account in file order, else the first account, else remove it.
+     */
+    static void moveDefault(SpawnConfig config, String namespace, AccountShape shape, String... preferred) {
         var usable = AccountResolver.usableAccountNames(config.tree(), namespace, shape);
+        for (var name : preferred) {
+            if (!usable.contains(name) && !AccountResolver.INHERIT.equals(name)) continue;
+            writeDefault(config, namespace, name);
+            return;
+        }
         var remaining = usable.isEmpty() ? names(config, namespace) : usable;
         if (remaining.isEmpty()) {
             config.removeConfigPath(namespace + "." + AccountResolver.DEFAULT_KEY);
         } else {
-            setDefault(config, namespace, remaining.get(0));
+            writeDefault(config, namespace, remaining.get(0));
         }
+        config.edits.pickedDefault(namespace);
     }
 
     /**
@@ -139,7 +311,8 @@ public final class NamespaceAccounts {
         materialize(config, namespace);
         var wasDefault = from.equals(AccountResolver.defaultName(config.tree(), namespace));
         config.renameConfigKey(namespace + "." + AccountResolver.ACCOUNTS_KEY, from, to);
-        if (wasDefault) setDefault(config, namespace, to);
+        if (config.edits.hasWritten(namespace, from)) config.edits.wrote(namespace, to);
+        if (wasDefault) writeDefault(config, namespace, to);
     }
 
     /**
@@ -165,9 +338,11 @@ public final class NamespaceAccounts {
      */
     public static void replaceAll(SpawnConfig config, String namespace, String account,
                                   java.util.Map<String, String> values) {
+        var replaced = names(config, namespace);
         clear(config, namespace);
         values.forEach((key, value) -> put(config, namespace, account, key, value));
-        setDefault(config, namespace, account);
+        writeDefault(config, namespace, account);
+        config.edits.replacedAll(namespace, replaced, account);
     }
 
     private static String[] accountPath(String namespace, String account, String key) {

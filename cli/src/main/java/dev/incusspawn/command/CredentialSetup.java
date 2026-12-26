@@ -624,7 +624,9 @@ class CredentialSetup {
         var existingAccounts = NamespaceAccounts.names(config, "openai");
         var addedAlongside = !target.replaceOthers() && !existingAccounts.isEmpty()
                 && !existingAccounts.contains(target.name());
-        new dev.incusspawn.proxy.ChatGptSessionStore().create(target.name(), tokens);
+        var signedInBefore = chatGptAccounts(config, null).contains(target.name());
+        // Past generation 0 it replaced one, which another command's sign-in may have made meanwhile
+        var hadSession = new dev.incusspawn.proxy.ChatGptSessionStore().create(target.name(), tokens).generation() > 0;
         if (target.replaceOthers()) {
             NamespaceAccounts.replaceAll(config, "openai", target.name(), java.util.Map.of("type", "chatgpt"));
         } else {
@@ -633,7 +635,14 @@ class CredentialSetup {
             // stay in config.yaml, nor keep being injected at api.openai.com for it
             NamespaceAccounts.put(config, "openai", target.name(), "apiKey", "");
         }
-        config.save();
+        try {
+            config.save();
+        } catch (RuntimeException e) {
+            // An account signed in before keeps the new session: its old one is replaced already. The
+            // file may name it even when it cannot be read now, so a session replaced counts too
+            if (!signedInBefore && !hadSession && !savedAsChatGpt(target.name())) endChatGptSessions(List.of(target.name()));
+            throw e;
+        }
         endChatGptSessions(replaced);
         savedChecked("openai", true);
         BuildOutput.ok(format("Saved ChatGPT account '%s' on %s", line(target.name()), line(Platform.thisComputer())));
@@ -714,6 +723,15 @@ class CredentialSetup {
             BuildOutput.stepNote("If it fails, 'isx account add openai' replaces it.");
         }
         return true;
+    }
+
+    /** Whether config.yaml names this ChatGPT account: a save may fail after the file was replaced. */
+    private static boolean savedAsChatGpt(String name) {
+        try {
+            return chatGptAccounts(SpawnConfig.loadToChange("try again"), null).contains(name);
+        } catch (IllegalStateException e) {
+            return false;   // a file that cannot be read is not one isx just wrote
+        }
     }
 
     /**
@@ -1908,6 +1926,16 @@ class CredentialSetup {
      */
     static boolean saveAccount(SpawnConfig config, String namespace, dev.incusspawn.config.AccountShape shape,
                                AccountTarget target, Map<String, String> values) {
+        return saveAccount(config, namespace, shape, target, values, java.util.Set.of());
+    }
+
+    /**
+     * As above, with the keys of {@code values} the person kept rather than entered. Only an
+     * existing account offers to keep one, so they are there already, and are not written: that
+     * would undo a value another command replaced meanwhile.
+     */
+    private static boolean saveAccount(SpawnConfig config, String namespace, dev.incusspawn.config.AccountShape shape,
+                                       AccountTarget target, Map<String, String> values, java.util.Set<String> kept) {
         if (values.isEmpty()) return false;
         var keepsCredential = !target.replaceOthers() && dev.incusspawn.config.AccountResolver
                 .accountNames(config.tree(), namespace, shape).contains(target.name());
@@ -1915,7 +1943,9 @@ class CredentialSetup {
         if (target.replaceOthers()) {
             NamespaceAccounts.replaceAll(config, namespace, target.name(), values);
         } else {
-            values.forEach((key, value) -> NamespaceAccounts.put(config, namespace, target.name(), key, value));
+            values.forEach((key, value) -> {
+                if (!kept.contains(key)) NamespaceAccounts.put(config, namespace, target.name(), key, value);
+            });
         }
         return true;
     }
@@ -2494,7 +2524,7 @@ class CredentialSetup {
         }
         apply.run();
         config.save();
-        BuildOutput.step(format("Default account is now '%s'.", line(to)));
+        sayDefault(config, namespace);
         if (decision == DefaultChange.KEEP) {
             BuildOutput.step(format("%s stay on '%s', now pinned to it.",
                     line(String.join(", ", followers.keySet())), line(from)));
@@ -2504,6 +2534,15 @@ class CredentialSetup {
             if (!running.isEmpty()) refreshIdentities(running);
         }
         return true;
+    }
+
+    /**
+     * Names the default {@code config} holds after a save, which is not the one asked for when
+     * another command removed that account meanwhile. With none left, the save's warning said so.
+     */
+    static void sayDefault(SpawnConfig config, NamespaceName namespace) {
+        var saved = dev.incusspawn.config.AccountResolver.defaultName(config.tree(), namespace.value());
+        if (!saved.isEmpty()) BuildOutput.step(format("Default account is now '%s'.", line(saved)));
     }
 
     private DefaultChange askDefaultChange(SpawnConfig config, NamespaceName namespace, String from, String to,
@@ -3190,6 +3229,8 @@ class CredentialSetup {
         var menu = hosted != null && target != null;
         var here = Platform.thisComputer();
         var accountValues = new LinkedHashMap<String, String>();
+        // Those of them kept at "Keep current?", which another command may have replaced meanwhile
+        var keptKeys = new java.util.HashSet<String>();
         var sharedValues = new LinkedHashMap<String, String>();
         // Lists entered anew, by full path in segments: their old items go once the new ones are saved
         var replacedLists = new ArrayList<String[]>();
@@ -3213,6 +3254,7 @@ class CredentialSetup {
         choice:
         while (true) {
             accountValues.clear();
+            keptKeys.clear();
             sharedValues.clear();
             replacedLists.clear();
             answers.clear();
@@ -3286,8 +3328,10 @@ class CredentialSetup {
                         secretHeld |= configDef.hasSecretField();
                         BuildOutput.step(format("%s: %s", line(label), line(String.join(", ", labels))));
                         if (askYesNo(prompts, "Keep current?", true, true)) {
-                            // Kept items still travel with a "replace" into the new layout
-                            if (perAccount) current.forEach((k, v) -> accountValues.put(key + "." + k, v));
+                            if (perAccount) current.forEach((k, v) -> {
+                                accountValues.put(key + "." + k, v);
+                                keptKeys.add(key + "." + k);
+                            });
                             continue;
                         }
                     }
@@ -3320,8 +3364,10 @@ class CredentialSetup {
                     secretHeld |= configDef.isSecret();
                     BuildOutput.step(format("%s: %s", line(label), line(maskSecret(existing))));
                     if (askYesNo(prompts, "Keep current?", true, true)) {
-                        // A kept value still has to travel with a "replace" into the new layout.
-                        if (perAccount) accountValues.put(key, existing);
+                        if (perAccount) {
+                            accountValues.put(key, existing);
+                            keptKeys.add(key);
+                        }
                         answers.put(configKey, existing);
                         continue;
                     }
@@ -3416,15 +3462,16 @@ class CredentialSetup {
         // Only a list entered anew is cleared, and only an account's own when it is the one written
         for (var listPath : replacedLists) config.removeConfigSegments(listPath);
         if (target != null && !accountValues.isEmpty()) {
-            savedAny = saveAccount(config, namespace, shape, target, accountValues);
-            // Nothing saved is said once, by the report below (#2528)
             // A hosted account given a credential is one no longer: its type would make the
             // credential unread (a 'type: google' account spends no key, #2443)
             var typePath = dev.incusspawn.config.AccountResolver.accountSegments(namespace, target.name(), "type");
-            if (savedAny && hosted != null && targetExists
-                    && hosted.type().equals(dev.incusspawn.config.AccountResolver.navigate(config.tree(), typePath))) {
-                config.removeConfigSegments(typePath);
-            }
+            var leavesHosted = hosted != null && targetExists
+                    && hosted.type().equals(dev.incusspawn.config.AccountResolver.navigate(config.tree(), typePath));
+            // A key it keeps may be the namespace's: written, or the account would go with its type
+            if (leavesHosted) keptKeys.clear();
+            // Nothing saved is said once, by the report below (#2528)
+            savedAny = saveAccount(config, namespace, shape, target, accountValues, keptKeys);
+            if (savedAny && leavesHosted) config.removeConfigSegments(typePath);
         }
         for (var shared : sharedValues.entrySet()) {
             config.setConfigByPath(shared.getKey(), shared.getValue());
@@ -3461,7 +3508,12 @@ class CredentialSetup {
         }
         if (secretHeld) {
             // A credential kept as it was is still there: never "add one later"
-            BuildOutput.step("Your credential stays as it was.");
+            if (savedAny && targetExists && !NamespaceAccounts.names(config, namespace).contains(target.name())) {
+                BuildOutput.step(format("The %s account '%s' was removed by another command or an editor meanwhile, and stays removed.",
+                        line(accountName(namespace)), line(target.name())));
+            } else {
+                BuildOutput.step("Your credential stays as it was.");
+            }
             if (savedAny) Lines.step(answersSaved);
             return;
         }

@@ -216,6 +216,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A guest file isx wrote is found by its absolute path
 - [Host files](design/host-files.md)
   - Host files go through HostFile
+  - Saving config.yaml keeps what changed meanwhile
   - A delete says why the path is isx's
 - [Identifiers derived from names](design/derived-names.md)
   - One encoding that cannot collide

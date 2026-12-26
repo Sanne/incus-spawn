@@ -284,6 +284,31 @@ class AccountEditCommandsTest {
         assertEquals("cloud", saved("claude.default"));
     }
 
+    /** Another command removes the account during the question, so the save moves the default (#3618). */
+    @Test
+    void defaultNamesTheOneSavedWhenTheAccountWasRemovedMeanwhile() throws Exception {
+        var out = defaultAcmeAfterRemoving("acme");
+        assertTrue(out.contains("Default account is now 'personal'."), out);
+        assertFalse(out.contains("Default account is now 'acme'."), out);
+        assertEquals("personal", saved("github.default"));
+    }
+
+    @Test
+    void defaultNamesNoneWhenEveryAccountWasRemovedMeanwhile() throws Exception {
+        var out = defaultAcmeAfterRemoving("acme", "personal");
+        assertTrue(out.contains("no github account is left"), out);
+        assertFalse(out.contains("Default account is now"), out);
+    }
+
+    private static String defaultAcmeAfterRemoving(String... accounts) throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        var other = SpawnConfig.load();
+        for (var account : accounts) NamespaceAccounts.remove(other, "github", account);
+        other.save();
+        return said(() -> assertEquals(0,
+                AccountCommand.makeDefault(new AccountMenuTest.StubbedInit(), config, "github=acme", null)));
+    }
+
     /**
      * Inside an instance, {@code inherit} is set as {@code default: inherit} in config.yaml is
      * (#3146), with no account of that name to find, and for a namespace with no account at all.

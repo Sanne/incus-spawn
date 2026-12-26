@@ -168,6 +168,60 @@ class ChatGptAuthFlowTest {
         assertNothingSaved();
     }
 
+    /** The save refuses a file left half edited, so no account names the new session (#3618). */
+    @Test
+    void aSignInWhoseSaveIsRefusedLeavesNoSession() throws Exception {
+        var config = seed("{}");
+        assertThrows(IllegalStateException.class, () -> signInWhileTheFileBreaks(config, chooseChatGpt()));
+
+        assertNull(new ChatGptSessionStore().read("default"));
+    }
+
+    /** The account's old session is replaced by then, so ending the new one would leave it none. */
+    @Test
+    void signingInAgainKeepsTheNewSessionWhenTheSaveIsRefused() throws Exception {
+        var config = seed("openai:\n  accounts:\n    home: {type: chatgpt}\n  default: home\n");
+        assertThrows(IllegalStateException.class,
+                () -> signInWhileTheFileBreaks(config, new ScriptedPrompts().line("r", "s")));
+
+        assertNotNull(new ChatGptSessionStore().read("home"));
+    }
+
+    /** Another command signed in to the same new account and saved it before the file broke (#3618). */
+    @Test
+    void aSignInToAnAccountAnotherCommandSavedMeanwhileKeepsItsSession() throws Exception {
+        var config = seed("{}");
+        assertThrows(IllegalStateException.class, () -> signInWhileTheFileBreaks(config, chooseChatGpt(),
+                () -> run(new FakeInit(), SpawnConfig.load(), chooseChatGpt())));
+
+        assertNotNull(new ChatGptSessionStore().read("default"));
+    }
+
+    private static void signInWhileTheFileBreaks(SpawnConfig config, ScriptedPrompts prompts) {
+        signInWhileTheFileBreaks(config, prompts, () -> {});
+    }
+
+    private static void signInWhileTheFileBreaks(SpawnConfig config, ScriptedPrompts prompts, Runnable beforeItBreaks) {
+        var init = new FakeInit() {
+            @Override
+            dev.incusspawn.proxy.ChatGptSignIn chatGptSignIn() {
+                return new FakeSignIn() {
+                    @Override
+                    public ChatGptSessionStore.Tokens signInWithBrowser(java.util.function.Consumer<String> openUrl) {
+                        beforeItBreaks.run();
+                        try {
+                            java.nio.file.Files.writeString(IsolatedHome.configFile(), "openai: {accounts: {");
+                        } catch (java.io.IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                        return super.signInWithBrowser(openUrl);
+                    }
+                };
+            }
+        };
+        init.setupCodexAuth(config, prompts);
+    }
+
     @Test
     void theOneTimeCodePathStillSignsIn() {
         var init = new FakeInit();

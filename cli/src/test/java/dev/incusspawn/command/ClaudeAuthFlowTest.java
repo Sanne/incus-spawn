@@ -529,4 +529,24 @@ class ClaudeAuthFlowTest {
         assertEquals(Set.of("personal", "client"), savedAccounts().keySet());
         assertEquals("client", savedClaude().getDefaultAccount());
     }
+
+    /** The first account is made the default by isx, not by the person, so one set meanwhile stays (#3618). */
+    @Test
+    void theFirstAccountLeavesADefaultSetDuringTheQuestion() {
+        var init = new FakeInit() {
+            @Override
+            AuthResult verifyAnthropicApiKey(String key) {
+                var other = SpawnConfig.load();
+                other.getClaude().putAccount("work", SpawnConfig.ClaudeAccount.ofApiKey("sk-ant-api03-work"));
+                other.save();
+                return super.verifyAnthropicApiKey(key);
+            }
+        };
+        init.acceptKey(API_KEY);
+        run(init, SpawnConfig.load(), new ScriptedPrompts().line("1").secret(API_KEY));
+
+        assertEquals("work", saved("claude.default"));
+        assertEquals(API_KEY, saved("claude.accounts.default.apiKey"));
+        assertEquals("sk-ant-api03-work", saved("claude.accounts.work.apiKey"));
+    }
 }
