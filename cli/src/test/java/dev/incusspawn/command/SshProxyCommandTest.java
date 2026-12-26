@@ -321,10 +321,10 @@ class SshProxyCommandTest {
 
         // A boot after the stamped one, whose holder ends without giving it the secret
         daemon.lastUsedAt("box", "2026-10-28T08:00:00Z");
-        locks.held.add("box");
+        locks.hold("box");
         var release = new Thread(() -> {
             try { Thread.sleep(300); } catch (InterruptedException e) { return; }
-            synchronized (locks) { locks.held.remove("box"); }
+            locks.release("box");
         });
         release.start();
         RecordingOutput.during(() -> assertTrue(assertDoesNotThrow(() -> command.ensureRunning(daemon.client(), locks))));
@@ -341,7 +341,7 @@ class SshProxyCommandTest {
     void withStartAConnectionThatWaitedForAnotherStartUsesWhatItPrepared() throws Exception {
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon().container("box", java.util.Map.of());
         var locks = new StartStopCommandTest.Locks();
-        locks.held.add("box");
+        locks.hold("box");
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
@@ -352,7 +352,7 @@ class SshProxyCommandTest {
             daemon.client().start("box");
             daemon.lastUsedAt("box", "2026-11-02T19:04:00Z");
             daemon.client().configSet("box", dev.incusspawn.incus.Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:");
-            synchronized (locks) { locks.held.remove("box"); }
+            locks.release("box");
         });
         otherStart.start();
 
@@ -577,7 +577,7 @@ class SshProxyCommandTest {
     void withStartAConnectionThatWaitedOutAStopDoesNotUndoIt() throws Exception {
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of());
         var locks = new StartStopCommandTest.Locks();
-        locks.held.add("box");
+        locks.hold("box");
         var command = new SshProxyCommand();
         command.instance = "box";
         command.start = true;
@@ -585,7 +585,7 @@ class SshProxyCommandTest {
         var stopper = new Thread(() -> {
             try { Thread.sleep(300); } catch (InterruptedException e) { return; }
             daemon.client().stop("box");
-            synchronized (locks) { locks.held.remove("box"); }
+            locks.release("box");
         });
         stopper.start();
 
