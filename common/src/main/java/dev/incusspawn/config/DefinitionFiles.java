@@ -1,5 +1,7 @@
 package dev.incusspawn.config;
 
+import dev.incusspawn.Environment;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -37,10 +39,33 @@ public final class DefinitionFiles {
         return root != null ? root : projectDefDir.toAbsolutePath().normalize();
     }
 
-    /** The project whose {@code .incus-spawn/<kind>/} holds {@code file}, or null when none does. */
-    private static Path owningProject(Path file) {
+    /**
+     * The project {@code file}, a path a person named, is confined to, or null when it may link
+     * anywhere. The path itself decides first: a {@code .incus-spawn/<kind>} that is a link out of
+     * the project resolves to a directory no project owns, and must stay confined. Only a path that
+     * names no {@code .incus-spawn/<kind>/} has its directory's links resolved, so one that leads
+     * there is confined as well. A link at {@code file} is left to the read.
+     */
+    private static Path confinement(Path file) {
         var dir = file.toAbsolutePath().normalize().getParent();
-        return dir == null ? null : rootAbove(dir);
+        var project = dir == null ? null : rootAbove(dir);
+        if (project != null) return isTrustedSearchPath(project) ? null : project;
+        // Not normalized: the system resolves a link before a '..' after it
+        var named = file.toAbsolutePath().getParent();
+        project = named == null ? null : rootAbove(realOrSelf(named));
+        return project == null || isTrustedSearchPath(project) || isOwnLayer(named, project) ? null : project;
+    }
+
+    /**
+     * Whether {@code dir}, which links into {@code project}, is the config directory's or a search
+     * path's own {@code images/} or {@code tools/}, which the loaders trust. Never for the working
+     * directory's project, as in {@link #isTrustedSearchPath}. Asked only of a path that names no
+     * {@code .incus-spawn/}: a repository could make its own a link to the config directory.
+     */
+    private static boolean isOwnLayer(Path dir, Path project) {
+        if (!dir.endsWith("images") && !dir.endsWith("tools") || realOrSelf(project).equals(realOrSelf(Path.of("")))) return false;
+        var layer = realOrSelf(dir.getParent());
+        return realOrSelf(Environment.configDir()).equals(layer) || isSearchPath(layer);
     }
 
     /**
@@ -50,9 +75,12 @@ public final class DefinitionFiles {
      */
     private static boolean isTrustedSearchPath(Path project) {
         if (realOrSelf(project).equals(realOrSelf(Path.of("")))) return false;
-        var definitions = realOrSelf(project.resolve(".incus-spawn"));
+        return isSearchPath(realOrSelf(project.resolve(".incus-spawn")));
+    }
+
+    private static boolean isSearchPath(Path realDir) {
         return SpawnConfig.load().getSearchPaths().stream()
-                .anyMatch(path -> realOrSelf(Path.of(HostResourceSetup.expandHostTilde(path))).equals(definitions));
+                .anyMatch(path -> realOrSelf(Path.of(HostResourceSetup.expandHostTilde(path))).equals(realDir));
     }
 
     /** {@code path} with its links resolved, or as it is, absolute, when it does not exist. */
@@ -129,13 +157,14 @@ public final class DefinitionFiles {
      * Read a path a person named on the command line. A pipe is read, as process substitution's
      * {@code /dev/fd/63} is one, unless it has a definition's file name, {@code *.yaml} or
      * {@code *.yml}: only a planted one has, and opening it would hang. A file in a project's
-     * {@code .incus-spawn/} is confined to that project, whatever directory isx runs from, unless
-     * that {@code .incus-spawn/} is a search path of the person's, which the loaders trust.
+     * {@code .incus-spawn/} is confined to that project, whatever directory isx runs from and
+     * whatever link to its directory the path goes through, unless the loaders trust it as the
+     * person's: that {@code .incus-spawn/} is a search path, or the path names a search path's or
+     * the config directory's own {@code images/} or {@code tools/}, which links there.
      */
     public static byte[] readNamed(Path file) throws IOException {
         var name = file.getFileName() == null ? "" : file.getFileName().toString();
-        var project = owningProject(file);
-        if (project != null && isTrustedSearchPath(project)) project = null;
+        var project = confinement(file);
         if (project != null || name.endsWith(".yaml") || name.endsWith(".yml")) return readBytes(file, project);
         try (var in = Files.newInputStream(file)) {
             return readBounded(in);

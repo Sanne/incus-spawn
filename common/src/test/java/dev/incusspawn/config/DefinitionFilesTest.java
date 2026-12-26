@@ -72,6 +72,66 @@ class DefinitionFilesTest {
     }
 
     @Test
+    @ExtendWith(TempHome.class)
+    void aNamedFileIsConfinedToItsProjectThroughALinkedDirectory(@TempDir Path tmp) throws Exception {
+        var outside = Files.writeString(Files.createDirectories(tmp.resolve("elsewhere")).resolve("x.yaml"), "name: tpl-x\n");
+        var project = Files.createDirectories(tmp.resolve("project"));
+        var images = Files.createDirectories(project.resolve(".incus-spawn/images"));
+        Files.createSymbolicLink(images.resolve("x.yaml"), outside);
+        var own = Files.writeString(images.resolve("own.yaml"), "name: tpl-own\n");
+        var templates = Files.createSymbolicLink(project.resolve("templates"), Path.of(".incus-spawn/images"));
+
+        var ex = assertThrows(IOException.class, () -> DefinitionFiles.readNamed(templates.resolve("x.yaml")));
+        assertTrue(ex.getMessage().contains("outside project"), ex.getMessage());
+        assertArrayEquals(Files.readAllBytes(own), DefinitionFiles.readNamed(templates.resolve("own.yaml")));
+
+        // A definition directory that is itself a link out of the project stays confined by its path
+        var other = Files.createDirectories(tmp.resolve("other/.incus-spawn"));
+        var linkedOut = Files.createSymbolicLink(other.resolve("images"), outside.getParent());
+        ex = assertThrows(IOException.class, () -> DefinitionFiles.readNamed(linkedOut.resolve("x.yaml")));
+        assertTrue(ex.getMessage().contains("outside project"), ex.getMessage());
+    }
+
+    @Test
+    @ExtendWith(TempHome.class)
+    void aNamedFileOfThePersonsOwnLayerIsReadAsTheLoaderReadsIt(@TempDir Path tmp) throws Exception {
+        var outside = Files.writeString(tmp.resolve("x.yaml"), "name: tpl-x\n");
+        var images = Files.createDirectories(tmp.resolve("project/.incus-spawn/images"));
+        Files.createSymbolicLink(images.resolve("x.yaml"), outside);
+        var own = Files.createSymbolicLink(Files.createDirectories(Environment.configDir()).resolve("images"), images);
+        var shared = Files.createDirectories(tmp.resolve("shared"));
+        var searched = Files.createSymbolicLink(shared.resolve("images"), images);
+
+        assertArrayEquals(Files.readAllBytes(outside), DefinitionFiles.readNamed(own.resolve("x.yaml")));
+        assertThrows(IOException.class, () -> DefinitionFiles.readNamed(searched.resolve("x.yaml")));
+        Files.writeString(Environment.configDir().resolve("config.yaml"), "searchPaths:\n  - " + shared + "\n");
+        assertArrayEquals(Files.readAllBytes(outside), DefinitionFiles.readNamed(searched.resolve("x.yaml")));
+        // The project's own path stays confined, and so does a repository that links its
+        // .incus-spawn to the config directory
+        assertThrows(IOException.class, () -> DefinitionFiles.readNamed(images.resolve("x.yaml")));
+        var planted = Files.createSymbolicLink(Files.createDirectories(tmp.resolve("clone")).resolve(".incus-spawn"),
+                Environment.configDir());
+        assertThrows(IOException.class, () -> DefinitionFiles.readNamed(planted.resolve("images/x.yaml")));
+    }
+
+    @Test
+    void aProjectTemplateIsCheckedAsTheProjectsThroughALinkedDirectory(@TempDir Path tmp) throws Exception {
+        var project = Files.createDirectories(tmp.resolve("project"));
+        var images = Files.createDirectories(project.resolve(".incus-spawn/images"));
+        Files.writeString(images.resolve("x.yaml"), """
+                name: tpl-x
+                parent: tpl-minimal
+                host-resources:
+                  - source: %s
+                    path: /mnt/x
+                """.formatted(tmp));
+        var templates = Files.createSymbolicLink(project.resolve("templates"), Path.of(".incus-spawn/images"));
+        var byPath = TemplateValidator.validate(images.resolve("x.yaml"), Map.of(), images);
+        assertTrue(byPath.hasErrors());
+        assertEquals(byPath.errors(), TemplateValidator.validate(templates.resolve("x.yaml"), Map.of(), images).errors());
+    }
+
+    @Test
     void aFoundProjectConfigIsConfinedToItsRepositoryAndANamedOneIsNot(@TempDir Path tmp) throws Exception {
         var outside = Files.writeString(tmp.resolve("secret.yaml"), "name: secret\n");
         var project = Files.createDirectories(tmp.resolve("project"));

@@ -46,10 +46,7 @@ public class TemplateValidator {
     static ValidationResult validate(Path file, Map<String, ImageDef> knownTemplates, Path projectImagesDir) {
         String yaml;
         try {
-            var confine = projectLocal(file, projectImagesDir)
-                    ? DefinitionFiles.projectRootOf(projectImagesDir)
-                    : null;
-            yaml = DefinitionFiles.readString(file, confine);
+            yaml = DefinitionFiles.decode(DefinitionFiles.readLoaded(file, projectImagesDir));
         } catch (IOException e) {
             return new ValidationResult(List.of(TemplateFinding.error(null,
                     YamlErrors.friendly(file.getFileName().toString(), e))), List.of(), null);
@@ -123,9 +120,9 @@ public class TemplateValidator {
         return new ValidationResult(findings, TemplateReach.of(def, projectLocal), def.getName());
     }
 
-    /** Whether {@code file} is a project-local definition: one in {@code projectImagesDir}. */
+    /** Whether {@code file} is a project-local definition: one in {@code projectImagesDir}, through a link to it too. */
     private static boolean projectLocal(Path file, Path projectImagesDir) {
-        return projectImagesDir.toAbsolutePath().normalize().equals(file.toAbsolutePath().normalize().getParent());
+        return DefinitionFiles.isIn(file, projectImagesDir);
     }
 
 
@@ -227,7 +224,8 @@ public class TemplateValidator {
 
     /** Stamps {@code def} as the loader stamps a project-local definition read from {@code file}. */
     private static void locateInProject(ImageDef def, Path file, Path projectImagesDir) {
-        def.setSource(file.toAbsolutePath().normalize().toString());
+        // Where the loader finds it, whatever link to the directory the person's path goes through
+        def.setSource(projectImagesDir.toAbsolutePath().normalize().resolve(file.getFileName()).toString());
         def.setProjectRoot(projectImagesDir.toAbsolutePath().normalize().getParent().getParent());
     }
 
