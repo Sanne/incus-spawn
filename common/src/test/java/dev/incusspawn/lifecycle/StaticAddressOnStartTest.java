@@ -109,7 +109,7 @@ class StaticAddressOnStartTest {
         for (var mode : new NetworkMode[] {NetworkMode.AIRGAP, NetworkMode.FULL}) {
             var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.NETWORK_MODE, mode.name()));
             InstanceLifecycle.giveSecretHeld(daemon.client(), InstanceName.of(NAME), daemon.instance(NAME), null, false,
-                    RecordingOutput.QUIET);
+                    HostReads.forStart(), RecordingOutput.QUIET);
             var deliveries = daemon.execs().stream().map(e -> String.join(" ", e.command()))
                     .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
             assertFalse(deliveries.isEmpty(), "the secret's exec ran");
@@ -184,13 +184,13 @@ class StaticAddressOnStartTest {
                 .ipFiltering(NAME, "true").client());
         doReturn("").when(stopped).waitForReady(eq(NAME), eq(MachineType.CONTAINER), anyString(), anyMap());
         assertEquals("10.166.11.1", InstanceLifecycle.startForUseReporting(stopped, InstanceName.of(NAME), MachineType.CONTAINER,
-                RecordingOutput.QUIET).nameserver());
+                HostReads.forStart(), RecordingOutput.QUIET).nameserver());
 
         var stamps = new java.util.HashMap<String, String>(Map.of(Metadata.STATIC_GATEWAY, "10.166.11.1"));
         dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
         var running = new FakeIncusDaemon().instance(NAME, "container", "Running", stamps);
         var reported = InstanceLifecycle.startForUseReporting(running.ipFiltering(NAME, "true").client(), InstanceName.of(NAME),
-                MachineType.CONTAINER, RecordingOutput.QUIET);
+                MachineType.CONTAINER, HostReads.forStart(), RecordingOutput.QUIET);
         assertNull(reported.nameserver());
     }
 

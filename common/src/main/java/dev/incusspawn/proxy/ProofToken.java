@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -215,17 +216,21 @@ public final class ProofToken {
     }
 
     /**
-     * {@link #declaredWithConfig()}, read asynchronously while the caller prepares the instance.
+     * {@link #declaredWithConfig()}, read asynchronously while the caller prepares the instance,
+     * from reads it shares with the command's other steps ({@link dev.incusspawn.lifecycle.HostReads}).
      * The caller joins before writing verifier metadata, which must precede the start or
      * copy, so any unfinished file reads add to preparation time. A failed placeholder read
      * gives no placeholders -- static ones, which prove nothing -- and a warning, but keeps
      * the config: it decides the ChatGPT session a start serves, which one broken tool
      * definition must not end.
+     *
+     * @param tools the loader the command reads the tools with. A project's own tool in it counts
+     *              as the trusted one of its name, or as absent, as in {@link #declaredFrom}
      */
-    public static CompletableFuture<Declared> declaredInBackground() {
+    public static CompletableFuture<Declared> declaredInBackground(Supplier<SpawnConfig> config, Supplier<ToolDefLoader> tools) {
         return CompletableFuture.supplyAsync(() -> {
-            var config = SpawnConfig.load();
-            return new Declared(config, placeholdersOrNone(config));
+            var read = config.get();
+            return new Declared(read, placeholdersOrNone(() -> ToolProxyResolver.proxyToolSetups(read, tools.get()).values()));
         }).exceptionally(e -> {
             // A config that cannot even be loaded must not fail the start it rides on: it gets
             // no placeholders and no ChatGPT session, which is how an empty config.yaml reads
@@ -240,25 +245,18 @@ public final class ProofToken {
      * tools the proxy serves under it ({@link ToolProxyResolver#proxyToolSetups}), which take a
      * project's own definition as the trusted one of its name. A branch passes its preflight's,
      * so it reads neither again (#3374). A failure to read the placeholders is taken as
-     * {@link #declaredInBackground()} takes it.
+     * {@link #declaredInBackground} takes it.
      */
     public static Declared declaredFrom(SpawnConfig config, Map<String, ? extends ToolSetup> served) {
         return new Declared(config, placeholdersOrNone(served::values));
     }
 
     /**
-     * The declared placeholders, or none of them with a warning when they cannot be read:
-     * static ones, which prove nothing. The config stays the caller's, apart from this
-     * failure.
+     * The placeholders {@code served} declares, or none of them with a warning when they cannot be
+     * read: static ones, which prove nothing. The config stays the caller's, apart from this failure.
      */
-    private static List<Placeholder> placeholdersOrNone(SpawnConfig config) {
-        return placeholdersOrNone(() -> ToolProxyResolver.proxyToolSetups(config,
-                ToolDefLoader.withoutProjectTools(config.getSearchPaths())).values());
-    }
-
-    /** The placeholders {@code served} declares, or none of them with a warning when they cannot be read. */
     private static List<Placeholder> placeholdersOrNone(
-            java.util.function.Supplier<? extends Collection<? extends ToolSetup>> served) {
+            Supplier<? extends Collection<? extends ToolSetup>> served) {
         try {
             return declaredBy(served.get());
         } catch (RuntimeException e) {
