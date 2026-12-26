@@ -268,6 +268,12 @@ interface InstanceBackend {
     int probe(String name, String script, OutputStream stdout, Duration limit);
 
     /**
+     * {@link #probe} for a script that goes on until {@code hold} ends, which is its stdin. It
+     * takes no turn among the probes, which it would keep for as long as it waits.
+     */
+    int probeHeld(String name, String script, InputStream hold, OutputStream stdout, Duration limit);
+
+    /**
      * Run the script that ends a cancelled exec, as agentuser without a login shell and bounded
      * by {@code limit} as {@link #probe} is, but never waiting behind other probes for its turn.
      * Its output is dropped.

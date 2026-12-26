@@ -653,9 +653,13 @@ So a bounded exec is now admitted before it is posted, and only as many run at o
 Since #2626 an exec holds four, so the window below is (150 − 4 − 1) / 4 = 36.
 What this gives up: the reads run in a rolling window of 36 on macOS, so N reads take about N/36 times one read, not the time of the slowest one.
 For 30 instances whose reads all time out, that is one wave of 13 s (the 10 s limit and the 3 s kill grace).
-Only probes wait in the window: the overview's reads, and `isx mcp`'s probes of instances other sessions hold (`probeElsewhere`) and of the task a person joins (`TaskJoin`).
+Only probes wait in the window: the overview's reads, and `isx mcp`'s probes of instances other sessions hold (`probeElsewhere`), of its own tasks' states and of the task a person joins (`TaskJoin`).
 So with more instances to ask than there are slots (36 on macOS, 62 on Linux), a task start waits for the waves before its own.
-`isx mcp`'s task status poll runs an unbounded exec, which is not admitted and does not wait.
+The execs that `isx mcp`'s waits hold open for as long as a task runs are not admitted, so they have a cap of their own, `Tasks.MAX_BLOCKED_EXECS` (design/mcp.md "A wait blocks in the guest").
+The window does not count the connections of those execs, five each since their stdin stays open, so with every one of them blocked the probes and the execs together can ask for more than the cap.
+On macOS that takes a task start that asks about 27 or more instances other sessions hold.
+The end of such a probe can then come too late to be read, and the tasks running in its instance are not counted against `max-concurrent-tasks` for that start.
+Making the window smaller by those connections was the alternative, and would slow every overview, which holds no such exec.
 On Linux there is no forwarder for the cap to protect: the socket is incusd's own, so its cap is 256, a brake on a runaway that leaves most of the 1024 descriptors a process's soft limit commonly allows.
 That was 50 execs at once, so the overview read 50 instances in one wave: with 40 instances whose reads took 1.5 s each, 2.5 s instead of 8.7 s (docs/dev/PERFORMANCE-NOTES.md "The overview's reads against the connection cap, on Linux").
 On a Mac the launcher's 192 is the real limit, and it holds every process's connections at once.

@@ -3391,3 +3391,20 @@ Each cell is the median and the 95th percentile of 200 requests on one kept-aliv
 - The whole `isx list --format=json` on the JVM went from a median of 172 ms to 158 ms, over 25 runs of each build in turn.
 - That was with eight containers running, one frozen and one stopped, and one of the running ones had no address stamp, so the new build made two requests.
 - Not measured: running or booting VMs, since the machine has no KVM, and the native binary.
+
+## Waiting for a task in the guest, against the two-second poll (issue #3745)
+
+Measured 2026-12-26 in an isx instance (aarch64, 6 CPUs, kernel 7.3.9), Incus 6.23 nested in it, Fedora 45 containers with util-linux 2.42.4, JVM.
+A harness called `Tasks.await` and `Tasks.awaitAny` against real tasks that slept 2.3 to 3.7 s and then wrote the time.
+"Late" is from that moment to the call's return, the final status read of `task_status` included.
+`main` is at 1762d0c2a.
+
+| Wait | Late, `main` | Late, blocking | Execs, `main` | Execs, blocking |
+|---|---|---|---|---|
+| `task_status`, five tasks | 543 to 1857 ms | 59 to 122 ms | 4 | 2 |
+| `wait_any` over three instances, three runs | 869 to 1683 ms | 27 to 35 ms | 9 | 3 |
+
+- `main`'s execs grow with the wait, one per instance every two seconds; the blocking wait's do not.
+- With three execs blocked the process held 12 to 13 more sockets than before the wait, some of its requests on connections it already had open.
+- A cancelled wait returned at once and left no `waitpid` in the guests, and neither did a `kill -9` of the waiting process.
+- Not measured: a Mac, where each connection crosses the VM's tunnel.
