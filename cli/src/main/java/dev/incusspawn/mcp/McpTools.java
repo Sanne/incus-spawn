@@ -546,8 +546,8 @@ final class McpTools {
         if (agent.supportsModelPreflight()) {
             modelCheck.require(instance, template, account, model);
         } else {
-            if (backend.exec(instance, agent.probe(), null, java.io.OutputStream.nullOutputStream(),
-                    java.io.OutputStream.nullOutputStream()) != 0)
+            if (Tasks.execControl(backend, instance, agent.probe(), null, java.io.OutputStream.nullOutputStream(),
+                    java.io.OutputStream.nullOutputStream(), Tasks.LAUNCH_LIMIT) != 0)
                 throw new ToolError(ToolError.Code.REFUSED, agent.probeRefusal(instance));
         }
     }
@@ -869,7 +869,7 @@ final class McpTools {
                     try {
                         // The copy brought the source's task records, ids included: adopting the
                         // fork would claim the source's tasks.
-                        tasks.run(name, TaskScripts.clear(), null);
+                        tasks.run(name, TaskScripts.clear(), null, Tasks.LAUNCH_LIMIT);
                     } catch (RuntimeException e) {
                         var removed = "the fork was removed";
                         try {
@@ -1087,6 +1087,9 @@ final class McpTools {
                         new Tasks.RunNote(null, metadata.get(InstanceBackend.CREATED_AT)));
             } catch (ExecScript.Refused e) {
                 throw invalidArgument(e);
+            } catch (ToolError e) {
+                auditTimedOut("exec(background)", name, command, e);
+                throw e;
             }
             McpAuditLog.record(session.id, "exec(background)", name, command, 0, "task=" + task.id());
             var node = taskNode(task)
@@ -1394,20 +1397,29 @@ final class McpTools {
                         checkAgent(instance, template, account, profile.model(), agent);
                         if (agent != DelegateAgent.CLAUDE && prompt.skill() != null) {
                             var skillPath = skillFile(prompt.skill());
-                            if (backend.exec(instance, TaskScripts.isReadableFile(skillPath), null,
-                                    java.io.OutputStream.nullOutputStream(), java.io.OutputStream.nullOutputStream()) != 0)
+                            if (Tasks.execControl(backend, instance, TaskScripts.isReadableFile(skillPath), null,
+                                    java.io.OutputStream.nullOutputStream(), java.io.OutputStream.nullOutputStream(),
+                                    Tasks.CONTROL_LIMIT) != 0)
                                 throw new ToolError(ToolError.Code.REFUSED, agent.label + " skill '" + prompt.skill()
                                         + "' is not installed at " + skillPath + "; rebuild the template with that skill.");
                         }
                     }, key, agent, note);
         } catch (RuntimeException e) {
+            auditTimedOut("delegate", instance, prompt.text(), e);
             // An instance made for this task alone is no use to the agent, which never learns its name
             // -- unless a call repeating this one under its key found it, and started the task there.
             if (fresh && (key == null || !tasks.startedUnder(instance, key))) {
                 try {
                     session.destroy(instance);
+                    tasks.forgetInstance(instance);
                 } catch (RuntimeException cleanup) {
                     McpLog.log("could not remove " + instance + ": " + cleanup.getMessage());
+                    throw e;
+                }
+                if (Tasks.timedOut(e)) {
+                    // Whatever the launch did went with the instance: there is no task to check
+                    throw new ToolError(ToolError.Code.UNAVAILABLE, instance + ", made for this task, did not answer in time, so isx "
+                            + "removed it and no task is running; call again.", e.getCause());
                 }
             }
             throw e;
@@ -1430,6 +1442,11 @@ final class McpTools {
     }
 
 
+
+    /** Record a call whose script ran past its limit: it may have done its work, so the audit log must name it. */
+    private void auditTimedOut(String tool, String instance, String detail, RuntimeException e) {
+        if (Tasks.timedOut(e)) McpAuditLog.record(session.id, tool, instance, detail, 0, "not known: " + e.getMessage());
+    }
 
     /** The chosen parts of a profile, for the audit log. */
     private static String describe(Tasks.Profile profile) {
@@ -1586,11 +1603,18 @@ final class McpTools {
         }
         var statuses = new java.util.concurrent.ConcurrentHashMap<String, Object>();
         Tasks.forEachInstance(finishedByInstance, (instance, listForInstance) -> {
+            RuntimeException unanswered = null;
             for (var t : listForInstance) {
+                // One that did not answer for a task would take as long for each of the others
+                if (unanswered != null) {
+                    statuses.put(t.id(), unanswered);
+                    continue;
+                }
                 try {
                     statuses.put(t.id(), tasks.status(t, 0));
                 } catch (RuntimeException e) {
                     statuses.put(t.id(), e);
+                    if (Tasks.timedOut(e)) unanswered = e;
                 }
             }
         });
@@ -1752,9 +1776,15 @@ final class McpTools {
         // A Claude or opencode task recorded with no effort (from before efforts, or a template without one) gets the template's now.
         var override = forAgent(chosen, info, agent, task.profile().effort() == null);
         var account = owned.metadata().get(Metadata.accountKey(agent.namespace));
-        var updated = tasks.sendMessage(task, message, override,
-                () -> checkAgent(task.instance(), template, account, override.model(), agent),
-                new Tasks.RunNote(activity, owned.metadata().get(InstanceBackend.CREATED_AT)));
+        Tasks.Task updated;
+        try {
+            updated = tasks.sendMessage(task, message, override,
+                    () -> checkAgent(task.instance(), template, account, override.model(), agent),
+                    new Tasks.RunNote(activity, owned.metadata().get(InstanceBackend.CREATED_AT)));
+        } catch (ToolError e) {
+            auditTimedOut("send_message", task.instance(), message, e);
+            throw e;
+        }
         McpAuditLog.record(session.id, "send_message", task.instance(), message, 0,
                 "task=" + task.id() + " turn=" + updated.runs() + describe(override));
         return ToolResult.text("Sent. Task " + task.id() + " is running turn " + updated.runs()
@@ -1790,7 +1820,12 @@ final class McpTools {
 
     private ToolResult cancelTask(McpTool.Args args) {
         var task = tasks.require(args.requireString("task_id")).task();
-        tasks.cancel(task);
+        try {
+            tasks.cancel(task);
+        } catch (ToolError e) {
+            auditTimedOut("cancel_task", task.instance(), "task=" + task.id(), e);
+            throw e;
+        }
         McpAuditLog.record(session.id, "cancel_task", task.instance(), null, 0, "task=" + task.id());
         return ToolResult.text("Stopped task " + task.id() + ".", taskNode(task).build());
     }
@@ -1858,13 +1893,24 @@ final class McpTools {
         }
         var start = System.nanoTime();
         // Cancelled first, so none is left recorded as running in an instance nobody can ask.
-        tasks.cancel(name, busy);
+        var cancelled = true;
+        try {
+            tasks.cancel(name, busy);
+        } catch (ToolError e) {
+            // An instance that does not answer is what a forced stop is for: its tasks end with it
+            if (!Tasks.timedOut(e)) throw e;
+            // Now, since the stop may fail and the cancel have ended tasks all the same
+            auditTimedOut("stop_instance", name, "cancelling " + ids, e);
+            cancelled = false;
+        }
         ctx.progress("Stopping " + name);
         backend.stop(name, metadata.getOrDefault(InstanceBackend.CREATED_AT, ""), metadata.getOrDefault(InstanceBackend.LAST_USED_AT, ""));
+        if (!cancelled) tasks.endedUnread(busy);
         notDormant(name, metadata);
         McpAuditLog.record(session.id, "stop_instance", name, null, millisSince(start),
-                busy.isEmpty() ? "stopped" : "stopped, cancelled " + busy.size() + " task(s)");
-        return ToolResult.text("Stopped " + name + (busy.isEmpty() ? "" : ", after cancelling " + ids) + ".",
+                busy.isEmpty() ? "stopped" : "stopped, " + (cancelled ? "cancelled " : "ended ") + busy.size() + " task(s)");
+        return ToolResult.text("Stopped " + name + (busy.isEmpty() ? "" : cancelled ? ", after cancelling " + ids
+                        : ", which ended " + ids + ": cancelling them first did not finish in time") + ".",
                 stopped(name, false, busy));
     }
 

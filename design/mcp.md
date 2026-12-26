@@ -90,7 +90,31 @@ A kill that finds no pid file yet leaves a `<id>.killed` directory, which the ru
 `exec` resolves its run directory into `$1` before the agent's `env` is exported, so an `env` that sets `HOME` moves neither the pid file nor the marker away from the kill's (#2471).
 Run ids carry a random part per `isx mcp` process, so a later process with a reused pid never meets that marker.
 Bounding these execs instead was the alternative, and it would turn a stalled read into a slow one rather than none.
-`task_diff` (and `ask` on a diff) is the exception that gets a bound as well (#1105).
+They are bounded as well, since a login profile or a guest that hangs stalls a script before it reads any file.
+
+**An instance that does not answer holds up its own tasks, not the session's others (#3621).**
+isx's own scripts ran through the unbounded exec that the `exec` tool uses, which only a cancel ends, and nothing cancels a script of isx's.
+So one instance whose login profile hung stopped `list_instances`, every wait and every notification of the session.
+Each script now has a time limit, set in `Tasks` by what it does.
+The polls that ask how tasks are also run without a login shell, as the count of other sessions' tasks does, so a hanging profile does not hide a task's state.
+The other scripts keep the login shell, since they read the user's environment (`CLAUDE_CONFIG_DIR`, the agent's `PATH`), and fail as `unavailable` in such an instance.
+A timeout says nothing about a task: its state stays as last seen, its slot stays counted, and `wait_any` calls it `unknown`.
+A script that changes something may have done so before its limit, so each such caller treats the result as not known:
+- A launch keeps its task, and the error names it, so a repeat under the same `idempotency_key` finds it rather than starting a second one.
+  An instance that `delegate` made for that task alone, with no key, is removed instead, which settles it.
+  Killing the exec ends its `su`, not the shell under it, so before it starts the unit the script checks that its parent is still the one it began with, and otherwise starts nothing.
+  A small window remains: a launch that stalls inside `sudo` or `systemd-run`, past that check, can still start its unit after isx read the turn as lost.
+  Asking systemd about the unit first would not close it, since the unit can start just after the answer.
+  A later turn that never started reads as `lost`, so the result of the turn before does not pass for its own, and a client told of task changes hears it.
+- A cancel leaves the task as last seen, and the next read says how it ended.
+  It makes the launch's check of its parent before it reads which run is current, as `reclaim_task` does before it looks for a holder, so one held up by a slow profile does not end a later turn.
+  A forced `stop_instance` goes on to stop the instance, which ends the tasks.
+  That stop is the usual clean shutdown, so it fails in a guest that ignores the shutdown; the audit log then still names the cancel that timed out.
+- A fork whose copied task records were not cleared in time is removed, as when clearing them fails.
+
+What this gives up: a fan-out still waits for its slowest instance, so one that does not answer at all delays the others' states by up to the poll's limit, once per slow round for the notifications.
+Asking each instance on its own schedule would avoid that delay, at the cost of a poller per instance.
+`task_diff` (and `ask` on a diff) also has a limit in the guest (#1105).
 Its own reads go through the same helper, `base.txt` and the copy of the index included, but git then opens the repository's files, and anyone in the instance can replace one of those with a FIFO.
 So the diff runs under the guest's `timeout` (five minutes, which a diff against a copied index never needs), and one that does not finish fails as `unavailable` rather than holding the call.
 The orphan sweep asks whether an orphan is in use the same way, and takes no answer as in use.

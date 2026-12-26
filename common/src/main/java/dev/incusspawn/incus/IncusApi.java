@@ -1292,8 +1292,7 @@ class IncusApi {
      * {@code retryOnNotRunning}'s sleeps by its count, the command by its limit and the kill grace
      * after it. So a wait for a slot is bounded too. The fan-outs that outnumber the slots run
      * probes ({@link IncusClient#execProbe}: the overview, {@code isx mcp}'s {@code probeElsewhere}
-     * and {@code TaskJoin}), and only they wait here; {@code isx mcp}'s task status poll runs an
-     * unbounded exec and is not admitted. FIFO, so no read waits behind every later one.
+     * and its poll of task states, and {@code TaskJoin}), and only they wait here. FIFO, so no read waits behind every later one.
      */
     static final java.util.concurrent.Semaphore BOUNDED_EXECS =
             new java.util.concurrent.Semaphore(UnixSocketTransport.CONCURRENT_EXECS, true);

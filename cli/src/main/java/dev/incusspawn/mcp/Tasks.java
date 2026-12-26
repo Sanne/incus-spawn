@@ -2,6 +2,7 @@ package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.Printed;
 import dev.incusspawn.incus.ExecScript;
+import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.util.Report;
@@ -363,6 +364,8 @@ final class Tasks {
                     throw new ToolError(ToolError.Code.WRONG_STATE, "the recovered " + what + " ID is not valid");
                 attached = status(task, 0).attachedPid();
             } catch (ToolError e) {
+                // No answer says nothing about the session: it may well be there
+                if (timedOut(e)) throw e;
                 throw new ToolError(ToolError.Code.WRONG_STATE, "task " + task.id()
                         + " has no recoverable " + task.agent().label + " " + what + " ID; start a new delegated task. " + e.getMessage());
             }
@@ -415,7 +418,8 @@ final class Tasks {
         task.agent().requireKnown();
         String out;
         try {
-            out = run(task.instance(), Reclaim.script(task.id(), task.agent(), who, expected, Reclaim.WAIT_SECONDS), null).forParsing();
+            out = run(task.instance(), Reclaim.script(task.id(), task.agent(), who, expected, Reclaim.WAIT_SECONDS), null,
+                    RECLAIM_LIMIT).forParsing();
         } catch (RuntimeException e) {
             // The exec failed part way (a ToolError, or Incus's own failure): SIGHUP may have been sent,
             // so this is unreadable, for the caller to record.
@@ -554,6 +558,13 @@ final class Tasks {
         var status = parse(run(task.instance(), TaskScripts.status(task.id(), tailBytes), null).forParsing());
         // No run yet, as its first launch had not returned: it says nothing about that launch.
         if (status.run() == 0 && task.launching()) return status;
+        if (!task.launching() && neverStarted(status.state(), status.run(), task.runs())) {
+            // What was read is the turn before: its result must not pass for this one's
+            status = new Status(TaskWatcher.LOST, task.runs(), null, 0, 0, Printed.of(""),
+                    Printed.of("turn " + task.runs() + " never started: its launch did not finish in time"),
+                    status.attachedPid(), null, null, status.sessionId(), status.sessionGone(),
+                    status.attachedTty(), status.attachedLastInputAt());
+        }
         // A task whose directory is gone reads as run 0.
         var run = status.run() > 0 ? status.run() : task.runs();
         // "unknown" says nothing about the task: keep what we last knew rather than free its slot.
@@ -564,8 +575,18 @@ final class Tasks {
     }
 
     /**
+     * Whether the guest, at {@code run} in {@code state}, never started {@code expected}, a later
+     * run already launched when it was asked. A person may have joined since: that run ended too.
+     */
+    private static boolean neverStarted(String state, long run, int expected) {
+        return run > 0 && run < expected
+                && (TaskWatcher.ATTACHABLE.contains(state) || state.equals(TaskWatcher.LOST));
+    }
+
+    /**
      * Wait until the task is no longer running or {@code seconds} have passed, polling only
-     * whether it runs, then read its full status once.
+     * whether it runs, then read its full status once. An instance that does not answer a poll in
+     * time is asked again until the wait is over, and then the call fails rather than read its status too.
      */
     Status await(Task task, int seconds, ToolContext ctx) throws InterruptedException {
         var deadline = System.nanoTime() + seconds * 1_000_000_000L;
@@ -574,13 +595,23 @@ final class Tasks {
         ctx.onCancel(() -> {
             if (sleeping.get()) waiter.interrupt();
         });
-        // An unknown state may still be running: keep waiting rather than return early.
-        while (!"done".equals(probe(task.instance(), List.of(task.id())).getOrDefault(task.id(), "done"))
-                && !ctx.cancelled()) {
+        ExecTimeLimitException unanswered;
+        while (true) {
+            unanswered = null;
+            try {
+                // An unknown state may still be running: keep waiting rather than return early.
+                if ("done".equals(probe(task.instance(), List.of(task.id())).getOrDefault(task.id(), "done"))) break;
+            } catch (ExecTimeLimitException e) {
+                unanswered = e;
+            }
             long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
-            if (remainingMs <= 0) break;
-            ctx.progress("task " + task.id() + " still running");
+            if (ctx.cancelled() || remainingMs <= 0) break;
+            ctx.progress("task " + task.id() + (unanswered == null ? " still running" : ": " + task.instance() + " is not answering"));
             if (!sleepUntilCancel(Math.min(2000L, remainingMs), sleeping, ctx)) break;
+        }
+        if (unanswered != null) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, task.instance() + " did not answer within " + READ_LIMIT.toSeconds()
+                    + " s, so isx does not know whether task " + task.id() + " still runs; ask again.", unanswered);
         }
         return status(task);
     }
@@ -657,14 +688,22 @@ final class Tasks {
         if (list.isEmpty()) return;
         var ids = list.stream().map(Task::id).toList();
         var watching = watcher.enabled();
-        var out = run(instance, TaskScripts.cancelAll(ids, watching ? TaskScripts.watchBody(ids) : ""), null);
+        var out = run(instance, TaskScripts.cancelAll(ids, watching ? TaskScripts.watchBody(ids) : ""), null, CANCEL_LIMIT);
         markStates(list.stream().collect(Collectors.toMap(Task::id,
                 t -> new Reading(t.runs(), t.running() ? "unknown" : t.state()))));
-        if (watching) observeWatch(instance, ids, out.forParsing());
+        if (watching) observeWatch(instance, list, out.forParsing());
+    }
+
+    /**
+     * Their instance was stopped after a {@link #cancel} that did not finish in time: they ended
+     * with it, and nothing read how.
+     */
+    void endedUnread(List<Task> list) {
+        markStates(list.stream().collect(Collectors.toMap(Task::id, t -> new Reading(t.runs(), "unknown"))));
     }
 
     Printed diff(Task task, String path, int maxBytes, boolean statOnly) {
-        return run(task.instance(), TaskScripts.diff(task.id(), path, maxBytes, statOnly), null);
+        return run(task.instance(), TaskScripts.diff(task.id(), path, maxBytes, statOnly), null, DIFF_LIMIT);
     }
 
     /**
@@ -1035,15 +1074,17 @@ final class Tasks {
 
     /**
      * Ask one instance how these tasks are, and report what changed. A reading of an earlier run
-     * than the session now knows of (a run launched while the exec was out) is stale, and dropped.
+     * than the session now knows of (a run launched while the exec was out) is stale, and dropped;
+     * one of an earlier run than was launched before the exec says that run never started.
      */
     private void watch(String instance, List<Task> watched) {
         var ids = watched.stream().map(Task::id).toList();
-        observeWatch(instance, ids, run(instance, TaskScripts.watch(ids), null).forParsing());
+        observeWatch(instance, watched, read(instance, TaskScripts.watch(ids)));
     }
 
-    /** Report what {@link TaskScripts#watch} said about these tasks. */
-    private void observeWatch(String instance, List<String> ids, String output) {
+    /** Report what {@link TaskScripts#watch} said about these tasks, given as they were before it was asked. */
+    private void observeWatch(String instance, List<Task> asked, String output) {
+        var before = asked.stream().collect(Collectors.toMap(Task::id, t -> t, (a, b) -> a));
         var seen = new LinkedHashMap<String, Seen>();
         var presence = new java.util.ArrayList<String>();
         for (var line : output.split("\n")) {
@@ -1052,7 +1093,7 @@ final class Tasks {
                 continue;
             }
             var parts = line.split(" ", 3);
-            if (parts.length < 3 || !ids.contains(parts[1])) continue;
+            if (parts.length < 3 || !before.containsKey(parts[1])) continue;
             var task = seen.computeIfAbsent(parts[1], k -> new Seen());
             switch (parts[0]) {
                 case "task" -> {
@@ -1074,7 +1115,15 @@ final class Tasks {
             Task current;
             synchronized (this) {
                 var now = tasks.get(id);
-                if (task.state == null || now == null || task.run > 0 && task.run < now.runs()) return;
+                if (task.state == null || now == null) return;
+                var then = before.get(id);
+                if (!then.launching() && then.runs() == now.runs() && neverStarted(task.state, task.run, then.runs())) {
+                    // How the turn before ended is not how this one did
+                    task.run = then.runs();
+                    task.state = TaskWatcher.LOST;
+                    task.exit = null;
+                }
+                if (task.run > 0 && task.run < now.runs()) return;
                 runs = now.runs();
                 agent = now.agent();
                 current = now;
@@ -1096,16 +1145,24 @@ final class Tasks {
      * environment name) -- the reservation is undone: a fresh task is
      * forgotten, a continued one goes back to how it was. Otherwise the slot would stay counted
      * for good, as nothing ever re-probes a launching task.
+     * Except when the launch ran past its limit: the run may have started, so the task is kept as
+     * launched, its slot counted until a read says how it is, and the call fails naming it.
      */
     private Task launch(Task reserved, Task previous, Runnable check,
                         java.util.function.Function<Task, String> runScript, String stdin, RunNote note) {
+        ToolError unanswered = null;
         try {
             if (check != null) check.run();
             var launch = TaskScripts.launch(reserved.id(), reserved.runs(), reserved.kind(),
                     runScript.apply(reserved), reserved.key(), reserved.agent());
             // The run's start is now, before the exec: a model call it makes meanwhile is inside it
             runLog.launching(reserved);
-            run(reserved.instance(), launch, stdin);
+            try {
+                run(reserved.instance(), launch, stdin, LAUNCH_LIMIT);
+            } catch (ToolError e) {
+                if (!timedOut(e)) throw e;
+                unanswered = e;
+            }
         } catch (RuntimeException e) {
             runLog.notLaunched(reserved);
             synchronized (this) {
@@ -1120,6 +1177,12 @@ final class Tasks {
             tasks.put(launched.id(), launched);
         }
         runLog.started(launched, note.activity(), note.incarnation());
+        if (unanswered != null) {
+            watcher.expect(launched.id(), launched.runs());
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx does not know whether task " + launched.id() + " in " + launched.instance()
+                    + (launched.runs() > 1 ? " started turn " + launched.runs() : " started") + ": " + unanswered.getMessage()
+                    + " Check it with task_status before starting it again.", unanswered.getCause());
+        }
         watcher.observe(launched.id(), launched.instance(), launched.runs(), TaskWatcher.RUNNING, null);
         return launched;
     }
@@ -1127,12 +1190,14 @@ final class Tasks {
     /**
      * {@code running}, {@code done} or {@code unknown} for each of these tasks in one instance,
      * from one cheap exec. Records what it learned (finished or lost), except for {@code unknown}.
+     * Throws when the instance cannot be asked, {@link ExecTimeLimitException} when it did not
+     * answer in time: the tasks then stay as they were last seen.
      */
     private Map<String, String> probe(String instance, List<String> ids) {
         var result = new HashMap<String, String>();
         var known = new HashMap<String, Reading>();
         var ended = new java.util.ArrayList<Map.Entry<Task, String>>();
-        // The probe names no run: what it reads is of the run each task was at before the exec
+        // A run launched while the exec is out is not what it read: each task's run is the one before it
         var runsBefore = new HashMap<String, Integer>();
         synchronized (this) {
             for (var id : ids) {
@@ -1140,13 +1205,15 @@ final class Tasks {
                 if (t != null && !t.launching()) runsBefore.put(id, t.runs());
             }
         }
-        for (var line : run(instance, TaskScripts.states(ids), null).forParsing().split("\n")) {
+        for (var line : read(instance, TaskScripts.states(ids)).split("\n")) {
             var parts = line.strip().split(" ");
-            if (parts.length != 2) continue;
+            if (parts.length != 2 && parts.length != 3) continue;
             // As parse() does: anything else the guest wrote says nothing about the task.
             var state = List.of("running", "finished", "lost").contains(parts[1]) ? parts[1] : "unknown";
-            result.put(parts[0], state.equals("finished") || state.equals(TaskWatcher.LOST) ? "done" : state);
             var run = runsBefore.get(parts[0]);
+            // The guest is still at an earlier run: this one's launch ran past its limit and started nothing
+            if (run != null && parts.length == 3 && neverStarted(state, parseLong(parts[2]), run)) state = TaskWatcher.LOST;
+            result.put(parts[0], state.equals("finished") || state.equals(TaskWatcher.LOST) ? "done" : state);
             // Without a run, the task was launching: the probe could not see that run yet
             if (run != null && !state.equals("unknown")) known.put(parts[0], new Reading(run, state));
         }
@@ -1180,15 +1247,68 @@ final class Tasks {
     static final int MAX_CONTROL_OUT = 8 * 1024 * 1024;
     private static final int MAX_CONTROL_ERR = 64 * 1024;
 
-    /** Run a control script in the instance and return its stdout; stdin null for none. */
+    /**
+     * How long an instance has to say how its tasks are. One that does not answer holds up what
+     * the session asks of its others for this long, not for good (#3621).
+     */
+    static final Duration READ_LIMIT = Duration.ofSeconds(10);
+    /** How long a control script may take that only reads a few files, its login shell included. */
+    static final Duration CONTROL_LIMIT = Duration.ofSeconds(30);
+    /** For a script that changes something: longer, since after a timeout nobody knows whether it did. */
+    static final Duration LAUNCH_LIMIT = Duration.ofSeconds(65);
+    /** Past the 90 s systemd gives a unit to stop, and the sweep after it. */
+    static final Duration CANCEL_LIMIT = Duration.ofMinutes(3);
+    /** Past the two waits of {@link Reclaim#script}: for the holder's exit, and for its lock. */
+    static final Duration RECLAIM_LIMIT = Duration.ofSeconds(2 * Reclaim.WAIT_SECONDS + 30);
+    /** Past the guest's own limit, which says more about why. */
+    static final Duration DIFF_LIMIT = Duration.ofSeconds(TaskScripts.DIFF_LIMIT_SECONDS + 30);
+
+    /** Whether {@code e} says a script of isx's ran past its limit, so what it did is not known. */
+    static boolean timedOut(Throwable e) {
+        return e instanceof ExecTimeLimitException || e.getCause() instanceof ExecTimeLimitException;
+    }
+
+    /**
+     * {@link InstanceBackend#execWithin} for one of isx's own scripts: past {@code limit} it
+     * throws a {@link ToolError} for the agent, which {@link #timedOut} tells from other failures.
+     */
+    static int execControl(InstanceBackend backend, String instance, String script, InputStream stdin,
+                           java.io.OutputStream out, java.io.OutputStream err, Duration limit) {
+        try {
+            return backend.execWithin(instance, script, stdin, out, err, limit);
+        } catch (ExecTimeLimitException e) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx's script in " + instance + " did not finish within " + limit.toSeconds()
+                    + " s: the instance may be overloaded, or agentuser's login profile may hang.", e);
+        }
+    }
+
+    /**
+     * What a script that asks how tasks are printed, within {@link #READ_LIMIT}. Without a login
+     * shell, so a profile that hangs, which a delegate can write, does not hide the tasks' states.
+     */
+    private String read(String instance, String script) {
+        var out = new ByteArrayOutputStream();
+        var exit = backend.probe(instance, script, out, READ_LIMIT);
+        if (exit != 0) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not read the tasks in " + instance + " (exit " + exit + ")");
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    /** {@link #run(String, String, String, Duration)} within {@link #CONTROL_LIMIT}. */
     Printed run(String instance, String script, String stdin) {
+        return run(instance, script, stdin, CONTROL_LIMIT);
+    }
+
+    /** Run a control script in the instance and return its stdout; stdin null for none. */
+    Printed run(String instance, String script, String stdin, Duration limit) {
         // Grows with what the script prints, as most print a few lines: a preallocated ring of
         // MAX_CONTROL_OUT would cost that much per call, and keeping only a tail would hand the
         // parsers output whose head (headers, stat records) is gone.
         var out = new CappedOutput(MAX_CONTROL_OUT);
         var err = new dev.incusspawn.util.TailBuffer(MAX_CONTROL_ERR);
         InputStream in = stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8));
-        var exit = backend.exec(instance, script, in, out, err);
+        var exit = execControl(backend, instance, script, in, out, err, limit);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
                     + "): " + err.text(exit));

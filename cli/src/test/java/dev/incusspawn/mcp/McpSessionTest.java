@@ -633,7 +633,9 @@ class McpSessionTest {
             tasks.startCommand(instance, "/", Map.of(), "make lint", null);
             assertTrue(System.nanoTime() - started < 150_000_000L, "a silent instance is not waited for again");
             assertEquals(1, asked.get(), "nor asked again while it cools down");
-            assertEquals(List.of(java.time.Duration.ofMillis(200)), backend.limits,
+            var limits = new java.util.ArrayList<>(backend.limits);
+            limits.removeIf(Tasks.READ_LIMIT::equals); // the reads of this session's own tasks
+            assertEquals(List.of(java.time.Duration.ofMillis(200)), limits,
                     "the probe itself is bounded, by the same timeout");
         } finally {
             release.countDown();

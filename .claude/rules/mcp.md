@@ -153,6 +153,8 @@ A run becomes `current` only once `systemd-run` succeeded, and a reservation is 
 Their state is the files under `~/.isx-mcp/tasks/<id>/`, named only through `TaskScripts.TASKS_DIR` and never `$HOME`, which a login profile may change (design/mcp.md "Tasks run as systemd units in the guest"), and unit state is read with `sudo -n systemctl` (an unprivileged session cannot reach the system bus in a container).
 Poll with `TaskScripts.states()` (one cheap exec per instance), not `status()`, which carries the output tail.
 An `unknown` answer (systemd not reachable) never changes a task's recorded state, and an instance that cannot be probed only loses its tasks once it is gone (`Tasks.forgetInstance`, also called by `destroy_instance`).
+Only what the caller's agent asked to run goes through `InstanceBackend.exec`, which has no limit; a script of isx's own goes through `Tasks.run` or `Tasks.execControl` with a limit, and a poll of task states through `Tasks.read` (no login shell).
+A script past its limit is never read as lost or as not started: check `Tasks.timedOut` wherever a failure would undo or conclude something (design/mcp.md "An instance that does not answer holds up its own tasks").
 "gone" means a 404 (`InstanceBackend.metadata()` throws on any other failure).
 A stale task must neither free a slot early nor block every later task.
 A state is recorded with the run it was read of (`Tasks.markStates`), so a reading that arrives after the task's next run was launched is dropped.

@@ -322,6 +322,16 @@ final class TaskScripts {
     }
 
     /**
+     * Ends a script whose exec was killed at its limit. The kill ends the {@code su} isx started,
+     * not the shell under it, which goes on once a slow profile returns: by then isx may have read
+     * the run as lost, and a second one may be working, which a late launch would clash with and a
+     * late cancel or {@link Reclaim} would end. An orphan has another parent than the
+     * {@code $PPID} it started with. Goes on where {@code /proc} does not say.
+     */
+    static final String EXIT_IF_ABANDONED = "pp=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$$/status 2>/dev/null) || :; "
+            + "[ -z \"$pp\" ] || [ \"$pp\" = \"$PPID\" ] || exit 1; ";
+
+    /**
      * Start run {@code run} of a task: write its files, then hand the run script to systemd.
      * The exec's stdin becomes the prompt file (empty for a command task). An agent's first run
      * also writes the brief its runs append to their system prompt; a first run started under an
@@ -349,6 +359,7 @@ final class TaskScripts {
         if (Tasks.AGENT.equals(kind) && run == 1) {
             sb.append(writeAside("identity", "echo '1 " + agent.id + "'")).append(orExit);
         }
+        sb.append(EXIT_IF_ABANDONED);
         // A system unit, so the task survives this exec and any session; su - gives the same
         // login environment exec has.
         sb.append("sudo -n systemd-run --quiet --collect --unit=").append(unit(taskId, String.valueOf(run)))
@@ -408,8 +419,8 @@ final class TaskScripts {
     }
 
     /**
-     * Just whether each task is still running: {@code <id> running|finished|lost|unknown} per line
-     * ({@link #RUN_STATE}), where
+     * Just whether each task is still running: {@code <id> running|finished|lost|unknown <run>} per
+     * line ({@link #RUN_STATE}), the run left out when there is none, where
      * {@code unknown} means systemd could not be asked. Cheap enough to poll, unlike
      * {@link #status}, which also carries the output.
      */
@@ -417,7 +428,7 @@ final class TaskScripts {
         var sb = new StringBuilder();
         for (var id : taskIds) {
             sb.append("D=").append(dir(id)).append("; id=").append(id).append("; ").append(RUN_STATE)
-                    .append("echo $id $s; ");
+                    .append("echo $id $s $n; ");
         }
         return sb.append("exit 0").toString();
     }
@@ -763,7 +774,7 @@ final class TaskScripts {
                 + "while [ $i -lt 20 ] && [ $SECONDS -le $t ] && left; do sleep 0.1; i=$((i+1)); done; done; exit 0";
         var quoted = ExecScript.quote(kill);
         var sweep = "{ sudo -n bash -c " + quoted + " 2>/dev/null || bash -c " + quoted + "; }; ";
-        return "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; " + NO_RUN_UNLESS_NUMBER
+        return EXIT_IF_ABANDONED + "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; " + NO_RUN_UNLESS_NUMBER
                 // current is written in the guest: a run that is not a number names no exit file,
                 // so every unit of the task is stopped and its processes are still swept.
                 + "case $n in '') sudo -n systemctl stop '" + unit(taskId, "*") + "' 2>/dev/null; "
@@ -815,7 +826,7 @@ final class TaskScripts {
      * fails rather than hold the tool call (#1105). A copy of the index makes even a large
      * repository's diff take seconds.
      */
-    private static final int DIFF_LIMIT_SECONDS = 300;
+    static final int DIFF_LIMIT_SECONDS = 300;
 
     /**
      * The most stat records a diff prints, all repositories together: past it, the records that
