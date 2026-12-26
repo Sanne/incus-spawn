@@ -1,8 +1,10 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static dev.incusspawn.command.IsolatedHome.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,6 +39,8 @@ class McpInitFlowTest {
         Set<String> built = Set.of();
         /** What mcp.yaml becomes, once, while the step asks about its templates: a person's edit in an editor. */
         String editedMeanwhile;
+        /** Whether the step's thread is interrupted while it asks, so that its wait for a held lock ends at once. */
+        boolean interruptedMeanwhile;
         final List<String> registrations = new ArrayList<>();
         final List<String> registeredAgain = new ArrayList<>();
 
@@ -86,6 +92,7 @@ class McpInitFlowTest {
 
         @Override
         boolean templateBuilt(String name) {
+            if (interruptedMeanwhile) Thread.currentThread().interrupt();
             if (editedMeanwhile != null) {
                 try {
                     seedMcp(editedMeanwhile);
@@ -118,6 +125,14 @@ class McpInitFlowTest {
     private static void run(Host host, ScriptedPrompts prompts) throws Exception {
         host.setupMcp(prompts, templates());
         prompts.assertFullyConsumed();
+    }
+
+    /** The exit code of {@code isx mcp setup}, every scripted answer asked for. */
+    private static int setupAlone(Host host, ScriptedPrompts prompts) throws Exception {
+        var defs = templates();
+        var exit = host.setupMcpAlone(prompts, () -> defs);
+        prompts.assertFullyConsumed();
+        return exit;
     }
 
     /** Everything the step reported, steps and warnings alike, a line each. */
@@ -377,11 +392,46 @@ class McpInitFlowTest {
         seedMcp("templates: [tpl-agent]\n");
         var edited = "templates: [tpl-agent]\nmax-instance: 2\n";
         host.editedMeanwhile = edited;
-        var out = reported(() -> run(host, ScriptedPrompts.lines("t", "y", "y")));
+        var exit = new int[1];
+        var out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        assertEquals(1, exit[0], "'isx mcp setup && ...' must not go on");
         assertMcpUnchanged(edited);
         assertTrue(out.contains("unknown key max-instance"), out);
         assertTrue(out.contains("Your answers were not saved."), out);
         assertFalse(out.contains("Approved templates saved"), out);
+    }
+
+    /** A lock another isx holds past the wait: init goes on past the step, told that nothing was saved. */
+    @Test
+    void answersThatCannotTakeTheLockAreReportedAsNotSaved() throws Exception {
+        var host = new Host();
+        host.register();
+        var seeded = "templates: [tpl-agent]\n";
+        seedMcp(seeded);
+        host.interruptedMeanwhile = true;
+        var held = new CountDownLatch(1);
+        var done = new CountDownLatch(1);
+        var holder = Thread.ofPlatform().start(() -> {
+            try (var lock = HostLock.acquire(Environment.lockDir().resolve(".mcp.lock"), "saving mcp.yaml", waiting -> {})) {
+                held.countDown();
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        var exit = new int[1];
+        String out;
+        try {
+            assertTrue(held.await(30, TimeUnit.SECONDS), "the lock is held");
+            out = reported(() -> exit[0] = setupAlone(host, ScriptedPrompts.lines("t", "y", "y")));
+        } finally {
+            Thread.interrupted();
+            done.countDown();
+            holder.join();
+        }
+        assertEquals(1, exit[0]);
+        assertMcpUnchanged(seeded);
+        assertTrue(out.contains("Your answers were not saved.\nRun 'isx mcp setup' again."), out);
     }
 
     @Test
