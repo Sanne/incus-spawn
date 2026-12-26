@@ -16,6 +16,8 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -661,7 +663,7 @@ class ProxyHealthCheckTest {
     void aFailedRestartIsNotSaidToHaveRestarted() {
         var out = new RecordingOutput();
 
-        assertFalse(ProxyHealthCheck.awaitRestart(false, 0, () -> true, () -> false, out));
+        assertFalse(ProxyHealthCheck.awaitRestart(false, Duration.ZERO, () -> false, () -> false, NO_PAUSE, out));
 
         assertEquals(List.of(), out.events(RecordingOutput.Kind.WARN), "the failed restart has warned already");
     }
@@ -671,7 +673,7 @@ class ProxyHealthCheckTest {
     void aProxyAnsweringAfterAFailedRestartIsNotSaidToHaveRestarted() {
         var out = new RecordingOutput();
 
-        assertTrue(ProxyHealthCheck.awaitRestart(false, 1, () -> true, () -> false, out));
+        assertTrue(ProxyHealthCheck.awaitRestart(false, Duration.ZERO, () -> true, () -> false, NO_PAUSE, out));
 
         assertEquals(List.of("The proxy answers now."),
                 out.events(RecordingOutput.Kind.NOTE).stream().map(RecordingOutput.Event::msg).toList());
@@ -681,10 +683,72 @@ class ProxyHealthCheckTest {
     void aRestartThatHappenedButDoesNotAnswerSaysItRestarted() {
         var out = new RecordingOutput();
 
-        assertFalse(ProxyHealthCheck.awaitRestart(true, 0, () -> true, () -> false, out));
+        assertFalse(ProxyHealthCheck.awaitRestart(true, Duration.ZERO, () -> false, () -> false, NO_PAUSE, out));
 
         assertEquals(List.of("The proxy service restarted, but it does not answer."),
                 out.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
+    }
+
+    private static final ProxyHealthCheck.Pause NO_PAUSE =
+            millis -> fail("paused " + millis + " ms, though nothing was left to wait for");
+
+    /** A person may wait for the restart, and the proxy answers within milliseconds (#3746). */
+    @Test
+    void aRestartedProxyIsAskedBeforeAnyPause() {
+        assertTrue(ProxyHealthCheck.awaitRestart(true, Duration.ofSeconds(15), () -> true, () -> false, NO_PAUSE,
+                new RecordingOutput()));
+    }
+
+    @Test
+    void thePausesGrowUpToHalfASecondAndEndAtTheLimit() {
+        var pauses = new ArrayList<Long>();
+
+        assertFalse(ProxyHealthCheck.poll(Duration.ofSeconds(2), () -> false, pauses::add));
+
+        assertEquals(List.of(10L, 20L, 40L, 80L, 160L, 320L, 500L, 500L, 370L), pauses);
+    }
+
+    /**
+     * Asked at once, a restarted proxy answers before its DNS is set up: that wait starts with a
+     * short pause too, and is not worth a line (#3746).
+     */
+    @Test
+    void dnsSetUpRightAfterTheFirstAnswerIsWaitedForBrieflyAndSilently() throws Exception {
+        var out = new RecordingOutput();
+        var pauses = new ArrayList<Long>();
+        try (var health = HealthEndpoint.dnsConfiguredFromAnswer(3)) {
+            assertTrue(ProxyHealthCheck.waitForDns("127.0.0.1", pauses::add, out));
+            assertEquals(3, health.asked());
+        }
+        assertEquals(List.of(10L, 20L), pauses);
+        assertEquals(List.of(), out.events());
+    }
+
+    /** A proxy still starting on a busy host may miss one check's time limit, and is ready a moment later (#3746). */
+    @Test
+    void oneFailedCheckDoesNotEndTheWaitForDns() throws Exception {
+        try (var health = HealthEndpoint.dnsConfiguredFromAnswer(3, 2)) {
+            assertTrue(ProxyHealthCheck.waitForDns("127.0.0.1", millis -> {}, new RecordingOutput()));
+            assertEquals(3, health.asked());
+        }
+    }
+
+    @Test
+    void twoFailedChecksInARowEndTheWaitForDns() throws Exception {
+        try (var health = HealthEndpoint.dnsConfiguredFromAnswer(6, 2, 4, 5)) {
+            assertFalse(ProxyHealthCheck.waitForDns("127.0.0.1", millis -> {}, new RecordingOutput()));
+            assertEquals(5, health.asked());
+        }
+    }
+
+    @Test
+    void aLongWaitForDnsSaysWhatItWaitsFor() throws Exception {
+        var out = new RecordingOutput();
+        try (var health = HealthEndpoint.dnsConfiguredFromAnswer(12)) {
+            assertTrue(ProxyHealthCheck.waitForDns("127.0.0.1", millis -> {}, out));
+        }
+        assertEquals(List.of("Waiting for proxy DNS configuration", "Proxy DNS overrides configured."),
+                out.events().stream().map(RecordingOutput.Event::msg).toList());
     }
 
     @Test
