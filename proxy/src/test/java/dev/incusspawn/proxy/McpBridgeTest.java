@@ -587,6 +587,10 @@ class McpBridgeTest {
 
     @Test
     void aSessionWhoseClientLeftWhileItStartedIsEnded() throws Exception {
+        // A name no other test calls under, so that what is in flight for it is this request alone
+        var leaver = "coord-that-leaves";
+        listing = listing.replace("\"" + CALLER + "\"", "\"" + leaver + "\"");
+        registry.refresh();
         var gate = new StartGate(new java.util.concurrent.CountDownLatch(1), new java.util.concurrent.CountDownLatch(1));
         startGate = gate;
         var started = new CompletableFuture<McpBridge.Session>();
@@ -598,10 +602,11 @@ class McpBridgeTest {
                 return req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"));
             }));
             assertTrue(gate.entered().await(10, TimeUnit.SECONDS), "the session starts");
+            assertEquals(1, requestsInFlight(leaver), "the proxy counts the request until it is answered or its client leaves");
             var conn = connection.get(10, TimeUnit.SECONDS);
             onClient(conn::close).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
-            // pause is the test: the proxy sees the connection end before the process has started
-            Thread.sleep(200);
+            // On a loaded machine the proxy may see that late, and the process would be started for a client still there
+            Eventually.await("the proxy sees the connection end", () -> requestsInFlight(leaver) == 0);
         } finally {
             startGate = null;
             gate.release().countDown();
@@ -613,6 +618,12 @@ class McpBridgeTest {
         } finally {
             proxy.observeMcpSessions(session -> {});
         }
+    }
+
+    /** The requests of {@code instance} the proxy has not seen end, by an answer or by the client's close. */
+    private static long requestsInFlight(String instance) {
+        var incarnations = registry.incarnations();
+        return proxy.apiActivity.snapshot(incarnations.byName(), incarnations.view()).of(instance).traffic().total().inFlight();
     }
 
     /**
