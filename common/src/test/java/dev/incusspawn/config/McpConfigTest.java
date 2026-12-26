@@ -228,14 +228,14 @@ class McpConfigTest {
         var previous = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());
         try {
-            McpConfig.changeTemplates(List.of("tpl-dev"), List.of());
+            McpConfig.changeTemplates(McpConfig.load(), List.of("tpl-dev"), List.of());
             var file = home.resolve(".config/incus-spawn/mcp.yaml");
             assertEquals(McpConfig.file(), file);
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
             assertEquals(SchemaModeline.MCP.line(), Files.readAllLines(file).getFirst(), "the editor schema's first line");
             assertEquals(List.of("tpl-dev"), McpConfig.load().templates(), "and the file still reads back");
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-rw-"));
-            McpConfig.changeTemplates(List.of("tpl-dev"), List.of());
+            McpConfig.changeTemplates(McpConfig.load(), List.of("tpl-dev"), List.of());
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)),
                     "a save leaves it owner-only, whoever loosened it");
             try (var left = Files.list(file.getParent())) {
@@ -434,7 +434,7 @@ class McpConfigTest {
             var target = Files.writeString(dotfiles.resolve("mcp.yaml"), "templates: [tpl-old]\n");
             Files.createDirectories(McpConfig.file().getParent());
             Files.createSymbolicLink(McpConfig.file(), target);
-            McpConfig.changeTemplates(List.of("tpl-new"), List.of("tpl-old"));
+            McpConfig.changeTemplates(McpConfig.load(), List.of("tpl-new"), List.of("tpl-old"));
             assertTrue(Files.isSymbolicLink(McpConfig.file()), "the link stays a link");
             assertTrue(Files.readString(target).contains("tpl-new"), Files.readString(target));
             try (var left = Files.list(dotfiles)) {
@@ -442,7 +442,7 @@ class McpConfigTest {
             }
             // Dotfiles not checked out yet: the dangling link is written through, not replaced.
             Files.delete(target);
-            McpConfig.changeTemplates(List.of("tpl-new"), List.of());
+            McpConfig.changeTemplates(McpConfig.load(), List.of("tpl-new"), List.of());
             assertTrue(Files.isSymbolicLink(McpConfig.file()), "a dangling link stays a link");
             assertTrue(Files.readString(target).contains("tpl-new"));
         } finally {
