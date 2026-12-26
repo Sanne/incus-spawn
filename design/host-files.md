@@ -95,7 +95,7 @@ Each is read with `readIfPresent`, so one that cannot be read is reported, never
 Its bytes are written back as they were after the `Include` line, decoded only to look for that line, so a character that is not UTF-8 is never replaced.
 A CA certificate missing beside its key is issued again over that key, never with a new key, so the leaves the proxy signs still verify in instances that hold the old certificate.
 The key and the certificate are each made with `createOnce`, and a process that finds one made meanwhile loads it, so the two on disk always belong together.
-They are made under `ca.lock`, the CLI's and the proxy's alike, since a second maker would delete the certificate the first just made.
+They are made under `.ca.lock`, the CLI's and the proxy's alike, since a second maker would delete the certificate the first just made.
 A certificate left without its key is replaced only once the new key has landed, and kept when it is already over that key, as another isx may have made it.
 A certificate over another key than the one beside it, as a crash between the two steps leaves, is issued again over the key there.
 A CA key isx reads but cannot use is kept, and the error names the `rm` that makes a new CA: only the person can decide to make every template's CA stale.
