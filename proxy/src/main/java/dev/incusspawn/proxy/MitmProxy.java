@@ -438,6 +438,7 @@ public class MitmProxy {
         // Null would compare unequal to every capture: permanent drift, a restart per command.
         this.configFingerprint = java.util.Objects.requireNonNull(configFingerprint, "configFingerprint");
         this.upstream = new Upstream(vertx, this::lookupHost);
+        this.upstream.namedByClient = this::isNamedByClient;
         this.artifactCache = new ArtifactCacheHandler(vertx, upstream);
         this.confirmedCache = new ConfirmedCacheHandler(vertx, upstream);
         this.hostRouteRelay = new HostRouteRelay(vertx, () -> instanceRegistry, upstream);
@@ -1002,6 +1003,14 @@ public class MitmProxy {
      */
     private boolean isUnderInterceptedDomain(String domain) {
         return InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null;
+    }
+
+    /**
+     * Whether {@code host} is a name some client made up: under an intercepted domain, but not one.
+     * A spelling of an intercepted domain in other letters counts too, since each is looked up anew.
+     */
+    private boolean isNamedByClient(String host) {
+        return !configState.routing().allInterceptedDomains().contains(host) && isUnderInterceptedDomain(host);
     }
 
     // --- Lifecycle ---

@@ -186,7 +186,7 @@ final class McpBridge {
     /**
      * Each instance with an {@code initialize} being started, and the one waiting for it to end, if
      * any. The one that waits holds no worker, so however many an instance sends, it holds at most
-     * one of the pool that every instance's DNS lookups and cache disk work share (#3628). Its own lock.
+     * one of the pool that every instance's TLS handshakes and cache disk work share (#3628). Its own lock.
      */
     private final Map<String, java.util.Optional<Initialize>> initializing = new HashMap<>();
 

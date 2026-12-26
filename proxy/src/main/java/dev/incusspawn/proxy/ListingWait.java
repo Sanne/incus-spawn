@@ -14,7 +14,7 @@ import java.util.WeakHashMap;
 /**
  * Callers that wait for a listing numbered {@link InstanceRegistry#nextListing} or later, sharing
  * one worker job per registry. A worker blocked on a hung Incus is held until the listing answers,
- * so a job per refused request would hold one worker each and starve the pool that DNS lookups,
+ * so a job per refused request would hold one worker each and starve the pool that TLS handshakes,
  * cache disk work and the proxy's other blocking jobs share. Each caller's wait is bounded by a
  * Vert.x timer of its own, never by a worker.
  */
