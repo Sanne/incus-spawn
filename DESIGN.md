@@ -212,6 +212,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Host processes go through Subprocess
   - Guest commands take a time limit too
   - A guest command Incus could not attach is run again
+  - A guest file isx wrote is found by its absolute path
 - [Host files](design/host-files.md)
   - Host files go through HostFile
   - A delete says why the path is isx's

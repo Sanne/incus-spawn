@@ -14,6 +14,7 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/BuildProgress.java"
   - "cli/src/main/java/dev/incusspawn/command/BuildTools.java"
   - "cli/src/main/java/dev/incusspawn/command/GuestProvisioning.java"
+  - "cli/src/main/java/dev/incusspawn/command/GuestUpdate.java"
   - "cli/src/main/java/dev/incusspawn/command/RepoCloner.java"
   - "cli/src/main/java/dev/incusspawn/command/SkillInstaller.java"
   - "cli/src/main/java/dev/incusspawn/command/BranchCommand.java"
@@ -86,6 +87,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   `IncusApiLossyTunnelTest` pins all three.
   A command isx runs in a guest goes through `GuestExec` (#3193), never `IncusClient`'s older exec entry points (`GuestExecGateTest`): one it waits on in a running guest takes `within(limit)`, and only a build step, a person's own command or a transfer its client holds open takes `unbounded(why)`.
   A guest command never uses `awk`, which the base image lacks: use `grep`, `sed`, `cut` or the shell (`GuestAwkGateTest`, design/host-processes.md "Guest commands take a time limit too").
+  A script names a guest file whose path isx chose from `/home/agentuser` (`GuestProvisioning.expandHome`), never through `$HOME` or `~`, which a login profile may change; a path an agent chose follows `$HOME` (design/host-processes.md "A guest file isx wrote is found by its absolute path").
   A `Container` is made `forBuildSteps` only for a build's or a template update's own steps; anything else, such as the start path's account re-derive, makes it `within(limit)`, since a tool's setup code calls the same helpers on either.
   A caller that must tell a guest that misbehaved from a dead VM agent matches `GuestExec.Outcome.TimedOut`, or catches `ExecTimeLimitException` after `orThrow()`, and catches `ExecOutputTooLargeException`.
   A new `GuestExec` choice that no older entry point runs goes through `IncusClient.guestExec`, which honours `capBoundedExecs`.
