@@ -2055,7 +2055,7 @@ public class Tui {
                 onUiThread.add(() -> {
                     if (opening == dialogOpenings && mode == from) act.accept(value);
                 });
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 // A key that does nothing still says why
                 onUiThread.add(() -> {
                     if (opening == dialogOpenings && mode == from) statusMessage = failed + BaseCommand.failure(e);

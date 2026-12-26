@@ -988,6 +988,19 @@ class TuiCharacterisationTest {
         assertEquals(Tui.Mode.WARNINGS, tui.mode());
     }
 
+    /** A key whose read ends in an Error says why it did nothing, as for any failure (#3663). */
+    @Test
+    void anActionKeyWhoseReadEndsInAnErrorSaysWhy() {
+        var tui = tui();
+        press(tui, TAB);
+        tui.incus = new dev.incusspawn.incus.IncusClient() {
+            @Override public boolean exists(String name) { throw new StackOverflowError("test"); }
+        };
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        assertEquals("Failed to act: java.lang.StackOverflowError: test", tui.statusMessage);
+    }
+
     /** A read that lands wakes the UI thread, so the key acts at once rather than at the next tick (#3363). */
     @Test
     void aReadThatLandsWakesTheUiThread() {
