@@ -289,7 +289,9 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
   A path a person names, to `isx templates validate`, `isx tools validate`, `--from` or `--config`, may be a pipe, since process substitution passes one.
   A pipe named `*.yaml` or `*.yml` is still refused, because the check of a cloned repository's files must not hang on a planted one; that gives up a named pipe a person made with such a name.
   A named file inside a project's `.incus-spawn/` is confined to that project, so a check never passes what a build there refuses.
+  That holds through a link to the directory too (`templates` linking to `.incus-spawn/images`), so a file reached that way is checked as the project's.
   The exception is a `.incus-spawn/` the person listed as a search path, which the loader trusts.
+  So is a file named in the config directory's or a search path's own `images/` or `tools/`, when that directory is a link into a project.
   The working directory's own is never that exception, by path or by name, since the project's layer confines it whatever the search paths say.
 - **No GUI by default.**
   A branch's GUI passthrough mounts the host's Wayland and audio sockets and hands over its GPU.
