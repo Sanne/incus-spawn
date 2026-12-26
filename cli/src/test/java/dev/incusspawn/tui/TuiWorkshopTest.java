@@ -643,19 +643,20 @@ class TuiWorkshopTest {
         assertArrayEquals(new String[] {"tpl-web"}, tui.pendingBuildArgs());
     }
 
-    /** A key before the tick that lends the terminal: another action in the build's place would be taken for its success. */
+    /** The wake itself lends the terminal: a key before a later tick could put another action in the build's place. */
     @Test
-    void aKeyBeforeTheBuildTakesTheTerminalDoesNotReplaceIt() throws Exception {
+    void aSaveAndBuildTakesTheTerminalAsSoonAsTheSaveLands() throws Exception {
         stageCreate("tpl-web");
         var tui = tui(false);
         tui.handleEvent(TickEvent.of(1), runner);
         press(tui, KeyEvent.ofChar('v'));
         tui.handleEvent(TickEvent.of(2), runner);
         press(tui, KeyEvent.ofChar('b'));
+        assertTrue(runner.isRunning());
+
         tui.handleEvent(Tui.Wake.LANDED, runner);
 
-        press(tui, KeyEvent.ofChar('N'));
-
+        assertFalse(runner.isRunning(), "the build has the terminal");
         assertEquals(Tui.PendingAction.BUILD_TEMPLATE, tui.pendingAction());
         assertArrayEquals(new String[] {"tpl-web"}, tui.pendingBuildArgs());
     }
@@ -669,7 +670,6 @@ class TuiWorkshopTest {
         press(tui, KeyEvent.ofChar('v'));
         tui.handleEvent(TickEvent.of(2), runner);
         press(tui, KeyEvent.ofChar('b'));
-        tui.handleEvent(Tui.Wake.LANDED, runner);
         tui.deferredBuildForBranch = true;
         tui.proxyRestartStatus = dev.incusspawn.proxy.ProxyHealthCheck.ProxyStatus.RUNNING;
 
