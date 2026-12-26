@@ -497,8 +497,11 @@ It was opt-in behind the `shell-status-bar` feature until it had proven itself; 
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
 Loading the tool definitions it needs is paid on every `isx shell` instead.
 The template definitions are loaded only when the instance's build record is missing or incomplete (docs/dev/PERFORMANCE-NOTES.md "Definitions the shell status bar's menu loads (PR #2976)").
-It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
+It shows the static address stamped at creation rather than asking `/state`; only a networked instance without the stamp is asked.
 It is asked only when the read shows it running, so a branch, whose menu comes from the read before its start, shows no address without the stamp.
+An action's `${ip}` is the stamped address too, in the menu and in `isx run`.
+The live state is not a safe substitute, since it also lists the guest's own bridges, and Docker's `docker0` comes before `eth0` (#3790).
+What this gives up: an address changed by hand inside the instance is not used.
 F12 opens a quick-action menu populated from tool actions with `shell_menu: true` and a `shortcut` -- only `url` actions, because the menu runs them while the session owns the terminal in raw mode, and a `command` action's process would share that tty with the shell (fighting it for keystrokes and writing past the bar).
 Actions run on a virtual thread, so a slow URL launcher never holds up keystrokes, and through `ToolAction.executeWithoutPrompting`, which returns an error where `execute` would ask the user something (VS Code's missing Remote-SSH extension) and by default refuses, so a new action is safe until it says it never prompts.
 A prompt would be drawn over the session and its Enter would go to the shell.
@@ -552,7 +555,7 @@ What it gives up: a person who switches back to the terminal itself before the n
 An app slower than the last attempt still opens behind the terminal, and in the TUI or an `isx shell` the attempts end if isx exits first.
 `open -b` on a running app with no window sends it a reopen event, so an early attempt may open the app's own start window before the URL's.
 When `lsappinfo` cannot be read, every attempt runs.
-The menu is a `ShellMenu` (actions plus the `ActionContext` they run against, whose `parent` is also the bar's template label), resolved by `ActionResolver.shellMenu` from a single context, which `buildActionContext` builds from one instance read, plus `/state` for the address of a running or frozen guest (#979, pinned in `ActionResolverRequestBudgetTest`).
+The menu is a `ShellMenu` (actions plus the `ActionContext` they run against, whose `parent` is also the bar's template label), resolved by `ActionResolver.shellMenu` from a single context, which `buildActionContext` builds from one instance read, plus `/state` for the address of a running or frozen guest without the stamp (#979, pinned in `ActionResolverRequestBudgetTest`).
 An `expand: repos` action is offered once, for the repo the session's workdir is in (or below).
 Each entry needs its own one-key shortcut (printable ASCII, case-insensitively unique).
 `ShellMenu.of` drops, with a `Warnings.warn`, an action the menu could not dispatch or one whose key an earlier action already takes.
