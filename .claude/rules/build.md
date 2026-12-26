@@ -13,6 +13,7 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/UpdateAllCommand.java"
   - "cli/src/main/java/dev/incusspawn/command/TemplateUpdate.java"
   - "cli/src/main/java/dev/incusspawn/command/WorkingCopy.java"
+  - "cli/src/main/java/dev/incusspawn/command/RemovedAtExit.java"
   - "common/src/main/java/dev/incusspawn/lifecycle/TemplateLock.java"
   - "cli/src/main/java/dev/incusspawn/command/UpdateBaseCommand.java"
   - "cli/src/main/java/dev/incusspawn/baseimage/**"
