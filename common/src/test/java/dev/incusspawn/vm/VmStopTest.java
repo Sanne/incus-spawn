@@ -86,10 +86,15 @@ class VmStopTest {
      * Starts a stand-in just copied into place, again while its exec fails with ETXTBSY. A process
      * another test thread forks while the copy is still open for writing holds that descriptor
      * until its own exec, so the stand-in's exec can fail for that short while (#2684).
+     *
+     * <p>Returns once the stand-in's arguments can be read, or it exited: {@code start()} returns
+     * when the exec closed its descriptors, a moment before the kernel shows the new program's
+     * arguments, and {@link VmManager} knows some stand-ins only by those (#3823).
      */
     static Process startCopy(ProcessBuilder builder) throws IOException {
         var started = new AtomicReference<Process>();
         var busy = new AtomicReference<IOException>();
+        var arguments = builder.command().subList(1, builder.command().size());
         boolean held;
         try {
             held = Eventually.holdsWithin(Duration.ofSeconds(5), () -> {
@@ -102,11 +107,16 @@ class VmStopTest {
                     return false;
                 }
             });
+            if (held) {
+                var process = started.get();
+                Eventually.await("the arguments of " + builder.command(), () -> !process.isAlive()
+                        || process.info().arguments().map(java.util.Arrays::asList).filter(arguments::equals).isPresent());
+            }
         } catch (IOException | RuntimeException e) {
             throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("interrupted while the copy was text file busy", busy.get());
+            throw new IOException("interrupted while starting the copy", busy.get());
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
