@@ -446,6 +446,18 @@ class WorkshopLaunchTest {
         assertTrue(brief().contains("Repository: none."), brief());
     }
 
+    /** Ctrl-D is no answer, as at the question about reading: least of all the one Enter would not have given (#3602). */
+    @Test
+    void endOfInputAtTheRepositoryQuestionStopsBeforeAnythingIsMade() throws Exception {
+        checkout = new WorkshopRepo.Checkout(tmp, "https://github.com/acme/app.git", "main", true, false);
+
+        var run = run("110-repo-end-of-input", options(), (String) null);
+
+        assertEquals(1, run.exit());
+        assertEquals(List.of(), branched);
+        assertEquals(List.of(), store.listSessions());
+    }
+
     // ── what the agent may read ──────────────────────────────────────────────
 
     @Test
@@ -2206,6 +2218,34 @@ class WorkshopLaunchTest {
         assertNull(givenReport());
         assertFalse(brief().contains("BUILD_FAILURE"), brief());
         assertTrue(attached.getFirst().contains(WorkshopLaunch.KICKOFF), attached.getFirst());
+    }
+
+    /** The instance is there by then, so stopping takes it away again (#3602). */
+    @Test
+    void endOfInputAtTheReportQuestionLeavesNothingBehind() throws Exception {
+        saveReport("tpl-app");
+
+        var run = run("111-report-end-of-input", withReport("tpl-app"), (String) null);
+
+        assertEquals(1, run.exit());
+        assertEquals(List.of(), attached);
+        assertEquals(branched.size(), destroyed.size(), destroyed.toString());
+        assertEquals(List.of(), store.listSessions());
+        assertTrue(run.text().contains("Workshop ended"), run.text());
+    }
+
+    /** On a return the agent has a conversation to lose, so stopping keeps it, as at the menu before it (#3602). */
+    @Test
+    void endOfInputAtTheReportQuestionOfAReturnKeepsTheWorkshop() throws Exception {
+        aBuildFailsInTheReview();
+
+        var run = run("112-returned-report-end-of-input", options(), "1", null);
+
+        assertEquals(0, run.exit());
+        assertEquals(1, attached.size(), attached.toString());
+        assertEquals(List.of(), destroyed);
+        assertEquals(1, store.listSessions().size());
+        assertTrue(run.text().contains("is kept"), run.text());
     }
 
     @Test
