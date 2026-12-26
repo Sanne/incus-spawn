@@ -751,7 +751,7 @@ class WorkshopLaunchTest {
         var run = run("10-no-tpl-agent", options());
 
         assertRefused(run);
-        assertTrue(run.text().contains("'isx init' writes tpl-agent with your agent."), run.text());
+        assertTrue(run.text().contains("'isx init agent' writes tpl-agent with your agent."), run.text());
         assertTrue(run.text().contains("--from"), run.text());
         assertFalse(run.text().contains("tpl-java") || run.text().contains("tpl-pi"), run.text());
     }
@@ -765,7 +765,7 @@ class WorkshopLaunchTest {
 
         assertRefused(run);
         assertTrue(run.text().contains("template 'tpl-agent' has no coding agent"), run.text());
-        assertTrue(run.text().contains("isx init"), run.text());
+        assertTrue(run.text().contains("isx init agent"), run.text());
         assertTrue(run.text().contains("--from"), run.text());
     }
 

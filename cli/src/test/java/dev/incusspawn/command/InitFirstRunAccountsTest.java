@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.GitIdentity;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
@@ -64,6 +65,91 @@ class InitFirstRunAccountsTest {
             @Override public char[] readPassword() { return answers.readPassword(); }
         };
         return RecordingOutput.during(init::askFirstRunQuestions).lines();
+    }
+
+    /**
+     * On a host whose init completed without a tpl-agent, 'isx init agent' writes it, and the
+     * closing box of a run at a terminal names that step only while there is none (#3604).
+     */
+    @Test
+    void initAgentWritesTplAgentOnAHostThatIsSetUp() throws Exception {
+        java.nio.file.Files.createDirectories(dev.incusspawn.Environment.initCompleteMarker().getParent());
+        dev.incusspawn.Environment.markInitComplete();
+        var init = new Init();
+        init.credentials = new Host();
+        var claude = InitCommand.agentsInListOrder(init.codingAgentTools(), java.util.Set.of()).stream()
+                .map(ToolSetup::name).toList().indexOf("claude") + 1;
+        // Claude Code, then "None for now" for its account
+        var prompts = ScriptedPrompts.lines(String.valueOf(claude), "4");
+        init.prompts = prompts;
+        assertTrue(closingBox(init).contains("isx init agent"), closingBox(init));
+
+        RecordingOutput.during(() -> assertEquals(0, init.runOne("agent")));
+
+        prompts.assertFullyConsumed();
+        var written = dev.incusspawn.config.ImageDef.parseYaml(java.nio.file.Files.readString(ExampleTemplate.file()));
+        assertEquals("tpl-agent", written.getName());
+        assertEquals(List.of("claude"), written.getTools().stream().map(t -> t.getName()).toList());
+        assertFalse(closingBox(init).contains("isx init agent"), closingBox(init));
+        assertTrue(closingBox(init).contains("isx build tpl-agent"), closingBox(init));
+    }
+
+    /** A tpl-agent, or a file at its name that isx cannot read as one, is the person's: nothing is asked or written. */
+    @Test
+    void initAgentKeepsWhatIsThere() throws Exception {
+        java.nio.file.Files.createDirectories(dev.incusspawn.Environment.initCompleteMarker().getParent());
+        dev.incusspawn.Environment.markInitComplete();
+        java.nio.file.Files.createDirectories(ExampleTemplate.file().getParent());
+        for (var text : List.of("name: tpl-agent\nparent: tpl-minimal\n", "name: [broken\n")) {
+            java.nio.file.Files.writeString(ExampleTemplate.file(), text);
+            var init = new Init();
+            var prompts = ScriptedPrompts.lines();
+            init.prompts = prompts;
+
+            RecordingOutput.during(() -> assertEquals(text.contains("broken") ? 1 : 0, init.runOne("agent")));
+
+            assertEquals(List.of(), prompts.questions());
+            assertEquals(text, java.nio.file.Files.readString(ExampleTemplate.file()));
+        }
+    }
+
+    /** A config.yaml that does not parse stops the step before its first question, naming the command to run again. */
+    @Test
+    void initAgentStopsAtABrokenConfigBeforeItAsks() throws Exception {
+        java.nio.file.Files.createDirectories(SpawnConfig.file().getParent());
+        java.nio.file.Files.writeString(SpawnConfig.file(), "claude: [broken\n");
+        var init = new Init();
+        var prompts = ScriptedPrompts.lines();
+        init.prompts = prompts;
+
+        var refused = assertThrows(IllegalStateException.class, () -> init.runOne("agent"));
+
+        assertTrue(refused.getMessage().contains("isx init agent"), refused.getMessage());
+        assertEquals(List.of(), prompts.questions());
+        assertFalse(java.nio.file.Files.exists(ExampleTemplate.file()));
+    }
+
+    /** A tpl-agent in a search path that does not load is the person's too: isx writes no second one beside it. */
+    @Test
+    void initAgentWritesNoSecondTplAgentBesideABrokenOneInASearchPath(@org.junit.jupiter.api.io.TempDir java.nio.file.Path templates) throws Exception {
+        var broken = java.nio.file.Files.createDirectories(templates.resolve("images")).resolve("mine.yaml");
+        java.nio.file.Files.writeString(broken, "name: tpl-agent\nparent: [broken\n");
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(templates.toString()));
+        config.save();
+        var init = new Init();
+        var prompts = ScriptedPrompts.lines();
+        init.prompts = prompts;
+
+        var said = RecordingOutput.during(() -> assertEquals(1, init.runOne("agent"))).lines();
+
+        assertTrue(String.join("\n", said).contains("mine.yaml"), said.toString());
+        assertEquals(List.of(), prompts.questions());
+        assertFalse(java.nio.file.Files.exists(ExampleTemplate.file()));
+    }
+
+    private static String closingBox(Init init) {
+        return String.join("\n", dev.incusspawn.util.TerminalText.texts(init.linuxClosingSteps(true, false)));
     }
 
     private static int count(List<String> lines, String text) {

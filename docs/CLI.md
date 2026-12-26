@@ -88,10 +88,14 @@ At a terminal, a run on a host that completed init once asks none of these quest
 ### One step by name
 
 ```shell
-isx init credentials | search-paths | code-directories | mcp | podman
+isx init agent | credentials | search-paths | code-directories | mcp | podman
 ```
 
 Each of these runs one step alone and leaves the rest of the host as it is.
+
+`agent` asks for your preferred agent and its account, and writes `tpl-agent.yaml` for it, as the first run does.
+It does not build the template: `isx build tpl-agent` does.
+If you already have a `tpl-agent`, it asks nothing and leaves yours as it is.
 
 `credentials` adds, renames or removes an account, as `isx account add` does with no name.
 `search-paths` adds template directories, and offers to fork the community templates.
@@ -941,7 +945,7 @@ Without `--repo`, in a Git checkout, isx offers its remote, which the instance c
 The copy holds commits only: uncommitted changes, untracked files and ignored files stay on the host.
 isx never mounts the checkout, and offers a shallow clone only as its remote.
 
-Without `--from`, the workshop starts from `tpl-agent`, the template `isx init` writes for your agent.
+Without `--from`, the workshop starts from `tpl-agent`, the template `isx init` writes for your agent on its first run, and `isx init agent` at any time.
 If `tpl-agent` is not built, isx offers to build it.
 If you have no `tpl-agent`, or it has no agent the workshop runs, isx stops and does not pick another template: name one with `--from`.
 

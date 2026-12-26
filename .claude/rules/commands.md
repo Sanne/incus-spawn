@@ -230,9 +230,10 @@ A step that asks nothing joins one "Installing what isx needs on this computer" 
 A plumbing step that throws prints its hint with its error, since the block no longer shows it on the way.
 `--plan` keeps every hint.
 The steps only an established user can answer (`InitCommand.DEFERRED`: `credentials`, `search-paths`, `code-directories`, `mcp`, `podman`) each run alone as `isx init <step>` (`runOne`, #2407).
+`agent` is in `DEFERRED` too: the first run's agent and account questions and its `tpl-agent.yaml`, for a host that completed init without one (`setUpAgentTemplate`, #3604).
 A re-run at a terminal (`rerun`: init completed here before, by its marker of any version, `table` format, no answer flags) leaves them and Credential Setup out of the walk, and ends with a menu of them read from their planners (`offerMenu`).
 Without a terminal, in a machine format, or when `requireInit` starts init for another command (`automatic`), there is no menu, and the walk is as before except that an automatic re-run at a terminal skips them too.
-`isx doctor` notes each of them that is not set up (`DoctorCommand.notSetUp`), never as a problem.
+`isx doctor` notes each of them but `agent` that is not set up (`DoctorCommand.notSetUp`), never as a problem.
 `isx agent [<agent>|none]` (`AgentCommand`, #2409) shows or sets `preferred-agent` in `config.yaml`, one of the tools with `codingAgent()`, and lists each with what `HostAgentProbe` found of it.
 `ExampleTemplate` gives the text of `tpl-agent.yaml` for an agent (the schema modeline, `parent: tpl-minimal`, the agent in `tools:` and, when it has an action, as `default-action`) and writes it to the user's images directory only when no file is there.
 It lists `gh` after the agent when `config.yaml` holds a usable GitHub account, since that tool gives the machine the account's access and Git identity (#2535).

@@ -113,7 +113,7 @@ class InitNextStepsTest {
     /** Services the person declined are said plainly, never as a warning against their answer (#2673 review). */
     @Test
     void declinedServicesAreNotAWarning() {
-        var lines = dev.incusspawn.Platform.wordedAs(true, () -> Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_VM_AND_PROXY, null, true, true))
+        var lines = dev.incusspawn.Platform.wordedAs(true, () -> Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_VM_AND_PROXY, null, true, true, null))
                 .map(TerminalText::text).map(BuildOutput::stripAnsi).toList());
         assertEquals(List.of(
                 "   ✓ isx is ready. Start its services when you need them:",
@@ -127,17 +127,17 @@ class InitNextStepsTest {
 
     @Test
     void declinedServicesKeepTheTemplateStepsApart() {
-        var lines = Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_PROXY, null, false, true))
+        var lines = Arrays.stream(InitCommand.nextSteps(InitCommand.Services.START_PROXY, null, false, true, InitCommand.WRITE_TEMPLATE))
                 .map(TerminalText::text).map(BuildOutput::stripAnsi).toList();
         // Building a template is not a way to start the services, so it does not follow their colon
         assertEquals("   Start the proxy:   isx proxy start", lines.get(2));
         assertEquals("   Next steps, to a first agent:", lines.get(4));
-        assertEquals("   1. Define tpl-agent:  https://isx.run/docs#quick-start", lines.get(5));
+        assertEquals("   1. Write tpl-agent:   isx init agent", lines.get(5));
     }
 
     @Test
     void aServiceInstallLeftSaysInstall() {
-        var header = BuildOutput.stripAnsi(InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY, null, true, false)[0].text());
+        var header = BuildOutput.stripAnsi(InitCommand.nextSteps(InitCommand.Services.INSTALL_PROXY, null, true, false, null)[0].text());
         assertEquals("   ! One step left: install isx's services", header);
     }
 
@@ -147,7 +147,7 @@ class InitNextStepsTest {
             for (var failed : Arrays.asList(null, "the proxy service", "the VM and proxy services")) {
                 for (var built : List.of(false, true)) {
                     for (var declined : List.of(false, true)) {
-                        for (var shown : InitCommand.nextSteps(services, failed, built, declined)) {
+                        for (var shown : InitCommand.nextSteps(services, failed, built, declined, InitCommand.WRITE_TEMPLATE)) {
                             var line = BuildOutput.stripAnsi(shown.text());
                             assertTrue(line.length() <= InitCommand.BOX_WIDTH, line);
                         }

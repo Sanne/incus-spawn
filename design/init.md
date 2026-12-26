@@ -304,7 +304,15 @@ What these steps decide stores nothing in config.yaml, so the continuation under
 
 The first run gets shorter, and isx does not get smaller.
 
-- Every step a first run leaves out runs by name, `isx init credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407).
+- Every step a first run leaves out runs by name, `isx init agent | credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407).
+- `agent` is in that menu too, though a first run asks it (#3604).
+  A host can complete init without a `tpl-agent`: init ran without a terminal, the person chose no agent, or deleted the file.
+  The workshop and the closing box then name `isx init agent`, which asks the first run's agent and account questions and writes the template (`InitCommand.setUpAgentTemplate`).
+  A plain `isx init` does not ask by itself, since a person may have no `tpl-agent` on purpose.
+  The step does not build, so it needs neither Incus nor the proxy, and it does not ask for a GitHub account, which `credentials` sets up.
+  What this gives up: the person runs `isx build tpl-agent`, or lets the workshop offer it.
+  It is not a step of `--plan`, since a run of init does not take it on such a host, and `isx doctor` does not note it.
+  Without a terminal the closing box still links the Quick Start, since nobody can answer the step there.
 - `isx init --all` asks every step in turn, those left out included, on a first run or a later one.
   They are asked with the first run's questions, before the plumbing, so DNS still follows the search paths.
   "The full walk" says what it asks beyond them.

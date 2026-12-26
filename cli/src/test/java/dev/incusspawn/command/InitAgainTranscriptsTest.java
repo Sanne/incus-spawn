@@ -59,11 +59,11 @@ class InitAgainTranscriptsTest {
             else init.runLinuxAgain(false);
         };
         // The proxy service declined, then every step of the menu, Enter at each, a choice it does not have, and Enter
-        var menu = new ScriptedPrompts().line("n", "1", "", "", "2", "", "3", "", "4", "", "9", "");
+        var menu = new ScriptedPrompts().line("n", "1", "9", "2", "", "", "3", "", "4", "", "5", "", "9", "");
         f.add(new Flow("01-rerun-linux", "isx init again at a terminal; the service declined; each step of the menu, then Enter",
                 false, true, menu, again));
         f.add(new Flow("02-rerun-mac", "isx init again at a terminal; the services declined; each step of the menu, then Enter",
-                true, true, new ScriptedPrompts().line("n", "1", "", "", "2", "", "3", "", "4", "", "9", ""), again));
+                true, true, new ScriptedPrompts().line("n", "1", "9", "2", "", "", "3", "", "4", "", "5", "", "9", ""), again));
         f.add(new Flow("03-rerun-linux-service", "isx init again at a terminal; the proxy service installed; Enter at the menu",
                 false, true, new ScriptedPrompts().line("", ""), again));
         f.add(new Flow("04-no-terminal-linux", "isx init with no terminal, as CI and scripts run it",
@@ -74,6 +74,12 @@ class InitAgainTranscriptsTest {
                 false, true, new ScriptedPrompts().line("n", ""), init -> {
                     init.noSudo = true;
                     init.runLinuxAgain(false);
+                }));
+        // isx init agent on a host with no tpl-agent: an agent, its account skipped; then again, with the tpl-agent it wrote (#3604)
+        f.add(new Flow("17-alone-agent-claude", "isx init agent at a terminal; Claude Code, no account; then isx init agent again",
+                false, true, new ScriptedPrompts().line("3", "4"), init -> {
+                    init.runOne("agent");
+                    init.runOne("agent");
                 }));
         for (var step : InitCommand.DEFERRED) {
             f.add(new Flow("10-alone-" + step, "isx init " + step + " at a terminal; Enter at each question",
