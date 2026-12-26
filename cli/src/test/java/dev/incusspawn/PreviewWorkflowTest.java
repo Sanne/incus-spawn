@@ -3,6 +3,7 @@ package dev.incusspawn;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.yaml.JqYaml;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -208,6 +210,134 @@ class PreviewWorkflowTest {
             if (step.pathText("name", "").equals("Find the PR")) continue;
             assertFalse(step.pathText("if", "").isEmpty(), step.pathText("name", "") + " runs only for a resolved PR");
         }
+    }
+
+    // --- what the cleanup deletes (#3615) ---
+
+    /** A closed PR has a preview to delete whenever {@code preview.yml} built one. */
+    @Test
+    void theCleanupStartsForEveryPrThatGotAPreview() throws IOException {
+        assertEquals(texts(workflow(BUILD).path("on").path("pull_request").path("paths")),
+                texts(workflow(CLEANUP).path("on").path("pull_request_target").path("paths")),
+                "preview-cleanup.yml's paths are preview.yml's");
+    }
+
+    @Test
+    void theCleanupDeletesEveryDeploymentOfItsPrOnEveryPageAndNoOther(@TempDir Path dir) throws Exception {
+        page(dir, 1, deployment("a1", "pr-36"), deployment("b1", "pr-361"), deployment("c1", "main"));
+        page(dir, 2, deployment("d1", "pr-3"), deployment("a2", "pr-36"));
+        page(dir, 3);
+        var result = cleanup(dir);
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("a1", "a2"), deleted(dir), result.output);
+    }
+
+    /** Another PR's preview deployed between two pages moves page 1's last deployment to page 2. */
+    @Test
+    void aDeploymentListedOnTwoPagesIsDeletedOnce(@TempDir Path dir) throws Exception {
+        page(dir, 1, deployment("a1", "pr-36"), deployment("a2", "pr-36"));
+        page(dir, 2, deployment("a2", "pr-36"), deployment("a3", "pr-36"));
+        page(dir, 3);
+        var result = cleanup(dir);
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("a1", "a2", "a3"), deleted(dir), result.output);
+    }
+
+    /** A gateway's error page from a failed try stays on curl's stdout, before the answer of the try that worked. */
+    @Test
+    void aListingThatAnsweredOnARetryIsRead(@TempDir Path dir) throws Exception {
+        page(dir, 1, deployment("a1", "pr-36"));
+        page(dir, 2);
+        Files.writeString(dir.resolve("failed-try-1"), "<html>502 Bad Gateway</html>");
+        var result = cleanup(dir);
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals(List.of("a1"), deleted(dir), result.output);
+    }
+
+    /** Page 2 is not served: what page 1 listed must not pass for the whole. */
+    @Test
+    void aFailedListingFailsTheCleanup(@TempDir Path dir) throws Exception {
+        page(dir, 1, deployment("a1", "pr-36"));
+        var result = cleanup(dir);
+        assertNotEquals(0, result.exitCode, result.output);
+        assertEquals(List.of(), deleted(dir), result.output);
+    }
+
+    /** An answer without a list is no last page, which is an empty list. */
+    @Test
+    void anAnswerWithoutAListFailsTheCleanup(@TempDir Path dir) throws Exception {
+        page(dir, 1, deployment("a1", "pr-36"));
+        for (var answer : List.of("", "{\"success\": true, \"result\": null}")) {
+            Files.writeString(dir.resolve("page-2"), answer);
+            var result = cleanup(dir);
+            assertNotEquals(0, result.exitCode, result.output);
+            assertEquals(List.of(), deleted(dir), result.output);
+        }
+    }
+
+    private record Result(int exitCode, String output) {}
+
+    /** One deployment, in the fields of Cloudflare's "List deployments" answer the cleanup reads. */
+    private static String deployment(String id, String branch) {
+        return """
+                {"id": "%s", "environment": "preview", "deployment_trigger": {"metadata": {"branch": "%s"}}}"""
+                .formatted(id, branch);
+    }
+
+    private static void page(Path dir, int number, String... deployments) throws IOException {
+        Files.writeString(dir.resolve("page-" + number),
+                "{\"success\": true, \"errors\": [], \"result\": [" + String.join(",", deployments) + "]}");
+    }
+
+    private static List<String> deleted(Path dir) throws IOException {
+        var log = dir.resolve("deleted");
+        return Files.exists(log) ? Files.readAllLines(log) : List.of();
+    }
+
+    /**
+     * Runs the cleanup's step for PR 36 as the runner does ({@code bash -e}), against a {@code curl}
+     * that serves the pages written to {@code dir}, fails like {@code --fail} for any other, and
+     * notes each deletion. Like curl it writes to {@code -o}'s file, and only without one keeps the
+     * body of a failed try ({@code failed-try-<page>}) before the answer.
+     */
+    private static Result cleanup(Path dir) throws Exception {
+        var bin = Files.createDirectories(dir.resolve("bin"));
+        var curl = bin.resolve("curl");
+        Files.writeString(curl, """
+                #!/bin/bash
+                url="${!#}"
+                out=
+                for ((i = 1; i < $#; i++)); do
+                  [ "${!i}" = -o ] && { i=$((i + 1)); out="${!i}"; }
+                done
+                case "$url" in
+                  https://api.cloudflare.com/client/v4/accounts/acct/pages/projects/isx/deployments\\?*) ;;
+                  https://api.cloudflare.com/client/v4/accounts/acct/pages/projects/isx/deployments/*\\?force=true)
+                    [[ " $* " == *" DELETE "* ]] || exit 3
+                    id="${url##*/}"; echo "${id%%\\?*}" >> "$DIR/deleted"
+                    echo '{"success": true, "result": null}'; exit 0 ;;
+                  *) echo "unexpected $url" >&2; exit 3 ;;
+                esac
+                page='[?&]page=([0-9]+)'
+                [[ "$url" =~ $page ]] || exit 3
+                number="${BASH_REMATCH[1]}"
+                [ -n "$out" ] && exec > "$out" || cat "$DIR/failed-try-$number" 2>/dev/null
+                cat "$DIR/page-$number" 2>/dev/null || exit 22
+                """);
+        assertTrue(curl.toFile().setExecutable(true));
+        var out = dir.resolve("out");
+        var pb = new ProcessBuilder("bash", "-e", "-c",
+                step(CLEANUP, "Delete preview deployments").pathText("run", ""))
+                .redirectErrorStream(true).redirectOutput(out.toFile());
+        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        pb.environment().putAll(Map.of("DIR", dir.toString(), "BRANCH", "pr-36",
+                "CLOUDFLARE_API_TOKEN", "token", "CLOUDFLARE_ACCOUNT_ID", "acct"));
+        var process = pb.start();
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            fail("the cleanup did not end: " + Files.readString(out));
+        }
+        return new Result(process.exitValue(), Files.readString(out));
     }
 
     /** The token belongs to these two workflows and the production deploy; no other names it. */
