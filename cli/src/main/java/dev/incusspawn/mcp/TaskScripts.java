@@ -30,7 +30,11 @@ import java.util.stream.Stream;
 final class TaskScripts {
     private static final Pattern IDLE_SECONDS = Pattern.compile("-?[0-9]{1,12}");
 
-    static final String TASKS_DIR = "$HOME/.isx-mcp/tasks";
+    /**
+     * Absolute, never {@code $HOME}: a launch runs in a login shell, whose profile may change
+     * {@code HOME}, and the probes that look for its task do not.
+     */
+    static final String TASKS_DIR = IncusInstanceBackend.AGENT_HOME + "/.isx-mcp/tasks";
     private static final String UNIT_PREFIX = "isx-task-";
 
     /**
