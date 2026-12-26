@@ -67,6 +67,12 @@ final class WorkshopDiscard {
                         : match.unsure() ? " and leave every instance in place?" : "?");
         if (!confirm.test(question)) return 0;
         if (destroying) {
+            // The question may have been open for long, and another instance may have the name by now
+            if (!holdsSession(incus, instance, session, match.id())) {
+                BuildOutput.error(format("%s was renamed or destroyed meanwhile, so nothing was discarded.", line(instance)),
+                        format("Run 'isx workshop review --discard %s' again to see what is left.", shown));
+                return 1;
+            }
             var result = DestroyCommand.destroyNames(incus, List.of(instance));
             if (result.failed() > 0 || result.skipped() > 0) {
                 BuildOutput.error(format("%s was not destroyed, so the session is kept.", line(instance)),

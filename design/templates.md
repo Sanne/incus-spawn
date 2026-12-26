@@ -1541,6 +1541,7 @@ It cannot tell `isx destroy`, which keeps the session, from a discard, which rem
 `isx destroy` of a workshop instance asks, as for an owned one, and names the session it leaves.
 A review left with proposals waiting asks whether to keep the instance; either way the proposals stay staged.
 `isx workshop review --discard` ends a session and destroys its instance, but only while that instance still holds the session's stamp.
+It checks that again after the person's yes, and discards nothing when the instance was renamed or destroyed meanwhile.
 `isx clean pool` names an instance whose session is gone and never destroys it: it may be a person's `incus copy`, which may also have the workshop's old name, and no session is left to tell.
 What this gives up: a workshop's own instance that outlived its session, such as after a failed destroy, takes an `isx destroy` by hand.
 
