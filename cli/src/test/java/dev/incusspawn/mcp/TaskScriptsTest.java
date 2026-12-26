@@ -81,6 +81,8 @@ class TaskScriptsTest {
         stub("systemd-run", """
                 unit=; while [ "$1" != -- ]; do case "$1" in --unit=*) unit=${1#--unit=};; esac; shift; done; shift
                 mkdir -p "$HOME/units"; setsid "$@" < /dev/null > /dev/null 2>&1 & echo $! > "$HOME/units/$unit"
+                # Until setsid has made the group, a kill of the unit finds none; a run that already ended needs no wait.
+                while kill -0 $! 2>/dev/null && ! kill -0 -- -$! 2>/dev/null; do sleep 0.01; done
                 """);
         stub("systemctl", """
                 p=$(cat "$HOME/units/${@: -1}" 2>/dev/null)
