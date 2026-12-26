@@ -1,11 +1,15 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
+import io.vertx.core.VertxOptions;
 import io.vertx.core.http.RequestOptions;
 
 import java.net.ServerSocket;
 import java.net.UnknownHostException;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -98,6 +102,128 @@ class DnsCacheTest {
         assertThrows(Exception.class, () -> await(pending));
         assertEquals("198.51.100.7", await(proxy.upstream.resolveHost("example.test")));
         assertEquals(1, proxy.lookups.get());
+    }
+
+    /**
+     * A client may ask for any name under an intercepted domain. A burst of them, with a resolver that
+     * does not answer, must leave every shared worker free for the disk work of other instances' cache
+     * hits, and must not hold up the lookup of a configured name (#3644).
+     */
+    @Test
+    void aBurstOfNamesThatHangLeavesTheWorkersAndConfiguredNamesAlone() throws Exception {
+        var hang = new CountDownLatch(1);
+        var hanging = new AtomicInteger();
+        var proxy = new GatedProxy() {
+            @Override
+            List<String> lookupHost(String host) throws Exception {
+                if (host.equals("api.anthropic.com")) return List.of("192.0.2.9");
+                hanging.incrementAndGet();
+                assertTrue(hang.await(20, TimeUnit.SECONDS), "lookup was never released");
+                return List.of("192.0.2.1");
+            }
+        };
+        var clock = new AdvancingClock();
+        proxy.upstream.clock = clock;
+        var workers = VertxOptions.DEFAULT_WORKER_POOL_SIZE;
+        var workersRunning = new CountDownLatch(workers);
+        try {
+            var burst = new ArrayList<Future<String>>();
+            for (int i = 0; i < 2 * workers; i++) burst.add(proxy.upstream.resolveHost("h" + i + ".api.anthropic.com"));
+            Eventually.await("the first ones are looked up", () -> hanging.get() >= Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE);
+
+            for (int i = 0; i < workers; i++) {
+                vertx.executeBlocking(() -> {
+                    workersRunning.countDown();
+                    return workersRunning.await(10, TimeUnit.SECONDS);
+                }, false);
+            }
+            assertTrue(workersRunning.await(10, TimeUnit.SECONDS), "no lookup holds a shared worker");
+            assertEquals("192.0.2.9", await(proxy.upstream.resolveHost("api.anthropic.com")));
+
+            // Those still waiting when a client would have given up connecting are not looked up any more
+            clock.advance(Duration.ofMillis(proxy.upstream.connectTimeoutMillis + 1));
+            hang.countDown();
+            for (int i = 0; i < burst.size(); i++) {
+                var lookup = burst.get(i);
+                if (i < Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE) assertEquals("192.0.2.1", await(lookup));
+                else assertThrows(Exception.class, () -> await(lookup));
+            }
+            assertEquals(Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE, hanging.get());
+        } finally {
+            hang.countDown();
+        }
+    }
+
+    /**
+     * api.github.com is under an intercepted wildcard and not a configured name itself. Once DNS has
+     * answered for such a host, names that hang do not hold up its later lookups, an HTTP request's or
+     * a WebSocket's, even after a refresh of it failed.
+     */
+    @Test
+    void aHostDnsHasAnsweredForIsNotHeldUpByNamesThatHang() throws Exception {
+        var real = "real.api.anthropic.com";
+        var hang = new CountDownLatch(1);
+        var hanging = new AtomicInteger();
+        var proxy = new GatedProxy() {
+            @Override
+            List<String> lookupHost(String host) throws Exception {
+                if (host.equals(real)) {
+                    if (fail) throw new UnknownHostException(host);
+                    return List.of("192.0.2.9");
+                }
+                hanging.incrementAndGet();
+                assertTrue(hang.await(20, TimeUnit.SECONDS), "lookup was never released");
+                return List.of("192.0.2.1");
+            }
+        };
+        proxy.upstream.dnsCacheTtlMillis = 0;
+        try {
+            assertEquals("192.0.2.9", await(proxy.upstream.resolveHost(real)));
+            proxy.fail = true;
+            assertThrows(Exception.class, () -> await(proxy.upstream.resolveHost(real)));
+            proxy.fail = false;
+
+            for (int i = 0; i < Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE; i++) proxy.upstream.resolveHost("h" + i + ".api.anthropic.com");
+            Eventually.await("every thread for made-up names is held", () -> hanging.get() == Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE);
+            assertEquals("192.0.2.9", await(proxy.upstream.resolveHost(real)));
+            assertEquals(List.of("192.0.2.9"), await(proxy.upstream.lookUp(real)));
+        } finally {
+            hang.countDown();
+        }
+    }
+
+    /**
+     * quay.io redirects to cdn01.quay.io: a redirect's host is not a made-up name, though it is under an
+     * intercepted domain, even while a client that asked for that same name still waits for its lookup.
+     */
+    @Test
+    void aRedirectsHostUnderAnInterceptedDomainIsNotHeldUpByNamesThatHang() throws Exception {
+        var hang = new CountDownLatch(1);
+        var hanging = new AtomicInteger();
+        var lookedUp = new CountDownLatch(1);
+        var proxy = new GatedProxy() {
+            @Override
+            List<String> lookupHost(String host) throws Exception {
+                if (host.equals("cdn.api.anthropic.com")) {
+                    lookedUp.countDown();
+                    throw new UnknownHostException(host);
+                }
+                hanging.incrementAndGet();
+                assertTrue(hang.await(20, TimeUnit.SECONDS), "lookup was never released");
+                return List.of("192.0.2.1");
+            }
+        };
+        try {
+            for (int i = 0; i < Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE; i++) proxy.upstream.resolveHost("h" + i + ".api.anthropic.com");
+            Eventually.await("every thread for made-up names is held", () -> hanging.get() == Upstream.CLIENT_NAMED_LOOKUPS_AT_ONCE);
+            var asked = proxy.upstream.resolveHost("cdn.api.anthropic.com");
+            assertFalse(asked.isComplete());
+            var options = new RequestOptions().setHost("cdn.api.anthropic.com").setPort(443);
+            assertThrows(Exception.class, () -> await(proxy.upstream.requestToGivenHost(null, options)));
+            assertEquals(0, lookedUp.getCount(), "the redirect's host was looked up while the others hang");
+        } finally {
+            hang.countDown();
+        }
     }
 
     @Test

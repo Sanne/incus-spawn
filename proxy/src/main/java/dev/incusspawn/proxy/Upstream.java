@@ -8,6 +8,7 @@ import dev.incusspawn.util.SystemTrust;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
+import io.vertx.core.WorkerExecutor;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -26,6 +27,7 @@ import io.vertx.core.http.WebSocketClient;
 import io.vertx.core.http.WebSocketClientOptions;
 import io.vertx.core.net.SocketAddress;
 
+import java.io.IOException;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.security.cert.CertificateEncodingException;
@@ -59,6 +61,37 @@ class Upstream {
     private final Vertx vertx;
     private final HostLookup hostLookup;
 
+    /** The most lookups that run at once, of names isx's configuration or an upstream's redirect gives. */
+    static final int LOOKUPS_AT_ONCE = 16;
+    /**
+     * The most lookups that run at once, of every instance, for names {@link #namedByClient} says a
+     * client chose and DNS has not answered for yet: any of those may be made up.
+     */
+    static final int CLIENT_NAMED_LOOKUPS_AT_ONCE = 4;
+    /**
+     * Where lookups run: threads of their own, never the shared worker pool, since a resolver that
+     * does not answer holds one until it gives up, and a client can ask for any number of names
+     * (design/proxy.md "What may hold a shared worker"). Null only in a test without Vert.x.
+     */
+    private final WorkerExecutor lookupPool;
+    private final WorkerExecutor clientNamedLookupPool;
+    private final SingleFlight<LookupKey, List<String>> lookups = new SingleFlight<>();
+    /** A lookup is shared only by callers of its own pool, so a given host never waits for a made-up name's turn. */
+    private record LookupKey(String host, boolean mayBeMadeUp) {}
+    /** Whether a client chose this name freely, under an intercepted domain; {@link MitmProxy} sets it. */
+    java.util.function.Predicate<String> namedByClient = host -> false;
+    /**
+     * The names DNS has answered for, the most recently looked up {@link #maxDnsHosts} of them: real
+     * hosts under an intercepted domain, such as api.github.com, whose later lookups do not wait behind
+     * made-up names. Apart from {@link #dns}, which forgets a host whose refresh failed.
+     */
+    private final Map<String, Boolean> answered = Collections.synchronizedMap(new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+            return size() > maxDnsHosts;
+        }
+    });
+
     /** What upstream's 429s have cost the host, per domain (#2303), for {@code /activity}. */
     final Throttles throttles = new Throttles();
 
@@ -74,12 +107,18 @@ class Upstream {
     // Overridable for tests
     long dnsCacheTtlMillis = 60_000;
     // While resolving, keep is the expired entry's address, which the lookup keeps if DNS still lists it
-    private record DnsEntry(String ip, long expiresAtNanos, Future<String> inflight, AtomicReference<String> keep) {
-        static DnsEntry resolving(Future<String> f, String previous) {
-            return new DnsEntry(null, 0, f, new AtomicReference<>(previous));
+    // and mayBeMadeUp says whether that lookup may wait behind names clients made up
+    private record DnsEntry(String ip, long expiresAtNanos, Future<String> inflight, AtomicReference<String> keep,
+                            boolean mayBeMadeUp) {
+        static DnsEntry resolving(Future<String> f, String previous, boolean mayBeMadeUp) {
+            return new DnsEntry(null, 0, f, new AtomicReference<>(previous), mayBeMadeUp);
         }
         boolean isValid(long now) { return ip != null && expiresAtNanos - now > 0; }
         boolean isResolving() { return inflight != null; }
+        /** Whether a caller may wait for this lookup: one for a given host never joins a made-up name's. */
+        boolean isJoinable(boolean byMadeUp) { return isResolving() && (byMadeUp || !mayBeMadeUp); }
+        /** The address a lookup that replaces this entry keeps if DNS still lists it. */
+        String previous() { return isResolving() ? keep.get() : ip; }
     }
     private final ConcurrentHashMap<String, DnsEntry> dns = new ConcurrentHashMap<>();
 
@@ -112,7 +151,7 @@ class Upstream {
     }
 
     private DnsEntry resolved(String ip) {
-        return new DnsEntry(ip, clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null);
+        return new DnsEntry(ip, clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null, false);
     }
 
     // Overridable for tests
@@ -187,6 +226,14 @@ class Upstream {
     Upstream(Vertx vertx, HostLookup hostLookup) {
         this.vertx = vertx;
         this.hostLookup = hostLookup;
+        this.lookupPool = vertx == null ? null : vertx.createSharedWorkerExecutor("isx-lookup", LOOKUPS_AT_ONCE);
+        this.clientNamedLookupPool = vertx == null ? null
+                : vertx.createSharedWorkerExecutor("isx-lookup-client-named", CLIENT_NAMED_LOOKUPS_AT_ONCE);
+    }
+
+    /** Whether a client chose {@code host} and DNS has not answered for it yet. */
+    private boolean mayBeMadeUp(String host) {
+        return namedByClient.test(host) && answered.get(host) == null;
     }
 
     /** Closes {@code clientReq}'s connection once the rest of its body is read and dropped ({@link LingeringClose}). */
@@ -390,6 +437,20 @@ class Upstream {
     }
 
     Future<HttpClientRequest> requestWithAsyncDns(HttpClient client, RequestOptions options) {
+        return requestWithAsyncDns(client, options, mayBeMadeUp(options.getHost()));
+    }
+
+    /**
+     * {@link #requestWithAsyncDns(HttpClient, RequestOptions)} to a host that an upstream's redirect or
+     * isx's configuration names: its lookup does not wait behind names clients made up, even when it is
+     * under an intercepted domain, as quay.io's redirects to cdn01.quay.io are, or a client
+     * has asked for the same host and still waits.
+     */
+    Future<HttpClientRequest> requestToGivenHost(HttpClient client, RequestOptions options) {
+        return requestWithAsyncDns(client, options, false);
+    }
+
+    private Future<HttpClientRequest> requestWithAsyncDns(HttpClient client, RequestOptions options, boolean mayBeMadeUp) {
         var host = options.getHost();
         // Cut to fit what a waiting client has left, a connect timeout says nothing about the domain
         var cutShort = options.getConnectTimeout() > 0 && options.getConnectTimeout() < connectTimeoutMillis;
@@ -409,7 +470,7 @@ class Upstream {
             // The same full-pool judgement the resolve path makes; overrides exist only for ISX_BENCH_UPSTREAM and tests
             connected = client.request(options).onFailure(waitedForAFullPool::test);
         } else {
-            connected = resolveHost(host).compose(ip -> {
+            connected = resolveHost(host, mayBeMadeUp).compose(ip -> {
                 options.setServer(SocketAddress.inetSocketAddress(options.getPort(), ip));
                 warnIfWaitingForAFullPool(client, options);
                 return client.request(options).onFailure(e -> {
@@ -582,7 +643,32 @@ class Upstream {
         if (now - last >= POOL_WARNING_INTERVAL_NANOS && lastPoolWarning.compareAndSet(last, now)) ProxyLog.warn(message);
     }
 
-    // JVM resolver is blocking (Quarkus use-async-dns=false); resolve on a worker thread.
+    /**
+     * Every address of {@code host}, asked of the JVM's resolver, which blocks (Quarkus
+     * use-async-dns=false), off the event loop and off the shared workers. Callers for one host share
+     * one lookup. The JVM keeps an answer for a while, so an {@code InetAddress} lookup of the same
+     * name made right after this one ends does not wait.
+     */
+    Future<List<String>> lookUp(String host) {
+        return lookUp(host, mayBeMadeUp(host));
+    }
+
+    private Future<List<String>> lookUp(String host, boolean mayBeMadeUp) {
+        return lookups.join(new LookupKey(host, mayBeMadeUp), () -> {
+            var asked = clock.nanoTime();
+            return (mayBeMadeUp ? clientNamedLookupPool : lookupPool).executeBlocking(() -> {
+                // A burst of names that hang must not keep the names asked after it waiting for each of them
+                if (mayBeMadeUp && clock.nanoTime() - asked > TimeUnit.MILLISECONDS.toNanos(connectTimeoutMillis)) {
+                    throw new IOException("Too many name lookups are waiting; " + host + " was not looked up");
+                }
+                var all = hostLookup.lookupHost(host);
+                if (all.isEmpty()) throw new UnknownHostException(host);
+                answered.put(host, true);
+                return all;
+            }, false);
+        });
+    }
+
     // compute() only claims the host with an inflight entry, so concurrent callers share one
     // lookup. The lookup itself starts after compute() returns: one that finishes before its
     // callback is attached runs that callback synchronously, and the callback's write to
@@ -590,46 +676,45 @@ class Upstream {
     // A refresh keeps the expired entry's address while the answer still lists it: upstream
     // connections are pooled per address, and CDNs reorder their answers on every lookup (#862).
     Future<String> resolveHost(String host) {
+        return resolveHost(host, mayBeMadeUp(host));
+    }
+
+    private Future<String> resolveHost(String host, boolean mayBeMadeUp) {
         var cached = dns.get(host);
         if (cached != null) {
             if (cached.isValid(clock.nanoTime())) return Future.succeededFuture(cached.ip());
-            if (cached.isResolving()) return cached.inflight();
+            if (cached.isJoinable(mayBeMadeUp)) return cached.inflight();
         }
         if (cached == null && dns.size() >= maxDnsHosts) pruneDns();
         var claimed = new AtomicReference<Promise<String>>();
         var entry = dns.compute(host, (h, existing) -> {
-            if (existing != null && (existing.isValid(clock.nanoTime()) || existing.isResolving()))
+            if (existing != null && (existing.isValid(clock.nanoTime()) || existing.isJoinable(mayBeMadeUp)))
                 return existing;
             var promise = Promise.<String>promise();
             claimed.set(promise);
-            return DnsEntry.resolving(promise.future(), existing == null ? null : existing.ip());
+            return DnsEntry.resolving(promise.future(), existing == null ? null : existing.previous(), mayBeMadeUp);
         });
         var promise = claimed.get();
         if (promise != null) {
-            vertx.<List<String>>executeBlocking(() -> {
-                        var all = hostLookup.lookupHost(host);
-                        if (all.isEmpty()) throw new UnknownHostException(host);
-                        return all;
-                    }, false)
-                    .onComplete(ar -> {
-                        // Update the cache before waking waiters, so none of them re-resolves.
-                        // Only replace our own inflight entry: one written meanwhile (overrideDns)
-                        // is newer than this lookup and must not be overwritten or dropped.
-                        if (ar.failed()) {
-                            dns.remove(host, entry);
-                            promise.fail(ar.cause());
-                            return;
-                        }
-                        // Chosen under the map's lock for the host, so a forgetAddress racing this
-                        // either clears keep before it is read or drops the entry written here
-                        var chosen = new AtomicReference<String>();
-                        dns.compute(host, (h, current) -> {
-                            var kept = entry.keep().get();
-                            chosen.set(kept != null && ar.result().contains(kept) ? kept : ar.result().get(0));
-                            return current == entry ? resolved(chosen.get()) : current;
-                        });
-                        promise.complete(chosen.get());
-                    });
+            lookUp(host, mayBeMadeUp).onComplete(ar -> {
+                // Update the cache before waking waiters, so none of them re-resolves.
+                // Only replace our own inflight entry: one written meanwhile (overrideDns, a given host's lookup)
+                // is newer than this lookup and must not be overwritten or dropped.
+                if (ar.failed()) {
+                    dns.remove(host, entry);
+                    promise.fail(ar.cause());
+                    return;
+                }
+                // Chosen under the map's lock for the host, so a forgetAddress racing this
+                // either clears keep before it is read or drops the entry written here
+                var chosen = new AtomicReference<String>();
+                dns.compute(host, (h, current) -> {
+                    var kept = entry.keep().get();
+                    chosen.set(kept != null && ar.result().contains(kept) ? kept : ar.result().get(0));
+                    return current == entry ? resolved(chosen.get()) : current;
+                });
+                promise.complete(chosen.get());
+            });
         }
         return entry.isValid(clock.nanoTime())
                 ? Future.succeededFuture(entry.ip())

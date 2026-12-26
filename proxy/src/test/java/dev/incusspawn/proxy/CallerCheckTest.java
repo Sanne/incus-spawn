@@ -49,7 +49,7 @@ class CallerCheckTest {
                         answer::complete, answer::completeExceptionally));
             }
             entered.get(3, TimeUnit.SECONDS);
-            // DNS lookups and cache disk work share the pool: a blocking job still runs at once
+            // TLS handshakes and cache disk work share the pool: a blocking job still runs at once
             var other = vertx.executeBlocking(() -> "ran", false).toCompletionStage().toCompletableFuture();
             assertEquals("ran", other.get(2, TimeUnit.SECONDS));
             var deadline = Duration.ofMillis(CallerCheck.REFRESH_WAIT_MILLIS);

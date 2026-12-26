@@ -617,7 +617,7 @@ class McpBridgeTest {
 
     /**
      * However many {@code initialize} requests an instance sends, one starts and one waits, holding no
-     * worker: every instance's DNS lookups and cache disk work run on the same pool (#3628).
+     * worker: every instance's TLS handshakes and cache disk work run on the same pool (#3628).
      */
     @Test
     void aBurstOfInitializesHoldsOneWorkerAndIsRefusedPastTheOneThatWaits() throws Exception {
