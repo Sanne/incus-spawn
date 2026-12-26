@@ -18,9 +18,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,6 +43,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 @EnabledOnOs(OS.LINUX)
 class TaskScriptsTest {
+
+    /** Spelled out, not {@code TASKS_DIR}: a script that names the directory another way is left as it is. */
+    private static final String GUEST_TASKS = "/home/agentuser/.isx-mcp/tasks";
+    private static final Pattern CARRIED_SCRIPT = Pattern.compile("echo ([A-Za-z0-9+/=]+) \\| base64 -d");
 
     @TempDir
     Path home;
@@ -116,14 +123,36 @@ class TaskScriptsTest {
         assertTrue(p.waitFor(10, TimeUnit.SECONDS));
     }
 
+    /**
+     * {@code script} with the instance's task directory, an absolute path, moved under this test's
+     * home, in the run script a launch carries as base64 too.
+     */
+    private String here(String script) {
+        var tasks = home.resolve(".isx-mcp/tasks").toString();
+        return CARRIED_SCRIPT.matcher(script).replaceAll(m -> Matcher.quoteReplacement("echo " + TaskScripts.b64(
+                        new String(Base64.getDecoder().decode(m.group(1)), StandardCharsets.UTF_8)
+                                .replace(GUEST_TASKS, tasks)) + " | base64 -d"))
+                .replace(GUEST_TASKS, tasks);
+    }
+
+    /** {@code script}, looking for tasks in a home where none ever ran. */
+    private String whereNoTaskRan(String script) {
+        return script.replace(GUEST_TASKS, home.resolve("empty/.isx-mcp/tasks").toString());
+    }
+
     private String sh(String script, String stdin) throws Exception {
         return sh(script, stdin, 30);
     }
 
     /** {@link #sh}, failing (and killing the script) unless it ends within {@code seconds}. */
     private String sh(String script, String stdin, int seconds) throws Exception {
-        var pb = new ProcessBuilder("bash", "-c", script).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
+        return sh(script, stdin, seconds, home);
+    }
+
+    /** {@link #sh}, with {@code HOME} at {@code shellHome}, as a login profile may set it. */
+    private String sh(String script, String stdin, int seconds, Path shellHome) throws Exception {
+        var pb = new ProcessBuilder("bash", "-c", here(script)).directory(home.toFile());
+        pb.environment().put("HOME", shellHome.toString());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         // Pi's session locations: the default one under this test's home.
         pb.environment().remove("PI_CODING_AGENT_DIR");
@@ -194,6 +223,21 @@ class TaskScriptsTest {
         assertEquals(2, second.run());
         assertEquals("Done: now open a PR", StreamJsonEvents.summarize(second.output().forParsing(), 1).resultText());
         assertTrue(Files.readString(home.resolve("claude-args")).contains("--resume " + sessionId()));
+    }
+
+    @Test
+    void aTaskLaunchedUnderAProfilesOtherHomeIsSeenByTheProbes() throws Exception {
+        // A launch is a login shell, whose profile may change HOME; the probes read no profile
+        stub("systemd-run", "exit 0");
+        stub("systemctl", "echo active");
+        var profileHome = Files.createDirectories(home.resolve("other"));
+        var id = "t1-abc";
+        sh(TaskScripts.launch(id, 1, Tasks.AGENT, TaskScripts.agentRun(id, 1, work.toString(), Tasks.Profile.NONE)),
+                "go", 30, profileHome);
+        assertEquals("task t1-abc running\n", sh(TaskScripts.busy(), ""), "counts against max-concurrent-tasks");
+        assertEquals("task t1-abc running\n", sh(TaskScripts.unfinished(), ""), "keeps its orphan");
+        assertNotNull(TaskScripts.agentIdle(sh(TaskScripts.agentIdle(), "").lines().toList()));
+        assertFalse(Files.exists(profileHome.resolve(".isx-mcp")), "the task directory followed the profile's HOME");
     }
 
     /** Waits until run {@code run} of task {@code id} has written {@code text} to its events. */
@@ -435,7 +479,7 @@ class TaskScriptsTest {
         home.resolve(".isx-mcp/tasks/t9-abc").toFile().setWritable(false); // and none can be written now
         assumeTrue(!"root".equals(System.getProperty("user.name")), "root writes anywhere");
         try {
-            var p = new ProcessBuilder("bash", "-c", TaskScripts.cancelAll(java.util.List.of("t9-abc", "t10-abc")));
+            var p = new ProcessBuilder("bash", "-c", here(TaskScripts.cancelAll(java.util.List.of("t9-abc", "t10-abc"))));
             p.environment().put("HOME", home.toString());
             p.environment().put("PATH", bin + ":" + System.getenv("PATH"));
             var proc = p.directory(home.toFile()).start();
@@ -543,7 +587,7 @@ class TaskScriptsTest {
         var id = "t27-abc";
         var ids = java.util.List.of(id);
         sh(TaskScripts.launch(id, 1, Tasks.COMMAND, TaskScripts.commandRun(id, work.toString(), Map.of(), "sleep 300")), "");
-        var pb = new ProcessBuilder("bash", "-c", TaskScripts.cancel(id)).directory(home.toFile());
+        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.cancel(id))).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         var cancel = pb.start();
@@ -617,7 +661,7 @@ class TaskScriptsTest {
         assertTrue(listing.contains("t1-abc agent 1 done - - - " + physical + "\n"), listing);
         assertTrue(listing.contains("t2-abc command 1 running - - - " + physical + "\n"), listing);
         sh(TaskScripts.cancel("t2-abc"), "");
-        assertEquals("", sh("HOME=" + home.resolve("empty") + "; " + TaskScripts.list(), ""), "no tasks, no output");
+        assertEquals("", sh(whereNoTaskRan(TaskScripts.list()), ""), "no tasks, no output");
     }
 
     @Test
@@ -931,8 +975,8 @@ class TaskScriptsTest {
                 TaskScripts.agentRun("t12-abc", 1, work.toString(), Tasks.Profile.NONE)), "go");
         assertEquals("finished", awaitFinished("t12-abc").state());
         stub("systemd-run", "exit 1");
-        var pb = new ProcessBuilder("bash", "-c", TaskScripts.launch("t12-abc", 2, Tasks.AGENT,
-                TaskScripts.agentRun("t12-abc", 2, work.toString(), Tasks.Profile.NONE)))
+        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.launch("t12-abc", 2, Tasks.AGENT,
+                TaskScripts.agentRun("t12-abc", 2, work.toString(), Tasks.Profile.NONE))))
                 .directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
@@ -971,12 +1015,12 @@ class TaskScriptsTest {
             var pid = Files.readString(home.resolve("units/isx-task-" + id + "-2")).strip();
             sh("kill -TERM -- -" + pid, "");
         }
-        assertEquals("", sh("HOME=" + home.resolve("empty") + "; " + TaskScripts.unfinished(), ""), "no tasks");
+        assertEquals("", sh(whereNoTaskRan(TaskScripts.unfinished()), ""), "no tasks");
     }
 
     @Test
     void theSweepSeesHowLongAgoADelegateLastWroteAnything() throws Exception {
-        assertEquals("", sh("HOME=" + home.resolve("empty") + "; " + TaskScripts.agentIdle(), ""),
+        assertEquals("", sh(whereNoTaskRan(TaskScripts.agentIdle()), ""),
                 "nothing to report before a run has written anything, and no failure");
         recordedTask("t21-abc", Tasks.AGENT, false);
         recordedTask("t22-abc", Tasks.COMMAND, false); // a command's output is not a delegate's progress
@@ -1118,7 +1162,7 @@ class TaskScriptsTest {
         var head = work.resolve(".git/HEAD");
         Files.delete(head);
         sh("mkfifo " + head, "");
-        var pb = new ProcessBuilder("bash", "-c", TaskScripts.diff("t51-abc", null, 100_000, false, 1)).directory(home.toFile());
+        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.diff("t51-abc", null, 100_000, false, 1))).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         var p = pb.start();
         try {
@@ -1214,7 +1258,7 @@ class TaskScriptsTest {
             var pid = Files.readString(home.resolve("units/isx-task-" + id + "-2")).strip();
             sh("kill -TERM -- -" + pid, "");
         }
-        assertEquals("", sh("HOME=" + home.resolve("empty") + "; " + TaskScripts.busy(), ""), "no tasks");
+        assertEquals("", sh(whereNoTaskRan(TaskScripts.busy()), ""), "no tasks");
     }
 
     @Test
@@ -1226,7 +1270,7 @@ class TaskScriptsTest {
         sh(TaskScripts.clear(), "");
         assertEquals("", sh(TaskScripts.list(), ""), "a fork finds no task to adopt");
         assertTrue(Files.isDirectory(odd) && Files.exists(notes), "only task ids are removed");
-        sh("HOME=" + home.resolve("empty") + "; " + TaskScripts.clear(), ""); // no tasks dir at all
+        sh(whereNoTaskRan(TaskScripts.clear()), ""); // no tasks dir at all
     }
 
     @Test
@@ -1236,7 +1280,7 @@ class TaskScriptsTest {
         var tasks = home.resolve(".isx-mcp/tasks/t15-abc");
         tasks.toFile().setWritable(false); // a directory whose entries cannot be removed
         try {
-            var p = new ProcessBuilder("bash", "-c", TaskScripts.clear()).directory(home.toFile());
+            var p = new ProcessBuilder("bash", "-c", here(TaskScripts.clear())).directory(home.toFile());
             p.environment().put("HOME", home.toString());
             var proc = p.start();
             assertTrue(proc.waitFor(10, TimeUnit.SECONDS));
@@ -1270,7 +1314,7 @@ class TaskScriptsTest {
     void anExitRecordThatCouldNotBeWrittenIsNeverPutInPlace() throws Exception {
         // A full disk, say: the record is written aside, and an empty one must not become the exit.
         sh(TaskScripts.launch("t61-abc", 1, Tasks.COMMAND, TaskScripts.commandRun("t61-abc", work.toString(), Map.of(), "sleep 300")), "");
-        var pb = new ProcessBuilder("bash", "-c", "echo() { return 1; }\n" + TaskScripts.cancel("t61-abc")).directory(home.toFile());
+        var pb = new ProcessBuilder("bash", "-c", here("echo() { return 1; }\n" + TaskScripts.cancel("t61-abc"))).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         var p = pb.start();
@@ -1356,7 +1400,7 @@ class TaskScriptsTest {
         recordedTask("t2-abc", Tasks.AGENT, false);
         var fifo = home.resolve(".isx-mcp/tasks/t2-abc/key");
         new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor();
-        var pb = new ProcessBuilder("bash", "-c", TaskScripts.list()).directory(home.toFile());
+        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.list())).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         var p = pb.start();
         assertTrue(p.waitFor(10, TimeUnit.SECONDS), "a FIFO in place of the key holds nothing up");
@@ -2953,7 +2997,7 @@ class TaskScriptsTest {
 
     /** {@link #start}, with {@code env} set after the defaults are cleared. */
     private Process start(String command, Map<String, String> env) throws IOException {
-        var pb = sighupEnds(command).directory(home.toFile());
+        var pb = sighupEnds(here(command)).directory(home.toFile());
         pb.environment().put("HOME", home.toString());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         pb.environment().remove(TaskScripts.TASK_ENV);
