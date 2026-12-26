@@ -60,6 +60,14 @@ class GuestUpdateGitScriptTest {
     }
 
     @Test
+    void aProfileThatChangesHomeHidesNoClone() throws Exception {
+        // The build clones under agentuser's home whatever HOME is; the update runs in a login shell
+        run(GuestUpdate.GIT_FETCH_SCRIPT, Files.createDirectories(tmp.resolve("other")));
+
+        assertEquals(second, git(home.resolve("tracking"), "rev-parse", "origin/main"));
+    }
+
+    @Test
     void anUpdateWithPrimesFastForwardsOnlyWhatCanMoveSafely() throws Exception {
         var output = run(GuestUpdate.GIT_FAST_FORWARD_SCRIPT);
 
@@ -87,12 +95,19 @@ class GuestUpdateGitScriptTest {
         return git(upstream, "rev-parse", "HEAD");
     }
 
-    /** Runs {@code script} as the guest's login shell would, with {@link #home} for the home directory, and returns its output once it succeeded. */
     private String run(String script) throws Exception {
-        var pb = new ProcessBuilder("bash", "-c", script).redirectErrorStream(true);
+        return run(script, home);
+    }
+
+    /**
+     * Runs {@code script} as the guest's login shell would, with {@link #home} for agentuser's home
+     * and {@code HOME} at {@code shellHome}, and returns its output once it succeeded.
+     */
+    private String run(String script, Path shellHome) throws Exception {
+        var pb = new ProcessBuilder("bash", "-c", script.replace("/home/agentuser", home.toString())).redirectErrorStream(true);
         var env = pb.environment();
         env.keySet().removeIf(k -> k.startsWith("GIT_"));
-        env.put("HOME", home.toString());
+        env.put("HOME", shellHome.toString());
         env.put("GIT_CONFIG_NOSYSTEM", "1");
         env.put("GIT_CONFIG_GLOBAL", "/dev/null");
         var process = pb.start();
