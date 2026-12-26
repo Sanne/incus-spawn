@@ -34,6 +34,15 @@ public class ToolDefValidator {
     /** {@code loginctl}, any options, then {@code enable-linger}, within one command. */
     private static final Pattern ENABLE_LINGER = Pattern.compile("\\bloginctl\\b[^\\n;&|]*\\benable-linger\\b");
 
+    /**
+     * A recursive {@code chown} of agentuser's home or a hidden directory in it, within one command
+     * and with no {@code ||} to handle its failure.
+     */
+    private static final Pattern RECURSIVE_HOME_CHOWN = Pattern.compile(
+            "\\bchown(?=[^\\n;&|]*\\s(?:-[A-Za-z]*R|--recursive\\b))"
+                    + "[^\\n;&|]*?\\s[\"']?(/home/agentuser(?:/\\.[^\\s;&|\"']*|/?(?=[\\s;&|\"']|$)))"
+                    + "(?![^\\n;|]*\\|\\|)");
+
     /** As {@link #validate(Path)}, for {@code yaml}, the text of the file named {@code name}. */
     public static ValidationResult validate(String yaml, String name) {
         var errors = new ArrayList<String>();
@@ -115,6 +124,7 @@ public class ToolDefValidator {
         // The refusals tolerate bare keys; the checks below read the entries, so stop before them
         // Reads only the steps, so a bare key elsewhere does not hide it
         warnings.addAll(lingersThroughLoginctl(def));
+        warnings.addAll(ownsHomeRecursively(def));
         warnings.addAll(unappliedReconfigures(def));
 
         var bareKeys = bareKeys(def);
@@ -322,12 +332,24 @@ public class ToolDefValidator {
      * at that step (#1520). Reported by the loader too, since user tools reach no other check.
      */
     public static List<String> lingersThroughLoginctl(ToolDef def) {
-        // A backslash-newline continues the command on the next line; a comment runs nothing
-        if (buildSteps(def).flatMap(step -> step.replace("\\\n", " ").lines())
-                .noneMatch(line -> !line.strip().startsWith("#") && ENABLE_LINGER.matcher(line).find())) return List.of();
+        if (commandLines(def).noneMatch(line -> ENABLE_LINGER.matcher(line).find())) return List.of();
         return List.of(OutputFormat.oneLine("a build step in '" + def.getName() + "' runs 'loginctl enable-linger',"
                 + " which fails without logind running during the build: write /var/lib/systemd/linger/<user> instead,"
                 + " and list dbus-broker and systemd-pam in 'packages' so logind starts at boot"));
+    }
+
+    /**
+     * A warning for each path of agentuser's home that a step owns with {@code chown -R}: it fails
+     * the build of a template that mounts a read-only host resource below the path (#3705). Only
+     * validation reports it, not the loader, since the tool works in every other template.
+     */
+    static List<String> ownsHomeRecursively(ToolDef def) {
+        return commandLines(def).flatMap(line -> RECURSIVE_HOME_CHOWN.matcher(line).results())
+                .map(match -> match.group(1)).distinct()
+                .map(path -> OutputFormat.oneLine("a build step in '" + def.getName() + "' runs 'chown -R' on " + path
+                        + ", which fails the build of a template that mounts a read-only host resource below it:"
+                        + " create the files in 'run_as_user' instead, or name each path the tool creates in a chown without -R"))
+                .toList();
     }
 
     /**
@@ -380,6 +402,12 @@ public class ToolDefValidator {
             }
         });
         return warnings;
+    }
+
+    /** The lines of {@link #buildSteps}, a backslash-continued one whole, without the comment lines. */
+    private static Stream<String> commandLines(ToolDef def) {
+        return buildSteps(def).flatMap(step -> step.replace("\\\n", " ").lines())
+                .filter(line -> !line.strip().startsWith("#"));
     }
 
     /** The tool's shell steps, root's and the user's, its {@code reconfigure:} section's included. */
