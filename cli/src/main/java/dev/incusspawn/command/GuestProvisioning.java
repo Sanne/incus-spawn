@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
@@ -863,6 +864,7 @@ public class GuestProvisioning {
             if (pool == null) return null;
             incus.ensureStorageVolume(pool, DNF_CACHE_VOLUME, DnfCacheDevice.VOLUME_CONFIG);
             incus.deviceAdd(container, DnfCacheDevice.NAME, "disk",
+                    HostShare.withTrusted(untrusted, "it could change what every later build reads (#3744)"),
                     "pool=" + pool,
                     "source=" + DNF_CACHE_VOLUME,
                     "path=" + DNF_CACHE_PATH);

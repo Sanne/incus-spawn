@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
@@ -1232,7 +1233,7 @@ class RepoClonerTest {
         cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
 
         verify(cmd, never()).planReference(any(), any());
-        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(HostShare.class), any(String[].class));
         verify(incus).execInContainer("test", "agentuser",
                 "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
     }
@@ -1491,7 +1492,7 @@ class RepoClonerTest {
                     .when(cmd).planReference(eq(url), any());
         }
         doAnswer(inv -> { mounted.incrementAndGet(); return null; })
-                .when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(String[].class));
+                .when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(HostShare.class), any(String[].class));
 
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
                 () -> cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER));
@@ -1530,7 +1531,7 @@ class RepoClonerTest {
         doAnswer(inv -> {
             if (stillPlugged.get()) throw new IncusClient.NoHotplugSlotException("No available PCI hotplug slots");
             return null;
-        }).when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq("test"), anyString(), eq("disk"), any(HostShare.class), any(String[].class));
         doAnswer(inv -> { stillPlugged.set(true); throw new IncusException("busy"); })
                 .when(incus).deviceRemove("test", "ref-0");
         var repos = new java.util.ArrayList<ImageDef.RepoEntry>();
@@ -1641,7 +1642,19 @@ class RepoClonerTest {
             @Override void addShift(List<String> args, MachineType machineType) { }
         };
         return cloner.new DeviceMounts(Container.forBuildSteps(incus, "build"), new RepoCloner.RepoReference[] {reference(0), reference(1)},
-                MachineType.CONTAINER, 2);
+                MachineType.CONTAINER, 2, false);
+    }
+
+    /** The planner skips a project's repos; if one came through, its mount is refused rather than made (#3811). */
+    @Test
+    void aProjectsRepoNeverMountsAHostCheckout() {
+        var incus = guest();
+        var refs = new RepoCloner.RepoReference[] {reference(0)};
+        var mounts = new RepoCloner(incus).new DeviceMounts(Container.forBuildSteps(incus, "build"), refs, MachineType.VM, 1, true);
+
+        assertFalse(mounts.attach(0, refs[0]).hasDevice());
+
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(HostShare.class), any(String[].class));
     }
 
     private static RepoCloner.RepoReference reference(int idx) {

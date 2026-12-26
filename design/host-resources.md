@@ -320,6 +320,23 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
   It is never rebuilt from that stamp (design/templates.md "A template with no definition here is never rebuilt").
   For metadata written before the field existed, the root is inferred from a `…/.incus-spawn/images/*.yaml` source.
 
+### A device says who may have it
+
+A feature that attached a host path or a shared volume had to remember to ask whether the instance is untrusted, and nothing failed when it did not.
+That went wrong twice: a project-local template could mount any host path (#765), and its builds mounted the DNF cache that every trusted build reads (#3744).
+So `IncusClient.deviceAdd` and `InstanceUpdate.replaceDevice`, which put a device on an instance, take a `HostShare` with no default (#3811), as `GuestExec` takes a time limit.
+`HostShare.withTrusted(untrusted, why)` asks the caller for the fact and throws for an untrusted instance, so a check missed earlier ends in no device.
+`HostShare.withAny(why)` lets an untrusted instance have the device, and its reason is there for the review to read and to search for.
+`HostShare.NONE` is for a NIC or a mask, and is refused for any other type; the devices a copy request carries are held to it too.
+
+What this gives up: `withAny`'s reason is a statement, which no code checks.
+Its callers rest on a check made elsewhere, such as `verifyConfined`, or on what the device is, such as `/dev/net/tun`.
+Changing one property of a device an instance already has (`InstanceUpdate.device`, `deviceConfigSet`) asks for nothing.
+The devices a copy inherits from its source are not checked either: Incus copies them without isx naming them, so a source that still holds a shared volume passes it on.
+A file pushed into an instance is not a device, so a `copy` resource rests on its confinement alone.
+Reading the instance's own stamp in `deviceAdd` was rejected: it costs a request per device, and every build container is stamped untrusted while it is built.
+A gate test over the sources was rejected as well, since a missing argument already fails the compile.
+
 ### Project-local templates never touch host checkouts
 
 A project-local template's `repos:` get no host reference mount, and `HostRepoRefresh.collectAllRepos()` leaves them out of the host-side fetch.

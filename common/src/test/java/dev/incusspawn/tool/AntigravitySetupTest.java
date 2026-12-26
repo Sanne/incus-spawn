@@ -1,6 +1,7 @@
 package dev.incusspawn.tool;
 
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import io.hyperfoil.tools.jjq.value.JqBoolean;
@@ -344,7 +345,7 @@ class AntigravitySetupTest {
 
         new AntigravitySetup(cacheServing(tarball)).installCli(Container.forBuildSteps(incus, "c"));
 
-        verify(incus).deviceAdd(eq("c"), eq("dl-file-antigravity"), eq("disk"), any(String[].class));
+        verify(incus).deviceAdd(eq("c"), eq("dl-file-antigravity"), eq("disk"), any(HostShare.class), any(String[].class));
         verify(incus).shellExec(eq("c"), eq("sh"), eq("-c"),
                 contains("cp -- '/mnt/isx-download-file/agy.tar.gz' '/tmp/antigravity-cli.tar.gz'"));
         verify(incus).deviceRemove("c", "dl-file-antigravity");
@@ -359,7 +360,7 @@ class AntigravitySetupTest {
         new AntigravitySetup(cacheServing(tarball)).installCli(Container.forBuildSteps(incus, "c"));
 
         verify(incus).filePush(tarball.toString(), "c", "/tmp/antigravity-cli.tar.gz");
-        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(HostShare.class), any(String[].class));
     }
 
     /** Configuring agy installs its root-owned status line script and marks it executable. */

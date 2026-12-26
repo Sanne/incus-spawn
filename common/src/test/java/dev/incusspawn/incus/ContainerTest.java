@@ -358,9 +358,9 @@ class ContainerTest {
                 .thenReturn(new IncusClient.ExecResult(-1, "", "", "the connection to Incus was lost"));
         var container = Container.forBuildSteps(incus, "test");
 
-        var late = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", "/src", "/mnt/x"));
+        var late = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", HostShare.withAny("a test directory"), "/src", "/mnt/x"));
         assertEquals("Timed out waiting for /mnt/x in test", late.getMessage());
-        var lost = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", "/src", "/mnt/x"));
+        var lost = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", HostShare.withAny("a test directory"), "/src", "/mnt/x"));
         assertEquals("Failed to wait for /mnt/x in test: the connection to Incus was lost", lost.getMessage());
         verify(incus, times(2)).deviceRemove("test", "dl");
     }

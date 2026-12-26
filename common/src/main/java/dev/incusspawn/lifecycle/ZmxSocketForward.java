@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.BuildSource;
@@ -205,7 +206,7 @@ public final class ZmxSocketForward {
             update.removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true");
             return () -> warnNotShared(name, e, BuildOutput.bound());
         }
-        update.unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir));
+        update.unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, OWN_DIRECTORY, device(instanceDir));
         return () -> {
             // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
             try {
@@ -247,7 +248,7 @@ public final class ZmxSocketForward {
         }
 
         // One write: the device whole, and the stamp of an earlier refusal gone
-        incus.updateFresh(name.value(), new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, device(instanceDir)));
+        incus.updateFresh(name.value(), new InstanceUpdate().unset(Metadata.ZMX_WITHHELD).replaceDevice(DEVICE_NAME, OWN_DIRECTORY, device(instanceDir)));
 
         // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
         try {
@@ -256,6 +257,8 @@ public final class ZmxSocketForward {
         }
         return true;
     }
+
+    private static final HostShare OWN_DIRECTORY = HostShare.withAny("a directory made for this instance alone");
 
     /** The device that shares {@code instanceDir} at the container's zmx socket path. */
     private static Map<String, String> device(Path instanceDir) {

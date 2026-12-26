@@ -7,6 +7,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.CidrUtils;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
@@ -183,7 +184,7 @@ public final class InstanceNetwork {
             if (profileDevice != null && remaining.equals(IncusClient.deviceConfig(profileDevice))) {
                 update.removeDevice(nicDevice);
             } else {
-                update.replaceDevice(nicDevice, remaining);
+                update.replaceDevice(nicDevice, HostShare.NONE, remaining);
             }
         }
         incus.update(name, read, update);
@@ -297,7 +298,7 @@ public final class InstanceNetwork {
      */
     static void maskNics(IncusClient incus, JqValue instance, InstanceUpdate update) {
         var masks = masks(incus, instance);
-        masks.devices().forEach((name, mask) -> update.replaceDevice(name, mask));
+        masks.devices().forEach((name, mask) -> update.replaceDevice(name, HostShare.NONE, mask));
         update.config(Metadata.AIRGAP_MASKED, masks.stamp());
     }
 

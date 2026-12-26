@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -74,7 +75,7 @@ class DnfCacheUntrustedBuildTest {
     }
 
     private void mountedNoCache() {
-        verify(cmd.incus, never()).deviceAdd(anyString(), eq(DnfCacheDevice.NAME), anyString(), any(String[].class));
+        verify(cmd.incus, never()).deviceAdd(anyString(), eq(DnfCacheDevice.NAME), anyString(), any(HostShare.class), any(String[].class));
         assertEquals("true", daemon.instance(BUILD).path("config").pathText(Metadata.DNF_CACHE_WITHHELD, ""),
                 "its updates, and the templates built on it, must go without the cache too");
     }
@@ -83,7 +84,7 @@ class DnfCacheUntrustedBuildTest {
     void aTrustedBuildMountsTheCache() {
         buildFrom(Map.of(), template("tpl-child", "tpl-parent"));
 
-        verify(cmd.incus).deviceAdd(eq(BUILD), eq(DnfCacheDevice.NAME), eq("disk"), any(String[].class));
+        verify(cmd.incus).deviceAdd(eq(BUILD), eq(DnfCacheDevice.NAME), eq("disk"), any(HostShare.class), any(String[].class));
         assertEquals("", daemon.instance(BUILD).path("config").pathText(Metadata.DNF_CACHE_WITHHELD, ""));
     }
 

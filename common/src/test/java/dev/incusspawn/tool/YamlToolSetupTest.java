@@ -3,6 +3,7 @@ package dev.incusspawn.tool;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.SessionProbe;
 import org.junit.jupiter.api.Test;
@@ -441,11 +442,11 @@ class YamlToolSetupTest {
 
         var mounted = new AtomicReference<Path>();
         doAnswer(invocation -> {
-            var source = Path.of(((String) invocation.getArgument(3)).substring("source=".length()));
+            var source = Path.of(((String) invocation.getArgument(4)).substring("source=".length()));
             mounted.set(source);
             assertTrue(Files.exists(source.resolve("tool/bin/run")), "extracted before the mount");
             return null;
-        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-dir-vm-tool"), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-dir-vm-tool"), eq("disk"), any(HostShare.class), any(String[].class));
 
         new YamlToolSetup(extractingTool("vm-tool"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
@@ -518,10 +519,10 @@ class YamlToolSetupTest {
 
         var linked = new AtomicReference<Boolean>();
         doAnswer(invocation -> {
-            var source = Path.of(((String) invocation.getArgument(3)).substring("source=".length()));
+            var source = Path.of(((String) invocation.getArgument(4)).substring("source=".length()));
             linked.set(Files.isSameFile(source.resolve("tool.zip"), downloaded));
             return null;
-        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class), any(String[].class));
 
         new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
@@ -555,7 +556,7 @@ class YamlToolSetupTest {
 
         var mountedSource = new AtomicReference<Path>();
         doAnswer(invocation -> {
-            var sourceArg = (String) invocation.getArgument(3);
+            var sourceArg = (String) invocation.getArgument(4);
             var source = Path.of(sourceArg.substring("source=".length()));
             mountedSource.set(source);
             assertNotEquals(cacheDir, source);
@@ -563,15 +564,15 @@ class YamlToolSetupTest {
             var permissions = Files.getPosixFilePermissions(source.resolve(downloaded.getFileName()));
             assertTrue(permissions.contains(PosixFilePermission.OTHERS_READ));
             return null;
-        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class), any(String[].class));
 
         new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
-        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class), any(String[].class));
         // Waits for a real mountpoint (not merely a leftover directory) and unmounts in the guest
         // before removing the hot-plugged disk device.
         InOrder mountOrder = inOrder(incus);
-        mountOrder.verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        mountOrder.verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class), any(String[].class));
         mountOrder.verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("mountpoint -q"));
         // The directory, the copy and the permissions are one checked exec
         mountOrder.verify(incus).shellExec(CONTAINER, "sh", "-c", String.join("\n",
@@ -601,7 +602,7 @@ class YamlToolSetupTest {
         doAnswer(invocation -> {
             Thread.currentThread().interrupt();
             return null;
-        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class), any(String[].class));
         // An Incus request on an interrupted thread fails at once, as a blocking socket does
         var interruptedAtRemove = new AtomicReference<Boolean>();
         doAnswer(invocation -> {
@@ -676,7 +677,7 @@ class YamlToolSetupTest {
             System.setProperty("user.home", originalHome);
         }
 
-        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"),
+        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(HostShare.class),
                 startsWith("source=/host/downloads/isx-mount-"), eq("path=/mnt/isx-download-file"),
                 eq("readonly=true"));
     }

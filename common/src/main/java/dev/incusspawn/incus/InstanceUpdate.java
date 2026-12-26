@@ -51,8 +51,10 @@ public final class InstanceUpdate {
      * Set a device to exactly this config, discarding what it had. Replacing a profile device
      * with {@code type: none} is how Incus masks it on one instance: removing an instance device
      * of the same name only drops the override, and the profile's device applies again.
+     * {@code share} says who may have what the device gives of the host.
      */
-    public InstanceUpdate replaceDevice(String deviceName, Map<String, String> deviceConfig) {
+    public InstanceUpdate replaceDevice(String deviceName, HostShare share, Map<String, String> deviceConfig) {
+        share.requireFits(deviceName, deviceConfig.get("type"));
         replacedDevices.put(deviceName, new LinkedHashMap<>(deviceConfig));
         return this;
     }

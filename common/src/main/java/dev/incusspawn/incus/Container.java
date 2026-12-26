@@ -141,7 +141,7 @@ public class Container {
      * for as long as this is open. {@link #close} is best effort and never throws, also on an
      * interrupted thread, so it does not hide why the work on the share failed.
      */
-    public interface HostShare extends AutoCloseable {
+    public interface SharedDirectory extends AutoCloseable {
         @Override
         void close();
     }
@@ -151,18 +151,19 @@ public class Container {
      * mounted there. A VM's incus-agent mounts and unmounts a hot-plugged share some time after Incus
      * answered, so attaching, waiting, unmounting and detaching are this one operation: a caller
      * cannot use the share too early or leave it behind for the next one at the same path (#3706).
-     * {@code path} is the share's alone: it is removed before and after.
+     * {@code path} is the share's alone: it is removed before and after. {@code who} says who may
+     * have the directory.
      */
-    public HostShare shareHostDirectory(String deviceName, String hostSource, String path) {
+    public SharedDirectory shareHostDirectory(String deviceName, HostShare who, String hostSource, String path) {
         // What cannot be removed is an earlier share still mounted, which would pass for the new one
         exec("rm", "-rf", path).assertSuccess("Failed to clear " + path + " in " + name);
-        HostShare share = () -> Interrupts.heldAside(() -> {
+        SharedDirectory share = () -> Interrupts.heldAside(() -> {
             try { sh(unmountIfMounted(path)); } catch (Exception ignored) {}
             try { incus.deviceRemove(name, deviceName); } catch (Exception ignored) {}
             try { exec("rm", "-rf", path); } catch (Exception ignored) {}
         });
         try {
-            incus.deviceAdd(name, deviceName, "disk", "source=" + hostSource, "path=" + path, "readonly=true");
+            incus.deviceAdd(name, deviceName, "disk", who, "source=" + hostSource, "path=" + path, "readonly=true");
             awaitMounted(path);
             return share;
         } catch (RuntimeException e) {

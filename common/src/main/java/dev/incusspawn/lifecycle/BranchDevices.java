@@ -84,7 +84,7 @@ public record BranchDevices(boolean fromBuild, Path inbox, Predicate<String> hos
             return () -> BuildOutput.warn(format("The inbox %s is not a directory, so it is not mounted.", line(inbox)));
         }
         var source = inbox.toAbsolutePath();
-        update.replaceDevice(InstanceLifecycle.INBOX_DEVICE, Map.of(
+        update.replaceDevice(InstanceLifecycle.INBOX_DEVICE, InstanceLifecycle.INBOX_SHARE, Map.of(
                 "type", "disk",
                 "source", HostResourceSetup.translateForVm(source.toString()),
                 "path", InstanceLifecycle.INBOX_PATH,

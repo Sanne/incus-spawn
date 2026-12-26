@@ -2,6 +2,7 @@ package dev.incusspawn.config;
 
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
@@ -71,7 +72,7 @@ class HostResourceBuildDevicesTest {
 
         assertTrue(attach.getMessage().contains("not yet supported on macOS"), attach.getMessage());
         assertTrue(apply.getMessage().contains("not yet supported on macOS"), apply.getMessage());
-        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
         verify(incus, never()).shellExec(anyString(), any(String[].class));
     }
 
@@ -87,12 +88,12 @@ class HostResourceBuildDevicesTest {
                 new ImageDef.HostResource(ov.toString(), "/home/agentuser/ov", "overlay"),
                 new ImageDef.HostResource(copied.toString(), "/home/agentuser/cp", "copy")), MachineType.VM);
 
-        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/ro")), eq("disk"),
+        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/ro")), eq("disk"), any(HostShare.class),
                 eq("source=" + ro), eq("path=/home/agentuser/ro"), eq("readonly=true"));
         verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.overlayDeviceName("/home/agentuser/ov")),
-                eq("disk"), eq("source=" + ov),
+                eq("disk"), any(HostShare.class), eq("source=" + ov),
                 eq("path=/var/lib/incus-spawn/overlays/home/agentuser/ov/lower"), eq("readonly=true"));
-        verify(incus, times(2)).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, times(2)).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
         verify(incus, never()).shellExec(anyString(), any(String[].class));
     }
 
@@ -125,16 +126,16 @@ class HostResourceBuildDevicesTest {
                     MachineType.CONTAINER);
         }
 
-        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/plain")), eq("disk"),
+        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/plain")), eq("disk"), any(HostShare.class),
                 eq("source=" + plain), eq("path=/home/agentuser/plain"), eq("readonly=true"), eq("shift=true"));
-        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/other")), eq("disk"),
+        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/other")), eq("disk"), any(HostShare.class),
                 eq("source=" + othersOverlay), eq("path=/home/agentuser/other"), eq("readonly=true"), eq("shift=true"));
-        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/ro")), eq("disk"),
+        verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.deviceName("/home/agentuser/ro")), eq("disk"), any(HostShare.class),
                 eq("source=" + onOverlayRo), eq("path=/home/agentuser/ro"), eq("readonly=true"));
         verify(incus).deviceAdd(eq("b"), eq(HostResourceSetup.overlayDeviceName("/home/agentuser/ov")),
-                eq("disk"), eq("source=" + onOverlay),
+                eq("disk"), any(HostShare.class), eq("source=" + onOverlay),
                 eq("path=/var/lib/incus-spawn/overlays/home/agentuser/ov/lower"), eq("readonly=true"));
-        verify(incus, times(4)).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, times(4)).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
     }
 
     /**
@@ -162,7 +163,7 @@ class HostResourceBuildDevicesTest {
 
         var names = ArgumentCaptor.forClass(String.class);
         var sources = ArgumentCaptor.forClass(String[].class);
-        verify(incus, times(5)).deviceAdd(eq("b"), names.capture(), eq("disk"), sources.capture());
+        verify(incus, times(5)).deviceAdd(eq("b"), names.capture(), eq("disk"), any(HostShare.class), sources.capture());
         assertEquals(5, Set.copyOf(names.getAllValues()).size(), names.getAllValues().toString());
         names.getAllValues().forEach(name -> assertTrue(name.startsWith("hr-") && name.length() <= 64, name));
         assertEquals(HostResourceSetup.deviceName("/home/agentuser/plain"), names.getAllValues().get(4));
@@ -246,7 +247,7 @@ class HostResourceBuildDevicesTest {
                 new ImageDef.HostResource(tmp.resolve("gone2").toString(), "/opt/gone2", "overlay"),
                 new ImageDef.HostResource(file.toString(), "/opt/file", "readonly")), MachineType.VM);
 
-        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
     }
 
     @Test
@@ -260,7 +261,7 @@ class HostResourceBuildDevicesTest {
                 new ImageDef.HostResource(ro.toString(), "/home/agentuser/ro", "readonly"),
                 new ImageDef.HostResource(ov.toString(), "/home/agentuser/ov", "overlay")), MachineType.VM);
 
-        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+        verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(HostShare.class), any(String[].class));
         verify(incus, never()).pollUntilReady(anyString(), anyInt(), any(String[].class));
         var lower = "/var/lib/incus-spawn/overlays/home/agentuser/ov/lower";
         verify(incus).shellExec(eq("b"), eq("sh"), eq("-c"), contains("mount -t overlay"), eq("sh"),

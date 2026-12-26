@@ -1,6 +1,7 @@
 package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.InstanceUpdate;
@@ -175,7 +176,7 @@ public final class GuiPassthrough {
                                      List<AudioSocket> audio) {
         var update = new InstanceUpdate();
         var mounted = new HashSet<String>();
-        update.replaceDevice("gpu", Map.of("type", "gpu"));
+        update.replaceDevice("gpu", ASKED_FOR, Map.of("type", "gpu"));
         mounted.add("gpu");
         // The Wayland display (already checked to exist by waylandProblem), plus each audio socket
         // the host has: a missing one is skipped rather than mounted as an empty path.
@@ -193,9 +194,17 @@ public final class GuiPassthrough {
         return update;
     }
 
+    /**
+     * Who gets the GPU and the sockets: {@code BranchFlow.defaultsFor} leaves GUI off by default for a
+     * project-local definition in the chain and for an untrusted lineage. It does not ask about tools: a
+     * {@code gui: true} template of the user's own, built with a project-local tool, still has it on by default.
+     */
+    private static final HostShare ASKED_FOR = HostShare.withAny("a person chooses it, by --gui, the branch dialog's GUI box"
+            + " or gui: true in a template of their own; known gap: such a template can hold a project-local tool");
+
     private static void mountSocket(InstanceUpdate update, Set<String> mounted, String xdgRuntimeDir,
                                     String device, String relPath) {
-        update.replaceDevice(device, Map.of(
+        update.replaceDevice(device, ASKED_FOR, Map.of(
                 "type", "disk",
                 "source", xdgRuntimeDir + "/" + relPath,
                 "path", MOUNT_ROOT + "/" + relPath,

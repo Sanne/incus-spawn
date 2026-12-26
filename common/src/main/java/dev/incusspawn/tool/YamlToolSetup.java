@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Interrupts;
 import static dev.incusspawn.util.TerminalText.format;
@@ -430,6 +431,9 @@ public class YamlToolSetup implements ToolSetup {
                 .assertSuccess("Failed to make " + destination + " readable for " + def.getName());
     }
 
+    private static final HostShare OWN_DOWNLOAD =
+            HostShare.withAny("a staging directory that holds this tool's own download alone, read-only");
+
     static void copyFileViaMount(String toolName, Path cached, String destination, Path parent, Container container)
             throws IOException {
         var absoluteCached = cached.toAbsolutePath();
@@ -440,7 +444,7 @@ public class YamlToolSetup implements ToolSetup {
         try {
             linkOrCopy(absoluteCached, staged);
             ensureWorldReadable(stagingDir);
-            try (var _ = container.shareHostDirectory(deviceName,
+            try (var _ = container.shareHostDirectory(deviceName, OWN_DOWNLOAD,
                     HostResourceSetup.translateForVm(stagingDir.toString()), mountPath)) {
                 container.runQuiet("Failed to copy download for " + toolName, "sh", "-c", String.join("\n",
                         "set -e",
@@ -564,7 +568,7 @@ public class YamlToolSetup implements ToolSetup {
         try {
             extractOnHost(cached, extractDir);
 
-            try (var _ = container.shareHostDirectory(deviceName,
+            try (var _ = container.shareHostDirectory(deviceName, OWN_DOWNLOAD,
                     HostResourceSetup.translateForVm(extractDir.toString()), mountPath)) {
                 container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
                         "set -e",
