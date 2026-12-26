@@ -214,12 +214,11 @@ class PreviewWorkflowTest {
 
     // --- what the cleanup deletes (#3615) ---
 
-    /** A closed PR has a preview to delete whenever {@code preview.yml} built one. */
+    /** A path filter sees a PR's files as it closes, not those of an earlier push that got the preview. */
     @Test
-    void theCleanupStartsForEveryPrThatGotAPreview() throws IOException {
-        assertEquals(texts(workflow(BUILD).path("on").path("pull_request").path("paths")),
-                texts(workflow(CLEANUP).path("on").path("pull_request_target").path("paths")),
-                "preview-cleanup.yml's paths are preview.yml's");
+    void theCleanupStartsForEveryClosedPr() throws IOException {
+        assertEquals(Set.of("types"), workflow(CLEANUP).path("on").path("pull_request_target").asMap().keySet(),
+                "preview-cleanup.yml filters no closed PR out");
     }
 
     @Test
