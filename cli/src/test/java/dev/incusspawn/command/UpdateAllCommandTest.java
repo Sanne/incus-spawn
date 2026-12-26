@@ -1476,9 +1476,9 @@ class UpdateAllCommandTest {
         assertFalse(daemon.instance(NAME).path("devices").has(dev.incusspawn.lifecycle.DnfCacheDevice.NAME));
     }
 
-    /** Runs {@code script} the way {@code su - agentuser -c} does: one bash command line. */
+    /** Runs {@code script} the way {@code su - agentuser -c} does, one bash command line, with {@code home} for agentuser's home. */
     private static int runAsLoginShell(String script, Path home) throws Exception {
-        var pb = new ProcessBuilder("bash", "-c", script).redirectErrorStream(true);
+        var pb = new ProcessBuilder("bash", "-c", script.replace("/home/agentuser", home.toString())).redirectErrorStream(true);
         pb.environment().put("HOME", home.toString());
         var process = pb.start();
         process.getInputStream().transferTo(System.out);

@@ -49,10 +49,13 @@ final class GuestUpdate {
     /** The prefix of a line of {@link #GIT_FAST_FORWARD_SCRIPT} that names a clone it left in place, after its reason. */
     static final String KEPT = "isx-kept ";
 
-    /** The loop over agentuser's clones: fetches each, and runs {@code afterFetch} in one that fetched. */
+    /**
+     * The loop over agentuser's clones: fetches each, and runs {@code afterFetch} in one that fetched.
+     * Their directory is absolute, as the build cloned them: the login shell's profile may change {@code HOME}.
+     */
     private static String gitScript(String afterFetch) {
         return "export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes';"
-                + " failed=0; for d in ~/*/; do if [ -d \"$d/.git\" ]; then"
+                + " failed=0; for d in " + GuestProvisioning.AGENTUSER_HOME + "/*/; do if [ -d \"$d/.git\" ]; then"
                 + " echo \"  Fetching $d\"; if git -C \"$d\" fetch --all --quiet; then" + afterFetch
                 + " :; else echo \"git fetch failed in $d\" >&2; failed=1; fi; fi; done; exit $failed";
     }
