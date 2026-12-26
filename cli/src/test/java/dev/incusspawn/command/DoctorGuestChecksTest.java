@@ -47,6 +47,21 @@ class DoctorGuestChecksTest {
         assertEquals("(did not finish within " + DoctorCommand.TLS_CHECK_LIMIT.toSeconds() + " s)", tls.getFirst().detail());
     }
 
+    /** The whole line is compared, as the shell's repair does: an address the gateway's is only a prefix of is another one. */
+    @Test
+    void onlyANameserverThatIsTheGatewayPointsToIt() {
+        assertEquals(DoctorCommand.Status.OK, resolvConfFinding("search lan\nnameserver 10.1.2.1\n").status());
+        var wrong = resolvConfFinding("nameserver 10.1.2.10\n");
+        assertEquals(DoctorCommand.Status.WARN, wrong.status(), wrong::toString);
+        assertEquals("does not point to gateway 10.1.2.1", wrong.detail());
+    }
+
+    private static DoctorCommand.Finding resolvConfFinding(String resolvConf) {
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).execOutput("/etc/resolv.conf", resolvConf);
+        return DoctorCommand.checkSingleInstance(daemon.client(), "box", "10.1.2.1").stream()
+                .filter(f -> f.label().equals("box: resolv.conf")).findFirst().orElseThrow();
+    }
+
     /**
      * What the guest answered is listed on the finding's own line, since a second line would read as
      * another finding, while the finding itself, which {@code --format=json} prints, keeps it as given.

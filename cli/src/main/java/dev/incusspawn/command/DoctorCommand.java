@@ -3233,7 +3233,7 @@ public class DoctorCommand extends BaseCommand {
             var result = ProxyConfig.readResolvConf(incus, name);
             if (result.success()) {
                 var content = result.stdout().forParsing();
-                if (!gatewayIp.isEmpty() && content.contains("nameserver " + gatewayIp)) {
+                if (!gatewayIp.isEmpty() && content.lines().anyMatch(("nameserver " + gatewayIp)::equals)) {
                     findings.add(Finding.ok(prefix + "resolv.conf", "points to gateway"));
                 } else if (gatewayIp.isEmpty()) {
                     findings.add(Finding.ok(prefix + "resolv.conf", "(gateway unknown, skipped)"));
