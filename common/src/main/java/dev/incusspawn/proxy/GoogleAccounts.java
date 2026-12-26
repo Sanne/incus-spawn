@@ -11,7 +11,7 @@ import java.util.Set;
  *
  * <p>A {@code gemini} account of {@code type: google} holds no key in {@code config.yaml}: its
  * credential is the Google session Antigravity CLI signs in to through the proxy, kept in
- * {@link GoogleSessionStore}. While any such account exists, the four hosts below are intercepted
+ * {@link GoogleSessionStore}. While any such account exists, the hosts below are intercepted
  * for every instance; an instance whose {@code gemini} account is an API key only ever gets the relay.
  */
 public final class GoogleAccounts {
@@ -28,10 +28,21 @@ public final class GoogleAccounts {
     public static final String BACKEND = "daily-cloudcode-pa.googleapis.com";
     /** The production Code Assist host, which Gemini CLI uses and agy may fall back to. */
     public static final String BACKEND_PROD = "cloudcode-pa.googleapis.com";
+    /**
+     * Where Antigravity CLI looks up business plans while it signs in. The session's token never goes
+     * there: intercepted so that a look-alike sent to it, which carries the instance's proof, is
+     * refused by the proxy rather than reaching Google (#3805).
+     */
+    public static final String BUSINESS = "businessaicode.googleapis.com";
     /** The hosts the proxy intercepts while any such account exists, for every instance. */
-    public static final Set<String> DOMAINS = Set.of(TOKEN, USERINFO, BACKEND, BACKEND_PROD);
+    public static final Set<String> DOMAINS = Set.of(TOKEN, USERINFO, BACKEND, BACKEND_PROD, BUSINESS);
     /** The hosts a proven request is relayed to with the session's token. */
     public static final Set<String> BACKENDS = Set.of(BACKEND, BACKEND_PROD);
+
+    /** The OAuth client id agy signed in with before 1.5.30, public in every sign-in URL it printed. */
+    public static final String LEGACY_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+    /** The OAuth client id of agy's unified sign-in, since 1.5.30 (#3805). */
+    public static final String UNIFIED_CLIENT_ID = "884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com";
 
     private GoogleAccounts() {}
 

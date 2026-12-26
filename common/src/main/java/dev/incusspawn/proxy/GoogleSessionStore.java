@@ -24,18 +24,20 @@ public final class GoogleSessionStore extends SessionStore<GoogleSessionStore.To
     /**
      * The tokens of a session, as Google issued them. Real credentials: never logged.
      *
-     * @param expiry  when the access token expires, in epoch seconds; 0 when unknown
+     * @param expiry  when the access token expires, in epoch seconds; 0 when unknown, or when the token only names
+     *                the user and the next refresh has to bring the backend's (#3805)
      * @param email   the account's email from the id token, for the guest's header and
      *                {@code isx account list}; "" when the id token named none
+     * @param clientId the OAuth client the refresh token was issued to: Google refreshes it for no other
      */
-    public record Tokens(String accessToken, String refreshToken, long expiry, String email) {
+    public record Tokens(String accessToken, String refreshToken, long expiry, String email, String clientId) {
         @Override
         public String toString() { return "Tokens[redacted]"; }
 
         /** These tokens with a refreshed access token, keeping the refresh token unless Google rotated it. */
         public Tokens refreshed(String accessToken, String refreshToken, long expiry, String email) {
             return new Tokens(accessToken, refreshToken == null || refreshToken.isEmpty() ? this.refreshToken : refreshToken,
-                    expiry, email == null || email.isEmpty() ? this.email : email);
+                    expiry, email == null || email.isEmpty() ? this.email : email, clientId);
         }
     }
 
@@ -50,17 +52,20 @@ public final class GoogleSessionStore extends SessionStore<GoogleSessionStore.To
 
     @Override
     protected JqObject encode(Tokens tokens) {
-        return JqObject.builder(4)
+        return JqObject.builder(5)
                 .put("access_token", JqString.of(tokens.accessToken()))
                 .put("refresh_token", JqString.of(tokens.refreshToken()))
                 .put("expiry", JqNumber.of(tokens.expiry()))
                 .put("email", JqString.of(tokens.email()))
+                .put("client_id", JqString.of(tokens.clientId()))
                 .build();
     }
 
     @Override
     protected Tokens decode(JqValue tokens) {
         return new Tokens(tokens.pathText("access_token", ""), tokens.pathText("refresh_token", ""),
-                tokens.path("expiry").asLong(0), tokens.pathText("email", ""));
+                tokens.path("expiry").asLong(0), tokens.pathText("email", ""),
+                // A session kept before the client was recorded is one of the only client there was
+                tokens.pathText("client_id", GoogleAccounts.LEGACY_CLIENT_ID));
     }
 }

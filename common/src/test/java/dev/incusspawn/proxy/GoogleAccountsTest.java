@@ -49,7 +49,7 @@ class GoogleAccountsTest {
         assertFalse(GoogleAccounts.isGoogleAccount(tree, "work"));
         assertFalse(GoogleAccounts.isGoogleAccount(tree, "missing"));
         assertEquals(Set.of("oauth2.googleapis.com", "www.googleapis.com", "daily-cloudcode-pa.googleapis.com",
-                "cloudcode-pa.googleapis.com"), GoogleAccounts.DOMAINS);
+                "cloudcode-pa.googleapis.com", "businessaicode.googleapis.com"), GoogleAccounts.DOMAINS);
     }
 
     @Test
@@ -100,9 +100,9 @@ class GoogleAccountsTest {
     void theAccountIsDescribedByItsSessionNeverItsTokens() throws Exception {
         var store = new GoogleSessionStore(() -> SpawnConfig.configDir().resolve("gemini"));
         assertEquals("Google account, not signed in yet: run agy in an instance", GeminiSetup.describeGoogleAccount(store, "home"));
-        store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, "me@example.invalid"));
+        store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, "me@example.invalid", GoogleAccounts.UNIFIED_CLIENT_ID));
         assertEquals("Google account, signed in as me@example.invalid", GeminiSetup.describeGoogleAccount(store, "home"));
-        store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, ""));
+        store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, "", GoogleAccounts.UNIFIED_CLIENT_ID));
         assertEquals("Google account, signed in", GeminiSetup.describeGoogleAccount(store, "home"));
 
         var keyed = dev.incusspawn.config.Jjq.spawnConfig("gemini:\n  accounts:\n    keyed:\n      apiKey: AIza-secret\n");

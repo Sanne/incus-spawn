@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * instance whose account is an API key sees a transparent proxy. A claimed request has to pass,
  * each failure answered here and never relayed: its shape ({@link ChatGptRoute#shapeProblem},
  * 400); its path, {@code /v1internal...} on the Code Assist hosts and {@code /oauth2/v2/userinfo}
- * on {@code www.googleapis.com} (403); and its caller, the instance the digest proves
+ * on {@code www.googleapis.com}, nothing on the other hosts (403); and its caller, the instance the digest proves
  * ({@link InstanceRegistry#prove}) or the run the proxy minted it for, whose {@code gemini}
  * account is a Google one with a session (401).
  *
@@ -74,15 +74,55 @@ import java.util.regex.Pattern;
  * refuses for what the guest wrote, such as its client secret, is that request's alone (#3853):
  * only its instance waits, and a caller that had joined it goes again with its own.
  *
- * <p>Built from a probe of agy 1.5.12 against a stub of Google's endpoints: it shows that isx
- * works with the tested client, not that Google supports the integration.
+ * <h3>Two sign-ins</h3>
+ * Since 1.5.30 agy signs in with another OAuth client and names a {@code scope} in both requests (#3805).
+ * Its refresh token can mint more scopes than agy asks for, so {@link KeptClient} lists the exact
+ * scopes each client's requests name and any other request is refused. The token its code exchange
+ * answers with only names the user, so the session keeps it as expired and agy's next refresh, which
+ * follows at once, brings the one the backend takes. agy asks for different scopes in refreshes sent
+ * together, and one token answers them all, so each goes upstream naming all of them
+ * ({@link KeptClient#upstreamScope}). Google refreshes a token for the client it was
+ * issued to alone, so a refresh by the other client is answered from the session or refused here.
+ *
+ * <p>Built from probes of agy 1.5.12 to 1.6.7 against a stub of Google's endpoints: they show that
+ * isx works with the tested clients, not that Google supports the integration.
  */
 final class GoogleAuthRoute {
 
     static final String TOKEN = GoogleAccounts.TOKEN;
     static final String USERINFO = GoogleAccounts.USERINFO;
-    /** Antigravity CLI's OAuth client id, public in every sign-in URL it prints: a request naming another is not agy's. */
-    static final String AGY_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+
+    /**
+     * An OAuth client whose sign-in isx keeps on the host, and the scopes its requests name.
+     *
+     * @param exchange the scopes of its code exchange; empty when it sends no {@code scope}
+     * @param refresh  each set of scopes a refresh of its may name; empty when it sends no {@code scope}
+     */
+    record KeptClient(Set<String> exchange, Set<Set<String>> refresh) {
+        /**
+         * The scopes a refresh names upstream whichever of {@link #refresh} the guest's named, "" for none:
+         * the token answers every refresh on the account until it expires, so one brought by the
+         * narrower set would leave agy with fewer scopes than it asked for (#3819).
+         */
+        String upstreamScope() {
+            return refresh.stream().flatMap(Set::stream).distinct().sorted()
+                    .collect(java.util.stream.Collectors.joining(" "));
+        }
+    }
+
+    private static final String CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform";
+    private static final String USERINFO_EMAIL = "https://www.googleapis.com/auth/userinfo.email";
+    private static final String USERINFO_PROFILE = "https://www.googleapis.com/auth/userinfo.profile";
+    private static final String CCLOG = "https://www.googleapis.com/auth/cclog";
+    private static final String EXPERIMENTS = "https://www.googleapis.com/auth/experimentsandconfigs";
+    private static final String AICODE = "https://www.googleapis.com/auth/aicode";
+    /** agy's clients by id, public in every sign-in URL it prints: a request naming another is not agy's. */
+    private static final Map<String, KeptClient> KEPT_CLIENTS = Map.of(
+            GoogleAccounts.LEGACY_CLIENT_ID, new KeptClient(Set.of(), Set.of()),
+            GoogleAccounts.UNIFIED_CLIENT_ID, new KeptClient(Set.of("openid", USERINFO_EMAIL), Set.of(
+                    Set.of(CLOUD_PLATFORM, USERINFO_EMAIL, USERINFO_PROFILE, CCLOG, EXPERIMENTS),
+                    Set.of(CLOUD_PLATFORM, USERINFO_EMAIL, USERINFO_PROFILE, CCLOG, EXPERIMENTS, AICODE))));
+    static final Set<String> KEPT_CLIENT_IDS = KEPT_CLIENTS.keySet();
     /** Where agy's sign-in sends the browser; the code shown there is what the user pastes. */
     static final String AGY_REDIRECT_URI = "https://antigravity.google/oauth-callback";
     static final long REFRESH_WINDOW_SECONDS = 300;
@@ -100,7 +140,7 @@ final class GoogleAuthRoute {
     private static final Set<String> USERINFO_PATHS = Set.of("/oauth2/v1/userinfo", "/oauth2/v2/userinfo", "/oauth2/v3/userinfo");
     private static final Set<HttpMethod> BACKEND_METHODS = Set.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
             HttpMethod.PATCH, HttpMethod.DELETE);
-    /** The form agy's code exchange and refresh send, key for key. */
+    /** The form agy's code exchange and refresh send, key for key, beside the {@code scope} of a client that names one. */
     private static final Set<String> EXCHANGE_KEYS = Set.of("client_id", "client_secret", "code", "code_verifier",
             "grant_type", "redirect_uri");
     private static final Set<String> REFRESH_KEYS = Set.of("client_id", "client_secret", "grant_type", "refresh_token");
@@ -116,9 +156,9 @@ final class GoogleAuthRoute {
     private record Pending(String account, String instance, String address, String incarnation, long expiresAt) {}
 
     /** The caller a claimed request was verified as: its instance and account, the digest it presented, and its registry identity. */
-    private record Binding(String account, String digest, String instance, InstanceRegistry.Caller caller) {}
+    record Binding(String account, String digest, String instance, InstanceRegistry.Caller caller) {}
 
-    /** An instance that proved itself and found its Google account without a session: the one a sign-in may be for. */
+    /** An instance that proved itself and found its Google account without a session it can use: the one a sign-in may be for. */
     private record SigningIn(String account, String incarnation, long expiresAt) {}
 
     private final MitmProxy proxy;
@@ -132,7 +172,7 @@ final class GoogleAuthRoute {
     /** By instance name: when Google last refused a refresh for what that instance sent ({@link #refusesTheRequest}). */
     private final Map<String, Long> lastRefusedRequest = new ConcurrentHashMap<>();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
-    /** By instance name: those told to sign in ({@link #NOT_SIGNED_IN}) within {@link #SIGN_IN_WINDOW_MILLIS}. */
+    /** By instance name: those told to sign in ({@link #toldToSignIn}) within {@link #SIGN_IN_WINDOW_MILLIS}. */
     private final Map<String, SigningIn> signingIn = new ConcurrentHashMap<>();
     private final Set<String> loggedRefusals = ConcurrentHashMap.newKeySet();
 
@@ -214,9 +254,10 @@ final class GoogleAuthRoute {
             refuse(resp, 400, "invalid_request", problem);
             return false;
         }
-        var ok = domain.equals(USERINFO)
-                ? req.method() == HttpMethod.GET && USERINFO_PATHS.contains(req.path())
-                : BACKEND_METHODS.contains(req.method()) && BACKEND_PATH.matcher(req.path()).matches();
+        // By host: the session's token goes to the backends and userinfo, never to the other hosts here
+        var ok = GoogleAccounts.BACKENDS.contains(domain)
+                ? BACKEND_METHODS.contains(req.method()) && BACKEND_PATH.matcher(req.path()).matches()
+                : domain.equals(USERINFO) && req.method() == HttpMethod.GET && USERINFO_PATHS.contains(req.path());
         if (!ok) {
             var what = req.method() + " " + req.path();
             warnOnce("Refusing " + domain + " " + what + " for " + describe(sourceAddress)
@@ -327,6 +368,12 @@ final class GoogleAuthRoute {
                 return;
             }
             var backend = GoogleAccounts.BACKENDS.contains(domain);
+            if (backend && session.tokens().expiry() == 0) {
+                // The token only names the user until a refresh brings the backend's (#3805). Another
+                // instance's look-alike may still be current, and Google's 403 would not make its agy refresh
+                refuseProof(req.response(), sourceAddress, NOT_REFRESHED);
+                return;
+            }
             proxy.upstream.relayRequest(req, domain, new Upstream.RelayHooks(upReq -> {
                 proxy.upstream.copyRequestHeaders(req, upReq, domain);
                 upReq.putHeader("Authorization", "Bearer " + session.tokens().accessToken());
@@ -409,6 +456,34 @@ final class GoogleAuthRoute {
         return true;
     }
 
+    /** Whether {@code form} is the code exchange one of agy's clients sends, its scopes included. */
+    private static boolean isKeptExchange(Map<String, String> form) {
+        var client = KEPT_CLIENTS.get(form.getOrDefault("client_id", ""));
+        return client != null && hasShape(form, EXCHANGE_KEYS, client.exchange().isEmpty() ? Set.of() : Set.of(client.exchange()));
+    }
+
+    /**
+     * Whether {@code form} is a refresh one of agy's clients sends. Its scopes decide what the
+     * session's token can do for every instance on the account, so a guest never chooses them: fewer
+     * would break the others' sign-in, and others could reach what agy does not ask for.
+     */
+    private static boolean isKeptRefresh(Map<String, String> form) {
+        var client = KEPT_CLIENTS.get(form.getOrDefault("client_id", ""));
+        return client != null && hasShape(form, REFRESH_KEYS, client.refresh());
+    }
+
+    /** Whether {@code form} has exactly {@code keys}, and a {@code scope} naming one of {@code scopes} when there are any. */
+    private static boolean hasShape(Map<String, String> form, Set<String> keys, Set<Set<String>> scopes) {
+        var present = new java.util.HashSet<>(form.keySet());
+        var named = present.remove("scope");
+        return present.equals(keys) && (scopes.isEmpty() ? !named : named && scopes.contains(scopeSet(form.get("scope"))));
+    }
+
+    /** The scopes of a space-separated {@code scope} value. */
+    private static Set<String> scopeSet(String scope) {
+        return Set.copyOf(List.of(scope.split(" ")));
+    }
+
     /** A token request whose body is read: agy's code exchange, a claimed refresh or revocation, or somebody else's, relayed. */
     private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone,
                                     Consumer<InstanceRegistry.Caller> identified) {
@@ -442,8 +517,7 @@ final class GoogleAuthRoute {
             return;
         }
         var resp = req.response();
-        if (!grant.equals("refresh_token") || !form.keySet().equals(REFRESH_KEYS)
-                || !AGY_CLIENT_ID.equals(form.get("client_id"))) {
+        if (!grant.equals("refresh_token") || !isKeptRefresh(form)) {
             warnOnce("Refusing a Google token request from " + describe(sourceAddress)
                     + ": not the refresh request isx recognises (#2443)");
             refuse(resp, 400, "invalid_request", "unrecognised token request");
@@ -465,7 +539,7 @@ final class GoogleAuthRoute {
      */
     private void signIn(HttpServerRequest req, Buffer body, Map<String, String> form, String sourceAddress,
                         boolean byProofAlone, Consumer<InstanceRegistry.Caller> identified) {
-        if (!AGY_CLIENT_ID.equals(form.get("client_id"))) {
+        if (!KEPT_CLIENT_IDS.contains(form.getOrDefault("client_id", ""))) {
             proxy.upstream.relayBuffered(req, TOKEN, body);
             return;
         }
@@ -483,15 +557,19 @@ final class GoogleAuthRoute {
             }
             var account = signIn.account();
             if (account.isEmpty()) {
-                warnOnce("Refusing a Google sign-in from " + describe(sourceAddress) + ": " + signIn.why() + " (#2443)");
-                refuse(req.response(), 403, "forbidden", signIn.why());
+                // An older agy never gets the window on a newer one's session, so starting it again may not help
+                var why = signIn.why() + (GoogleAccounts.LEGACY_CLIENT_ID.equals(form.get("client_id"))
+                        ? "; if that does not help, rebuild the instance's template, since an older agy cannot replace"
+                                + " a newer one's sign-in" : "");
+                warnOnce("Refusing a Google sign-in from " + describe(sourceAddress) + ": " + why + " (#2443)");
+                refuse(req.response(), 403, "forbidden", why);
                 return;
             }
             identified.accept(signIn.caller());
             // agy's exchange from an instance on a Google account is kept here or refused, never
             // relayed: relayed, Google's real tokens would land in the guest, which is what the
             // account exists to prevent. A shape this release of isx does not know is refused.
-            if (!form.keySet().equals(EXCHANGE_KEYS) || !AGY_REDIRECT_URI.equals(form.get("redirect_uri"))) {
+            if (!isKeptExchange(form) || !AGY_REDIRECT_URI.equals(form.get("redirect_uri"))) {
                 warnOnce("Refusing a Google sign-in from " + describe(sourceAddress)
                         + ": not the code exchange isx recognises, and the instance's gemini account is a Google one (#2443)");
                 refuse(req.response(), 400, "invalid_request", "unrecognised code exchange");
@@ -502,7 +580,7 @@ final class GoogleAuthRoute {
                 refuse(req.response(), 400, "invalid_request", problem);
                 return;
             }
-            exchange(req, body, account, signIn.instance(), signIn.address(), signIn.caller().incarnation());
+            exchange(req, body, form.get("client_id"), account, signIn.instance(), signIn.address(), signIn.caller().incarnation());
         });
     }
 
@@ -525,7 +603,8 @@ final class GoogleAuthRoute {
      * sign-in is its own. At an address it does not name, where a proof alone may identify (macOS):
      * the one instance that proved itself and was told to sign in within
      * {@link #SIGN_IN_WINDOW_MILLIS} (agy's first request on a seeded token file is a refresh with
-     * the proof, refused with {@link #NOT_SIGNED_IN} when the account has no session). No such
+     * the proof, refused with {@link #NOT_SIGNED_IN} when the account has no session, or with
+     * {@link #OLDER_SESSION} when agy's older client signed in and this agy is the newer one). No such
      * instance, or several, is a refusal, never a relay: a relayed exchange would put Google's real
      * tokens into whichever instance sent it, and on macOS the proxy cannot tell which one that was.
      */
@@ -558,7 +637,7 @@ final class GoogleAuthRoute {
         return asked.getFirst();
     }
 
-    /** {@code binding}'s instance proved itself and its account has no session: a sign-in from it may follow. */
+    /** {@code binding}'s instance proved itself and its account has no session its agy can use: a sign-in from it may follow. */
     private void toldToSignIn(Binding binding) {
         var now = System.currentTimeMillis();
         signingIn.values().removeIf(s -> s.expiresAt() < now);
@@ -567,30 +646,48 @@ final class GoogleAuthRoute {
     }
 
     /** Sends agy's exchange to Google as it came, keeps the answer as {@code account}'s session, and answers with placeholders. */
-    private void exchange(HttpServerRequest req, Buffer body, String account, String instance, String address, String incarnation) {
+    private void exchange(HttpServerRequest req, Buffer body, String clientId, String account, String instance, String address, String incarnation) {
         var resp = req.response();
         send(req, body).compose(answer -> vertx.executeBlocking(() -> {
             if (answer.status() != 200) return answer;
             var tokens = Jjq.parseForeign(answer.body().getBytes(), "Google's token answer");
-            var issued = sessionTokens(tokens, null);
+            var issued = sessionTokens(tokens, null, clientId);
             if (issued == null) {
                 ProxyLog.warn("Google answered a sign-in for gemini account '" + account + "' without tokens");
                 return new Answer(502, Buffer.buffer(errorJson("server_error", "Google's answer held no tokens" + HINT)), List.of());
             }
+            var scope = tokens.pathText("scope", "");
+            // An answer that names no scope granted what was asked for (RFC 6749, 5.1), which for the older
+            // client, whose exchange names none, is the backend's token
+            var forBackend = scope.isEmpty() ? KEPT_CLIENTS.get(clientId).exchange().isEmpty()
+                    : scopeSet(scope).contains(CLOUD_PLATFORM);
             if (issued.refreshToken().isEmpty()) {
+                if (!forBackend) {
+                    // Nothing here can ever reach the backend: an earlier session that may still work is kept
+                    ProxyLog.warn("Google's sign-in for gemini account '" + account + "' came with no refresh token"
+                            + " and only names the user; no session was kept from it");
+                    return new Answer(502, Buffer.buffer(errorJson("server_error",
+                            "Google's answer held no refresh token; sign in again" + HINT)), List.of());
+                }
                 ProxyLog.warn("Google's sign-in for gemini account '" + account + "' came with no refresh token:"
                         + " the session ends when its access token expires");
             }
             var previous = store.read(account);
-            store.create(account, issued);
+            // Without cloud-platform the token only names the user (#3805): kept as expired, so agy's
+            // refresh goes upstream for the backend's token instead of being answered with this one
+            store.create(account, forBackend ? issued
+                    : new GoogleSessionStore.Tokens(issued.accessToken(), issued.refreshToken(), 0, issued.email(), clientId));
             if (previous != null) forgetSession(previous);
             ProxyLog.info("Kept a Google sign-in" + (issued.email().isEmpty() ? "" : " as " + issued.email())
                     + " as gemini account '" + account + "'" + (previous == null ? "" : ", replacing its earlier session"));
             proxy.clearAuthErrorStartingWith(authErrorPrefix(account));
-            signingIn.remove(instance);
+            // Every window on the account, not this instance's alone: another's, left from before this
+            // sign-in, would let an older agy replace the session just kept (#3819)
+            signingIn.values().removeIf(s -> s.account().equals(account));
+            // A refusal before this sign-in must not hold back the refresh that brings the backend's token
+            lastRefusedRequest.remove(instance);
             var digest = mint(account, instance, address, incarnation);
-            return new Answer(200, Buffer.buffer(GooglePlaceholders.tokenResponse(issued, digest,
-                    tokens.pathText("scope", ""))), List.of());
+            return new Answer(200, Buffer.buffer(GooglePlaceholders.tokenResponse(issued, digest, scope)), List.of());
         }, false)).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("Google sign-in failed: " + ar.cause().getMessage());
@@ -639,17 +736,19 @@ final class GoogleAuthRoute {
 
     /**
      * The session tokens Google's token answer {@code tokens} names, on top of {@code current}
-     * for a refresh (which keeps its refresh token and email where the answer names none); null
-     * when the answer holds no access token.
+     * for a refresh (which keeps its refresh token and email where the answer names none, and its
+     * client); null when the answer holds no access token.
+     *
+     * @param clientId the client that signed in; read only without {@code current}
      */
-    static GoogleSessionStore.Tokens sessionTokens(JqValue tokens, GoogleSessionStore.Tokens current) {
+    static GoogleSessionStore.Tokens sessionTokens(JqValue tokens, GoogleSessionStore.Tokens current, String clientId) {
         var access = tokens.pathText("access_token", "");
         if (access.isEmpty()) return null;
         var expiresIn = tokens.path("expires_in").asLong(0);
         var expiry = System.currentTimeMillis() / 1000 + Math.max(0, expiresIn);
         var email = GooglePlaceholders.emailOf(tokens.pathText("id_token", ""));
         var refresh = tokens.pathText("refresh_token", "");
-        return current == null ? new GoogleSessionStore.Tokens(access, refresh, expiry, email)
+        return current == null ? new GoogleSessionStore.Tokens(access, refresh, expiry, email, clientId)
                 : current.refreshed(access, refresh, expiry, email);
     }
 
@@ -709,6 +808,15 @@ final class GoogleAuthRoute {
             "this gemini account has no Google session yet; run agy in the instance and sign in";
     private static final String REQUEST_REFUSED = "Google refused the refresh request this instance sent, and isx kept"
             + " the account's session; if it happens again, update agy in the instance";
+    private static final String NOT_REFRESHED =
+            "this gemini account just signed in, and its session has no token for this request until agy refreshes it";
+    private static final String OLDER_SESSION =
+            "an older version of agy signed this gemini account in, and only that version can renew the session;"
+                    + " run agy in the instance and sign in again";
+    /** Also fits a current agy under an older template's login script, which makes it refresh as the older client. */
+    private static final String REBUILD_TEMPLATE =
+            "a newer version of agy signed this gemini account in, and this instance cannot renew that session;"
+                    + " rebuild the instance's template with 'isx build' and branch a new instance from it";
     private static final String NOT_NOW = "Google could not refresh the session just now; try again shortly";
 
     /** A recognised refresh from a caller that proved it may make it. */
@@ -732,8 +840,8 @@ final class GoogleAuthRoute {
     }
 
     /** What a refresh from {@code binding}'s caller gets, going by {@code session} as it was just read; null for none. */
-    private Future<Refreshed> refreshed(HttpServerRequest req, Map<String, String> form, Binding binding,
-                                        SessionStore.Session<GoogleSessionStore.Tokens> session) {
+    Future<Refreshed> refreshed(HttpServerRequest req, Map<String, String> form, Binding binding,
+                                SessionStore.Session<GoogleSessionStore.Tokens> session) {
         if (session == null) {
             toldToSignIn(binding);
             return Future.succeededFuture(Refreshed.refused(401, "invalid_grant", NOT_SIGNED_IN));
@@ -750,6 +858,24 @@ final class GoogleAuthRoute {
             // Joined only, never started here: a refresh that ended since leaves the throttle to decide
             var running = refreshes.joinRunning(tokenKey);
             if (running != null) return unlessAnothers(running, req, form, binding);
+        }
+        if (!session.tokens().clientId().equals(form.get("client_id"))) {
+            // Google would refuse it, and that refusal would read as the end of a session that still works
+            if (usable) return Future.succeededFuture(Refreshed.ok(session));
+            return currentSession(binding.account()).compose(now -> {
+                // Its own client may have renewed it, or a sign-in replaced it, since it was read
+                if (now == null || !tokenKey(now).equals(tokenKey)) return refreshed(req, form, binding, now);
+                // Or its own client may have started to renew it during that read
+                var renewing = refreshes.joinRunning(tokenKey);
+                if (renewing != null) return unlessAnothers(renewing, req, form, binding);
+                // agy refreshes with nobody asking, so an older one left running must not open the
+                // sign-in window on a newer one's session, which still works (#3805)
+                if (GoogleAccounts.LEGACY_CLIENT_ID.equals(form.get("client_id"))) {
+                    return Future.succeededFuture(Refreshed.refused(401, "invalid_grant", REBUILD_TEMPLATE));
+                }
+                toldToSignIn(binding);
+                return Future.succeededFuture(Refreshed.refused(401, "invalid_grant", OLDER_SESSION));
+            });
         }
         var waitMillis = Math.max(waitMillis(lastUpstream.get(key)), waitMillis(lastRefusedRequest.get(binding.instance())));
         if (waitMillis > 0) {
@@ -782,7 +908,10 @@ final class GoogleAuthRoute {
         return last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
     }
 
-    /** One refresh of {@code session} upstream, with the guest's form as its template and the real refresh token in it. */
+    /**
+     * One refresh of {@code session} upstream, with the guest's form as its template, and in it the real
+     * refresh token and every scope the client's refreshes may name.
+     */
     private Future<Refreshed> upstreamRefresh(HttpServerRequest req, SessionStore.Session<GoogleSessionStore.Tokens> session,
                                               Map<String, String> guestForm, String instance) {
         var key = sessionKey(session);
@@ -792,6 +921,8 @@ final class GoogleAuthRoute {
             lastUpstream.put(key, System.currentTimeMillis());
             var substituted = new LinkedHashMap<>(guestForm);
             substituted.put("refresh_token", session.tokens().refreshToken());
+            // Its set was checked to be one of the client's own (isKeptRefresh)
+            if (guestForm.containsKey("scope")) substituted.put("scope", KEPT_CLIENTS.get(guestForm.get("client_id")).upstreamScope());
             var body = Buffer.buffer(encodeForm(substituted));
             return send(req, body)
                     .compose(answer -> vertx.executeBlocking(() -> settle(session, answer, req, instance), false),
@@ -852,7 +983,7 @@ final class GoogleAuthRoute {
         } catch (RuntimeException e) {
             tokens = JqValues.parse("{}");
         }
-        var refreshed = sessionTokens(tokens, session.tokens());
+        var refreshed = sessionTokens(tokens, session.tokens(), session.tokens().clientId());
         if (refreshed == null) {
             store.abandonRefresh(session);
             ProxyLog.warn("Google refresh for gemini account '" + session.account() + "' answered without tokens");
