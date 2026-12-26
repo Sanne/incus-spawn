@@ -5,7 +5,6 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
-import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -139,18 +138,12 @@ public class ListCommand extends BaseCommand {
     }
 
     /**
-     * A running instance without an address stamp (one branched before isx assigned addresses, on
-     * DHCP) is asked for the address it holds. An airgapped one has no network card to ask about.
+     * The instance with the address it holds, when it has no address stamp ({@link IncusClient#ipv4Of}).
      * One that does not answer is listed without an address: the rest of the listing is already read.
      */
     private static InstanceInfo withLiveAddressIfUnstamped(IncusClient incus, InstanceInfo instance) {
-        // Any other status can hold an address: a Frozen guest is paused, and Incus reports a
-        // running guest that announced itself ready over /dev/incus as Ready
-        var up = !"Stopped".equalsIgnoreCase(instance.status());
-        if (!up || !instance.ipv4().isEmpty() || NetworkMode.isAirgapped(instance.metadata())) return instance;
         try {
-            var live = incus.getContainerIpv4(instance.name());
-            return live == null ? instance : instance.withIpv4(live);
+            return instance.withIpv4(incus.ipv4Of(instance.name(), instance.metadata()));
         } catch (IncusException e) {
             // Aside: a plain warning ends with a blank line on stdout, an empty record to a script
             BuildOutput.warnAside(TerminalText.format("The list shows no address for %s, since Incus did not say which one it has: %s",

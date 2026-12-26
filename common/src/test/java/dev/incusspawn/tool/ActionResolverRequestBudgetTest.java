@@ -11,6 +11,8 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.TempHome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
@@ -80,14 +82,15 @@ class ActionResolverRequestBudgetTest {
                 "a clone's tools are the ones it was built with");
     }
 
-    @Test
-    void aFrozenInstanceWithoutAStampReportsTheAddressItHolds() {
-        // Paused, not stopped: the guest keeps its network, so /state still has the address.
+    @ParameterizedTest
+    @ValueSource(strings = {"Frozen", "Ready"})
+    void anInstanceWithoutAStampReportsTheAddressItHolds(String status) {
+        // Frozen is paused and Ready is running, so the guest has its network and /state the address.
         var daemon = new FakeIncusDaemon()
-                .instance(NAME, "container", "Frozen", Map.of())
+                .instance(NAME, "container", status, Map.of())
                 .ipFiltering(NAME, "true");
         var context = runContext(resolver(daemon), NAME);
-        assertBudget(2, daemon, "isx run's context (frozen, no stamp)");
+        assertBudget(2, daemon, "isx run's context (" + status + ", no stamp)");
         assertEquals("GET /1.0/instances/" + NAME + "/state", daemon.requests().get(1));
         assertEquals("10.166.11.20", context.ipv4(), "the address the guest holds");
     }
