@@ -171,12 +171,12 @@ On a host that cannot enforce filtering the start drops it and warns, as for a b
 
 **An isx that exits part way removes the copy (#3620).**
 Ctrl+C, a SIGTERM and a closed terminal end the JVM without running a `finally`, so the copy used to keep running with valid proofs, under a name that listings hide.
-An exit hook (`WorkingCopy`) now revokes the proofs, signals the proxy, force-stops the copy and deletes it, for both updates and for `isx project create`.
+An exit hook (`WorkingCopy`, on `RemovedAtExit`) now revokes the proofs, signals the proxy, force-stops the copy and deletes it, for both updates and for `isx project create`.
 Unlike an interrupted `isx build`, whose instance is kept as a failed build, nothing is kept for inspection: a failed update or create already deletes its copy.
 The hook runs beside the thread doing the work, so it waits for a copy request under way, and repeats its steps when a grant or a start of that thread undid one.
 It touches only an instance with the `created_at` of the copy that isx made.
 The swap first takes the copy from the hook, inside the template's lock, since from then on the copy may be the only template there is.
-The exit waits 30 seconds at most (`WorkingCopy.LIMIT`), so that a wedged Incus cannot hold it; isx then says that the copy may still be running, and how to delete it.
+The exit waits 30 seconds at most (`RemovedAtExit.LIMIT`), so that a wedged Incus cannot hold it; isx then says that the copy may still be running, and how to delete it.
 A SIGKILL or a power cut runs no hook: what it leaves stays until the next build, update or project create of that template.
 
 A build container is refused host routes by its `untrusted-lineage` stamp, but a stamp on a template would refuse every branch of it too, since the registry asks each caller's ancestors.
