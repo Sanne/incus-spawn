@@ -31,6 +31,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 /**
  * The one way isx writes and reads a file of its own on the host (#3114, design/host-files.md).
@@ -595,6 +596,12 @@ public final class HostFile {
          */
         void treeGivingOwnerWrite(Collection<Path> keep) throws Failure;
 
+        /**
+         * As {@link #treeGivingOwnerWrite}, also leaving each file that {@code leave} accepts and
+         * the directories that lead to it, one made while the delete runs included (#3702).
+         */
+        void treeLeaving(Collection<Path> keep, BiPredicate<Path, BasicFileAttributes> leave) throws Failure;
+
         /** As {@link #treeGivingOwnerWrite}, keeping nothing, a failure ignored: for a staging tree unpacked from an archive. */
         default void treeQuietlyGivingOwnerWrite() {
             try {
@@ -768,19 +775,27 @@ public final class HostFile {
 
         @Override
         public void tree(Collection<Path> keep) throws Failure {
-            tree(keep, false);
+            tree(() -> dev.incusspawn.FileTrees.delete(path, keep));
         }
 
         @Override
         public void treeGivingOwnerWrite(Collection<Path> keep) throws Failure {
-            tree(keep, true);
+            tree(() -> dev.incusspawn.FileTrees.deleteGivingOwnerWrite(path, keep));
         }
 
-        private void tree(Collection<Path> keep, boolean ownerWrite) throws Failure {
+        @Override
+        public void treeLeaving(Collection<Path> keep, BiPredicate<Path, BasicFileAttributes> leave) throws Failure {
+            tree(() -> dev.incusspawn.FileTrees.deleteGivingOwnerWrite(path, keep, leave));
+        }
+
+        private interface TreeDelete {
+            void run() throws IOException;
+        }
+
+        private void tree(TreeDelete delete) throws Failure {
             if (!allowed()) return;
             try {
-                if (ownerWrite) dev.incusspawn.FileTrees.deleteGivingOwnerWrite(path, keep);
-                else dev.incusspawn.FileTrees.delete(path, keep);
+                delete.run();
             } catch (IOException e) {
                 var file = e instanceof FileSystemException fs && fs.getFile() != null ? Path.of(fs.getFile()) : path;
                 throw failure("delete", file, e);

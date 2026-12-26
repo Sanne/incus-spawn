@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 /** Recursive file-tree operations. */
 public final class FileTrees {
@@ -38,7 +39,7 @@ public final class FileTrees {
      * way {@code root} is: absolute and normalized.
      */
     public static void delete(Path root, Collection<Path> keep) throws IOException {
-        delete(root, keep, false);
+        delete(root, keep, false, LEAVE_NONE);
     }
 
     /**
@@ -60,10 +61,24 @@ public final class FileTrees {
      * one of {@code keep} or one leading to it, keeps its mode.
      */
     public static void deleteGivingOwnerWrite(Path root, Collection<Path> keep) throws IOException {
-        delete(root, keep, true);
+        delete(root, keep, true, LEAVE_NONE);
     }
 
-    private static void delete(Path root, Collection<Path> keep, boolean ownerWrite) throws IOException {
+    /**
+     * {@link #deleteGivingOwnerWrite}, also leaving each file that {@code leave} accepts when the
+     * delete reaches it, and the directories that lead to it: one made since {@code keep} was
+     * listed stays too.
+     */
+    public static void deleteGivingOwnerWrite(Path root, Collection<Path> keep,
+                                              BiPredicate<Path, BasicFileAttributes> leave) throws IOException {
+        delete(root, new ArrayList<>(keep), true, leave);
+    }
+
+    private static final BiPredicate<Path, BasicFileAttributes> LEAVE_NONE = (file, attrs) -> false;
+
+    /** Adds what {@code leave} accepts to {@code keep}, which is then a list of the caller's own. */
+    private static void delete(Path root, Collection<Path> keep, boolean ownerWrite,
+                               BiPredicate<Path, BasicFileAttributes> leave) throws IOException {
         if (keep.contains(root)) return;
         if (Files.isSymbolicLink(root)) {
             // The link goes, whatever it points to stays
@@ -82,7 +97,9 @@ public final class FileTrees {
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (!keep.contains(file)) deleteOrRecord(file, failures);
+                if (keep.contains(file)) return FileVisitResult.CONTINUE;
+                if (leave.test(file, attrs)) keep.add(file);
+                else deleteOrRecord(file, failures);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -93,7 +110,7 @@ public final class FileTrees {
                 if (ownerWrite && Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)
                         && !leadsToAny(file, keep) && giveOwnerAccess(file)) {
                     try {
-                        delete(file, keep, true);
+                        delete(file, keep, true, leave);
                     } catch (IOException e) {
                         failures.add(e);
                     }

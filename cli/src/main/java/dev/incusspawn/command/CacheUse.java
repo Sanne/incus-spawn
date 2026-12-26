@@ -8,33 +8,15 @@ import dev.incusspawn.util.HostLock;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 
 /**
- * What other isx processes have in the cache directory, for the commands that delete it (#3616):
- * the lock files, which always stay, and the work under way, which such a command refuses to
- * delete under.
+ * The work other isx processes have under way in the cache directory, which a command that deletes
+ * the cache refuses to delete under (#3616). The lock files stay either way ({@link LockFiles}).
  */
 final class CacheUse {
 
     private CacheUse() {}
-
-    /**
-     * Where the lock files in {@code dirs} are. A lock file deleted while a process holds it lets
-     * the next one lock a new file of the same name, and both go on as if each held the lock alone.
-     * Those that are not there yet are named too: a process may make and hold one during the delete.
-     * So the directories leading to them stay, empty.
-     */
-    static List<Path> lockFiles(Collection<Path> dirs) {
-        if (!dirs.contains(Environment.cacheDir())) return List.of();
-        var locks = new ArrayList<Path>();
-        locks.add(Environment.lockDir());
-        locks.add(DownloadCache.lockDir());
-        locks.addAll(GitPreparation.lockFiles());
-        return locks;
-    }
 
     /** What isx is doing with the cache right now, worded to follow "isx is ", or null when nothing. */
     static String current() throws IOException {

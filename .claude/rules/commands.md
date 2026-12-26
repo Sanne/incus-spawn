@@ -160,8 +160,9 @@ A caller about to delete the disks stops with `stopToDelete()`, which does not w
 A stop that failed exits 1 with or without the flag; exit 4 is opt-in so `isx vm stop && ...` keeps working.
 
 **Emptying the cache keeps the lock files and refuses while it is in use (#3616).**
-A command that deletes `Environment.cacheDir()` keeps `CacheUse.lockFiles` and calls `CacheUse.refuseWhileInUse` before its question and again after the answer.
-A new `HostLock` in the cache directory lives under `Environment.lockDir()` or is added to `CacheUse.lockFiles` (design/instances.md "Emptying the cache while isx works in it").
+A command that deletes one of isx's directories keeps `LockFiles.in` and deletes with `LockFiles.deleteAround`, never with `HostFile.delete` itself (#3702).
+One that deletes `Environment.cacheDir()` also calls `CacheUse.refuseWhileInUse` before its question and again after the answer.
+A new `HostLock` in the cache directory lives under `Environment.lockDir()` or is added to `LockFiles.in`; in the state and config directories its name is enough (design/instances.md "Lock files outside the cache").
 Directly in `Environment.lockDir()` its name starts with a dot, or an instance of that name would share the lock; `HostLock` refuses any other (design/derived-names.md "Names isx fixes and names a person gives").
 
 **Removing isx's directories never takes what a person wrote (#2666).**

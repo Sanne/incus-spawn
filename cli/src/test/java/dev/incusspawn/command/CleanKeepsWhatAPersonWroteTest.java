@@ -89,6 +89,22 @@ class CleanKeepsWhatAPersonWroteTest {
         assertTrue(entries.stream().noneMatch(e -> e.contains("incus-spawn-templates")), entries.toString());
     }
 
+    /** #3702: restored with the umask's mode instead, a sign-in's directory is one isx refuses to read a session in. */
+    @Test
+    void theArchiveHoldsTheDirectoryOfASignInWhoseLockFileStays() throws Exception {
+        var account = Files.createDirectories(config().resolve("openai/default"));
+        Files.writeString(account.resolve("session.json"), "{}");
+        Files.createFile(account.resolve("lock"));
+
+        var out = cleanConfig(false, false);
+
+        assertTrue(Files.exists(account.resolve("lock")), out);
+        assertFalse(Files.exists(account.resolve("session.json")), out);
+        var entries = entries(IsolatedHome.backups().getFirst());
+        assertTrue(entries.contains("incus-spawn/openai/default/"), entries.toString());
+        assertTrue(entries.contains("incus-spawn/openai/default/session.json"), entries.toString());
+    }
+
     @Test
     void aSecondCleanStillKeepsTheCheckoutWithNoConfigLeftToNameIt() throws Exception {
         var checkout = seedWithCheckout();

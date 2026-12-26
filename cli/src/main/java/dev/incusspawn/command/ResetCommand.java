@@ -7,7 +7,6 @@ import dev.incusspawn.lifecycle.ProxyOnlyAcl;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
@@ -81,7 +80,7 @@ public class ResetCommand extends BaseCommand {
         // What a person wrote in them stays, and the rest of the config directory is archived first (#2666)
         var kept = KeptPaths.in(hostDirs);
         var keep = new ArrayList<>(KeptPaths.paths(kept));
-        keep.addAll(CacheUse.lockFiles(hostDirs));
+        keep.addAll(LockFiles.in(hostDirs));
         var hostDirInfos = CleanCommand.collectInfo(hostDirs, keep);
         // Planned before the plan is shown, so a directory that cannot take it stops the reset unasked
         var archive = noBackup || hostDirInfos.isEmpty() ? null : ConfigBackup.plan(hostDirs, keep);
@@ -259,7 +258,7 @@ public class ResetCommand extends BaseCommand {
                         }
                         BuildOutput.stepStart(format("Deleting %s", line(info.path())));
                         try {
-                            HostFile.delete(info.path()).insideOwnDirectory().treeGivingOwnerWrite(keepNow);
+                            LockFiles.deleteAround(info.path(), keepNow);
                             BuildOutput.stepDone();
                         } catch (Exception e) {
                             BuildOutput.stepFail(lines(e.getMessage()));

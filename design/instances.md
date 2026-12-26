@@ -854,13 +854,27 @@ Dropping it any earlier would give the next thread a lock of its own for a file 
 The locks above are in the cache directory, which `isx clean cache`, `isx clean all` and `isx reset` delete.
 Deleting a lock file does not release its lock: the holder keeps a lock on a file nobody can find any more, and the next process locks a new file of the same name.
 A second build of a template then took the first one's `-rebuilding` instance for a leftover and deleted it.
-So these commands always leave the lock files and the directories they go in, and count a cache holding only them as clean (`CacheUse`).
+So these commands always leave the lock files and the directories they go in, and count a cache holding only them as clean (`LockFiles`).
 That holds for a lock directory that is not there yet too, since a build that starts during the delete makes it.
 They also refuse while a template's build lock, a Git preparation lease or a download's lock is held, since that work reads the files they delete.
 Skipping only the files in use was the alternative, but a build does not record which cached files it will still read.
 They ask before the question, so nobody answers in vain, and again after it, since it can stand for minutes.
 A build that starts during the delete itself is not held off, and may fail for a cached file that is gone; its locks still work, so it is run again.
 Holding it off would take a lock on the cache that every build, download and Git preparation shares, for a window of seconds.
+
+**Lock files outside the cache (#3702).**
+The state and config directories hold locks too: the proxy's, the VM's, a workshop session's, a sign-in session's, a rolling log's and the records of Rex, herdr and hc.
+`isx clean state`, `isx clean config`, `isx clean all` and `isx reset` leave those as well.
+#3616 had listed the cache's lock files, and a list is only as complete as the last person to add a lock made it.
+So there a lock file is known by what it is: an empty file named `lock` or ending in `.lock` (`HostLock.isLockFile`).
+`HostLock` refuses to lock a file of any other name, so a new lock is kept with nothing to remember.
+The delete checks each file when it reaches it, so a lock file made after the question stays too.
+The instances' zmx directories are left out: an instance writes in its own, and isx keeps no lock there.
+The cache keeps its list, since unpacked archives and Git repositories there hold empty `.lock` files of their own, and one left in a deleted Git snapshot would make it look like a snapshot still.
+Moving every lock under `Environment.lockDir()` was the alternative.
+It would leave one path to spare, but an isx from before the move and one from after it would not hold each other off, and a workshop session holds its lock for as long as its terminal is open.
+What this gives up: a person's own empty `.lock` file in those directories stays behind, and a clean or a reset leaves directories that hold nothing but lock files.
+When `~/.config/incus-spawn` is itself a symlink, a clean still removes the link, and with it the path to a `proxy.lock` that may be held.
 
 **Replacing a template that others copy from (#1212).**
 A rebuild (`isx build`, `isx project create`) builds under `<name>-rebuilding` and swaps it in only on success, so a failed rebuild keeps the previous template.

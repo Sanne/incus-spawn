@@ -19,7 +19,6 @@ import org.aesh.command.CommandResult;
 import org.aesh.command.option.Option;
 
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 
 import java.io.IOException;
@@ -205,7 +204,7 @@ public class CleanCommand extends BaseCommand {
      * As above, with {@code dnfCache} (if not null) listed and confirmed with the directories and
      * deleted before them: it is never deleted on an answer that kept them (#1627).
      *
-     * <p>The cache is not deleted while a build uses it, and its lock files always stay ({@link CacheUse}).
+     * <p>The cache is not deleted while a build uses it ({@link CacheUse}), and isx's lock files always stay ({@link LockFiles}).
      *
      * <p>What a person wrote in the directories stays ({@link KeptPaths}), and with {@code backup}
      * what is deleted from the config directory is first archived ({@link ConfigBackup}, #2666).
@@ -225,8 +224,8 @@ public class CleanCommand extends BaseCommand {
         kept.addAll(zmxInUse(dirs, incus));
         var keep = new java.util.LinkedHashSet<>(KeptPaths.paths(kept));
         if (holdsDisk && !deleteInstances) keep.add(disk);
-        // Not named as kept: a person has no use for them, and a cache holding only them is a clean one
-        keep.addAll(CacheUse.lockFiles(dirs));
+        // Not named as kept: a person has no use for them, and a directory holding only them is a clean one
+        keep.addAll(LockFiles.in(dirs));
         var infos = collectInfo(dirs, keep);
         if (infos.isEmpty() && dnfCache == null) {
             BuildOutput.step(format("Nothing to clean — no %s data found.", line(category)));
@@ -263,7 +262,7 @@ public class CleanCommand extends BaseCommand {
             if (dnfCache != null) dnfCache.delete();
             for (var info : infos) {
                 // A killed build's extraction beside the download cache may hold read-only directories
-                HostFile.delete(info.path).insideOwnDirectory().treeGivingOwnerWrite(keep);
+                LockFiles.deleteAround(info.path, keep);
             }
             if (!infos.isEmpty()) {
                 long total = infos.stream().mapToLong(i -> i.size).sum();
@@ -546,7 +545,9 @@ public class CleanCommand extends BaseCommand {
             // With only the DNF cache volume left, there is no configuration to warn about
             // Nor when the config directory holds only what a person keeps (#2666)
             var config = List.of(Environment.configDir());
-            boolean configGoes = !collectInfo(config, KeptPaths.paths(KeptPaths.in(config))).isEmpty();
+            var configKept = new ArrayList<>(KeptPaths.paths(KeptPaths.in(config)));
+            configKept.addAll(LockFiles.in(config));
+            boolean configGoes = !collectInfo(config, configKept).isEmpty();
             Runnable caveats = () -> {
                 if (configGoes) {
                     BuildOutput.warn("This includes your SSH keys, CA certificate, and configuration.",
