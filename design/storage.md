@@ -332,7 +332,7 @@ The instance listing it counts is read only when the hint shows, at most once a 
 `DiskHint` decides when: at most once per 24 hours, and again at once when the level rises.
 Its stamp, `~/.local/state/incus-spawn/disk-hint`, holds the time and the level; a stamp that cannot be read or written shows the hint again rather than silencing it.
 It shows only at a terminal, never under `--format`, never in `isx mcp` (whose `create_instance` keeps the refusal), and never with `disk-hint: false` in `config.yaml`.
-`isx list` does not show it, since a script's call there costs one request.
+`isx list` does not show it, since a script's call there would pay for a pool read it has no use for (design/terminal.md "Output for scripts").
 The TUI adds no line: its gauge, amber from the low level, names the Work tab beside `C:clean` from the hint level when the header has room.
 
 The pool's use is what Incus reports for it: on a loop-file pool the loop file's filesystem, on a subvolume pool the host's own filesystem, which other files fill too.
