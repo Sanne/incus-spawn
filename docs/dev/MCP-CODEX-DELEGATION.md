@@ -135,7 +135,7 @@ An image built before it falls back to `/etc/claude-code/CLAUDE.md`, then to the
 This avoids requiring Claude to be installed merely to explain the environment.
 
 Preserve Claude's `/<skill> <args>` translation.
-For Codex, render an instruction to use the named installed skill, including its resolved `~/.agents/skills/<name>/SKILL.md` path and the supplied arguments.
+For Codex, render an instruction to use the named installed skill, including its absolute `/home/agentuser/.agents/skills/<name>/SKILL.md` path and the supplied arguments.
 Validate the name and installed path before launch, and refuse a missing skill rather than silently treating it as plain prose.
 Claude-specific command namespaces are not automatically Codex skill names.
 

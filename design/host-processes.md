@@ -160,3 +160,29 @@ Any other reason Incus gives for a failed operation is not retried, since the co
 On Incus 7.8 each failed attach still costs its 30 s, so a build that hits one is that much slower.
 An exec with stdin that fails to attach is still a failure, now one that names its cause.
 On Incus before 7.8, a command that started in that narrow window is run a second time.
+
+## A guest file isx wrote is found by its absolute path
+
+Some scripts isx runs in a guest start from a login shell, and others, the probes, read no profile.
+A login profile, or the `env` of an agent's command, may change `HOME`, so two scripts that name one file through `$HOME` can look in two places.
+The one that reads then finds nothing, and takes that for "there is nothing".
+That was fixed one site at a time: a cancel that missed its command's pid file (#2471), and tasks the orphan sweep did not see (#3766).
+
+**A path isx chose is named from `/home/agentuser`, never through `$HOME` or `~`.**
+isx builds every instance with that home, and its clones, skills and agent settings are written there whatever a profile says.
+So `isx update-all` looks for the clones there, and `delegate` looks there for a skill (#3781).
+Two scripts that always run in the same kind of shell may share `$HOME`, as the run and the kill of `isx exec` do.
+
+**A path an agent chose follows the agent's own `HOME`.**
+A login script that edits an agent's settings, and the check that a task's conversation is still there, run in the shell the agent runs in, so `$HOME` is right there.
+
+**No gate holds this.**
+A gate would have to tell the two kinds of path apart, and in the text of a script they look the same.
+Most uses of `$HOME` are of the second kind, so its list of exempt files would be longer than what it guards.
+One definition of isx's own guest paths would not have prevented most of them either: the pid files' and the tasks' directories each had one already, and its value was wrong.
+
+**What it gives up.**
+`isx overview` and the TUI's Work tab look for the agents' sessions under `/home/agentuser`, so they do not find those of an agent whose profile moved `HOME`.
+The instance then shows `no sessions`, and never `untouched` once the event log saw a model call from it.
+Finding them needs either the login profile, which a probe never runs since it can hang, or a write on every way into an instance to record the shell's `HOME`.
+Such an agent also starts without the settings isx wrote for it, so moving `HOME` in a profile is not a setup isx supports.
