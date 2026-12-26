@@ -629,6 +629,30 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aProgramThatPutItsModesBackEndsWithNothingMoreWritten() throws Exception {
+        bar.setup(80, 24, true);
+        write(bar, "\033[?1049h\033[?1002;1003;1006h\033[?2004h\033[?25l\033[?1h");
+        write(bar, "\033[?1l\033[?25h\033[?2004l\033[?1006;1003l\033[?1049l");
+        bar.cleanup();
+        drained();
+        bar.sessionOver();
+        assertEquals("", drained());
+    }
+
+    @Test
+    void aProgramCutOffWithOnlyTheCursorHiddenIsPutBackOnTheScreenItDrewOn() throws Exception {
+        bar.setup(80, 24, true);
+        write(bar, "\033[?25l");
+        bar.cleanup();
+        drained();
+        bar.sessionOver();
+        assertEquals(ShellStatusBar.RESET_MODES + "\r\n\033[J", drained());
+        // Once: the terminal is the caller's again
+        bar.sessionOver();
+        assertEquals("", drained());
+    }
+
+    @Test
     void aBarWithNoEntryOfItsOwnAndNoActionsLeavesF12ToTheShell() {
         assertFalse(bar.interceptsF12());
         bar.setup(80, 24, true);

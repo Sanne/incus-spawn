@@ -516,6 +516,11 @@ The program in the guest is cut off and resets nothing, so `cleanup()` first wri
 A program that entered its full screen with mode 1049, as tmux and vim do, is left with 1049 too (`OutputBoundary.onSavedScreen`), which puts the cursor back where the person's own screen had it; without it what isx says next was written over the middle of that screen.
 Any other program is left with 1047, since 1049 would move the cursor to a position nobody saved.
 A reconnect keeps that knowledge, since the cut connection reset nothing on the host terminal and a reattach need not enter the full screen again.
+A program is cut off as well when its instance is stopped or destroyed from elsewhere, as an agent is whose workshop is ended in another terminal (#3599).
+The same reset is then written once no reconnect follows (`ShellStatusBar.sessionOver`), and only when `OutputBoundary` saw the program change a mode and not put it back, so a shell that ends by itself writes nothing more.
+The choice does not rest on the exit code, since a killed program and a shell that returned that code look alike.
+Between a dropped connection and its reconnect the modes stay as they are, because the program may still be running and would not set them again.
+What it gives up: a program that changed only the key encoding, which `OutputBoundary` does not follow, is not noticed.
 The entry is drawn before the tools' actions, so a narrow terminal cuts an action short and never the words that say whether the shell ends.
 The commands say which entry was taken in their closing lines (`ShellFarewell`), never that the shell ended, which a Disconnect of a session isx could not see does not do.
 No tool's action may take the key, nor the keys of the three entries below: `ShellMenu.ownEntryFor` names them for `ShellMenu.of`, which leaves such an action out with a warning, and for the validator.

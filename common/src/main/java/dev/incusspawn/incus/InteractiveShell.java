@@ -121,7 +121,7 @@ final class InteractiveShell {
 
             var clearScreen = clearsScreen(prep, inTmux);
             if (inTmux) tmuxRead.join();
-            reconnecting(() -> {
+            reconnecting(statusBar, () -> {
                 var size = IncusApi.terminalSize();
                 return incus.http().execPty(container, shellArgs, 0, 0, null, env, size[0], size[1], statusBar, clearScreen);
             }, InteractiveShell::pause, () -> System.nanoTime() / 1_000_000);
@@ -360,9 +360,19 @@ final class InteractiveShell {
      * {@link #MAX_RECONNECT_ATTEMPTS} times. A session that stayed up longer and then dropped is
      * a loss of its own, which starts the count again. Each loss is one warning, which a TUI
      * shell's log keeps; a retry is a note, so a flaky link does not fill the log with copies of
-     * one event. {@code clock} is in milliseconds.
+     * one event. {@code clock} is in milliseconds. Once no reconnect follows, however that came
+     * about, {@code statusBar} (null for none) puts the terminal back; before a reconnect it must
+     * not, since the program may still run, and draws on as if nothing happened.
      */
-    static void reconnecting(Connection connection, Pause pause, LongSupplier clock) {
+    static void reconnecting(ShellStatusBar statusBar, Connection connection, Pause pause, LongSupplier clock) {
+        try {
+            untilOver(connection, pause, clock);
+        } finally {
+            if (statusBar != null) statusBar.sessionOver();
+        }
+    }
+
+    private static void untilOver(Connection connection, Pause pause, LongSupplier clock) {
         int attempt = 0;
         while (true) {
             long started = clock.getAsLong();

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -110,6 +111,35 @@ class InteractiveShellTest {
     }
 
     /**
+     * An agent whose instance another isx destroys is cut off on its full screen with the mouse
+     * reporting (#3599): the terminal is put back once the session is over, and not when the
+     * connection only dropped, since the agent then goes on.
+     */
+    @Test
+    void anAgentCutOffLeavesTheTerminalAsItWasOnceNoReconnectFollows() {
+        var terminal = new ByteArrayOutputStream();
+        var bar = new ShellStatusBar("dev", terminal);
+        var lost = new ArrayDeque<>(List.of(true, false));
+        var atReconnect = new ArrayList<String>();
+        RecordingOutput.during(() -> InteractiveShell.reconnecting(bar, () -> {
+            bar.setup(80, 24, true);
+            // The reattach redraws without setting its modes again
+            var drawn = (lost.size() == 2 ? "\033[?1049h\033[?1000;1006h" : "") + "agent";
+            try {
+                bar.writeOutput(drawn.getBytes(StandardCharsets.US_ASCII), 0, drawn.length(), answer -> { });
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            bar.cleanup();
+            return lost.pop();
+        }, millis -> atReconnect.add(terminal.toString(StandardCharsets.US_ASCII)), () -> 0L));
+        assertEquals(1, atReconnect.size());
+        assertFalse(atReconnect.get(0).contains("\033[?1049l"), atReconnect.get(0));
+        var all = terminal.toString(StandardCharsets.US_ASCII);
+        assertTrue(all.endsWith(ShellStatusBar.RESET_MODES_SAVED_SCREEN + "\r\n\033[J"), all);
+    }
+
+    /**
      * A session that ran and then dropped is a loss of its own: each is a warning and waits the
      * first delay again, never a later retry of the one before (a second drop read "attempt 2",
      * and enough of them would overflow the delay).
@@ -119,7 +149,7 @@ class InteractiveShellTest {
         var lost = new ArrayDeque<>(List.of(true, true, true, false));
         var now = new long[1];
         var delays = new ArrayList<Long>();
-        var said = RecordingOutput.during(() -> InteractiveShell.reconnecting(() -> {
+        var said = RecordingOutput.during(() -> InteractiveShell.reconnecting(null, () -> {
             now[0] += 60_000; // a minute of work in the shell
             return lost.pop();
         }, delays::add, () -> now[0]));
@@ -135,7 +165,7 @@ class InteractiveShellTest {
     void aConnectionThatDropsAsSoonAsItComesBackIsGivenUp() {
         var delays = new ArrayList<Long>();
         var said = RecordingOutput.during(() -> assertThrows(IncusException.class,
-                () -> InteractiveShell.reconnecting(() -> true, delays::add, () -> 0L)));
+                () -> InteractiveShell.reconnecting(null, () -> true, delays::add, () -> 0L)));
         assertEquals(List.of(1000L, 2000L, 4000L, 8000L, 10_000L, 10_000L, 10_000L, 10_000L, 10_000L, 10_000L), delays);
         assertEquals(new Event(Kind.WARN, "The connection to the instance dropped. Reconnecting."), said.events().getFirst());
         assertEquals(new Event(Kind.NOTE, "Reconnecting, attempt 10 of 10"), said.events().getLast());
@@ -147,7 +177,7 @@ class InteractiveShellTest {
         var delays = new ArrayList<Long>();
         var failure = new IncusException("reconnect failed", new IOException("connection refused"));
         var said = RecordingOutput.during(() -> assertSame(failure, assertThrows(IncusException.class,
-                () -> InteractiveShell.reconnecting(() -> { throw failure; }, delays::add, () -> 0L))));
+                () -> InteractiveShell.reconnecting(null, () -> { throw failure; }, delays::add, () -> 0L))));
         assertEquals(List.of(1000L, 2000L, 4000L, 8000L, 10_000L, 10_000L, 10_000L, 10_000L, 10_000L, 10_000L), delays);
         var events = said.events();
         assertEquals(new Event(Kind.WARN, "The connection to the instance dropped. Reconnecting."), events.getFirst());

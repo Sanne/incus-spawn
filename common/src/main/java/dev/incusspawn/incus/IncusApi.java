@@ -1610,7 +1610,11 @@ class IncusApi {
                 });
                 var savedTerminal = readTerminalSettings();
                 var terminalHook = new Thread(() -> {
-                    if (statusBar != null) statusBar.cleanup();
+                    if (statusBar != null) {
+                        statusBar.cleanup();
+                        // isx itself is ending, so nothing reconnects
+                        statusBar.sessionOver();
+                    }
                     restoreTerminal(savedTerminal);
                 });
                 Runtime.getRuntime().addShutdownHook(terminalHook);
