@@ -2,9 +2,11 @@ package dev.incusspawn.command;
 
 import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.tui.InstanceDetailView;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -17,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 /**
  * {@code isx list} from the CLI (#1036): what each format prints, which instances it lists, and
@@ -425,22 +429,73 @@ class ListCommandOutputTest {
         // Whether a coordinator instance still holds its workers is read from the same listing.
         var mcp = mcpDaemon();
         list(cmd("json"), mcp);
-        assertEquals(List.of("GET /1.0/instances?recursion=2"), mcp.requests());
+        assertEquals(List.of("GET /1.0/instances?recursion=1"), mcp.requests());
     }
 
     @Test
     void listingFromTheCliReadsIncusOnce() {
-        // The listing a script may poll: one read, no pool probes, no per-instance reads. Names
-        // need no live state, so -q (which completion runs on every TAB) skips recursion=2.
+        // The listing a script may poll: one read, no pool probes, no per-instance reads, and at
+        // recursion=1, since recursion=2 has Incus gather every running instance's live state.
         // More is a latency regression; fewer is an improvement -- lower the budget.
         for (var format : new String[] {null, "plain", "json"}) {
             daemon.clearRequests();
             list(cmd(format));
-            assertEquals(List.of("GET /1.0/instances?recursion=2"), daemon.requests(), String.valueOf(format));
+            assertEquals(List.of("GET /1.0/instances?recursion=1"), daemon.requests(), String.valueOf(format));
         }
         daemon.clearRequests();
         list(quiet());
         assertEquals(List.of("GET /1.0/instances?recursion=1"), daemon.requests());
+    }
+
+    @Test
+    void onlyARunningInstanceWithoutAnAddressStampIsAskedForItsAddress() {
+        var clone = Map.of(Metadata.TYPE, Metadata.TYPE_CLONE);
+        var daemon = new FakeIncusDaemon()
+                .instance("old", "container", "Running", clone).dhcpAnswers("old", "10.166.11.77")
+                .instance("paused", "container", "Frozen", clone).dhcpAnswers("paused", "10.166.11.78")
+                .instance("ready", "container", "Ready", clone).dhcpAnswers("ready", "10.166.11.79")
+                .instance("off", "container", "Stopped", clone)
+                .instance("sealed", "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                        Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()))
+                .instance("stamped", "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                        Metadata.STATIC_IP, "10.166.11.20"));
+        assertEquals(List.of("old 10.166.11.77", "paused 10.166.11.78",
+                "ready 10.166.11.79", "off -", "sealed -", "stamped 10.166.11.20"),
+                list(cmd("plain"), daemon).lines().map(l -> l.split("\t")).map(f -> f[0] + " " + f[2]).toList());
+        assertEquals(List.of("GET /1.0/instances?recursion=1", "GET /1.0/instances/old/state",
+                "GET /1.0/instances/paused/state", "GET /1.0/instances/ready/state"), daemon.requests());
+
+        // Names show no address, and an instance filtered out is not shown at all
+        daemon.clearRequests();
+        list(quiet(), daemon);
+        var stopped = cmd("plain");
+        stopped.status = "stopped";
+        list(stopped, daemon);
+        assertEquals(List.of("GET /1.0/instances?recursion=1", "GET /1.0/instances?recursion=1"), daemon.requests());
+    }
+
+    @Test
+    void anInstanceThatDoesNotAnswerForItsAddressIsListedWithoutOne() {
+        // A state request past its time limit throws, unlike one Incus answers with an error
+        var clone = Map.of(Metadata.TYPE, Metadata.TYPE_CLONE);
+        var incus = spy(new FakeIncusDaemon()
+                .instance("answers", "container", "Running", clone).dhcpAnswers("answers", "10.166.11.77")
+                .instance("hangs", "container", "Running", clone).client());
+        doThrow(new IncusException("timed out")).when(incus).getContainerIpv4("hangs");
+        var bytes = new ByteArrayOutputStream();
+        var output = RecordingOutput.during(() -> {
+            try (var out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+                cmd("plain").printListing(incus, out, ZONE);
+            }
+        });
+        assertEquals(List.of("answers 10.166.11.77", "hangs -"), bytes.toString(StandardCharsets.UTF_8).lines()
+                .map(l -> l.split("\t")).map(f -> f[0] + " " + f[2]).toList());
+        // Aside, since a plain warning's closing blank line goes to stdout, among the records
+        assertEquals(List.of(), output.events(RecordingOutput.Kind.WARN));
+        var warnings = output.events(RecordingOutput.Kind.WARN_ASIDE);
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.getFirst().msg().contains("hangs"), warnings.getFirst().msg());
+        assertTrue(warnings.getFirst().msg().contains("timed out"), warnings.getFirst().msg());
     }
 
     /** A rex instance's URL over Tailscale (#3394), from what the proxy published: none without it. */

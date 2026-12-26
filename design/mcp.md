@@ -132,7 +132,7 @@ Every tool that names an instance checks the session's registry *and* the stamp 
 `isx list` and the TUI's instance details say which instances a session made, what for, and whether they are `held`, `orphaned` or `kept`, so a person can tell an agent's worker from their own instance before destroying or entering it.
 `McpStanding` decides the state with `list_instances`' rules (`Orphans.othersOf`, kept first), and a test holds the two together.
 It does not read anything beyond the listing it is given.
-A process session's liveness is a local `/proc` read, and a coordinator instance's is whether that instance is in the same listing with the same grant, so `isx list` still costs one request.
+A process session's liveness is a local `/proc` read, and a coordinator instance's is whether that instance is in the same listing with the same grant, so the state costs `isx list` no request of its own.
 The TUI shows it in the table's `OWNER` column, which appears only when some instance has an owner and the table is wide enough, and in the detail pane.
 An orphan a sweep stopped as dormant (#1028) is still `orphaned` there, as in `list_instances`; the detail pane says when it was stopped and that `dormant-grace-hours` in `mcp.yaml`, not the orphan grace, comes next.
 `isx list --format=plain|json` gains `mcp_state` and `mcp_purpose` at the end, and its table gains an `OWNER` column only when some instance has an owner, an `isx mcp` session or an external `--owner`.

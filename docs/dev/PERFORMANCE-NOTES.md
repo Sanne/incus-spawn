@@ -3375,3 +3375,19 @@ Each figure is the median of four interleaved rounds, with the range in brackets
 - **On this disk the ranges overlap**, so its rows show no regression rather than a gain.
 - The upstream answers at once, so a fill over a real network gains less.
 - These npm requests stored a `.shasum` alone; a tarball whose packument was fetched through the proxy also stores an `.etag`, one more flush that was under the lock.
+
+## What `isx list` asks Incus for (issue #3749)
+
+Measured 2026-12-26 in an isx instance (aarch64, 6 CPUs, kernel 7.3.9) on a nested Incus 6.23 with a btrfs pool.
+The containers run Alpine and are idle.
+Each cell is the median and the 95th percentile of 200 requests on one kept-alive connection to the daemon's socket, the three kinds taking turns.
+
+| Running containers | `instances?recursion=1` | `instances?recursion=2` | one instance's `/state` |
+|---|---|---|---|
+| 1 | 1.1 ms, 2.0 ms | 4.9 ms, 7.1 ms | 3.7 ms, 5.9 ms |
+| 4 | 1.3 ms, 3.2 ms | 8.7 ms, 17.2 ms | 3.3 ms, 8.0 ms |
+| 10 | 2.1 ms, 5.3 ms | 24.8 ms, 36.4 ms | 4.2 ms, 7.0 ms |
+
+- The whole `isx list --format=json` on the JVM went from a median of 172 ms to 158 ms, over 25 runs of each build in turn.
+- That was with eight containers running, one frozen and one stopped, and one of the running ones had no address stamp, so the new build made two requests.
+- Not measured: running or booting VMs, since the machine has no KVM, and the native binary.
