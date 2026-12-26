@@ -59,7 +59,7 @@ class WorkshopLaunchTest {
     WorkshopRepo.Checkout checkout;
     final List<String> branched = new ArrayList<>();
     final List<String> attached = new ArrayList<>();
-    final List<String> destroyed = new ArrayList<>();
+    final List<String> destroyed = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** The clone directories trusted in the agents' settings. */
     final List<String> trusted = new ArrayList<>();
     /** What each guest script run as the agent was, with what it read on stdin. */
@@ -109,6 +109,10 @@ class WorkshopLaunchTest {
     String renamedTo;
     /** What another terminal does while the instance is branched. */
     Agent whileBranching = session -> { };
+    /** What happens on the host while Incus copies the template. */
+    Runnable whileCopying = () -> { };
+    /** What happens on the host while a guest script runs. */
+    Runnable whileInGuest = () -> { };
     /** Whether each review offered the return to the workshop. */
     final List<Boolean> reviewsOfferingReturn = new ArrayList<>();
     /** The templates the launcher built, and the tools and VM-ness each build gives. */
@@ -177,15 +181,20 @@ class WorkshopLaunchTest {
             }
             @Override boolean branch(InstanceName source, InstanceName instance, String session, String target) {
                 branched.add(source + " -> " + instance);
-                try {
-                    whileBranching.run(session);
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
+                branching(copied -> {
+                    try {
+                        whileCopying.run();
+                        copied.run();
+                        whileBranching.run(session);
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
                 return branches;
             }
             @Override String runAsAgent(String instance, String script, InputStream stdin, Duration limit) {
                 scripts.add(script);
+                whileInGuest.run();
                 if (script.contains("BUILD_FAILURE-")) {
                     steps.add("report");
                     if (reportThrows != null) throw reportThrows;
@@ -212,6 +221,7 @@ class WorkshopLaunchTest {
             }
             @Override boolean attach(InstanceName instance, String command) {
                 steps.add("attach");
+                if (attached.size() + 1 != attachFailsAt) setupOver();
                 attached.add(command);
                 if (attached.size() == attachFailsAt) return false;
                 try {
@@ -253,6 +263,9 @@ class WorkshopLaunchTest {
             @Override boolean destroy(String instance) {
                 destroyed.add(instance);
                 return true;
+            }
+            @Override boolean destroyUnused(String instance, String session) {
+                return destroy(instance);
             }
             @Override Iterable<ToolSetup> toolSetups() { return List.of(); }
             @Override void trustClone(String instance, WorkshopRepo.Choice handed) { trusted.add(handed.dir()); }
@@ -2275,5 +2288,123 @@ class WorkshopLaunchTest {
 
         assertEquals(1, run.exit());
         assertFalse(run.text().contains("What should isx do with the report?"), run.text());
+    }
+
+    // ── an exit while the workshop is set up (#3603) ─────────────────────────
+
+    /** Runs a workshop whose exit hook is recorded, not the JVM's; 130 when it stopped because isx exits. */
+    private Run interrupted(String name, java.util.function.Consumer<Thread> onHook, String... answers) throws Exception {
+        var real = RemovedAtExit.exitHooks;
+        RemovedAtExit.exitHooks = onHook::accept;
+        try {
+            return transcript(name, "", launch -> {
+                try {
+                    return launch.run(options());
+                } catch (RemovedAtExit.Exiting exiting) {
+                    return 130;
+                }
+            }, answers);
+        } finally {
+            RemovedAtExit.exitHooks = real;
+        }
+    }
+
+    private static void exit(Thread hook) {
+        hook.start();
+        try {
+            assertTrue(hook.join(Duration.ofSeconds(20)), "the hook did not end");
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void assertRemovedAndSaid(Run run) throws IOException {
+        assertEquals(130, run.exit());
+        assertEquals(List.of(), store.listSessions());
+        assertEquals(List.of(), attached);
+        assertTrue(run.text().contains("Interrupted before the agent started."), run.text());
+        assertTrue(run.text().contains("Workshop ended"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+    }
+
+    private static void await(String what, dev.incusspawn.util.Eventually.Condition condition) {
+        try {
+            dev.incusspawn.util.Eventually.await(what, condition);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** An instance deleted while Incus copies it can be left in a state Incus no longer deletes. */
+    @Test
+    void anExitDuringTheCopyDestroysTheInstanceOnlyOnceItIsCopied() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        var destroyedWhileCopying = new ArrayList<String>();
+        whileCopying = () -> {
+            hooks.getFirst().start();
+            await("the hook waits for the removal", () -> hooks.getFirst().getState() == Thread.State.TIMED_WAITING);
+            await("the removal waits for the copy", () -> Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(t -> t.getName().equals("isx-workshop-setup-removal") && t.getState() == Thread.State.TIMED_WAITING));
+            destroyedWhileCopying.addAll(destroyed);
+        };
+        whileBranching = session -> fail("the branch went on after the copy");
+
+        var run = interrupted("100-exit-while-copying", hooks::add);
+
+        assertRemovedAndSaid(run);
+        assertEquals(List.of(), destroyedWhileCopying);
+        assertEquals(1, destroyed.size(), destroyed.toString());
+    }
+
+    @Test
+    void anExitWhileTheInstanceStartsDoesNotWaitForTheStart() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        whileBranching = session -> {
+            hooks.getFirst().start();
+            await("the hook destroys the instance", () -> !destroyed.isEmpty());
+        };
+
+        assertRemovedAndSaid(interrupted("104-exit-while-starting", hooks::add));
+    }
+
+    @Test
+    void anExitWhileTheInstanceIsReadiedDestroysItAndEndsTheSession() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        whileInGuest = () -> exit(hooks.getFirst());
+
+        var run = interrupted("101-exit-while-readying", hooks::add);
+
+        assertRemovedAndSaid(run);
+        assertEquals(1, destroyed.size(), destroyed.toString());
+    }
+
+    @Test
+    void anExitOnceTheAgentIsOpenLeavesItsInstanceAndItsSession() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        agent = session -> exit(hooks.getFirst());
+
+        var run = interrupted("102-exit-with-the-agent-open", hooks::add, "2");
+
+        assertEquals(0, run.exit());
+        assertEquals(List.of(), destroyed);
+        assertEquals(1, store.listSessions().size());
+    }
+
+    @Test
+    void onlyAnInstanceHoldingTheSessionIsDestroyedAsUnused() {
+        var session = Metadata.newWorkshopSession();
+        var client = new FakeIncusDaemon()
+                .container("own", Map.of(Metadata.WORKSHOP_SESSION, session))
+                .container("another", Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession())).client();
+        var launch = new WorkshopLaunch(store, null) {
+            @Override IncusClient incus() { return client; }
+            @Override boolean destroy(String instance) { return !destroyed.add(instance); }
+        };
+
+        assertTrue(launch.destroyUnused("missing", session));
+        assertTrue(launch.destroyUnused("another", session));
+        assertEquals(List.of(), destroyed);
+        assertFalse(launch.destroyUnused("own", session), "a destroy that failed leaves it");
+        assertEquals(List.of("own"), destroyed);
     }
 }

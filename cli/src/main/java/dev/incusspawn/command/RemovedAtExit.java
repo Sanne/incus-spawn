@@ -29,6 +29,13 @@ abstract class RemovedAtExit implements AutoCloseable {
         void add(Thread hook);
     }
 
+    /** That isx is exiting, so the work stops: nothing went wrong, and the hook has said what it does. */
+    static final class Exiting extends IllegalStateException {
+        Exiting() {
+            super("isx is exiting");
+        }
+    }
+
     static ExitHooks exitHooks = hook -> Runtime.getRuntime().addShutdownHook(hook);
 
     /** What is removed, as the last warning names it. */
@@ -83,7 +90,7 @@ abstract class RemovedAtExit implements AutoCloseable {
     /**
      * Takes the thing from the hook, for the work to go on with.
      *
-     * @throws IllegalStateException if isx is exiting: the hook removes it
+     * @throws Exiting if isx is exiting: the hook removes it
      */
     synchronized void release() {
         requireNotExiting();
@@ -93,7 +100,7 @@ abstract class RemovedAtExit implements AutoCloseable {
     /**
      * Ends the hook's part, once the work's thread has dealt with the thing itself.
      *
-     * @throws IllegalStateException if isx is exiting, once the hook is done, so the work does not
+     * @throws Exiting if isx is exiting, once the hook is done, so the work does not
      *     go on
      */
     @Override
@@ -123,7 +130,7 @@ abstract class RemovedAtExit implements AutoCloseable {
     }
 
     final void requireNotExiting() {
-        if (exiting) throw new IllegalStateException("isx is exiting");
+        if (exiting) throw new Exiting();
     }
 
     /** The hook: removes the thing on a thread of its own, so that {@link #LIMIT} bounds every step. */

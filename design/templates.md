@@ -1466,6 +1466,19 @@ A `--from` is checked for an agent in its definition before whether it is built,
 `--verify-builds` follows the same rule with `tpl-workshop-vm`, which it offers to write and build when that is not built or does not fit, then goes on (#3481).
 Those agents are the ones `McpClientRegistration` registers the workshop server in on every start: Claude Code, Codex, Pi, opencode and Antigravity CLI.
 
+**An isx that exits before the agent opens ends the workshop (#3603).**
+Ctrl+C, a SIGTERM and a closed terminal used to leave the instance, often running, and its session, and nothing told the person.
+An exit hook (`WorkshopSetup`) now destroys the instance and removes the session, since no agent ran there and nothing in them is the person's work.
+It shares the hook, its time limit and its retries with the copy of a template's update (`RemovedAtExit`, design/accounts.md "An isx that exits part way removes the copy").
+The hook waits for the copy request and for nothing after it: the branch then ends there, or fails once its instance is gone.
+Deleting an instance while Incus still copies it left one that Incus could no longer delete, since its volume was only half made (seen on btrfs, Incus 6.23).
+It destroys only an instance of the workshop's name that holds the session's stamp.
+When the instance cannot be destroyed in time, the session stays and isx prints the `--discard` command, which needs it.
+The hook's part ends right before the agent takes the terminal, or when a failed setup is reported with the commands that go back to it or end it.
+Alternative: keep both and name them, which leaves the person who started the wrong workshop a second command to run.
+What this gives up: a long clone that a closed terminal cuts off starts over, where `--resume` could have gone on without it.
+A SIGKILL or a power cut runs no hook, so `--resume` still tells of a setup that did not finish.
+
 The repository reaches the instance in one of two ways, and never through a mount of the host's checkout.
 A remote is cloned by the guest as the agent, through the proxy, at the branch the checkout is on when that branch is pushed.
 Its URL must be a network URL (`GitPreparation.isRemoteUrl`), any credential in an HTTPS URL is removed, and GitHub over SSH becomes HTTPS, since the guest has no SSH key and the proxy adds the GitHub account to HTTPS.
