@@ -26,19 +26,25 @@ class StartStopCommandTest {
 
     /** Locks held in memory: a name already held is refused, as another process's lock would be. */
     static final class Locks implements InstanceLockManager {
-        final Set<String> held = new HashSet<>();
+        private final Set<String> held = new HashSet<>();
         final List<String> taken = new ArrayList<>();
+
+        /** Holds the name as another isx process would, until {@link #release}. */
+        synchronized void hold(String instanceName) {
+            held.add(instanceName);
+        }
+
+        /** Frees the name and wakes whoever waits for it in {@link #acquire}. */
+        synchronized void release(String instanceName) {
+            held.remove(instanceName);
+            notifyAll();
+        }
 
         @Override
         public synchronized Optional<LockHandle> tryAcquire(String instanceName, String operation) {
             if (!held.add(instanceName)) return Optional.empty();
             taken.add(instanceName + ":" + operation);
-            return Optional.of(() -> {
-                synchronized (this) {
-                    held.remove(instanceName);
-                    notifyAll();
-                }
-            });
+            return Optional.of(() -> release(instanceName));
         }
 
         @Override
@@ -120,7 +126,7 @@ class StartStopCommandTest {
     void aStartWaitsForAnotherHolderAndGivesUpOnlyAfterItsWait() {
         var daemon = new FakeIncusDaemon().container("dev", Map.of());
         var locks = new Locks();
-        locks.held.add("dev");
+        locks.hold("dev");
         var recorded = RecordingOutput.during(() -> {
             var refused = assertThrows(InstancePrep.Refused.class, () -> InstanceStart.start(daemon.client(), locks, InstanceName.of("dev"),
                     dev.incusspawn.util.BuildOutput.bound(), (i, n, o) -> fail("never prepared without the lock"),
@@ -202,7 +208,7 @@ class StartStopCommandTest {
     void aStopRefusesAMissingOrLockedInstance() {
         var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of());
         var locks = new Locks();
-        locks.held.add("dev");
+        locks.hold("dev");
         var busy = new StopCommand();
         busy.name = "dev";
         busy.wait = Duration.ofMillis(100);
