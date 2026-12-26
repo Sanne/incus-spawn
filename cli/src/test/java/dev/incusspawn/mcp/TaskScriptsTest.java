@@ -507,9 +507,42 @@ class TaskScriptsTest {
         sh(TaskScripts.launch("t7-abc", 1, Tasks.COMMAND,
                 TaskScripts.commandRun("t7-abc", work.toString(), Map.of(), "true")), "");
         awaitFinished("t7-abc");
-        assertEquals("t6-abc running\nt7-abc finished\nt8-abc lost\n",
+        assertEquals("t6-abc running 1\nt7-abc finished 1\nt8-abc lost\n",
                 sh(TaskScripts.states(java.util.List.of("t6-abc", "t7-abc", "t8-abc")), ""));
         sh(TaskScripts.cancel("t6-abc"), "");
+    }
+
+    @Test
+    void aLaunchWhoseExecWasKilledStartsNothingLater() throws Exception {
+        assumeTrue(Files.exists(Path.of("/proc/self/status")), "an orphan is told by /proc");
+        var launch = TaskScripts.launch("t9-abc", 1, Tasks.COMMAND,
+                TaskScripts.commandRun("t9-abc", work.toString(), Map.of(), "true"));
+        assertEquals("1", exitOnceAbandoned(launch));
+        assertEquals("t9-abc lost\n", sh(TaskScripts.states(java.util.List.of("t9-abc")), ""));
+    }
+
+    @Test
+    void aCancelOrReclaimWhoseExecWasKilledEndsNothingLater() throws Exception {
+        assumeTrue(Files.exists(Path.of("/proc/self/status")), "an orphan is told by /proc");
+        sh(TaskScripts.launch("t11-abc", 1, Tasks.COMMAND,
+                TaskScripts.commandRun("t11-abc", work.toString(), Map.of(), "sleep 300")), "");
+        try {
+            assertEquals("1", exitOnceAbandoned(TaskScripts.cancelAll(java.util.List.of("t11-abc"))));
+            assertEquals("t11-abc running 1\n", sh(TaskScripts.states(java.util.List.of("t11-abc")), ""));
+            assertEquals("1", exitOnceAbandoned(Reclaim.script("t11-abc", DelegateAgent.CLAUDE, "me", null, 1)));
+        } finally {
+            sh(TaskScripts.cancel("t11-abc"), "");
+        }
+    }
+
+    /** The exit code of {@code script} behind a slow login profile: it goes on only after the shell above it has gone. */
+    private String exitOnceAbandoned(String script) throws Exception {
+        for (var file : java.util.List.of("waiting", "go", "code")) Files.deleteIfExists(home.resolve(file));
+        var slow = "touch \"$HOME/waiting\"; while [ ! -f \"$HOME/go\" ]; do sleep 0.05; done; ( " + here(script) + " ); echo $? > \"$HOME/code\"";
+        sh("bash -c " + ExecScript.quote(slow) + " </dev/null & while [ ! -f \"$HOME/waiting\" ]; do sleep 0.05; done", "");
+        Files.writeString(home.resolve("go"), "");
+        Eventually.await("the script to end", () -> Files.exists(home.resolve("code")) && Files.size(home.resolve("code")) > 0);
+        return Files.readString(home.resolve("code")).strip();
     }
 
     @Test
@@ -518,7 +551,7 @@ class TaskScriptsTest {
                 TaskScripts.commandRun("t10-abc", work.toString(), Map.of(), "sleep 300")), "");
         // As in a container where the session cannot reach systemd: no answer at all.
         stub("systemctl", "exit 1");
-        assertEquals("t10-abc unknown\n", sh(TaskScripts.states(java.util.List.of("t10-abc")), ""));
+        assertEquals("t10-abc unknown 1\n", sh(TaskScripts.states(java.util.List.of("t10-abc")), ""));
         assertEquals("unknown", Tasks.parse(sh(TaskScripts.status("t10-abc", 0), "")).state(), "not lost");
         var pid = Files.readString(home.resolve("units/isx-task-t10-abc-1")).strip();
         sh("kill -TERM -- -" + pid, "");
@@ -599,7 +632,7 @@ class TaskScriptsTest {
             assertFalse(Files.exists(home.resolve(".isx-mcp/tasks/" + id + "/exit-1")), "still in the window");
             assertEquals("task " + id + " 1 running\n", sh(TaskScripts.watch(ids), ""), "not lost: being cancelled");
             assertEquals("running", Tasks.parse(sh(TaskScripts.status(id, 0), "")).state());
-            assertEquals(id + " running\n", sh(TaskScripts.states(ids), ""));
+            assertEquals(id + " running 1\n", sh(TaskScripts.states(ids), ""));
         } finally {
             Files.writeString(home.resolve("release"), "");
             assertTrue(cancel.waitFor(20, TimeUnit.SECONDS));

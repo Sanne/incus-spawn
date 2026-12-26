@@ -954,6 +954,7 @@ class DelegationToolsTest {
         assertTrue(call("exec", "{\"instance\":\"mcp-agent-870-impl-abcde\",\"command\":\"ls\"}").path("isError").asBoolean(false),
                 "not held until adopted");
 
+        launchedRun.put("t3-old", "2");
         taskListing = "t3-old agent 2 done claude-haiku-4-5 high - /home/agentuser/repo dir\nnot a task line\n";
         var adopted = text(call("adopt_instance", "{\"instance\":\"mcp-agent-870-impl-abcde\"}"));
         assertTrue(adopted.contains("\"t3-old\""), adopted);
@@ -1981,5 +1982,44 @@ class DelegationToolsTest {
         structured(call("adopt_instance", "{\"instance\":\"" + instance + "\"}"));
         call("task_status", "{\"task_id\":\"" + task + "\"}");
         assertEquals(List.of("start", "end"), taskLines().stream().map(l -> l.pathText("op", "")).toList());
+    }
+
+    @Test
+    void anInstanceMadeForATaskItNeverAnsweredIsRemoved() throws Exception {
+        backend.onCreate = () -> backend.hangingProfile.addAll(backend.instances.keySet());
+        var r = call("delegate", "{\"template\":\"tpl-agent\",\"instruction\":\"fix it\"}");
+        assertTrue(r.path("isError").asBoolean(false));
+        assertTrue(text(r).contains("isx removed it and no task is running; call again"), text(r));
+        assertEquals(1, backend.destroyed.size());
+        assertTrue(tasks.all().isEmpty(), "no task is left holding a slot");
+    }
+
+    @Test
+    void aKeyedDelegateThatNeverAnsweredKeepsItsInstanceAndTask() throws Exception {
+        backend.onCreate = () -> backend.hangingProfile.addAll(backend.instances.keySet());
+        var args = "{\"template\":\"tpl-agent\",\"instruction\":\"fix it\",\"idempotency_key\":\"k1\"}";
+        var r = call("delegate", args);
+        assertTrue(r.path("isError").asBoolean(false));
+        var kept = tasks.all().getFirst();
+        assertTrue(text(r).contains("whether task " + kept.id()), text(r));
+        assertEquals(List.of(), backend.destroyed);
+        var audit = java.nio.file.Files.readString(dev.incusspawn.Environment.mcpLogFile());
+        assertTrue(audit.contains("tool=delegate") && audit.contains(kept.id()) && audit.contains("detail=fix it"), audit);
+        backend.hangingProfile.clear();
+        assertEquals(kept.id(), structured(call("delegate", args)).path("task_id").asText(), "the repeat starts no second task");
+    }
+
+    @Test
+    void aForcedStopStopsAnInstanceThatDoesNotAnswer() throws Exception {
+        var r = structured(call("delegate", "{\"template\":\"tpl-agent\",\"instruction\":\"fix it\"}"));
+        var name = r.path("instance").asText();
+        backend.hanging.add(name);
+        var stopped = call("stop_instance", "{\"instance\":\"" + name + "\",\"force\":true}");
+        assertFalse(stopped.path("isError").asBoolean(false), text(stopped));
+        assertTrue(text(stopped).contains("cancelling them first did not finish in time"), text(stopped));
+        assertTrue(backend.stopped.contains(name));
+        assertEquals("unknown", tasks.all().getFirst().state());
+        var audit = java.nio.file.Files.readString(dev.incusspawn.Environment.mcpLogFile());
+        assertTrue(audit.contains("detail=cancelling " + r.path("task_id").asText()), audit);
     }
 }

@@ -51,13 +51,13 @@ record Reclaim(Outcome outcome, Long pid) {
     /**
      * The guest script: prints one line, the outcome in lower case, then the holder's pid when there
      * was one. With {@code expected}, refuses ({@link Outcome#OTHER}) unless that pid is the holder.
-     * {@code who} is recorded as given. Always exits 0, so a failed exec is not mistaken for an outcome.
+     * {@code who} is recorded as given. Exits 0 whatever the outcome, so a failed exec is not mistaken for one.
      */
     static String script(String taskId, DelegateAgent agent, String who, Long expected, int waitSeconds) {
         var d = TaskScripts.dir(taskId);
         var record = TaskScripts.writeAside("$D", RECORD, "{ " + TaskScripts.ifFile("$D/" + RECORD, "tail -n 19")
                 + "; printf '%s pid %s by %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$h\" " + ExecScript.quote(who) + "; }");
-        return "D=" + d + "; [ -d \"$D\" ] || { echo none; exit 0; }; "
+        return TaskScripts.EXIT_IF_ABANDONED + "D=" + d + "; [ -d \"$D\" ] || { echo none; exit 0; }; "
                 + TaskScripts.activeUnits(taskId) + " || { echo unknown; exit 0; }; "
                 + "[ -z \"$u\" ] || { echo running; exit 0; }; "
                 + "sid=$(" + TaskScripts.ifFile("$D/session_id", "head -c 200") + " | head -n 1); "

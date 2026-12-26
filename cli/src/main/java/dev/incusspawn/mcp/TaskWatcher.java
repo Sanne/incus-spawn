@@ -120,6 +120,14 @@ final class TaskWatcher {
     }
 
     /**
+     * Run {@code run} may have started or not: nothing is reported, but the task is polled until a
+     * reading says, whatever was last reported of the run before.
+     */
+    synchronized void expect(String taskId, int run) {
+        last.computeIfPresent(taskId, (k, r) -> r.forgotten() || r.run() >= run ? r : new Reported(null, run, null));
+    }
+
+    /**
      * The session no longer has the task: its instance is gone ({@link #LOST}, reported only if
      * it was running: a finished task lost nothing) or another session took it ({@link #RELEASED}).
      */

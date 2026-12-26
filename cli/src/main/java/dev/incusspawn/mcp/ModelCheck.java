@@ -30,6 +30,8 @@ final class ModelCheck {
     static final String NAMESPACE = "claude";
     /** How long the check may take: Claude Code retries an overloaded API, and the call waits. */
     static final int TIMEOUT_SECONDS = 90;
+    /** Past {@link #TIMEOUT_SECONDS}, which says more about why: for a guest that never gets that far. */
+    private static final java.time.Duration LIMIT = java.time.Duration.ofSeconds(TIMEOUT_SECONDS + 30);
     private static final int ERROR_LIMIT = 600;
 
     private final InstanceBackend backend;
@@ -59,7 +61,7 @@ final class ModelCheck {
         if (usable.contains(key)) return;
         var out = new dev.incusspawn.util.TailBuffer(64 * 1024);
         var err = new dev.incusspawn.util.TailBuffer(64 * 1024);
-        var exit = backend.exec(instance, script(model), null, out, err);
+        var exit = Tasks.execControl(backend, instance, script(model), null, out, err, LIMIT);
         var refusal = refusal(exit, out.text(exit), err.text(exit));
         if (refusal != null) {
             throw new ToolError(ToolError.Code.REFUSED, "model '" + model + "' cannot be used in " + instance + " with the account its "

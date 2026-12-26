@@ -342,7 +342,31 @@ class FakeBackend implements InstanceBackend {
     @Override
     public int probe(String name, String script, OutputStream stdout, java.time.Duration limit) {
         limits.add(limit);
-        return exec(name, script, null, stdout, null);
+        if (hanging.contains(name)) throw killedAt(limit);
+        return run(name, script, null, stdout);
+    }
+
+    /** Instances whose login profile hangs: isx's scripts that start a login shell there run past their limit. */
+    final java.util.Set<String> hangingProfile = ConcurrentHashMap.newKeySet();
+    /** Instances where every command hangs, with a login shell or without. */
+    final java.util.Set<String> hanging = ConcurrentHashMap.newKeySet();
+
+    @Override
+    public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr,
+                          java.time.Duration limit) {
+        if (hanging.contains(name) || hangingProfile.contains(name)) {
+            timedOut.add(script);
+            throw killedAt(limit);
+        }
+        return run(name, script, stdin, stdout);
+    }
+
+    /** The scripts {@link #execWithin} ended at their limit, in order. */
+    final List<String> timedOut = new CopyOnWriteArrayList<>();
+
+    /** What IncusApi throws once a command ran past its limit, thrown at once: no test waits for one. */
+    private static RuntimeException killedAt(java.time.Duration limit) {
+        return new dev.incusspawn.incus.ExecTimeLimitException("exec was killed: it ran past its time limit of " + limit, true);
     }
 
     /** The limit each {@link #endRun} was given, in order. */
@@ -364,6 +388,17 @@ class FakeBackend implements InstanceBackend {
 
     @Override
     public int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr) {
+        if (hanging.contains(name) || hangingProfile.contains(name)) {
+            try {
+                new java.util.concurrent.CountDownLatch(1).await(); // no limit, as the real one: until the test gives up
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("exec in " + name + " never ended", e);
+            }
+        }
+        return run(name, script, stdin, stdout);
+    }
+
+    private int run(String name, String script, InputStream stdin, OutputStream stdout) {
         if (!instances.containsKey(name)) throw new IllegalStateException("Instance not found: " + name);
         if (execFailure != null) throw execFailure;
         if (stopped.contains(name)) throw new IllegalStateException("Instance is not running");
