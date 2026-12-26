@@ -304,8 +304,8 @@ public final class HostAgentProbe {
 
     /**
      * Antigravity CLI: the {@code model} of its {@code settings.json}, its Gemini API key mode
-     * ({@code modelProvider: gemini} with {@code GEMINI_API_KEY}), and a Google sign-in when its
-     * token file {@code antigravity-oauth-token} exists; the file is only looked for, never read.
+     * ({@code modelProvider: gemini} with {@code GEMINI_API_KEY}), and a Google sign-in when one of
+     * its token files exists, the one agy has used since 1.5.30 or the one before it; a file is only looked for, never read.
      */
     private static Optional<HostAgent> antigravity(Host host) {
         var dir = host.home.resolve(".gemini").resolve("antigravity-cli");
@@ -317,9 +317,11 @@ public final class HostAgentProbe {
                 return found("antigravity", true, Kind.API_KEY, "google", null, null, model, "$GEMINI_API_KEY");
             }
         } else {
-            var token = dir.resolve("antigravity-oauth-token");
-            if (Files.isRegularFile(token)) {
-                return found("antigravity", true, Kind.SUBSCRIPTION, "google", null, null, model, host.display(token));
+            for (var name : List.of("antigravity-oauth-token-unified", "antigravity-oauth-token")) {
+                var token = dir.resolve(name);
+                if (Files.isRegularFile(token)) {
+                    return found("antigravity", true, Kind.SUBSCRIPTION, "google", null, null, model, host.display(token));
+                }
             }
         }
         return found("antigravity", false, Kind.UNKNOWN, null, null, null, model, null);

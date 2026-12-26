@@ -217,6 +217,12 @@ class HostAgentProbeTest {
     }
 
     @Test
+    void antigravityUnifiedGoogleSignIn() throws IOException {
+        write(".gemini/antigravity-cli/antigravity-oauth-token-unified", SENTINEL);
+        assertAccount(only("antigravity"), Kind.SUBSCRIPTION, "~/.gemini/antigravity-cli/antigravity-oauth-token-unified");
+    }
+
+    @Test
     void antigravityGoogleSignInAndModelLabel() throws IOException {
         write(".gemini/antigravity-cli/settings.json", "{\"model\": \"Gemini 4 Neon (Medium)\"}");
         write(".gemini/antigravity-cli/antigravity-oauth-token", SENTINEL);
