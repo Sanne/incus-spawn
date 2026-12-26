@@ -43,6 +43,13 @@ class McpInitFlowTest {
         boolean interruptedMeanwhile;
         /** Whether mcp.yaml is removed while the step asks, as a dotfiles checkout may do. */
         boolean removedMeanwhile;
+        /** What {@code isx init mcp} asks through. */
+        ScriptedPrompts terminal;
+
+        @Override
+        Prompts prompts() {
+            return terminal;
+        }
         final List<String> registrations = new ArrayList<>();
         final List<String> registeredAgain = new ArrayList<>();
 
@@ -423,6 +430,20 @@ class McpInitFlowTest {
         assertFalse(Files.exists(McpConfig.file()), "mcp.yaml was made again with the default limits");
         assertTrue(out.contains("was removed after isx read it"), out);
         assertTrue(out.contains("Your answers were not saved."), out);
+    }
+
+    /** {@code isx init mcp} is the same step, so its failure is an exit code there too. */
+    @Test
+    void initsStepAloneExitsOneWhenItCouldNotAsk() throws Exception {
+        var host = new Host();
+        host.terminal = ScriptedPrompts.lines();
+        seedMcp("templates: [tpl-agent\n");
+        var exit = new int[1];
+        reported(() -> exit[0] = host.runOne("mcp"));
+        assertEquals(1, exit[0]);
+        Files.delete(McpConfig.file());
+        reported(() -> exit[0] = host.runOne("mcp"));
+        assertEquals(0, exit[0], "end of input declines, which is no failure");
     }
 
     /** A lock another isx holds past the wait: init goes on past the step, told that nothing was saved. */

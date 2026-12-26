@@ -581,7 +581,8 @@ public class InitCommand extends BaseCommand {
     final Set<String> declined = new java.util.LinkedHashSet<>();
 
     /**
-     * The steps whose install or owed restart failed, so a re-run's closing box ticks no setup
+     * The steps whose install or owed restart failed, or {@code mcp} when a failure kept it from asking
+     * or saving, which {@link #runOne} exits 1 for, so a re-run's closing box ticks no setup
      * (#2597). A first run's box lists starting the proxy as a step left instead, and does not read it.
      */
     final Set<String> failed = new java.util.LinkedHashSet<>();
@@ -1410,7 +1411,7 @@ public class InitCommand extends BaseCommand {
         totalSteps = 1;
         totalKnown = true;
         begin(lookup.apply(id));
-        return 0;
+        return failed.contains(id) ? 1 : 0;
     }
 
     /** The step {@code agent}, which {@link #runOne} runs, read for the menu: done once there is a tpl-agent. */
@@ -4385,7 +4386,9 @@ public class InitCommand extends BaseCommand {
             skippedWithoutTerminal(literal("'" + MCP_SETUP_COMMAND + "' sets it up at a terminal."));
             return;
         }
-        setupMcp(prompts, trustedDefinitions());
+        // Run again from the menu, its last run counts
+        if (setupMcp(prompts, trustedDefinitions())) failed.remove("mcp");
+        else failed.add("mcp");
     }
 
     /** The step's header, from its {@link InitStep}: {@code isx mcp setup} shows it as init does. */
