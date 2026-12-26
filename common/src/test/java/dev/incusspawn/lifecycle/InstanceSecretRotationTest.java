@@ -77,13 +77,31 @@ class InstanceSecretRotationTest {
     void everyStartMakesANewSecret() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of());
         var incus = daemon.client();
-        var first = InstanceLifecycle.rotateInstanceSecret(incus, NAME);
+        var first = HeldSecretLock.rotate(incus, NAME);
         var firstHash = recordedHash(daemon, NAME);
-        var second = InstanceLifecycle.rotateInstanceSecret(incus, NAME);
+        var second = HeldSecretLock.rotate(incus, NAME);
 
         assertNotEquals(first, second);
         assertNotEquals(firstHash, recordedHash(daemon, NAME));
         assertEquals(InstanceSecret.sha256(second.secret()), recordedHash(daemon, NAME));
+    }
+
+    /** The compiler asks for a lock (#3772); these are the two it cannot tell from the right one. */
+    @Test
+    void aReleasedLockOrAnotherInstancesDoesNotRotateASecret() {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of());
+        var incus = daemon.client();
+        var instance = daemon.instance(NAME);
+        var declared = dev.incusspawn.proxy.ProofToken.declaredWithConfig();
+        var released = HeldSecretLock.take(incus, NAME);
+        released.close();
+        assertThrows(IllegalStateException.class,
+                () -> InstanceLifecycle.rotateInstanceSecret(released, incus, NAME, instance, Map.of(), declared));
+        try (var other = HeldSecretLock.take(incus, "other")) {
+            assertThrows(IllegalStateException.class,
+                    () -> InstanceLifecycle.rotateInstanceSecret(other, incus, NAME, instance, Map.of(), declared));
+        }
+        assertEquals("", daemon.instance(NAME).path("config").path(Metadata.INSTANCE_SECRET_SHA256).asText(""));
     }
 
     // ── the ChatGPT session a start serves (#1332) ──────────────────────────────
@@ -113,7 +131,7 @@ class InstanceSecretRotationTest {
         var daemon = new FakeIncusDaemon().container(NAME,
                 Map.of(Metadata.accountKey("openai"), "sso"));
 
-        var delivery = InstanceLifecycle.rotateInstanceSecret(daemon.client(), NAME);
+        var delivery = HeldSecretLock.rotate(daemon.client(), NAME);
 
         var config = daemon.instance(NAME).path("config");
         assertEquals("sso:" + session.sessionId(), config.pathText(Metadata.CHATGPT_SESSION, ""));
@@ -145,7 +163,7 @@ class InstanceSecretRotationTest {
         // The session is gone: nothing may bind this instance to one
         new dev.incusspawn.proxy.ChatGptSessionStore().remove("sso");
 
-        var delivery = InstanceLifecycle.rotateInstanceSecret(daemon.client(), NAME);
+        var delivery = HeldSecretLock.rotate(daemon.client(), NAME);
 
         var config = daemon.instance(NAME).path("config");
         assertEquals("", config.pathText(Metadata.CHATGPT_SESSION, ""), "an empty value unsets");

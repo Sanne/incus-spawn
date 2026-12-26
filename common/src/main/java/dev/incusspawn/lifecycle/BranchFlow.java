@@ -35,7 +35,6 @@ import dev.incusspawn.tool.MemoryNeed;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.TerminalText;
 
@@ -885,7 +884,7 @@ public final class BranchFlow {
     private static Created configureAndStart(IncusClient incus, Preflight preflight,
                                                                 InstanceSecret.Delivery secret,
                                                                 List<ProofToken.Placeholder> placeholders,
-                                                                HostLock secretLock) {
+                                                                InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var source = InstanceName.of(req.source());
@@ -974,7 +973,7 @@ public final class BranchFlow {
                                                               InstanceSecret.Delivery secret,
                                                               List<ProofToken.Placeholder> placeholders,
                                                               MachineType machineType, JqValue configured,
-                                                              HostLock secretLock) {
+                                                              InstanceLifecycle.SecretLock secretLock) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
@@ -1026,11 +1025,11 @@ public final class BranchFlow {
     private static void startedAndReady(IncusClient incus, Preflight preflight, RuntimeSetup.RuntimeConfig prefetched,
                                         JqValue started, InstanceSecret.Delivery secret,
                                         List<ProofToken.Placeholder> placeholders, MachineType machineType,
-                                        HostLock secretLock, RuntimeSetup.SshHostEntry[] sshEntry) {
+                                        InstanceLifecycle.SecretLock secretLock, RuntimeSetup.SshHostEntry[] sshEntry) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var networkMode = req.networkMode();
-        var booted = InstanceLifecycle.withCurrentProofs(incus, name.value(), secret, current -> {
+        var booted = InstanceLifecycle.withCurrentProofs(secretLock, incus, name.value(), secret, current -> {
             sshEntry[0] = RuntimeSetup.setupRuntime(incus, name, networkMode, prefetched, current,
                     Metadata.isMcpCaller(req.extraConfig()),
                     Metadata.isWorkshopSession(req.extraConfig().get(Metadata.WORKSHOP_SESSION)), placeholders, BuildOutput.bound());
