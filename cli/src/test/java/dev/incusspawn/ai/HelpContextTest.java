@@ -5,6 +5,7 @@ import dev.incusspawn.FileTrees;
 import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.util.Subprocess;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Properties;
 
@@ -131,6 +133,14 @@ class HelpContextTest {
         var yaml = "  secret:\n    nested: value";
         var sanitized = HelpContext.sanitizeImageYaml(yaml);
         assertEquals(yaml, sanitized);
+    }
+
+    @Test
+    void aFifoNamedAsAToolIsRefusedWithoutBlocking(@TempDir Path dir) {
+        var fifo = dir.resolve("hang.yaml");
+        Subprocess.probe(List.of("mkfifo", fifo.toString())).run().orThrow(IllegalStateException::new);
+        assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> assertThrows(IOException.class, () -> HelpContext.sanitizeToolYaml(fifo)));
     }
 
     @Test

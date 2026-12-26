@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.LayeredDefinitions;
@@ -28,7 +29,6 @@ import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.util.TerminalText;
@@ -86,8 +86,6 @@ class WorkshopLaunch {
     private static final Duration HOST_ENTRIES_LIMIT = Duration.ofSeconds(10);
     /** How long trusting the clone in the agents' settings may take. */
     private static final Duration TRUST_LIMIT = Duration.ofSeconds(30);
-    /** The largest definition file the read prompt's scan reads. */
-    private static final long SCAN_MAX_BYTES = 1 << 20;
     /** The most of a clone's error output kept. */
     private static final int CLONE_OUTPUT = 64 * 1024;
 
@@ -1215,7 +1213,7 @@ class WorkshopLaunch {
         var liveLayer = live == null || live.isBuiltIn() ? -1
                 : dirs.lastIndexOf(Path.of(live.getSource()).toAbsolutePath().normalize().getParent());
         for (var failed : layers(config).parseFailures()) {
-            if (template.equals(likelyName(failed)) && dirs.lastIndexOf(failed.getParent()) >= liveLayer) return failed;
+            if (template.equals(likelyName(failed, null)) && dirs.lastIndexOf(failed.getParent()) >= liveLayer) return failed;
         }
         return null;
     }
@@ -1237,13 +1235,16 @@ class WorkshopLaunch {
     /** A top-level {@code name:} of a definition file that need not parse as YAML. */
     private static final Pattern DECLARED_NAME = Pattern.compile("(?m)^name:[ \\t]*[\"']?([A-Za-z0-9._-]+)");
 
-    /** The template a file that did not load is for: the name it declares, else the built-in's or its own file name. */
-    private static String likelyName(Path file) {
+    /**
+     * The template a file that did not load is for: the name it declares, else the built-in's or its
+     * own file name. {@code confineToRoot} is the project of a project's file, which is not read when
+     * it links out of it, and null for a file of the person's.
+     */
+    private static String likelyName(Path file, Path confineToRoot) {
         try {
-            if (Files.size(file) <= SCAN_MAX_BYTES) {
-                var declared = DECLARED_NAME.matcher(HostFile.readStringIfPresent(file).orElse(""));
-                if (declared.find()) return declared.group(1);
-            }
+            // It may have failed to load for being a FIFO, which must not be opened here either
+            var declared = DECLARED_NAME.matcher(new String(DefinitionFiles.readBytes(file, confineToRoot), StandardCharsets.UTF_8));
+            if (declared.find()) return declared.group(1);
         } catch (IOException | RuntimeException e) {
             // Its file name still says what it is for
         }
@@ -1267,7 +1268,7 @@ class WorkshopLaunch {
         var def = layers.defs().get(template);
         if (def != null && def.getProjectRoot() != null) return Path.of(def.getSource());
         for (var failed : layers.parseFailures()) {
-            if (dir.equals(failed.getParent()) && template.equals(likelyName(failed))) return failed;
+            if (dir.equals(failed.getParent()) && template.equals(likelyName(failed, DefinitionFiles.projectRootOf(dir)))) return failed;
         }
         return null;
     }
@@ -1545,8 +1546,7 @@ class WorkshopLaunch {
         var flagged = new ArrayList<String>();
         for (var file : files) {
             try {
-                if (Files.size(file) > SCAN_MAX_BYTES) continue;
-                if (!SecretRedactor.scrubText(Files.readString(file), values).hits().isEmpty()) flagged.add(String.valueOf(file.getFileName()));
+                if (!SecretRedactor.scrubText(DefinitionFiles.readString(file, null), values).hits().isEmpty()) flagged.add(String.valueOf(file.getFileName()));
             } catch (IOException | RuntimeException e) {
                 // A file that does not read is not handed over whole either
             }
