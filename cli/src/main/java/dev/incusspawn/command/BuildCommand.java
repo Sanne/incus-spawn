@@ -1021,12 +1021,20 @@ public class BuildCommand extends BaseCommand {
             parents.add(parentDef.getName());
             child = parentDef;
         }
-        if (!child.isRoot() && !defs.containsKey(child.getParent())) {
-            BuildOutput.error(format("%s is built on %s, and no template of that name is defined.",
-                    line(child.getName()), line(child.getParent())));
-            throw new BuildFailedException();
-        }
+        if (reportUndefinedParent(child, defs)) throw new BuildFailedException();
         chain.addAll(parents.reversed());
+    }
+
+    /**
+     * Refuses a template whose parent has no definition, even when an instance of the parent's name
+     * is left in Incus: a copy of it would lack whatever the parent's definition adds at build, such
+     * as its accounts and environment. True once it has said why.
+     */
+    private static boolean reportUndefinedParent(ImageDef imageDef, Map<String, ImageDef> defs) {
+        if (imageDef.isRoot() || defs.containsKey(imageDef.getParent())) return false;
+        BuildOutput.error(format("%s is built on %s, and no template of that name is defined.",
+                line(imageDef.getName()), line(imageDef.getParent())));
+        return true;
     }
 
     private boolean existsHeld(String name) {
@@ -1068,6 +1076,9 @@ public class BuildCommand extends BaseCommand {
         buildLog = null;  // the last template's: this one's opens once its build goes ahead
 
         try (var block = BuildOutput.buildHeader(canonicalName.shown(), buildIndex, buildTotal)) {
+            // Here too: a batch (--with-parents, --with-descendants, --all) never asks collectParentsToBuild
+            if (reportUndefinedParent(imageDef, defs)) throw new BuildFailedException(canonicalName.value());
+
             // Refuse before anything is created: the same check runs again when the resources are
             // applied, but by then the build container exists and the failure would leave it behind.
             try {
@@ -1240,6 +1251,11 @@ public class BuildCommand extends BaseCommand {
                 toolDefLoader, toolSetups);
     }
 
+    /**
+     * Whether the parent is of another machine type, so this layer builds from scratch with its whole
+     * chain rather than from a copy. False for a parent with no definition, which
+     * {@link #reportUndefinedParent} refuses before any build.
+     */
     private boolean isTypeChange(ImageDef imageDef, Map<String, ImageDef> defs, MachineType machineType) {
         if (imageDef.isRoot()) return false;
         var parent = defs.get(imageDef.getParent());

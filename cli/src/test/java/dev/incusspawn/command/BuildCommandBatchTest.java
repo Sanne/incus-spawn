@@ -1027,6 +1027,35 @@ class BuildCommandBatchTest {
         verifyNoInteractions(cmd.incus);
     }
 
+    /**
+     * A template whose parent's definition is gone is refused before anything is asked of Incus,
+     * though the parent's container is still there to copy: the batch options reach the build of one
+     * template without the check of its chain. With {@code --type} too, which decides the machine
+     * type without the parent.
+     */
+    @Test
+    void aTemplatesOwnBuildRefusesAParentWithNoDefinition() {
+        builtAt(Map.of("tpl-gone", "2026-10-01T09:00:00"));
+        var child = new ImageDef();
+        child.setName("tpl-child");
+        child.setParent("tpl-gone");
+        for (var type : new BuildCommand.InstanceType[] {null, BuildCommand.InstanceType.container}) {
+            var cmd = new BuildCommand();
+            cmd.incus = daemon.client();
+            cmd.toolDefLoader = mock(ToolDefLoader.class);
+            cmd.yes = true;
+            cmd.type = type;
+            daemon.clearRequests();
+
+            var out = RecordingOutput.during(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(child, Map.of("tpl-child", child))));
+
+            assertEquals(List.of("tpl-child is built on tpl-gone, and no template of that name is defined."),
+                    out.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
+            assertEquals(List.of(), daemon.requests());
+        }
+    }
+
     /** What the stubbed proxy check throws in place of exiting with the proxy's banner. */
     private static final class ProxyDown extends RuntimeException { }
 
