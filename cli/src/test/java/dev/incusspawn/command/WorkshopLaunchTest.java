@@ -711,6 +711,34 @@ class WorkshopLaunchTest {
         assertNull(WorkshopLaunch.projectFile(layers, tmp, "tpl-proj"), "a broken file outside the project is not the project's");
     }
 
+    /** A project's file that links out of the project is not read, so only its file name says what it is for. */
+    @Test
+    void aProjectFileLinkingOutsideTheProjectIsKnownByItsFileNameAlone() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("project/.incus-spawn/images"));
+        var outside = Files.writeString(tmp.resolve("outside.yaml"), "name: tpl-outside\n");
+        var link = Files.createSymbolicLink(dir.resolve("tpl-link.yaml"), outside);
+        var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
+        layers.parseFailed(link);
+
+        assertNull(WorkshopLaunch.projectFile(layers, dir, "tpl-outside"));
+        assertEquals(link, WorkshopLaunch.projectFile(layers, dir, "tpl-link"));
+    }
+
+    /** The loader skips a FIFO, so asking which template a skipped file is for must not open it. */
+    @Test
+    void aFifoAmongTheDefinitionsIsNeverOpened() throws Exception {
+        var dir = Files.createDirectories(tmp.resolve("project/.incus-spawn/images"));
+        var fifo = dir.resolve("tpl-hang.yaml");
+        Subprocess.probe(List.of("mkfifo", fifo.toString())).run().orThrow(IllegalStateException::new);
+        var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
+        layers.parseFailed(fifo);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            assertEquals(fifo, WorkshopLaunch.projectFile(layers, dir, "tpl-hang"));
+            launch(null).warnOfSecrets(config, List.of(fifo));
+        });
+    }
+
     // ── the source ───────────────────────────────────────────────────────────
 
     /** No other template stands in for a tpl-agent the person does not have, and none is listed (#3520). */

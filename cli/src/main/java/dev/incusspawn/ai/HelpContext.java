@@ -2,6 +2,7 @@ package dev.incusspawn.ai;
 
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolDef;
@@ -228,8 +229,9 @@ public class HelpContext {
             sb.append("\n--- User Tool Definitions ---\n\n");
             for (var path : paths) {
                 try {
+                    var yaml = sanitizeToolYaml(path);
                     sb.append("# ").append(path.getFileName()).append(" (user-defined)\n");
-                    sb.append(sanitizeToolYaml(path)).append("\n\n");
+                    sb.append(yaml).append("\n\n");
                 } catch (IOException ignored) {}
             }
         } catch (IOException ignored) {}
@@ -242,7 +244,7 @@ public class HelpContext {
      * those values replaced.
      */
     static String sanitizeToolYaml(Path path) throws IOException {
-        var bytes = Files.readAllBytes(path);
+        var bytes = DefinitionFiles.readBytes(path, null);
         var content = new String(bytes, StandardCharsets.UTF_8);
         try (var is = new ByteArrayInputStream(bytes)) {
             var def = ToolDef.loadFromStream(is);
