@@ -227,22 +227,23 @@ class ManifestCacheProxyTest {
         }
     }
 
-    /** A stored media type no header can hold, as a crash can leave, is a 500 too, and its copy is closed. */
+    /**
+     * A stored media type no header can hold, as a crash can leave, is no copy: the pull fetches the
+     * manifest again and rewrites the type, so the next one is served from the copy (#3763).
+     */
     @Test
-    void aStoredTypeThatIsNoHeaderValueIsA500AndTheCopyIsClosed() throws Exception {
+    void aStoredTypeThatIsNoHeaderValueIsFetchedAgainAndRewritten() throws Exception {
         var body = latest.get(repository);
         assertOk(pull("latest", CALLER), body);
         awaitTagged(body);
         var copy = ManifestCache.copy(digestOf(body));
         Files.write(copy.resolveSibling(copy.getFileName() + ManifestCache.TYPE), new byte[8]);
 
-        try (var opener = RecordingOpener.install()) {
-            var answer = pull("latest", CALLER);
+        assertOk(pull("latest", CALLER), body);
+        awaitCopy(body);
+        assertOk(pull("latest", CALLER), body);
 
-            assertTrue(answer.startsWith("HTTP/1.1 500"), answer);
-            assertFalse(opener.opened.isEmpty(), "the copy was never opened");
-            Eventually.await("the copy closed", opener::allOffTheEventLoopAndClosed);
-        }
+        assertEquals(2, hits("GET", "latest", CALLER), "Only the pull that found the damaged type fetches the manifest");
     }
 
     /**

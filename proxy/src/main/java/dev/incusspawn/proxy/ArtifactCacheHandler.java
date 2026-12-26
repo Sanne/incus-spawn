@@ -476,7 +476,7 @@ class ArtifactCacheHandler {
             resp.putHeader("Content-Type", opened.type());
             resp.putHeader("Docker-Content-Digest", opened.digest());
         } catch (RuntimeException e) {
-            // A stored type that is no header value throws before the send, which alone closes the channel
+            // Nothing was sent, and only the send closes the channel
             CachedFile.closeQuietly(opened.channel());
             manifestReadError(clientReq, e);
             return;
