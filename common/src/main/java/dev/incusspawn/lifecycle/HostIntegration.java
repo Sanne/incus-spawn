@@ -161,6 +161,18 @@ public interface HostIntegration {
             return task == null || task.isDone();
         }
 
+        /** Wait up to {@code limit} for the integrations to have run, reporting nothing: for an exit, beside the caller's {@link #finish}. */
+        public void awaitDone(java.time.Duration limit) {
+            if (task == null) return;
+            try {
+                task.get(limit.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                // finish reports a failure, and past the limit the exit goes on
+            }
+        }
+
         /**
          * Wait for the integrations, as a live step only when they are not done yet, then report on
          * {@code out} what they said. Only the first call reports. Waits through an interrupt, which

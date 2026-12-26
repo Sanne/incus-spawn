@@ -39,6 +39,30 @@ class InterruptedBranchTest {
                 "the template keeps its own");
     }
 
+    /** #3603: the caller may delete the instance from its callback on, and nothing touches it once the callback throws. */
+    @Test
+    void theCopiedCallbackRunsBeforeAnyWriteOrStartAndItsThrowEndsTheBranch() {
+        var daemon = new FakeIncusDaemon().container("tpl-dev", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
+        var request = new BranchFlow.Request("tpl-dev", "dev-1", false, false, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), true, Map.of());
+        var preflight = BranchFlow.preflight(daemon.client(), request, Map.of());
+        var stop = new IllegalStateException("isx is exiting");
+        var atCallback = new java.util.ArrayList<String>();
+
+        var thrown = assertThrows(IllegalStateException.class,
+                () -> BranchFlow.createHoldingIntegrations(daemon.client(), preflight, () -> {
+                    assertNotNull(daemon.instance("dev-1"), "Incus has made the copy");
+                    atCallback.add(daemon.instance("dev-1").toString());
+                    throw stop;
+                }));
+
+        assertSame(stop, thrown);
+        assertEquals(1, atCallback.size());
+        assertFalse(daemon.instance("dev-1").path("config").has("limits.memory"), "configured before the callback");
+        assertEquals("Stopped", daemon.instance("dev-1").path("status").asText());
+        assertEquals(atCallback.getFirst(), daemon.instance("dev-1").toString(), "nothing after the callback changed it");
+    }
+
     @Test
     void aCopyNeverCarriesItsSourcesAgentOwnershipEvenBeforeItIsConfigured() {
         // An agent's instance, forked through isx mcp: the copy is listed before configureBranch

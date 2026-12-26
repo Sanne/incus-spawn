@@ -707,17 +707,7 @@ public final class BranchFlow {
      * The host integrations have run and been reported when it returns.
      */
     public static RuntimeSetup.RuntimeConfig create(IncusClient incus, Preflight preflight) {
-        return create(incus, preflight, () -> { });
-    }
-
-    /**
-     * {@link #create(IncusClient, Preflight)}, running {@code copied} once Incus has made the copy,
-     * before anything configures or starts it: from then on the instance can be deleted, and a
-     * throw ends the branch there. A delete during the copy can leave an instance Incus no longer
-     * deletes (#3603).
-     */
-    public static RuntimeSetup.RuntimeConfig create(IncusClient incus, Preflight preflight, Runnable copied) {
-        var created = createHoldingIntegrations(incus, preflight, copied);
+        var created = createHoldingIntegrations(incus, preflight);
         created.integrations().finish(BuildOutput.bound());
         return created.runtime();
     }
@@ -738,7 +728,13 @@ public final class BranchFlow {
         return createHoldingIntegrations(incus, preflight, () -> { });
     }
 
-    private static Created createHoldingIntegrations(IncusClient incus, Preflight preflight, Runnable copied) {
+    /**
+     * {@link #createHoldingIntegrations(IncusClient, Preflight)}, running {@code copied} once Incus
+     * has made the copy, before anything configures or starts it: from then on the instance can be
+     * deleted, and a throw ends the branch there. A delete during the copy can leave an instance
+     * Incus no longer deletes (#3603).
+     */
+    public static Created createHoldingIntegrations(IncusClient incus, Preflight preflight, Runnable copied) {
         var req = preflight.request();
         var name = InstanceName.of(req.name());
         var source = InstanceName.of(req.source());

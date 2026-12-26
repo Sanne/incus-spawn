@@ -113,6 +113,8 @@ class WorkshopLaunchTest {
     Runnable whileCopying = () -> { };
     /** Whether the answer to the copy request is lost, while Incus goes on copying. */
     boolean copyAnswerLost;
+    /** Whether the branch fails before it asks Incus for the copy. */
+    boolean copyNeverRequested;
     IncusClient unfinishedCopy;
     /** What happens on the host before an unused instance is destroyed. */
     Runnable whileRemoving = () -> { };
@@ -186,6 +188,7 @@ class WorkshopLaunchTest {
             }
             @Override boolean branch(InstanceName source, InstanceName instance, String session, String target) {
                 branched.add(source + " -> " + instance);
+                if (copyNeverRequested) return false;
                 if (copyAnswerLost) {
                     unfinishedCopy = new FakeIncusDaemon()
                             .container(instance.value(), Map.of(Metadata.WORKSHOP_SESSION, session)).client();
@@ -277,7 +280,10 @@ class WorkshopLaunchTest {
                 destroyed.add(instance);
                 return true;
             }
-            @Override IncusClient incus() { return unfinishedCopy != null ? unfinishedCopy : super.incus(); }
+            @Override IncusClient incus() {
+                if (copyNeverRequested) throw new dev.incusspawn.incus.IncusException("Incus does not answer");
+                return unfinishedCopy != null ? unfinishedCopy : super.incus();
+            }
             @Override boolean destroyUnused(String instance, String session) {
                 whileRemoving.run();
                 return destroy(instance);
@@ -2415,6 +2421,51 @@ class WorkshopLaunchTest {
 
         assertRemovedAndSaid(run);
         assertEquals(1, destroyed.size(), destroyed.toString());
+    }
+
+    /** herdr, hc or Rex may be told of the instance on another thread, after the destroy removed it from them. */
+    @Test
+    void anExitRemovesTheInstanceFromHostToolsAgainOnceItIsDestroyed() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        var destroyedBefore = new ArrayList<String>();
+        whileBranching = session -> launched.addingHostEntries(() -> destroyedBefore.addAll(destroyed));
+        whileInGuest = () -> exit(hooks.getFirst());
+
+        assertRemovedAndSaid(interrupted("107-exit-while-host-tools-are-told", hooks::add));
+
+        assertEquals(destroyed, destroyedBefore);
+    }
+
+    /** The branch writes its SSH entry while it starts, which can be after the destroy removed it. */
+    @Test
+    void anExitWhileTheInstanceStartsRemovesWhatTheBranchStillAddsToTheHost() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        var host = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        whileBranching = session -> {
+            launched.addingHostEntries(() -> host.add("removed"));
+            hooks.getFirst().start();
+            await("the hook destroys the instance", () -> !destroyed.isEmpty());
+            await("the removal waits for the branch", () -> !host.isEmpty() || Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(t -> t.getName().equals("isx-workshop-setup-removal") && t.getState() == Thread.State.TIMED_WAITING));
+            host.add("added");
+        };
+
+        assertRemovedAndSaid(interrupted("109-exit-before-the-host-entries", hooks::add));
+
+        assertEquals(List.of("added", "removed"), host);
+    }
+
+    /** Incus stopped answering before the copy: there is no instance to keep the session for. */
+    @Test
+    void aBranchThatNeverAskedForItsCopyLeavesNoSessionAndAsksIncusNothing() throws Exception {
+        copyNeverRequested = true;
+
+        var run = run("108-copy-never-requested", options());
+
+        assertEquals(1, run.exit());
+        assertEquals(List.of(), destroyed);
+        assertEquals(List.of(), store.listSessions());
+        assertFalse(run.text().contains("is kept"), run.text());
     }
 
     @Test

@@ -17,6 +17,8 @@ import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.BranchFlow;
+import dev.incusspawn.lifecycle.HostIntegration;
+import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.mcp.WorkshopPlaybook;
@@ -52,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import static dev.incusspawn.util.TerminalText.format;
@@ -79,6 +82,8 @@ class WorkshopLaunch {
     static final String NO_BRIEF = "isx-no-brief";
     /** How long writing the brief into the instance may take. */
     private static final Duration BRIEF_LIMIT = Duration.ofSeconds(30);
+    /** How long an exit waits for host tools still being told of the instance it destroyed. */
+    private static final Duration HOST_ENTRIES_LIMIT = Duration.ofSeconds(10);
     /** How long trusting the clone in the agents' settings may take. */
     private static final Duration TRUST_LIMIT = Duration.ofSeconds(30);
     /** The largest definition file the read prompt's scan reads. */
@@ -222,7 +227,16 @@ class WorkshopLaunch {
                     List.of(), true, stamps, false);
             var preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), this::askForMissing, sourceInstance);
             try (var block = BuildOutput.branchHeader(instance.shown(), source.shown())) {
-                branching(copied -> BranchFlow.create(incus, preflight, copied));
+                branching(copied -> {
+                    var integrations = new AtomicReference<>(HostIntegration.Pending.NONE);
+                    // Before the branch, which writes the SSH entry while it starts the instance
+                    addingHostEntries(() -> {
+                        integrations.get().awaitDone(HOST_ENTRIES_LIMIT);
+                        InstanceLifecycle.removeHostIntegration(instance, BuildOutput.bound());
+                    });
+                    integrations.set(BranchFlow.createHoldingIntegrations(incus, preflight, copied).integrations());
+                    integrations.get().finish(BuildOutput.bound());
+                });
                 block.success(format("%s ready", instance));
             }
             return true;
@@ -240,6 +254,11 @@ class WorkshopLaunch {
     /** Runs {@code create}, the branch after its last question, as part of the setup an exit of isx undoes ({@link WorkshopSetup#branching}). */
     final void branching(java.util.function.Consumer<Runnable> create) {
         setup.branching(create);
+    }
+
+    /** {@link WorkshopSetup#addingHostEntries}. */
+    final void addingHostEntries(Runnable removeOnceAdded) {
+        setup.addingHostEntries(removeOnceAdded);
     }
 
     /**
@@ -362,8 +381,12 @@ class WorkshopLaunch {
      * copying it, and an instance deleted meanwhile can be one Incus no longer deletes.
      */
     private boolean removeUnused(String instance, String session) {
-        return setup.copied() ? destroyUnused(instance, session)
-                : !WorkshopDiscard.holdsSession(incus(), instance, session, null);
+        return switch (setup.copy()) {
+            // Incus is not asked: when it does not answer, a session would stay for an instance never made
+            case NOT_REQUESTED -> true;
+            case MADE -> destroyUnused(instance, session);
+            case UNDER_WAY, UNKNOWN -> !WorkshopDiscard.holdsSession(incus(), instance, session, null);
+        };
     }
 
     /** Whether no instance of a failed branch is left; one Incus cannot be asked about counts as left. */
