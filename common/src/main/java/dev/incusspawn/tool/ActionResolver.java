@@ -29,7 +29,8 @@ public class ActionResolver {
     private final List<ToolSetup> cdiTools;
     private final Supplier<Map<String, ImageDef>> imageDefsSupplier;
     private Map<String, ImageDef> imageDefs;
-    /** Loaded on the first feature check, once per resolver (or handed in by the caller). */
+    private final Supplier<SpawnConfig> configs;
+    /** Taken from {@link #configs} on the first feature check, once per resolver. */
     private SpawnConfig config;
 
     /**
@@ -38,24 +39,24 @@ public class ActionResolver {
      */
     public ActionResolver(IncusClient incus, ToolDefLoader toolDefLoader,
                           List<ToolSetup> cdiTools, Map<String, ImageDef> imageDefs) {
-        this(incus, toolDefLoader, cdiTools, () -> imageDefs, null);
+        this(incus, toolDefLoader, cdiTools, () -> imageDefs, SpawnConfig::load);
         this.imageDefs = imageDefs;
     }
 
     /**
      * {@link #ActionResolver(IncusClient, ToolDefLoader, List, Map)} with lazy template loading
-     * and an optional pre-loaded {@link SpawnConfig}. A clone carrying its {@link Metadata#BUILD_SOURCE}
-     * stamp resolves its tools and repositories from that stamp alone, so {@code imageDefsSupplier}
+     * and {@code config.yaml} as the caller read it: the TUI resolves on its UI thread. A clone
+     * carrying its {@link Metadata#BUILD_SOURCE} stamp resolves its tools and repositories from that stamp alone, so {@code imageDefsSupplier}
      * is never invoked on {@code isx shell} or {@code isx run --action}.
      */
     public ActionResolver(IncusClient incus, ToolDefLoader toolDefLoader,
                           List<ToolSetup> cdiTools, Supplier<Map<String, ImageDef>> imageDefsSupplier,
-                          SpawnConfig config) {
+                          Supplier<SpawnConfig> configs) {
         this.incus = incus;
         this.toolDefLoader = toolDefLoader;
         this.cdiTools = cdiTools == null ? List.of() : cdiTools;
         this.imageDefsSupplier = imageDefsSupplier;
-        this.config = config;
+        this.configs = configs;
     }
 
     private Map<String, ImageDef> imageDefs() {
@@ -284,7 +285,7 @@ public class ActionResolver {
     /** Whether {@code tool} is behind a feature that is off. */
     private boolean featureOff(ToolSetup tool) {
         if (tool.feature() == null) return false;
-        if (config == null) config = SpawnConfig.load();
+        if (config == null) config = configs.get();
         return !config.isFeatureEnabled(tool.feature());
     }
 
