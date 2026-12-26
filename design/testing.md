@@ -128,12 +128,21 @@ So `distro-vm.sh boot` runs `scripts/distro-vm-apt-fallback.sh` in an apt guest,
 That stays in the harness: `isx init`'s own apt on a user's host is unchanged.
 `DistroVmAptFallbackTest` drives the script against sample sources and a stand-in resolver.
 
-**A github.com outage is ridden out, never skipped.**
+**An outage of a download service is ridden out, never skipped.**
 For most of an hour GitHub answered release downloads with 503s and 504s and let connections time out, failing the gitleaks install, isx's base-image download and host-distro's HTTPS check on `main` and on unrelated PRs (#2042).
 isx's own `DownloadCache` retries a transient failure for about four minutes, which suits a user but not an outage that long.
 So `allowlist-test` downloads gitleaks with `curl --retry 8 --retry-all-errors`, about four minutes of backoff, and `sha256sum -c` still decides.
-Every CI build of a template from its base image runs through `.github/scripts/net-retry.sh`'s `retry_download_outage`, which runs it again after 60, 120 and 240 seconds only when its output holds `DownloadCache`'s message for retries that ran out (`Download failed:` and `(after N attempts)`).
+Fedora's mirror list has given dnf no usable URL as well, in a build and in an instance (#3652).
+So every CI build of a template runs through `.github/scripts/net-retry.sh`'s `retry_download_outage`, which runs it again after growing pauses only when an outage is the error that ended it.
+What counts as an outage is one list in that script, `NET_RETRY_OUTAGES`: each message with its pauses, so the next service to fail is a new entry there and no new helper (#3795).
+Reruns are counted for each message apart, so a build that rode out GitHub's outage still has all of dnf's.
+The error that ended a build is its `Build failed for` line, and that of any other command its last line.
+Where that line names only the exit code of a tool's `run:` step, such as docker's `dnf install`, the last line the step printed counts too.
+An outage printed anywhere else does not count: a build goes on without the optional libeatmydata, and a later failure of that build is its own.
 Any other failure, a checksum mismatch included, is returned at once, and a rerun verifies its download as the first run did.
+An outage longer than the pauses still fails the job, only later.
+`apt-install.sh`, `maven-ci.sh` and `setup-graalvm-retry` stay apart, since they change mirror, read `Retry-After` or retry an action, which running a command again cannot do.
+No gate looks for downloads that bypass the list: one fails visibly in CI, so the rule in `.claude/rules/ci.md` is enough.
 host-distro's check that an HTTPS reply comes back through the host's firewall asks github.com, Cloudflare and Fedora's mirror in three rounds (`https_reply_from_any`).
 Any status from any of them passes, since a reply from any host proves the firewall passes it, and the log names which one answered when github.com did not.
 `NetRetryScriptTest` drives both against stand-in commands, and checks the workflows and scripts call them.
@@ -141,7 +150,7 @@ Any status from any of them passes, since a reply from any host proves the firew
 **A guest's dnf without a usable mirror is run again.**
 dnf inside an instance has failed with `Usable URL not found` for the metalink of Fedora's `updates` repository, in three runs on one day, and the next dnf in the same guest succeeded (#3652).
 Whether Fedora's mirror service or the path to it was at fault is not known.
-So the `dnf install`s of `test-instance.sh` and of the ChatGPT session step run through `net-retry.sh`'s `retry_dnf_outage`, which runs dnf again after 10, 30 and 60 seconds only on that message.
+So the `dnf install`s of `test-instance.sh` and of the ChatGPT session step run through `retry_download_outage` too, with shorter pauses for that message than for GitHub's.
 Any other dnf failure is returned at once, and dnf checks its packages' signatures on a rerun as on the first run.
 What this gives up: a run that passed on a rerun does not say so in the log of `test-instance.sh`, which prints a check's output only when it fails.
 

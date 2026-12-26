@@ -1,56 +1,89 @@
 #!/bin/bash
-# Riding out another service's outage in CI. GitHub has answered release downloads with 503 and
-# 504 and let connections time out for most of an hour (#2042), and Fedora's mirrors have given a
-# guest's dnf no usable URL for its metadata (#3652), failing jobs no change caused.
-# No helper weakens what it guards: a rerun verifies its download as the first run did,
+# Riding out another service's outage in CI (#3795). GitHub has answered release downloads with
+# 503 and 504 and let connections time out for most of an hour (#2042), and Fedora's mirror list
+# has given dnf no usable URL (#3652), failing jobs no change caused.
+# Neither helper weakens what it guards: a rerun verifies its download as the first run did,
 # and the reachability check still needs a reply to arrive through the host's firewall.
 #
 # Sourced for its functions, or run as `net-retry.sh <function> <args...>`.
 
-# Pauses, in seconds, before each rerun of a command whose download isx gave up on
-NET_RETRY_PAUSES=${NET_RETRY_PAUSES:-60 120 240}
-# Pauses, in seconds, before each rerun of a dnf that Fedora's metalink gave no usable URL: shorter,
-# since the next dnf in the same guest, seconds later, has succeeded
-NET_RETRY_DNF_PAUSES=${NET_RETRY_DNF_PAUSES:-10 30 60}
+# The failures that are another service's outage, each as two entries: the pauses, in seconds,
+# before each rerun, and the message as an extended regex. A new kind of outage is added here.
+NET_RETRY_OUTAGES=(
+    # isx's DownloadCache, once its own retries of a transient failure (a 5xx, a 429, a broken
+    # connection) ran out: "Download failed: HTTP 504 from github.com for <url> (after 5 attempts)"
+    '60 120 240' 'Download failed: .* \(after [0-9]+ attempts\)'
+    # dnf, when no URL of a repository's metalink served its metadata: "Failed to download metadata
+    # (metalink: "https://mirrors.fedoraproject.org/...") for repository "updates": Usable URL not
+    # found". The next dnf has succeeded seconds later, so the pauses are shorter.
+    '10 30 60' 'Failed to download metadata \(metalink: .*\) for repository .*: Usable URL not found'
+)
 # Pauses, in seconds, between rounds of the HTTPS reachability probe
 NET_RETRY_PROBE_PAUSES=${NET_RETRY_PROBE_PAUSES:-10 30}
 
-# isx's DownloadCache, once its own retries of a transient failure (a 5xx, a 429, a broken
-# connection) ran out: "Download failed: HTTP 504 from github.com for <url> (after 5 attempts)"
-NET_RETRY_EXHAUSTED='Download failed: .* \(after [0-9]+ attempts\)'
-
-# dnf, when no URL of a repository's metalink served its metadata: "Failed to download metadata
-# (metalink: "https://mirrors.fedoraproject.org/...") for repository "updates": Usable URL not found"
-NET_RETRY_NO_MIRROR='Failed to download metadata \(metalink: .*\) for repository .*: Usable URL not found'
-
-# Runs a command, and runs it again after a pause while it failed only because isx's own
-# download retries ran out. Any other failure is returned at once, unretried.
-retry_download_outage() { rerun_while_failing_with "$NET_RETRY_EXHAUSTED" "$NET_RETRY_PAUSES" "$@"; }
-
-# The same for a dnf that found no usable mirror. It stopped at the metadata, so it installed nothing.
-retry_dnf_outage() { rerun_while_failing_with "$NET_RETRY_NO_MIRROR" "$NET_RETRY_DNF_PAUSES" "$@"; }
-
-# rerun_while_failing_with <regex> <pauses> <command...>
-rerun_while_failing_with() {
-    local pattern=$1 pauses=$2 log rc pause
-    shift 2
+# Runs a command, and runs it again after a pause while the error that ended it is one of
+# NET_RETRY_OUTAGES. Any other failure is returned at once, unretried.
+retry_download_outage() {
+    local log rc entry pause
+    local -a pauses reruns=()  # reruns counts them per entry: one outage never uses up another's pauses
     log=$(mktemp)
-    for pause in $pauses ""; do
+    while :; do
         # Shown as it runs, so a build the job's timeout kills still leaves its output. The
         # pipeline's status is tee's: the command's own is written beside the log.
         { "$@" 2>&1 && echo 0 >"$log.rc" || echo $? >"$log.rc"; } | tee "$log"
         rc=$(cat "$log.rc")
-        if [ "$rc" -eq 0 ] || ! grep -Eq "$pattern" "$log"; then
+        if [ "$rc" -eq 0 ] || ! entry=$(outage_entry "$(ending_error "$log")"); then
             rm -f "$log" "$log.rc"
             return "$rc"
         fi
+        read -ra pauses <<<"${NET_RETRY_OUTAGES[entry]}"
+        pause=${pauses[${reruns[entry]:-0}]:-}
         [ -n "$pause" ] || break
+        reruns[entry]=$((${reruns[entry]:-0} + 1))
         echo "net-retry: the download failed on every attempt; running '$*' again in ${pause}s"
         sleep "$pause"
     done
     rm -f "$log" "$log.rc"
-    echo "net-retry: the download failed on every run of '$*'"
+    echo "net-retry: the download failed again after ${#pauses[@]} reruns of '$*' for the same outage"
     return "$rc"
+}
+
+# What a failed command's output says ended it: isx's own error line for a build, which prints
+# diagnostics after it, and else the last line. An outage named anywhere else did not end the command:
+# a build goes on, and says so, when an optional package could not be downloaded.
+ending_error() {
+    local error
+    error=$(grep -E 'Build failed for [^ ]+: ' "$1" | tail -n 1)
+    if [ -z "$error" ]; then
+        grep '[^[:space:]]' "$1" | tail -n 1
+        return
+    fi
+    echo "$error"
+    # A tool's run: step, such as docker's dnf install, is named there by its exit code alone
+    [[ $error =~ \(exit\ code\ [0-9]+\)$ ]] || return 0
+    failed_command_error "$1"
+}
+
+# The last line that the command isx last reported as failed printed. isx's Container shows the
+# output indented under its title, up to an empty line.
+failed_command_error() {
+    awk '{ match($0, /^ */) }
+         /The failed command printed:$/ { inside = 1; title = RLENGTH; last = ""; next }
+         inside && RLENGTH <= title { inside = 0 }
+         inside && /[^[:space:]]/ { last = $0 }
+         END { print last }' "$1"
+}
+
+# outage_entry <error>: where the outage's pauses are in NET_RETRY_OUTAGES. Fails when the error is
+# no outage.
+outage_entry() {
+    local i
+    for ((i = 0; i < ${#NET_RETRY_OUTAGES[@]}; i += 2)); do
+        [[ $1 =~ ${NET_RETRY_OUTAGES[i + 1]} ]] || continue
+        echo "$i"
+        return 0
+    done
+    return 1
 }
 
 # Any HTTP status from any of the URLs proves a reply came back through the host's firewall.
@@ -80,7 +113,7 @@ https_reply_from_any() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail
     case "${1:-}" in
-        retry_download_outage|retry_dnf_outage|https_reply_from_any) "$@" ;;
-        *) echo "usage: $0 retry_download_outage|retry_dnf_outage <command...> | https_reply_from_any <url...>" >&2; exit 2 ;;
+        retry_download_outage|https_reply_from_any) "$@" ;;
+        *) echo "usage: $0 retry_download_outage <command...> | https_reply_from_any <url...>" >&2; exit 2 ;;
     esac
 fi

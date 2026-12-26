@@ -16,6 +16,9 @@
 
 set -u
 
+# shellcheck source=SCRIPTDIR/net-retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/net-retry.sh"
+
 CFG="$HOME/.config/incus-spawn/config.yaml"
 IMAGES="$HOME/.config/incus-spawn/images"
 BACKUP="$(mktemp)"
@@ -87,12 +90,12 @@ rc=0
 
 echo "[1] The base template bakes the identity of the token 'agent' holds"
 github_default_agent ghp-acct-agent
-isx build tpl-test-rotation-base --yes || exit 1
+retry_download_outage isx build tpl-test-rotation-base --yes || exit 1
 check_identity rotation-base tpl-test-rotation-base agent || rc=1
 
 echo "[2] 'agent' is given another user's token; a child built now commits as that user"
 github_default_agent ghp-acct-rotated
-isx build tpl-test-rotation-leaf --yes || exit 1
+retry_download_outage isx build tpl-test-rotation-leaf --yes || exit 1
 check_identity rotation-leaf tpl-test-rotation-leaf rotated || rc=1
 
 echo "[3] ...and so does an instance built before the swap, on its next use"
@@ -110,7 +113,7 @@ echo "[4] A child adding gh to a parent without it still gets gh's git defaults"
 # gh or not, so under 'agent' its child's inherited identity is out of date and
 # refreshed. Refreshing before gh's setup would create the .gitconfig whose
 # absence is how gh knows to write its defaults.
-isx build tpl-test-rotation-add-gh --yes || exit 1
+retry_download_outage isx build tpl-test-rotation-add-gh --yes || exit 1
 check_identity rotation-add-gh tpl-test-rotation-add-gh rotated || rc=1
 push_default=$(incus exec rotation-add-gh -- su -l agentuser -c "git config --global --get push.default")
 if [ "$push_default" = "current" ]; then

@@ -299,7 +299,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/net-retry.sh" || { echo "push net-retry.s
 # and cache hit on repeat install.
 echo "[7] npm Install (Proxy + Cache)"
 assert "install nodejs/npm through proxy" \
-    retry_dnf_outage dnf install -y -q nodejs npm
+    retry_download_outage dnf install -y -q nodejs npm
 assert "npm install a package through proxy" \
     bash -o pipefail -c "cd /tmp && rm -rf npm-test && mkdir npm-test && cd npm-test && \
         npm init -y --silent >/dev/null 2>&1 && \
@@ -319,7 +319,7 @@ echo "[8] TLS Certificate Quality (AKI/SKI)"
 # Installed rather than assumed: tpl-minimal ships neither. Asserted so a failure
 # here is reported as a missing tool, not as three confusing cert failures.
 assert "python3 and openssl installable through the proxy" \
-    retry_dnf_outage dnf install -y -q python3 openssl
+    retry_download_outage dnf install -y -q python3 openssl
 
 # VERIFY_X509_STRICT is forced rather than relying on the container Python's
 # default, so this pins the regression on any Python (3.13+ enables it itself).
