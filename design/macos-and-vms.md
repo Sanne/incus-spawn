@@ -93,7 +93,8 @@ That single fault surfaced in two directions and shaped several design choices:
   It takes no slot among the probes (`BOUNDED_EXECS`, below), as the capture it replaced took none, so a start never waits behind the overview's reads.
   A probe (`IncusClient.execProbe`) writes into its caller's buffer instead, so it hands on at most its own bound and fails past it the same way.
   The resolv.conf check, at start, at `isx shell` and in `isx doctor`, and the MCP client check after `isx branch --mcp-client` use `shellExecWithin`.
-  A resolv.conf read killed at its time limit, and reported finished, counts as a wrong file, so the check replaces it, within the same limit.
+  The start's and the shell's check replaces a wrong resolv.conf in the same exec, and its script cuts its own read short, well within that limit, so a file whose read hangs counts as a wrong one.
+  The shell's check first reads a regular file with no bound of its own, so one that is huge or never answers is killed at that limit, and a second exec with only the bounded read replaces it.
   A FIFO in its place is how a read hangs, and `rm -f` removes it without reading it.
   Any other failure throws.
   `isx branch` then fails, while a start or `isx shell` goes on and leaves the guest's resolv.conf as it is.

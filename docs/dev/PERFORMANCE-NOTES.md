@@ -3294,3 +3294,26 @@ The harness was a small standalone program kept outside the repository.
 The native calls' cost is linking them, once per process; the `stty` column's second row includes what starting a first process costs a JVM.
 A whole `isx shell` on a JVM on Linux aarch64, to a usable prompt, 30 interleaved runs each: 362 ms median (p90 398) with `stty`, 374 ms (p90 448) with the native calls, which is within the noise.
 So a JVM install keeps `stty` (design/terminal.md "Interactive shell resize and status bar rendering").
+
+## The resolv.conf check and its repair in one exec (issue #3748)
+
+Measured 2026-12-26 in an isx instance (LXC, Fedora 45, aarch64, 6 cores) with Incus 6.23 and a Fedora 45 container, on the JVM (Java 25).
+`ProxyConfig.fixResolvConfIfNeeded` was timed after a warm-up, 20 calls a round in a fresh JVM, eight rounds of each build, alternating.
+The machine was loaded by others, so the fastest round's median is given beside the median of the eight.
+
+| File in the guest | Before (`de4b2dee0`), ms: fastest, median | One exec, ms: fastest, median |
+|---|---|---|
+| names the bridge's gateway | 16.2, 25.0 | 16.3, 30.5 |
+| names another address, so is repaired | 34.7, 53.6 | 19.9, 31.5 |
+
+A repair now costs about what a check does.
+The healthy medians differ by less than the rounds do among themselves (16 to 40 ms before, 16 to 59 ms after).
+So the script's own cost was timed inside the guest, 500 runs of each command, four times:
+
+| Command | Per run, µs |
+|---|---|
+| `head`, the check before | 329 to 511 |
+| the bounded read, `grep` and repair alone | 1,379 to 1,593 |
+| the same behind the shell's own test of isx's one line | 513 to 775 |
+
+The check is not skipped or run beside the shell: design/network.md "DNS: static resolv.conf + bridge dnsmasq" says why.

@@ -82,7 +82,7 @@ class ShellReadsConfigOnceTest {
                         new BuildSource(Map.of(TEMPLATE, built), Map.of(), Map.of(), Map.of()).toJson()))
                 .ipFiltering(NAME, "true")
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"))
-                .execOutput("resolv.conf", "nameserver 127.0.0.1\n");
+                .servesExecs();
     }
 
     @Test

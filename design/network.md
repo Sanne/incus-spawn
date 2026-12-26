@@ -134,6 +134,9 @@ A container started for use checks and writes the file in its readiness exec, fr
 So `isx shell` skips its own exec only when this start's readiness exec wrote the bridge's gateway there, which the start reports (`InstanceLifecycle.UseStart`, `InstancePrep.repairBeforeUse`).
 A running container, one another isx started first, a VM, and a container whose recorded gateway is no longer the bridge's are still checked.
 A separate exec after every start cost a POST, a WebSocket per stream and a wait.
+That check repairs a wrong file in the same exec, so a repair costs no more round trips than a check (`ProxyConfig.resolvConfRepair`, #3748).
+It is never skipped on a running container whose records look right, since nothing on the host says what the guest's file holds: safety comes before the exec it would save (Sanne, #3379).
+isx's own one-line file is recognised by the guest's shell itself, since the bounded read's three processes added about 1 ms to every shell (docs/dev/PERFORMANCE-NOTES.md "The resolv.conf check and its repair in one exec").
 Domain interception for the MITM proxy is configured at the bridge level via `raw.dnsmasq` (dnsmasq `address=` directives), not via per-container `/etc/hosts`.
 This avoids a class of bugs where Incus overwrites `/etc/hosts` on container start.
 Each intercepted domain gets two lines: `address=/<domain>/<gateway>` for A, and `local=/<domain>/`, which makes dnsmasq answer every other record type for it locally with no data.
