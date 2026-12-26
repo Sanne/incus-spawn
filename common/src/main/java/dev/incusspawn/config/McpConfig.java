@@ -1,7 +1,9 @@
 package dev.incusspawn.config;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.Warnings;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 import io.hyperfoil.tools.jjq.mapper.JqAnySetter;
 import io.hyperfoil.tools.jjq.mapper.JqConverter;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
@@ -13,13 +15,17 @@ import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * {@code ~/.config/incus-spawn/mcp.yaml}: what {@code isx mcp} lets a local agent do. Only a
@@ -380,10 +386,29 @@ public class McpConfig extends McpUndeclaredKeys {
     }
 
     /**
-     * Write {@link #file()}, owner-only (also when it was not before). Only {@code isx init} calls this;
-     * nothing in {@code isx mcp} may ({@code McpNoWritePathTest}).
+     * Approve {@code approve} and withdraw {@code withdraw} in {@link #file()} as it is now, read and
+     * written under a lock, and return what was saved. The one way to write the file: it takes the
+     * change, never a policy read earlier, so an edit made while a person answered stays (#3769).
+     * Only {@code isx init}'s step calls this; nothing in {@code isx mcp} may ({@code McpNoWritePathTest}).
+     *
+     * @throws Invalid when the file cannot be used now; it is left as it is
      */
-    public void save() {
+    public static McpConfig changeTemplates(Collection<String> approve, Collection<String> withdraw) {
+        // Dot-prefixed, so it is not the TUI's <instance>.lock of an instance named mcp in the same directory
+        try (var lock = HostLock.acquireOrDegrade(Environment.lockDir().resolve(".mcp.lock"), "saving " + FILE_NAME,
+                waiting -> Warnings.warnNow(lines(waiting)), degraded -> Warnings.warn(lines(degraded)))) {
+            var current = load();
+            var templates = new LinkedHashSet<>(current.templates());
+            templates.removeAll(withdraw);
+            templates.addAll(approve);
+            current.setTemplates(List.copyOf(templates));
+            current.write();
+            return current;
+        }
+    }
+
+    /** Owner-only, also when the file was not before. */
+    private void write() {
         var file = file();
         try {
             // Owner-only from the first byte, and swapped in whole: a session reading it meanwhile

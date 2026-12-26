@@ -32,6 +32,7 @@ class McpNoWritePathTest {
             Map.entry("BuildCommand", Set.of()),
             Map.entry("TemplatesCommand", Set.of()),
             Map.entry("setTemplates(", Set.of()),
+            Map.entry("changeTemplates", Set.of()),
             Map.entry("setMaxInstances(", Set.of()),
             Map.entry("setMcp(", Set.of()),
             Map.entry("ProcessBuilder", Set.of()),

@@ -298,7 +298,7 @@ The schemas are looser where the loaders are: a list or mapping may be empty (`p
 What a schema cannot say stays in the validators: that a parent exists, a project-local template's confinement, and which keys a trusted template alone may use.
 
 Every writer of these files goes through `SchemaModeline`, so the line is there whichever command made the file.
-`SpawnConfig.save` and `McpConfig.save` write the whole file from the model each time, so their line is part of what they write and is never lost.
+`SpawnConfig.save` and `McpConfig.changeTemplates` write the whole file from the model each time, so their line is part of what they write and is never lost.
 `TemplatesCommand.store`, which `isx templates new` and `isx tools new` (skeleton or `--from`) and the TUI use, and the copy of a built-in template for `isx templates edit` apply it to the text, unless the file already opens with a `yaml-language-server` line, which is the person's choice.
 `BaseImagePin` files are isx's own bookkeeping, with no schema, and carry none.
 
