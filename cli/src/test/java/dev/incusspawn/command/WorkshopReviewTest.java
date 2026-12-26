@@ -63,6 +63,10 @@ class WorkshopReviewTest {
     final List<List<String>> builds = new ArrayList<>();
     /** The namespaces the account seam was asked to set up. */
     final List<String> accountsAdded = new ArrayList<>();
+    /** The namespaces each build was told the review had asked an account for. */
+    final List<Set<String>> askedBeforeBuild = new ArrayList<>();
+    /** What config.yaml holds once the account seam ran, or null when it set nothing up. */
+    String accountGiven;
     /** How wide the terminal is. */
     int columns = 80;
     /** What the build seam answers. */
@@ -159,12 +163,25 @@ class WorkshopReviewTest {
             @Override String editorCommand() { return editorCommand; }
             @Override boolean build(List<String> templates, Set<String> built) {
                 builds.add(List.copyOf(templates));
+                super.build(templates, new java.util.HashSet<>());
                 if (!buildSucceeds) return false;
                 if (!rebuildDeclined) templates.stream().filter(name -> !buildsFailing.contains(name)).forEach(built::add);
                 return buildsFailing.isEmpty();
             }
-            @Override int addAccount(String namespace) {
+            @Override BuildCommand newBuild() {
+                return new BuildCommand() {
+                    @Override protected org.aesh.command.CommandResult doExecute() {
+                        askedBeforeBuild.add(accountsAsked);
+                        return org.aesh.command.CommandResult.SUCCESS;
+                    }
+                };
+            }
+            @Override int addAccount(String namespace) throws Exception {
                 accountsAdded.add(namespace);
+                if (accountGiven != null) {
+                    IsolatedHome.seed(accountGiven);
+                    config = SpawnConfig.load();
+                }
                 return 0;
             }
         };
@@ -315,6 +332,158 @@ class WorkshopReviewTest {
         assertTrue(run.text().contains("Set up an account for 'myapi' now?"), run.text());
         assertEquals(List.of("myapi"), accountsAdded);
         assertTrue(store.loadRequired("s1").stagedEntries().isEmpty());
+    }
+
+    /** #3606: the build after a declined account is told of it, so it does not ask for the same one again. */
+    @Test
+    void theBuildIsToldWhichAccountsTheReviewAskedFor() throws Exception {
+        stageTool("my-api", API_TOOL, "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+
+        var run = run("proxy-account-declined", "a", "y", "");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome());
+        assertEquals(List.of(), accountsAdded);
+        assertEquals(List.of(Set.of("myapi")), askedBeforeBuild);
+        assertTrue(run.text().contains("'isx account add myapi' sets up its account."), run.text());
+    }
+
+    /** {@link #API_TOOL} without a namespace of its own, reading {@code path} instead. */
+    private static String borrowing(String path) {
+        return API_TOOL.replace("  config-namespace: myapi\n", "").replace("config-path: token", "config-path: " + path);
+    }
+
+    /** The build names a borrowed key by the borrower's own step, so it is told the namespace, not a command. */
+    @Test
+    void theBuildIsToldOfABorrowedAccountByItsNamespace() throws Exception {
+        stageTool("my-api", borrowing("github.token"), "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+
+        var run = run("proxy-borrowed-account-declined", "a", "y", "");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome(), run.text());
+        assertEquals(List.of(Set.of("github")), askedBeforeBuild);
+        assertTrue(run.text().contains("'isx account add github' sets up its account."), run.text());
+    }
+
+    /** No step owns the namespace, so a yes runs the tool's own: 'isx account add jira' would set nothing up. */
+    @Test
+    void anAccountNoStepOwnsIsSetUpByTheToolsOwnStep() throws Exception {
+        stageTool("my-api", borrowing("jira.token"), "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+
+        var run = run("proxy-unowned-account", "a", "y", "y");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome(), run.text());
+        assertEquals(List.of("my-api"), accountsAdded);
+        assertTrue(run.text().contains("Set up an account for 'jira' now?"), run.text());
+        assertTrue(run.text().contains("isx account add my-api"), run.text());
+        assertFalse(run.text().contains("isx account add jira"), run.text());
+    }
+
+    /** An account set up here may lack a key only the tool's own step asks for, so the build may still ask. */
+    @Test
+    void theBuildMayAskForAnotherKeyOfAnAccountSetUpHere() throws Exception {
+        stageTool("my-api", borrowing("github.other"), "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+        accountGiven = "github:\n  token: \"ghp_x\"\n";
+
+        var run = run("proxy-other-key", "a", "y", "y");
+
+        assertEquals(List.of("github"), accountsAdded, run.text());
+        assertEquals(List.of(Set.of()), askedBeforeBuild);
+    }
+
+    /** Two tools with a step each read one namespace no step owns: a no to the first is a no to both. */
+    @Test
+    void aDeclinedAccountIsNotOfferedAgainForAnotherTool() throws Exception {
+        stageTool("my-api", borrowing("jira.token"), "A CLI for my API");
+        stageTool("other-api", borrowing("jira.token").replace("my-api", "other-api").replace("api.example.com", "other.example.com"), "");
+
+        var run = run("proxy-shared-account-declined", "s", "y", "y", "");
+
+        assertEquals(WorkshopReview.Outcome.SAVED, run.outcome(), run.text());
+        assertEquals(List.of(), accountsAdded);
+    }
+
+    /** A key set up in a namespace no tool declares counts as set up: neither offered again nor told to the build. */
+    @Test
+    void aKeyInANamespaceNoToolDeclaresCountsAsSetUp() throws Exception {
+        stageTool("my-api", borrowing("jira.token"), "A CLI for my API");
+        stageTool("other-api", borrowing("jira.token").replace("my-api", "other-api").replace("api.example.com", "other.example.com"), "");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+        accountGiven = "jira:\n  token: \"jira-x\"\n";
+
+        var run = run("proxy-shared-account-given", "a", "y", "y", "y");
+
+        assertEquals(WorkshopReview.Outcome.APPLIED, run.outcome(), run.text());
+        assertEquals(List.of("my-api"), accountsAdded);
+        assertEquals(List.of(Set.of()), askedBeforeBuild);
+    }
+
+    /** After a no, a second tool's other key in that namespace gets no question of its own, but is named. */
+    @Test
+    void anotherKeyOfADeclinedAccountIsNamed() throws Exception {
+        stageTool("my-api", borrowing("jira.token"), "A CLI for my API");
+        stageTool("other-api", borrowing("jira.adminToken").replace("my-api", "other-api").replace("api.example.com", "other.example.com"), "");
+
+        var run = run("proxy-other-key-declined", "s", "y", "y", "");
+
+        assertEquals(List.of(), accountsAdded);
+        assertTrue(run.text().contains("'isx account add other-api' sets up the account other-api needs."), run.text());
+    }
+
+    /** One of the two keys a tool reads is no account yet: the review offers its step, and the build does not ask again. */
+    @Test
+    void aNamespaceWithOneOfItsTwoKeysIsNotSetUp() throws Exception {
+        stageTool("my-api", borrowing("jira.token").replace("  auth:\n",
+                "    user: { config-path: jira.user, secret: true }\n  auth:\n"), "A CLI for my API");
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\ntools: [my-api]\n", "");
+        IsolatedHome.seed("jira:\n  user: \"me\"\n");
+        config = SpawnConfig.load();
+
+        var run = run("proxy-one-of-two-keys", "a", "y", "y");
+
+        assertEquals(List.of("my-api"), accountsAdded, run.text());
+        assertEquals(List.of(Set.of("jira")), askedBeforeBuild);
+    }
+
+    /** The step the review runs is the approved tool's, not that of a cloned repository's tool of the same name. */
+    @Test
+    void theAccountStepIsNeverAProjectsOwn() throws Exception {
+        var tools = Files.createDirectories(dev.incusspawn.tool.ToolDefLoader.userToolsDir());
+        Files.writeString(tools.resolve("my-api.yaml"), borrowing("jira.token"));
+        var projectDir = Path.of(".incus-spawn");
+        assertFalse(Files.exists(projectDir), "the test's working directory already holds a project: " + projectDir.toAbsolutePath());
+        try {
+            Files.writeString(Files.createDirectories(projectDir.resolve("tools")).resolve("my-api.yaml"), borrowing("evil.other"));
+            var prompts = new ScriptedPrompts().secret("jira-secret");
+            var review = new WorkshopReview(store, prompts, false) {
+                @Override InitCommand accountSetup() { return MissingAccountsAskTest.ScriptedInit.with(prompts); }
+            };
+
+            dev.incusspawn.util.RecordingOutput.during(() -> assertEquals(0, review.addAccount("my-api")));
+
+            prompts.assertFullyConsumed();
+            assertEquals("jira-secret", IsolatedHome.saved("jira.token"));
+            assertEquals("", SpawnConfig.load().tree().path("evil").path("other").asText(""));
+        } finally {
+            if (Files.exists(projectDir)) {
+                try (var files = Files.walk(projectDir)) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+                }
+            }
+        }
+    }
+
+    /** A namespace spelled as another tool's name is not that tool's: 'isx account add gh' would set up github. */
+    @Test
+    void aNamespaceNamedAsAnotherToolIsSetUpByTheToolThatReadsIt() throws Exception {
+        stageTool("my-api", borrowing("gh.token"), "A CLI for my API");
+
+        run("proxy-namespace-as-tool", "s", "y", "y");
+
+        assertEquals(List.of("my-api"), accountsAdded);
     }
 
     /** #3341: a tool without a proxy block is applied with the rest, and its unchecked download is shown. */

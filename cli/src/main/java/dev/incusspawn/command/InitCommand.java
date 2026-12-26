@@ -3548,6 +3548,15 @@ public class InitCommand extends BaseCommand {
      * @return the exit code
      */
     int addCredential(String name) throws Exception {
+        return addCredential(name, new ToolDefLoader());
+    }
+
+    /**
+     * {@link #addCredential(String)}, whose step comes from {@code loader}'s tools: a flow that names
+     * the credential itself takes {@link #trustedToolLoader}, so a cloned repository's tool of the
+     * same name decides neither what is asked nor where the answer is saved.
+     */
+    int addCredential(String name, ToolDefLoader loader) throws Exception {
         if (prompts() == null) {
             BuildOutput.error("'isx account add' needs a terminal to ask in.");
             return 1;
@@ -3560,7 +3569,7 @@ public class InitCommand extends BaseCommand {
             steps = credentialSteps();
             totalKnown = true;
         } else {
-            var tools = new ToolDefLoader().allToolSetups();
+            var tools = loader.allToolSetups();
             var toolName = CredentialCheck.credentialTool(name, tools);
             if (toolName == null) {
                 var shown = OutputFormat.oneLine(name);

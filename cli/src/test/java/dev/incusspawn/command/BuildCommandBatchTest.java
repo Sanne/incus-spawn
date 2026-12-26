@@ -641,6 +641,89 @@ class BuildCommandBatchTest {
         assertEquals(2, warnings.stream().filter(w -> w.contains("'isx branch' cannot copy")).count(), warnings::toString);
     }
 
+    /** #3606: an account the caller asked for just before is not asked for again, only warned of; the others are. */
+    @Test
+    void anAccountTheCallerAskedForIsNotAskedForAgain() throws Exception {
+        var prompts = new ScriptedPrompts().line("n");
+        atATerminal(prompts);
+        var asks = onLoader;
+        onLoader = c -> {
+            asks.accept(c);
+            c.accountsAsked = Set.of("acmeCloud");
+        };
+
+        assertEquals(0, build("tpl-dev"));
+
+        prompts.assertFullyConsumed();
+        assertFalse(prompts.questions().toString().contains("Acme"), prompts.questions()::toString);
+        assertEquals(2, warnings.stream().filter(w -> w.contains("'isx branch' cannot copy")).count(), warnings::toString);
+        assertTrue(oneLine(warnings).anyMatch(w -> w.contains("'isx account add acmeCloud' sets it up.")), warnings::toString);
+    }
+
+    /** #3606: a tool that borrows a key the caller asked for is still asked for its other key, whose account the caller did not mention. */
+    @Test
+    void aBorrowersOtherAccountIsStillAskedFor() throws Exception {
+        var prompts = new ScriptedPrompts().line("n");
+        atATerminal(prompts);
+        java.nio.file.Files.writeString(dev.incusspawn.Environment.configDir().resolve("tools/both.yaml"), """
+                name: both
+                proxy:
+                  configuration:
+                    git: { config-path: github.token, description: Borrowed GitHub token, secret: true }
+                    other: { config-path: widgets.key, description: Widgets key, secret: true }
+                  auth:
+                    - { domains: [api.both.example], type: bearer, token: "${git}" }
+                    - { domains: [widgets.both.example], type: bearer, token: "${other}" }
+                """);
+        var both = new ToolDefLoader().allToolSetups().get("both");
+        allToolSetups.put("both", both);
+        extraDefs.put("tpl-dev", ImageDef.parseYaml("name: tpl-dev\nparent: tpl-base\ntools: [both]\n"));
+        var asks = onLoader;
+        onLoader = c -> {
+            asks.accept(c);
+            when(c.toolDefLoader.find("both")).thenReturn(both);
+            c.accountsAsked = Set.of("github");
+        };
+
+        assertEquals(0, build("tpl-dev"));
+
+        prompts.assertFullyConsumed();
+        assertEquals(1, prompts.questions().size(), prompts.questions()::toString);
+        assertTrue(oneLine(warnings).anyMatch(w -> w.contains("Borrowed GitHub token")), warnings::toString);
+        assertTrue(oneLine(warnings).anyMatch(w -> w.contains("Widgets key")), warnings::toString);
+    }
+
+    /** #3606: two keys of one tool described alike are still told apart by their namespace. */
+    @Test
+    void keysDescribedAlikeAreToldApartByNamespace() throws Exception {
+        var prompts = new ScriptedPrompts().line("n");
+        atATerminal(prompts);
+        java.nio.file.Files.writeString(dev.incusspawn.Environment.configDir().resolve("tools/both.yaml"), """
+                name: both
+                proxy:
+                  configuration:
+                    git: { config-path: github.token, description: API key, secret: true }
+                    other: { config-path: widgets.key, description: API key, secret: true }
+                  auth:
+                    - { domains: [api.both.example], type: bearer, token: "${git}" }
+                    - { domains: [widgets.both.example], type: bearer, token: "${other}" }
+                """);
+        var both = new ToolDefLoader().allToolSetups().get("both");
+        allToolSetups.put("both", both);
+        extraDefs.put("tpl-dev", ImageDef.parseYaml("name: tpl-dev\nparent: tpl-base\ntools: [both]\n"));
+        var asks = onLoader;
+        onLoader = c -> {
+            asks.accept(c);
+            when(c.toolDefLoader.find("both")).thenReturn(both);
+            c.accountsAsked = Set.of("github");
+        };
+
+        assertEquals(0, build("tpl-dev"));
+
+        prompts.assertFullyConsumed();
+        assertEquals(1, prompts.questions().size(), prompts.questions()::toString);
+    }
+
     /**
      * isx init's own build, whose closing box lists what is missing, warns of no missing account:
      * a Mac's run printed the warning just before a build that then succeeded, as if it would fail (#2542).

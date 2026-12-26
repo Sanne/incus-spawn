@@ -122,6 +122,23 @@ class MissingAccountsAskTest {
     }
 
     @Test
+    void aToolsOwnStepSetsUpANamespaceNoStepOwns() throws Exception {
+        acme();
+        var file = Environment.configDir().resolve("tools/acme.yaml");
+        Files.writeString(file, Files.readString(file).replace("  config-namespace: acmeCloud\n", "")
+                .replace("\"apiKey\"", "acmeCloud.apiKey"));
+        Files.writeString(Environment.configDir().resolve("config.yaml"),
+                "github:\n  token: \"ghp_x\"\nopenai:\n  apiKey: \"sk-x\"\n");
+        var gap = missing().keySet().iterator().next();
+        assertEquals("isx account add acme", gap.command());
+        assertEquals("acmeCloud", gap.namespace());
+
+        assertTrue(ask(new ScriptedPrompts().line("").secret("acme-secret"), missing()));
+
+        assertEquals(Map.of(), missing());
+    }
+
+    @Test
     void anAccountGivenEndsWhatWasMissing() throws Exception {
         acme();
         Files.writeString(Environment.configDir().resolve("config.yaml"),

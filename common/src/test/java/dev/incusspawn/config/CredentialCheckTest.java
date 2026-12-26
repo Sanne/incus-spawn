@@ -198,6 +198,19 @@ class CredentialCheckTest {
         assertFalse(said.contains("isx account add"), said);
     }
 
+    /** Pi's first namespace here is claude's, opencode's is openai: the key both lack is still one. */
+    @Test
+    void aKeyTwoToolsLackIsNamedOnceWhateverTheirFirstNamespace() throws Exception {
+        var said = check("claude:\n  apiKey: \"sk-ant-x\"\n" + CHATGPT_ONLY, """
+                name: tpl
+                tools:
+                  - pi: {provider: anthropic, providers: openai}
+                  - opencode: {provider: openai}
+                """);
+        assertTrue(said.startsWith("Missing credentials: OpenAI API key"), said);
+        assertEquals(said.indexOf("OpenAI API key"), said.lastIndexOf("OpenAI API key"), said);
+    }
+
     @Test
     void aPinnedSignInIsFixedByAPinNotTheDefault() throws Exception {
         var config = """
@@ -296,9 +309,9 @@ class CredentialCheckTest {
         var missing = CredentialCheck.missingByCredential(config, defs.keySet(), defs, all, all);
         // tpl-typo's unknown account is the build's to refuse, not a missing credential
         assertEquals(Map.of(
-                new CredentialCheck.Missing("GitHub personal access token", "isx account add github"),
+                new CredentialCheck.Missing("GitHub personal access token", "isx account add github", List.of(), true, "github"),
                 List.of("tpl-dev", "tpl-agent"),
-                new CredentialCheck.Missing("OpenAI API key", "isx account add openai"),
+                new CredentialCheck.Missing("OpenAI API key", "isx account add openai", List.of(), true, "openai"),
                 List.of("tpl-agent")), missing);
     }
 
