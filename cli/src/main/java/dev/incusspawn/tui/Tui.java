@@ -786,8 +786,8 @@ public class Tui {
                         publishMerge(name, later.guest(), again.known());
                     }
                 }
-            } catch (RuntimeException e) {
-                warningLog.add("Could not merge " + name + "'s sessions: " + e.getMessage());
+            } catch (RuntimeException | Error e) {
+                warningLog.add("Could not merge " + name + "'s sessions: " + BaseCommand.failure(e));
             } finally {
                 mergingNow.set(null);
                 needsRepaint.set(true);
