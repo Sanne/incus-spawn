@@ -497,14 +497,9 @@ public class YamlToolSetup implements ToolSetup {
         }
     }
 
-    /**
-     * Detach a download's mount and remove its mount point. An interrupted wait for the mount
-     * throws with the interrupt flag set, and an Incus request on that thread would fail at once,
-     * leaving the device attached; so the flag is held aside here and set again afterwards.
-     */
+    /** Detach a download's mount and remove its mount point, also after an interrupted wait for the mount. */
     private static void removeMount(Container container, String deviceName, String mountPath) {
-        var interrupted = Thread.interrupted();
-        try {
+        withoutInterrupt(() -> {
             // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
             // deviceRemove; unmount it in the guest first so rm -rf and the next download never
             // hit a busy or stale mount point.
@@ -512,6 +507,18 @@ public class YamlToolSetup implements ToolSetup {
             try { container.sh("mountpoint -q " + quoted + " && umount " + quoted + "; true"); } catch (Exception ignored) {}
             try { container.removeDiskDevice(deviceName); } catch (Exception ignored) {}
             try { container.exec("rm", "-rf", mountPath); } catch (Exception ignored) {}
+        });
+    }
+
+    /**
+     * Runs {@code cleanup} with the thread's interrupt flag held aside, and sets it again afterwards.
+     * On an interrupted thread an Incus request fails at once and a host command is stopped as it
+     * starts, so the cleanup would leave behind what it is there to remove.
+     */
+    private static void withoutInterrupt(Runnable cleanup) {
+        var interrupted = Thread.interrupted();
+        try {
+            cleanup.run();
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
@@ -658,8 +665,10 @@ public class YamlToolSetup implements ToolSetup {
             extractWithin(new ExtractedSize(maxEntries, maxBytes), command, archive, destDir);
         } catch (IOException e) {
             // tar can write paths too long for Java to delete, which would stay on the host's disk; chmod and rm can
-            hostProcess(List.of("chmod", "-R", "u+rwX", destPath)).run();
-            hostProcess(List.of("rm", "-rf", destPath)).run();
+            withoutInterrupt(() -> {
+                hostProcess(List.of("chmod", "-R", "u+rwX", destPath)).run();
+                hostProcess(List.of("rm", "-rf", destPath)).run();
+            });
             throw e;
         }
     }

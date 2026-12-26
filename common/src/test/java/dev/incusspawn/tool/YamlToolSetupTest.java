@@ -944,6 +944,26 @@ class YamlToolSetupTest {
         assertFalse(Files.exists(dir));
     }
 
+    /** The caller deletes in Java, which cannot delete every path tar can write, so the tree must be gone already. */
+    @Test
+    void anInterruptedExtractionIsStillDeleted(@TempDir Path tempDir) throws Exception {
+        Files.writeString(Files.createDirectories(tempDir.resolve("tree/tool")).resolve("file"), "unpacked");
+        var archive = tar(tempDir, "tool.tar.gz", "-czf");
+        // Filled beforehand, since tar may be stopped before it writes; closed to its owner, so that rm needs the chmod
+        var dir = Files.createDirectory(tempDir.resolve("extracted"));
+        var closed = Files.createDirectory(dir.resolve("closed"));
+        Files.writeString(closed.resolve("file"), "unpacked");
+        Files.setPosixFilePermissions(closed, Set.of());
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(IOException.class, () -> YamlToolSetup.extractOnHost(archive, dir, 10, 1024));
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
+        } finally {
+            Thread.interrupted();
+        }
+        assertFalse(Files.exists(dir));
+    }
+
     /** A JDK's cacerts links to the instance's own store: such a link is unpacked as it is. */
     @Test
     void whatTarUnpacksIsKept(@TempDir Path tempDir) throws Exception {
