@@ -82,6 +82,22 @@ class WorkshopDiscardTest {
         assertTrue(store.listSessions().isEmpty());
     }
 
+    /** The yes named the workshop's instance, not the one that took its name while the question was open. */
+    @Test
+    void anInstanceThatTookTheNameWhileAskedIsLeftAlone() throws Exception {
+        var daemon = new FakeIncusDaemon().container(instance, Map.of(Metadata.WORKSHOP_SESSION, session));
+
+        try (var bound = BuildOutput.bind(new RecordingOutput())) {
+            assertEquals(1, WorkshopDiscard.discard(store, daemon.client(), session, question -> {
+                daemon.container(instance, Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession()));
+                return true;
+            }));
+        }
+
+        assertNotNull(daemon.instance(instance));
+        assertEquals(List.of(session), store.listSessions());
+    }
+
     @Test
     void anUnknownSessionIsAnError() throws Exception {
         assertEquals(1, discard(new FakeIncusDaemon(), Metadata.newWorkshopSession(), true, new ArrayList<>()));
