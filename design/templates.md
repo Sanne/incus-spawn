@@ -1526,10 +1526,14 @@ After a failed build or a discard, the agent still has work to do, so the person
 Enter returns, and the end is a typed choice that names the instance, since it alone cannot be undone (#3485).
 Read requests answered with nothing else waiting return to the agent without a question; `isx workshop review` of a kept session asks first.
 After each exit of the agent one read checks that the instance still holds the session; one destroyed meanwhile is said to be gone, its proposals reviewed without a return, and never called kept (#3476).
-Keeping the instance reads it again, since it may have been destroyed while the question was open (#3600).
+Every way out of the launcher after that, an answer that keeps or ends the workshop or a failure, reads the instance again, since it may have changed while a question was open (#3600).
+One method (`WorkshopLaunch.leave`) says whether the instance is kept, gone or ended elsewhere, from a reading taken after the answer, so a new question leaves through it rather than speaking from an old one (#3821).
+Nothing is destroyed by name before the same reading, since another instance may have taken the name.
+A reading that fails counts as still there, so the instance is called kept, but it is not destroyed.
+What this gives up: one more read when a workshop ends, a destroy left to the person when Incus does not answer, and the moment between the reading and the destroy stays open.
 One renamed meanwhile is kept under its new name, and when Incus does not answer that look, isx says neither kept nor gone and leaves the session.
 A session with nothing waiting ends there only when neither the instance nor a copy is left.
-A typed end is held back by the instance alone, since a copy does not keep the session of a workshop that was destroyed either.
+A typed end is held back by the instance and by staged proposals alone, since a copy does not keep the session of a workshop that was destroyed either.
 An instance another isx is destroying carries the `deleting` mark before it stops, so the same read tells the launcher that the workshop was ended in another terminal.
 The launcher says so and exits, without a question or a destroy of its own (#3512).
 The mark counts only while another isx holds the instance's lock: one left by a destroy that was killed leaves the instance to the launcher.

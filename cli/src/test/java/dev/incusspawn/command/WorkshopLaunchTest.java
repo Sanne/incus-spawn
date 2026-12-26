@@ -101,6 +101,8 @@ class WorkshopLaunchTest {
     boolean listingFails;
     /** Whether the workshop's instance was destroyed behind the launcher's back. */
     boolean instanceGone;
+    /** Whether every read of the workshop's instance fails. */
+    boolean instanceUnread;
     /** Whether another isx is destroying the workshop's instance, which still holds the session. */
     boolean instanceEnding;
     /** Whether the launch could read the id Incus gave the instance. */
@@ -259,6 +261,7 @@ class WorkshopLaunchTest {
             }
             @Override Standing standing(String instance, String session) {
                 instanceReads++;
+                if (instanceUnread) return Standing.UNREAD;
                 if (instanceReads > 1 && standingAfterQuestion != null) return standingAfterQuestion;
                 if (instanceGone || renamedTo != null && !renamedTo.equals(instance)) return Standing.GONE;
                 return instanceEnding ? Standing.ENDING : Standing.HELD;
@@ -1346,12 +1349,12 @@ class WorkshopLaunchTest {
         assertTrue(store.listSessions().isEmpty());
     }
 
-    /** The instance is read once per exit of the agent, however often the menu asks again; only keeping it reads once more. */
+    /** The instance is read once per exit of the agent, however often the menu asks again, and once more after the choice that keeps or ends it. */
     @Test
     void theInstanceIsReadOncePerExitOfTheAgent() throws Exception {
         run("24-one-read-per-exit", options(), "x", "y", "3");
 
-        assertEquals(1, instanceReads);
+        assertEquals(2, instanceReads);
     }
 
     /** Read requests answered, and nothing else waiting: the agent is what comes next, without a menu. */
@@ -1562,7 +1565,8 @@ class WorkshopLaunchTest {
         var run = run("93-declined-gone", options(), "n");
 
         assertTrue(run.text().contains("no longer exists, and its agent with it."), run.text());
-        assertTrue(run.text().contains("The proposals stay staged."), run.text());
+        assertTrue(run.text().contains("proposals stay staged."), run.text());
+        assertEquals(List.of(), destroyed, "its name may be another instance's by now");
         assertEquals(1, store.listSessions().size());
     }
 
@@ -1579,6 +1583,114 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("Its proposals stay staged."), run.text());
         assertEquals(List.of(true), reviewsOfferingReturn, "the review just left is not opened again");
         assertEquals(1, store.listSessions().size());
+    }
+
+    /** Its name may be another instance's by the time the person ends the workshop: nothing is destroyed on the old reading (#3821). */
+    @Test
+    void anInstanceGoneWhileTheMenuIsOpenIsNotDestroyedByItsName() throws Exception {
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("101-gone-before-the-end", options(), "3");
+
+        assertEquals(List.of(), destroyed);
+        assertTrue(run.text().contains("Workshop ended"), run.text());
+        assertTrue(store.listSessions().isEmpty(), run.text());
+    }
+
+    /** Ending drops the read requests put off, as it does while the instance is still there: no agent is left to read the answers. */
+    @Test
+    void endingAWorkshopWhoseInstanceIsGoneDropsItsReadRequests() throws Exception {
+        aBuildFailsInTheReview();
+        var stages = agent;
+        agent = session -> {
+            stages.run(session);
+            store.recordPendingRead(session, new dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest(
+                    DefinitionKind.TEMPLATE, "tpl-own", "user", "/home/me/tpl-own.yaml", "to extend it", java.time.Instant.now()));
+        };
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("102-gone-before-the-end-reads", options(), "3");
+
+        assertTrue(run.text().contains("Only read requests are still waiting. What now?"), run.text());
+        assertTrue(run.text().contains("Workshop ended"), run.text());
+        assertTrue(store.listSessions().isEmpty(), run.text());
+        assertEquals(List.of(), destroyed);
+    }
+
+    /** What the read after the agent's exit found is what is said: a second one that fails would count as held. */
+    @Test
+    void anInstanceFoundGoneIsNotCalledKeptByAnotherRead() throws Exception {
+        agent = session -> {
+            stage(session);
+            instanceGone = true;
+        };
+        standingAfterQuestion = WorkshopLaunch.Standing.HELD;
+
+        var run = run("103-gone-then-unreadable", options());
+
+        assertTrue(run.text().contains("no longer exists"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertEquals(1, instanceReads);
+    }
+
+    /** A read that fails does not say whose instance has the name, so nothing is destroyed and the workshop stays. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anInstanceThatCannotBeReadIsNotDestroyed(boolean ending) throws Exception {
+        instanceUnread = true;
+        if (!ending) agent = this::stage;
+
+        var run = run("104-unread-ending-" + ending, options(), ending ? "3" : "n");
+
+        assertEquals(List.of(), destroyed);
+        assertTrue(run.text().contains("was not destroyed"), run.text());
+        assertFalse(run.text().contains("Workshop ended"), run.text());
+        assertEquals(1, store.listSessions().size(), run.text());
+    }
+
+    /** The same once its session was discarded in another terminal: the person gets the command instead. */
+    @Test
+    void anInstanceThatCannotBeReadIsNamedOnceItsSessionIsGone() throws Exception {
+        agent = store::discardSession;
+        instanceUnread = true;
+
+        var run = run("105-unread-session-gone", options());
+
+        assertEquals(List.of(), destroyed);
+        assertTrue(run.text().contains("isx destroy workshop-"), run.text());
+    }
+
+    /** A failure long after the last reading does not call an instance destroyed meanwhile kept (#3821). */
+    @Test
+    void aFailureAfterTheInstanceIsGoneDoesNotCallItKept() throws Exception {
+        agent = this::stage;
+        reviews.add(session -> {
+            instanceGone = true;
+            throw new IOException("disk full");
+        });
+        var output = dev.incusspawn.util.RecordingOutput.during(() ->
+                assertThrows(IOException.class, () -> launch(ScriptedPrompts.lines()).run(options())));
+
+        var said = output.events().toString();
+        assertTrue(said.contains("no longer exists"), said);
+        assertFalse(said.contains("is kept"), said);
+        assertEquals(1, store.listSessions().size(), "its proposals stay");
+    }
+
+    /** A failure that leaves no way to say where the instance stands still names what finds the workshop. */
+    @Test
+    void aFailureWhoseInstanceCannotBeFoundNamesTheList() throws Exception {
+        agent = this::stage;
+        reviews.add(session -> {
+            instanceGone = true;
+            listingFails = true;
+            throw new IOException("disk full");
+        });
+        var output = dev.incusspawn.util.RecordingOutput.during(() ->
+                assertEquals("disk full", assertThrows(IOException.class,
+                        () -> launch(ScriptedPrompts.lines()).run(options())).getMessage()));
+
+        assertTrue(output.events().toString().contains("isx workshop list"), output.events().toString());
     }
 
     @Test
@@ -1690,6 +1802,11 @@ class WorkshopLaunchTest {
         assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("missing", session));
         assertEquals(WorkshopLaunch.Standing.HELD, launch.standing("own", identified));
         assertEquals(WorkshopLaunch.Standing.GONE, launch.standing("copy", identified), "a copy has an id of its own");
+
+        var unanswered = new WorkshopLaunch(store, null) {
+            @Override IncusClient incus() { throw new dev.incusspawn.incus.IncusException("Incus does not answer"); }
+        };
+        assertEquals(WorkshopLaunch.Standing.UNREAD, unanswered.standing("own", identified));
 
         launch.instanceId = "uuid-own";
         store.discardSession(identified);
@@ -2463,6 +2580,20 @@ class WorkshopLaunchTest {
         assertEquals(List.of(), destroyed);
         assertEquals(1, store.listSessions().size());
         assertTrue(run.text().contains("is kept"), run.text());
+    }
+
+    /** That question may be open for long too, so the instance is read after it (#3821). */
+    @Test
+    void anInstanceGoneWhileTheReportOfAReturnIsAskedAboutIsNotCalledKept() throws Exception {
+        aBuildFailsInTheReview();
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("113-gone-at-the-returned-report", options(), "1", null);
+
+        assertEquals(0, run.exit());
+        assertTrue(run.text().contains("no longer exists"), run.text());
+        assertFalse(run.text().contains("is kept"), run.text());
+        assertEquals(List.of(), destroyed);
     }
 
     @Test
