@@ -1257,7 +1257,7 @@ public class Tui {
             mode = Mode.ERROR;
         }
         pendingAction = PendingAction.NONE;
-        if (reloadError == null) withdrawRefreshFailure();
+        if (reloadError == null) refreshSucceeded();
 
         templateTableState = new TableState();
         instanceTableState = new TableState();
@@ -5451,7 +5451,7 @@ public class Tui {
             }
             return true;
         }
-        withdrawRefreshFailure();
+        refreshSucceeded();
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
         return true;
@@ -5466,7 +5466,13 @@ public class Tui {
         showStatus(refreshFailure);
     }
 
-    /** A refresh succeeded, so an earlier one's failure is no longer true: no key shows it, and quitting does not print it. */
+    /** Incus answered, a reload or a live refresh alike: an earlier failure is over, and the next one is said again. */
+    private void refreshSucceeded() {
+        liveRefreshErrorShown = false;
+        withdrawRefreshFailure();
+    }
+
+    /** An earlier refresh's failure is no longer true: no key shows it, and quitting does not print it. */
     private void withdrawRefreshFailure() {
         if (refreshFailure == null) return;
         withdraw(refreshFailure.message()::equals);
@@ -5649,8 +5655,7 @@ public class Tui {
             }
             return;
         }
-        liveRefreshErrorShown = false;
-        withdrawRefreshFailure();
+        refreshSucceeded();
         preservingSelection(tableState, () -> loader.applyLiveInstances(snapshot.instances(), snapshot.poolUsage()));
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();

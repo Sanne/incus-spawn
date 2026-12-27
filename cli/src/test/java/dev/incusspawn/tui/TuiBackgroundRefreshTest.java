@@ -290,6 +290,31 @@ class TuiBackgroundRefreshTest {
         assertNull(tui.statusMessage);
     }
 
+    /** Live refreshes say only the first failure of an outage, and a reload that worked ended that outage. */
+    @Test
+    void anOutageAfterASuccessfulReloadIsSaidAgain() throws Exception {
+        var fetches = new ArrayList<Runnable>();
+        var daemon = new FakeIncusDaemon();
+        var tui = openTui(daemon, fetches, false);
+        tui.fullReloadRunner = Runnable::run;
+        for (int outage = 1; outage <= 2; outage++) {
+            tui.incus = new IncusClient() {
+                @Override public JqValue listJson() { throw new IllegalStateException("no answer"); }
+            };
+            tui.lastLiveRefreshMs = 0;
+            tui.refreshAfterBackground();
+            tui.handleEvent(TickEvent.of(1), runner);
+            fetches.removeFirst().run();
+            tui.handleEvent(TickEvent.of(2), runner);
+            assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage, "outage " + outage);
+
+            tui.incus = daemon.client();
+            tui.handleEvent(KeyEvent.ofChar('r'), runner);
+            tui.handleEvent(TickEvent.of(3), runner);
+            assertEquals(Tui.Mode.BROWSE, tui.mode());
+        }
+    }
+
     /** Tried again from the details, where no key ends the first try's failure. */
     @Test
     void anAccountChangeThatWorksOnTheSecondTryReplacesItsFailure() throws Exception {
