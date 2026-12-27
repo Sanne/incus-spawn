@@ -8,6 +8,9 @@ import java.util.List;
  * <p>{@code -Disx.test.incus-socket=<path>} names its socket. A Mac needs it: surefire moves
  * {@code user.home}, under which isx looks for the VM's socket, so without the property the VM is
  * never found and an ordinary {@code mvn test} leaves it alone (#3873).
+ *
+ * <p>Without it these tests name the machine's sockets, since surefire hides those from every
+ * other test (#3864).
  */
 final class LiveIncus {
 
@@ -22,7 +25,7 @@ final class LiveIncus {
      */
     static IncusApi connect() {
         var socket = System.getProperty(SOCKET_PROPERTY);
-        if (socket == null || socket.isBlank()) return IncusApi.tryConnect();
+        if (socket == null || socket.isBlank()) return IncusApi.tryConnect(UnixSocketTransport.MACHINE_SOCKETS);
         var api = IncusApi.tryConnect(List.of(socket));
         if (api == null) throw new IllegalStateException("No Incus answers at " + socket + " (-D" + SOCKET_PROPERTY + ")");
         return api;

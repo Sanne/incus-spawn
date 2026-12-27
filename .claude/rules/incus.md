@@ -26,6 +26,7 @@ paths:
 `IncusClient` communicates with the Incus daemon via its REST API.
 On Linux, requests go over a Unix domain socket (`UnixSocketTransport`); on macOS, over a vsock tunnel exposed as a Unix socket (same `UnixSocketTransport`).
 `IncusApi.tryConnect()` selects Linux Unix sockets -> vsock Unix socket.
+Under surefire it finds neither (#3864): a live test connects with `LiveIncus.connect()`, which names the real sockets, and hands that to `new IncusClient(api)`.
 An `IncusClient` keeps a connection once made, so the branch/start/shell path connects once per process.
 A failed connection is not kept (#2386): the first call after `IncusClient.RECONNECT_INTERVAL_MS` (2 s) tries one `tryConnect` again, and a call meanwhile fails at once.
 Its error is the diagnosis taken right after that attempt, never a fresh probe, which would call the socket "accessible" while this client holds no connection.

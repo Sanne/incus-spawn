@@ -18,7 +18,7 @@ class IncusSpawnLocaleTest {
     void mainFormatsIndependentlyOfTheUsersLocale() throws Exception {
         var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Duser.language=ar", "-Duser.country=EG", "-Dstdout.encoding=UTF-8",
-                "-cp", System.getProperty("java.class.path"), VersionThenNumber.class.getName())
+                "-Duser.home=" + System.getProperty("user.home"), "-cp", System.getProperty("java.class.path"), VersionThenNumber.class.getName())
                 .redirectErrorStream(true).start();
         var finished = child.waitFor(60, TimeUnit.SECONDS);
         // One still running would hold its output open, so it is killed before the read

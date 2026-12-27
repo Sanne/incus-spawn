@@ -437,7 +437,9 @@ The branch still waits for that `kill`, about a millisecond, since `isx branch -
 `isx proxy stop` finds a proxy started by hand the same way (`ProxyService.stopManualProxy`, #155).
 `fuser` alone has no `port/tcp` form on macOS and is missing where psmisc is not installed, so it left that proxy running and said "Proxy is not running."
 The signal goes to whatever proxy runs on the machine, so unit tests must never send it.
-The one seam is in `signalAccountRefresh()` itself, and the test home extensions (`TempHome`, `IsolatedHome`) replace it with a counter for the classes that use them -- so one opt-in covers every caller a test reaches, rather than each caller needing a hook of its own (#871).
+The one seam is in `signalAccountRefresh()` itself, so it covers every caller a test reaches, rather than each caller needing a hook of its own (#871).
+`NoProxySignals` drops the signal there by default, in every unit test JVM ([testing.md](testing.md) "Testing", #3864).
+The test home extensions (`TempHome`, `IsolatedHome`) only replace it with a counter, for the classes that check how often it was sent.
 For a branch the same replacement stops only the send, so the PID it found, and every request made to find it, are counted by the branch's request budget.
 Containers reach `/health` too, so the PID goes only to host callers (`MitmProxy.isHostCaller`: loopback, or a source equal to the bridge address the endpoint listens on -- a container's source is its own address, which `security.ipv4_filtering` stops it spoofing).
 

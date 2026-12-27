@@ -229,7 +229,12 @@ class IncusApi {
      * explaining why a connection could not be established.
      */
     static String diagnoseConnectionFailure() {
-        for (var candidate : UnixSocketTransport.SOCKET_CANDIDATES) {
+        return diagnoseConnectionFailure(UnixSocketTransport.SOCKET_CANDIDATES);
+    }
+
+    /** {@link #diagnoseConnectionFailure()} over an explicit candidate list. */
+    static String diagnoseConnectionFailure(List<String> socketCandidates) {
+        for (var candidate : socketCandidates) {
             if (!Files.exists(Path.of(candidate))) continue;
             // The socket file exists — probe it to get a precise error.
             try (var ch = SocketChannel.open(StandardProtocolFamily.UNIX)) {

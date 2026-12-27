@@ -34,10 +34,20 @@ import java.util.concurrent.TimeUnit;
  */
 class UnixSocketTransport implements IncusTransport {
 
-    static final List<String> SOCKET_CANDIDATES = List.of(
+    /** Where this machine's Incus daemon listens. Only a test that wants the real one names this. */
+    static final List<String> MACHINE_SOCKETS = List.of(
             "/run/incus/unix.socket",
             "/var/lib/incus/unix.socket"
     );
+
+    /**
+     * The sockets isx looks for a daemon at: none in a test JVM or a process it starts, where
+     * surefire sets the variable, so no unit test reaches the machine's Incus (#3864). The native
+     * image initializes this class at build time and never reads the variable; a JVM isx run with
+     * it finds no Incus, and nothing else changes.
+     */
+    static final List<String> SOCKET_CANDIDATES =
+            System.getenv("ISX_TEST_ISOLATED") == null ? MACHINE_SOCKETS : List.of();
 
     static final int DEFAULT_TIMEOUT_SECONDS = 30;
 

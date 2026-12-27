@@ -117,6 +117,8 @@
                         <environmentVariables>
                             <!-- A test JVM is not isx, so GroupContinuation must never re-run it under sg (#2201) -->
                             <ISX_GROUP_CONTINUED>1</ISX_GROUP_CONTINUED>
+                            <!-- No test reaches the machine's Incus or proxy, nor a process it starts the Incus (#3864): UnixSocketTransport.SOCKET_CANDIDATES, NoProxySignals -->
+                            <ISX_TEST_ISOLATED>1</ISX_TEST_ISOLATED>
                             <!-- A test's TUI blends colours whatever terminal the test JVM has, CI's included, so the tests of its tints run everywhere -->
                             <ISX_COLORS>truecolor</ISX_COLORS>
                         </environmentVariables>

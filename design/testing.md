@@ -231,6 +231,9 @@ Each step's logic lives in a `(SpawnConfig, Prompts)` overload, and every effect
 `GitHubAuthFlowTest`, `ClaudeAuthFlowTest`, `CredentialPromptsTest`, `PathListPromptsTest` and `AccountMenuTest` drive the flows end to end under `IsolatedHome` and assert on the config.yaml actually written.
 `IsolatedHome` also swaps the Incus the account flows ask for an empty `FakeIncusDaemon`, the way it swaps the proxy signal.
 Surefire also gives every test JVM a `user.home` under `target/test-home` (parent `pom.xml`, `TestHomeGateTest`), so a test that does not use `IsolatedHome` or `TempHome` never reads or writes the developer's own `~/.config/incus-spawn` (#2426, #2433).
+It also sets `ISX_TEST_ISOLATED`, under which a test JVM and any process it starts look for no Incus socket (`UnixSocketTransport.SOCKET_CANDIDATES`), and a test JVM drops the proxy's account-refresh signal (`NoProxySignals`, registered by the common test-jar) (#3864).
+That is a default rather than a hook per class, since classes that forgot the hook reached the developer's Incus and proxy twice (#871, #3863); it gives up a unit test noticing by itself that a daemon is there, so the live tests below name the real sockets (`LiveIncus`, `UnixSocketTransport.MACHINE_SOCKETS`).
+`IsolatedHome`'s empty daemon is still what an account flow needs, which without it finds no Incus at all.
 One opt-in covers every flow, where an override per test class was missed once and made four tests fail on any host whose Incus had instances (#1965).
 `ScriptedPrompts` also fails a test when a value scripted as a secret is read through an echoing prompt, so a token prompt cannot quietly start printing the token.
 The question is shown by the same `Prompts` (`show`, `ask`, `say` for its options or a re-ask), so what a flow asks and what it reads live in one place, and `ScriptedPrompts.conversation()` lets a test assert on both (#1703).
