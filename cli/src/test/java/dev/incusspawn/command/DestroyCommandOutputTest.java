@@ -7,6 +7,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.TerminalOutput;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -17,6 +18,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** What {@code isx destroy} reports when its arguments name nothing it can act on, and its block layout (#1703). */
+@ExtendWith(IsolatedHome.class)
 class DestroyCommandOutputTest {
 
     private static List<String> destroy(String name, boolean allTemplates, boolean allInstances) throws Exception {
