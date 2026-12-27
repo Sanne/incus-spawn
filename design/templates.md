@@ -1438,7 +1438,9 @@ A template it can try that holds an agent also gets the `isx workshop <template>
 A review the launcher opened leaves them to the launcher (`WorkshopNextSteps`), which says them last, once the instance is destroyed or kept, for everything the workshop's reviews wrote.
 `isx build` stops at the first parent that is up to date, so when a parent further up holds a change that is not built, the command names each template from there down.
 Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
-The editor is `EDITOR`, else `VISUAL`, else `vi`, or `nano` when it alone is installed; one that does not start is named in words with how to choose another, the same in `isx templates edit` and `isx tools edit` (#3482).
+The editor is `EDITOR`, else `VISUAL`, else `vi`, or `nano` when it alone is installed; one that does not start is named in words, the same in `isx templates edit` and `isx tools edit` (#3482).
+How to choose another differs: those two say to set `EDITOR` and start isx again.
+The review holds the terminal, and a running isx does not see a variable set later, so it says to install the editor when it is missing, or to leave the proposals staged and gives the `isx workshop review` command that opens them with another editor (#3608).
 Discarding removes only the proposals the person was shown, so a read grant and a proposal staged since stay.
 
 The launcher passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
