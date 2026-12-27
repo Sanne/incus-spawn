@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,12 +38,19 @@ class ConfigWatcherTest {
         var reloads = new java.util.concurrent.Semaphore(0);
         var stale = new java.util.concurrent.atomic.AtomicBoolean();
         // A reload that fails leaves the state stale
-        var watcher = watcher(configDir, List::of, reloads::release, stale::get);
+        var polls = new java.util.concurrent.atomic.AtomicInteger();
+        var watcher = watcher(configDir, List::of, reloads::release, () -> {
+            polls.incrementAndGet();
+            return stale.get();
+        });
         watcher.start();
         try {
             stale.set(true);
             assertTrue(reloads.tryAcquire(5, TimeUnit.SECONDS), "turning stale should reload");
-            assertFalse(reloads.tryAcquire(8 * POLL_MILLIS, TimeUnit.MILLISECONDS), "staying stale should not reload at every poll");
+            // A poll that reloads does so before the next one asks
+            var since = polls.get();
+            Eventually.await("more polls", () -> polls.get() >= since + 5);
+            assertFalse(reloads.tryAcquire(), "staying stale should not reload at every poll");
         } finally {
             watcher.stop();
         }
@@ -70,7 +78,11 @@ class ConfigWatcherTest {
         var configDir = Files.createDirectories(dir.resolve("config"));
         var toolsDir = Files.createDirectories(dir.resolve("dotfiles/tools"));
         var reloads = new java.util.concurrent.Semaphore(0);
-        var watcher = watcher(configDir, () -> List.of(toolsDir), reloads::release);
+        var rounds = new java.util.concurrent.atomic.AtomicInteger();
+        var watcher = watcher(configDir, () -> {
+            rounds.incrementAndGet(); // asked at the start of each round of the watch loop
+            return List.of(toolsDir);
+        }, reloads::release);
         watcher.start();
         try {
             assertTrue(reloadsOnEdit(toolsDir, reloads));
@@ -80,9 +92,11 @@ class ConfigWatcherTest {
             Files.delete(toolsDir);
             // On Linux the files' deletion is an edit, and its reload must pass before the next
             // check so it cannot stand in for it. macOS may instead cancel the directory's key
-            // without reporting them, so a reload is waited for, not required.
-            reloads.tryAcquire(2, TimeUnit.SECONDS);
-            Thread.sleep(3 * (POLL_MILLIS + DEBOUNCE_MILLIS)); // pause is the test: a reload still due for the deletion passes
+            // without reporting them. Either way the key ends after its last event, and the round
+            // that takes that event reloads before the next one starts.
+            Eventually.await("the deleted directory's watch to end", () -> !watcher.watches(toolsDir));
+            var since = rounds.get();
+            Eventually.await("the round that takes its last event", () -> rounds.get() >= since + 2);
             reloads.drainPermits();
             Files.createDirectories(toolsDir);
             assertTrue(reloadsOnEdit(toolsDir, reloads), "a recreated tool directory should be watched again");

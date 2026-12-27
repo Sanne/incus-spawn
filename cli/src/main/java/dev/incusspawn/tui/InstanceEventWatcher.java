@@ -115,6 +115,11 @@ public final class InstanceEventWatcher implements AutoCloseable {
         return connected;
     }
 
+    /** Whether its thread has ended, after which it can neither connect nor give up. */
+    boolean hasEnded() {
+        return thread.getState() == Thread.State.TERMINATED;
+    }
+
     /** Whether the watcher stopped retrying after repeated failures. */
     public boolean hasGivenUp() {
         return gaveUp;

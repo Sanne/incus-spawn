@@ -802,7 +802,9 @@ class TaskScriptsTest {
         pb.environment().put(TaskScripts.TASK_ENV, "t2-abc");
         var own = pb.start();
         try {
-            Thread.sleep(300);
+            // Only once bash has replaced itself is there a process the probe could take for a person's
+            Eventually.await("the task's own claude to run", () ->
+                    Files.readString(Path.of("/proc", Long.toString(own.pid()), "cmdline")).startsWith("claude\0"));
             assertEquals("finished", Tasks.parse(sh(TaskScripts.status("t1-abc", 0), "")).state());
         } finally {
             own.destroy();

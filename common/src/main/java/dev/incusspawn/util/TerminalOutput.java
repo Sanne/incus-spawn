@@ -282,7 +282,8 @@ public final class TerminalOutput implements Output {
     /** Steps a nested {@link #stepStart} froze whose own end has not come yet, the latest first;
      *  guarded by {@link #lock}. */
     private final Deque<LiveStep> superseded = new ArrayDeque<>();
-    private ScheduledExecutorService ticker;
+    /** Runs every live step's spinner, on one thread; null until the first (package-private for tests). */
+    ScheduledExecutorService ticker;
 
     private static final class LiveStep {
         final String label;
@@ -520,6 +521,13 @@ public final class TerminalOutput implements Output {
             return text == null ? null : OutputFormat.oneLine(text.text());
         } catch (RuntimeException e) {
             return null;
+        }
+    }
+
+    /** Whether the live step's spinner still has ticks to come (for tests). */
+    boolean isSpinning() {
+        synchronized (lock) {
+            return live != null && live.animation != null && !live.animation.isDone();
         }
     }
 

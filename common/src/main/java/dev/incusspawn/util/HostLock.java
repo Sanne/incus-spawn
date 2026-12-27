@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.StampedLock;
@@ -64,6 +65,8 @@ public final class HostLock implements AutoCloseable {
         final ReentrantLock guard = new ReentrantLock();
         /** Active holders and waiters on this entry; guarded by {@link #IN_PROCESS} compute. */
         int refs;
+        /** Threads that found it held by another one and wait for that, read by {@link #hasWaiter} alone. */
+        final AtomicInteger waiting = new AtomicInteger();
         int sharedHolders;
         FileChannel sharedChannel;
         FileLock sharedLock;
@@ -79,6 +82,12 @@ public final class HostLock implements AutoCloseable {
 
     private static void releaseRef(Path path) {
         IN_PROCESS.computeIfPresent(path, (p, existing) -> --existing.refs == 0 ? null : existing);
+    }
+
+    /** Whether a thread of this process found the lock on {@code path} held by another one and waits (for tests). */
+    static boolean hasWaiter(Path path) {
+        var entry = IN_PROCESS.get(key(path).path());
+        return entry != null && entry.waiting.get() > 0;
     }
 
     /** Number of lock files currently tracked in {@link #IN_PROCESS} (for tests). */
@@ -177,7 +186,7 @@ public final class HostLock implements AutoCloseable {
             }
             long deadline = System.nanoTime() + timeout.toNanos();
             var readLock = inProcess.threads.asReadLock();
-            var waited = lockInProcess(readLock, timeout, activity, log);
+            var waited = lockInProcess(inProcess, readLock, timeout, activity, log);
             if (key.unusable() != null) {
                 var lock = degraded(key.path(), inProcess, true, lockFile, activity, warn, key.unusable(), waited);
                 handedOff = true;
@@ -185,7 +194,7 @@ public final class HostLock implements AutoCloseable {
             }
             try {
                 // Bounded by the same deadline: another thread may be waiting for the file under it
-                waited |= lockInProcess(inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
+                waited |= lockInProcess(inProcess, inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
             } catch (RuntimeException e) {
                 readLock.unlock();
                 throw e;
@@ -295,10 +304,11 @@ public final class HostLock implements AutoCloseable {
      *            held only while another thread waits for the file, which says so itself
      * @return whether another thread held it
      */
-    private static boolean lockInProcess(Lock lock, Duration timeout, String activity, Consumer<String> log) {
+    private static boolean lockInProcess(InProcess entry, Lock lock, Duration timeout, String activity, Consumer<String> log) {
         if (lock.tryLock()) return false;
         if (timeout.isZero() || timeout.isNegative()) throw timedOut("operation", activity);
         long deadline = System.nanoTime() + timeout.toNanos();
+        entry.waiting.incrementAndGet();
         try {
             // A thread's wait can be as long as another process's, so the TUI or isx mcp says so
             // too, once it is not one of the brief ones between threads, which some callers warn of
@@ -314,6 +324,8 @@ public final class HostLock implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new HostLockException("Interrupted waiting for another isx operation " + activity, e);
+        } finally {
+            entry.waiting.decrementAndGet();
         }
     }
 
@@ -337,7 +349,7 @@ public final class HostLock implements AutoCloseable {
             }
             long deadline = System.nanoTime() + timeout.toNanos();
             var inProcess = entry.threads.asWriteLock();
-            var waited = lockInProcess(inProcess, timeout, activity, log);
+            var waited = lockInProcess(entry, inProcess, timeout, activity, log);
             if (unusable != null) {
                 var lock = degraded(key.path(), entry, false, lockFile, activity, degradeWarn, unusable, waited);
                 handedOff = true;

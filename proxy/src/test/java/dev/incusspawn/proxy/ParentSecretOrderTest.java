@@ -3,6 +3,8 @@ package dev.incusspawn.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.ThreadStack;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -35,7 +37,8 @@ class ParentSecretOrderTest {
             return holding(file.get());
         }));
         second.start();
-        second.join(200);
+        Eventually.await("the second read to wait for the first", () -> second.getState() == Thread.State.BLOCKED
+                && ThreadStack.isIn(second, MitmProxy.class, "readParentSecret"));
         assertFalse(secondStarted.get(), "the second read waits for the first, it does not read beside it");
         firstMayStore.countDown();
         first.join();

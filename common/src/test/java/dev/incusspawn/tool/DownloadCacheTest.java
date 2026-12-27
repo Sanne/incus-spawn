@@ -885,6 +885,7 @@ class DownloadCacheTest {
             assertTrue(holderStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
             var reports = new java.util.concurrent.CopyOnWriteArrayList<long[]>();
             var waited = new java.util.concurrent.atomic.AtomicBoolean();
+            var reporter = new java.util.concurrent.atomic.AtomicReference<Thread>();
             var result = new DownloadCache(cacheDir, uri -> false).downloadAllowingLocalFile(url, sha,
                     new DownloadCache.Listener() {
                         @Override
@@ -894,18 +895,17 @@ class DownloadCacheTest {
 
                         @Override
                         public void anotherReceived(long bytes, long total) {
+                            reporter.set(Thread.currentThread());
                             reports.add(new long[] {bytes, total});
                             if (bytes == BODY.length / 2) seenHalf.countDown();
                         }
                     });
+            assertFalse(reporter.get().isAlive(), "the wait has ended, and its reports with it");
             assertTrue(waited.get());
             assertEquals(holder.get(30, java.util.concurrent.TimeUnit.SECONDS), result);
             assertFalse(reports.isEmpty(), "the waiter saw the other download's progress");
             assertEquals(BODY.length / 2, reports.getFirst()[0]);
             assertEquals(BODY.length, reports.getFirst()[1], "with the length the holder's record names");
-            var count = reports.size();
-            Thread.sleep(DownloadCache.WATCH_INTERVAL.toMillis() * 3);
-            assertEquals(count, reports.size(), "nothing is reported once the wait has ended");
         } finally {
             server.stop(0);
         }

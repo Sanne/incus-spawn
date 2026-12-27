@@ -343,11 +343,13 @@ class ConfirmedCacheProxyTest {
 
             assertEquals(206, getAt("/actions-results/b", GOOD, Map.of("Range", "bytes=0-0")).status());
             Eventually.await("the second fill was never asked for", Duration.ofSeconds(5), () -> wholePaths.size() == 2);
+            // Asked for while the first is under way, and dropped once its length is known
+            Eventually.await("the second fill to be refused", () -> proxy.confirmedCache.filling.size() == 1);
             stallWhole = false;
             releaseStalled();
 
             awaitCopy("/actions-results/a", content);
-            Thread.sleep(300);
+            Eventually.await("both fills to end", proxy.confirmedCache.filling::isEmpty);
             assertNull(copyAt("/actions-results/b"), "a fill past max-size was stored");
         } finally {
             configure("");
@@ -363,9 +365,8 @@ class ConfirmedCacheProxyTest {
         }
         Eventually.await("the fills never started", Duration.ofSeconds(5),
                 () -> wholePaths.size() == ConfirmedCacheHandler.MAX_BACKGROUND_FILLS);
-        Thread.sleep(300);
-
-        assertEquals(ConfirmedCacheHandler.MAX_BACKGROUND_FILLS, wholePaths.size(), wholePaths.toString());
+        // Each fill took its slot or was dropped before its client heard the end, and none has ended since
+        assertEquals(ConfirmedCacheHandler.MAX_BACKGROUND_FILLS, proxy.confirmedCache.filling.size(), wholePaths.toString());
     }
 
     /** A background fill that trickles is given up at its deadline, and its slot goes to the next one. */

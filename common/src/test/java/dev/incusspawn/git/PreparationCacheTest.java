@@ -131,13 +131,15 @@ class PreparationCacheTest {
             var cache = new PreparationCache(root, GitCacheConfig.DEFAULT, Duration.ofSeconds(20));
             var waiting = workers.submit(() -> { try (var lock = cache.writer(key)) { return true; } });
             try {
+                // HostLock blocks in the kernel for another process's lock on a thread of this name
+                Eventually.await("the writer to wait for the other process", () -> Thread.getAllStackTraces().keySet()
+                        .stream().anyMatch(thread -> thread.getName().equals("host-lock-wait")));
                 assertTimeoutPreemptively(Duration.ofSeconds(5), () -> { try (var lock = cache.writer(otherKey)) { } });
                 // a writer past its own wait fails rather than taking the held lock
                 var impatient = new PreparationCache(root, GitCacheConfig.DEFAULT, Duration.ofMillis(200));
                 assertThrows(dev.incusspawn.util.HostLock.HostLockException.class, () -> impatient.writer(key));
                 // while one with a longer wait is still waiting
-                assertThrows(java.util.concurrent.TimeoutException.class,
-                        () -> waiting.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
+                assertFalse(waiting.isDone(), "it gave up, or took the lock the other process holds");
             } finally {
                 child.getOutputStream().close(); // EOF releases the child lock
             }

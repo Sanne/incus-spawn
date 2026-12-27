@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.HostLockWaiter;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,11 +42,11 @@ class StaticIpClaimTest {
         var incus = daemon.client();
         var aAllocated = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            // A holds its address unwritten long enough for B to list the instances, as a slow
-            // .network push would: without the lock B finds the same address free.
+            // A holds its address unwritten until B asks for one, as a slow .network push would:
+            // B must queue on the lock, for without it B finds the same address free.
             var a = pool.submit(() -> claimFor(incus, lock(), "a", () -> {
                 aAllocated.countDown();
-                sleep(300);
+                awaitWaiter(lock());
             }));
             assertTrue(aAllocated.await(10, TimeUnit.SECONDS));
             var b = pool.submit(() -> claimFor(incus, lock(), "b", () -> {}));
@@ -69,11 +70,11 @@ class StaticIpClaimTest {
                 () -> StaticIpAllocator.claim(incus, BRIDGE, lock(), RecordingOutput.QUIET, ip -> {}));
     }
 
-    private static void sleep(long ms) {
+    private static void awaitWaiter(Path lock) {
         try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            HostLockWaiter.await(lock);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 }

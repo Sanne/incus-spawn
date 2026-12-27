@@ -132,7 +132,7 @@ class InstanceEventWatcherTest {
             assertTrue(gaveUp.await(5, TimeUnit.SECONDS), "should give up");
             assertTrue(watcher.hasGivenUp());
             assertFalse(watcher.isConnected());
-            Thread.sleep(300);
+            Eventually.await("the watcher to end", watcher::hasEnded);
             assertEquals(InstanceEventWatcher.MAX_CONSECUTIVE_FAILURES, attempts.get(),
                     "no further connection attempts after giving up");
             assertEquals(0, resyncs.get());
@@ -191,7 +191,7 @@ class InstanceEventWatcherTest {
         }, c -> {}, () -> {}, () -> gaveUp.set(true), 10, 60_000).start();
         streams.poll(5, TimeUnit.SECONDS);
         watcher.close();
-        Thread.sleep(200);
+        Eventually.await("the watcher to end", watcher::hasEnded);
         assertFalse(gaveUp.get());
         assertFalse(watcher.hasGivenUp());
     }
@@ -211,7 +211,7 @@ class InstanceEventWatcherTest {
         // lands in that gap, the watcher thread closes the stream itself, just after.
         Eventually.holdsWithin(Duration.ofSeconds(2), () -> !(!stream.closed));
         assertTrue(stream.closed);
-        Thread.sleep(300);
+        Eventually.await("the watcher to end", watcher::hasEnded);
         assertTrue(streams.isEmpty(), "must not reconnect after close");
         assertFalse(watcher.isConnected());
     }

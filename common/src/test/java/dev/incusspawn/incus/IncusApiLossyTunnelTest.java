@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.ThreadStack;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -391,26 +392,34 @@ class IncusApiLossyTunnelTest {
         server.runsForever = true;
         server.diesOnSignal = true;
         server.stdout = "before-timeout";
-        var returned = new java.util.concurrent.atomic.AtomicBoolean();
-        var wroteAfterReturn = new java.util.concurrent.atomic.AtomicBoolean();
-        var slowOut = new java.io.OutputStream() {
+        var caller = Thread.currentThread();
+        var writing = new AtomicBoolean();
+        var returned = new AtomicBoolean();
+        // A reader is inside its write until the exec's thread waits for it, or returned without doing so
+        var slowOut = new OutputStream() {
             @Override
             public void write(int b) {
-                if (returned.get()) wroteAfterReturn.set(true);
+                write(new byte[]{(byte) b}, 0, 1);
             }
 
             @Override
             public void write(byte[] b, int off, int len) {
-                // Slow down the first write slightly so an unjoined reader would still be active after throw
-                try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                if (returned.get()) wroteAfterReturn.set(true);
+                writing.set(true);
+                try {
+                    Eventually.await("the exec to join its reader or return",
+                            () -> returned.get() || ThreadStack.isIn(caller, IncusApi.class, "joinReaders"));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                writing.set(false);
             }
         };
 
         assertThrows(IncusException.class, () -> api().execStreamWithin("c1", List.of("su", "-", "agentuser"),
                 null, null, null, null, slowOut, slowOut, Duration.ofMillis(100)));
+        var stillWriting = writing.get();
         returned.set(true);
-        assertFalse(wroteAfterReturn.get(), "reader threads must be joined before execWebSocket throws");
+        assertFalse(stillWriting, "reader threads must be joined before execWebSocket throws");
     }
 
     // The trailing chunks are timed by the drain's own polls, never by a sleep in the fake: a

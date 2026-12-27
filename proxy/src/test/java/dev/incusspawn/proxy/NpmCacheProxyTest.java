@@ -39,6 +39,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -615,7 +616,7 @@ class NpmCacheProxyTest {
 
     @Test
     void aStaleTarballIsOpenedBeforeItsConfirmationCanEvictIt() throws Exception {
-        // The open waits out a confirmation that starts before it, as a busy worker pool would, so the copy is gone
+        // The open waits out a confirmation queued before or beside it, as a busy worker pool would, so the copy is gone
         // by then unless the serve holds it open before the confirmation is queued (#3109)
         var path = cacheUnderEtag("raced", Duration.ofHours(3));
         routes.clear();
@@ -623,9 +624,11 @@ class NpmCacheProxyTest {
         var recording = new RecordingOpener();
         CachedFile.Opener waitsOutConfirmation = file -> {
             try {
-                if (Eventually.holdsWithin(Duration.ofMillis(300), () -> !confirmations.isEmpty())) {
-                    ArtifactCacheProxyTest.await("the confirmation to end", confirmations::isEmpty);
-                }
+                // What the event loop did in the turn that asked for this open is done, and queued no confirmation or one
+                var turnOver = new CompletableFuture<Void>();
+                Vertx.currentContext().runOnContext(v -> turnOver.complete(null));
+                turnOver.get(5, TimeUnit.SECONDS);
+                ArtifactCacheProxyTest.await("a confirmation to end", confirmations::isEmpty);
             } catch (Exception e) {
                 throw new IOException(e);
             }

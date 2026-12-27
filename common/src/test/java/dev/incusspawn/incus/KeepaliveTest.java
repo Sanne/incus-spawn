@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,12 +30,14 @@ class KeepaliveTest {
         final CountDownLatch release = new CountDownLatch(1);
         final CompletableFuture<Boolean> interruptedDuringPing = new CompletableFuture<>();
         final AtomicInteger pings = new AtomicInteger();
+        volatile Thread pinger;
         @Override public byte[] readPayload() { return null; }
         @Override public byte[] readMessage() { return null; }
         @Override public long millisSinceLastReceived() { return 0; }
         @Override public boolean hasUnread() { return false; }
         @Override public void sendData(byte[] data, int offset, int length) {}
         @Override public void sendPing() {
+            pinger = Thread.currentThread();
             pings.incrementAndGet();
             pinging.countDown();
             try {
@@ -61,7 +64,9 @@ class KeepaliveTest {
         socket.release.countDown();
 
         assertFalse(socket.interruptedDuringPing.get(5, TimeUnit.SECONDS), "the ping's write was interrupted");
-        Thread.sleep(50);
+        // Only the thread that pinged schedules the next ping, so once it ended with none due, none follows
+        assertTrue(socket.pinger.join(Duration.ofSeconds(5)), "the pinging thread never ended");
+        assertFalse(keepalive.pingDue(), "a ping is due after stop");
         assertEquals(1, socket.pings.get(), "no ping may follow stop");
         assertEquals(0, ended.get(), "a stopped keepalive did not end by itself");
     }

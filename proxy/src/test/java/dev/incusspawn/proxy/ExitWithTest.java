@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -93,8 +95,14 @@ class ExitWithTest {
     void exitsOnceTheCliIsGone() throws Exception {
         var cliAlive = new AtomicBoolean(true);
         var exited = new CountDownLatch(1);
-        ExitWith.watch(cliAlive::get, Duration.ofMillis(10), exited::countDown);
-        assertFalse(exited.await(200, TimeUnit.MILLISECONDS), "exited while the CLI was running");
+        var asked = new AtomicInteger();
+        ExitWith.watch(() -> {
+            asked.incrementAndGet();
+            return cliAlive.get();
+        }, Duration.ofMillis(10), exited::countDown);
+        // It asks again only after an answer that did not make it exit
+        Eventually.await("the watch to go on", () -> asked.get() >= 5);
+        assertEquals(1, exited.getCount(), "exited while the CLI was running");
 
         cliAlive.set(false);
         assertTrue(exited.await(5, TimeUnit.SECONDS), "the proxy kept running once the CLI was gone");

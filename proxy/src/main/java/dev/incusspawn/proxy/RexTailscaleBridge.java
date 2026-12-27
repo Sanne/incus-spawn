@@ -410,6 +410,11 @@ final class RexTailscaleBridge {
         return Set.copyOf(listeners.keySet());
     }
 
+    /** Whether a connection past the cap waits for another to end, for tests. */
+    boolean connectionWaits() {
+        return connections.hasQueuedThreads();
+    }
+
     /** Whether an event stream is open now, for tests. */
     synchronized boolean watchingEvents() {
         return openEvents != null;

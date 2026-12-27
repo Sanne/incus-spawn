@@ -106,11 +106,20 @@ class IsxAgentPoolLockTest {
                 .start();
         try {
             assertEquals("held", holder.inputReader().readLine());
-            assertEquals("started", ask(agent, bin, "btrfs-settle isx-test-pool 3"));
-            dev.incusspawn.util.Eventually.await("the threshold put back",
-                    () -> Files.readString(threshold).equals("3\n"));
-            // A settle that went on after putting it back would run btrfs now
-            Thread.sleep(300);
+            // The detached settle inherits the pipe's write end, so the pipe ends when the settle does
+            var pipe = dir.resolve("settle.pipe");
+            assertEquals(0, new ProcessBuilder("mkfifo", pipe.toString()).start().waitFor());
+            var settleEnded = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try (var in = Files.newInputStream(pipe)) {
+                    return in.readAllBytes().length;
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            assertEquals("started", ask(bin, "btrfs-settle isx-test-pool 3",
+                    "sh", "-c", "exec 7>\"$0\"; exec sh \"$1\"", pipe.toString(), agent.toString()));
+            assertEquals(0, settleEnded.get(10, TimeUnit.SECONDS));
+            assertEquals("3\n", Files.readString(threshold), "the threshold put back");
             assertTrue(Files.notExists(log), "btrfs-settle must not run btrfs unlocked after flock times out");
         } finally {
             holder.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -120,7 +129,11 @@ class IsxAgentPoolLockTest {
     }
 
     private String ask(Path agent, Path bin, String verb) throws IOException, InterruptedException {
-        var pb = new ProcessBuilder("sh", agent.toString()).redirectErrorStream(true);
+        return ask(bin, verb, "sh", agent.toString());
+    }
+
+    private static String ask(Path bin, String verb, String... agent) throws IOException, InterruptedException {
+        var pb = new ProcessBuilder(agent).redirectErrorStream(true);
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         var p = pb.start();
         p.getOutputStream().write((verb + "\n").getBytes(StandardCharsets.US_ASCII));

@@ -916,12 +916,16 @@ public final class InstanceLifecycle {
      * the TUI's {@code <instance>.lock}. Uncontended it costs no Incus request.
      */
     static HostLock secretLock(IncusClient incus, String name, MachineType machineType, String activity, Output out) {
-        return HostLock.acquire(Environment.lockDir().resolve("instance-secret").resolve(name + ".lock"),
+        return HostLock.acquire(secretLockFile(name),
                 activity, waiting -> out.step(line(waiting)), incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
                         .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE).plus(RuntimeSetup.SETUP_HOLD)
                         .plus(machineType == MachineType.VM ? incus.readyTimeout(machineType).plus(START_AGAIN)
                                 .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE) : java.time.Duration.ZERO)
                         .plusSeconds(machineType == MachineType.VM ? VmAgentRecovery.GRACEFUL_STOP_SECONDS : 0));
+    }
+
+    static Path secretLockFile(String name) {
+        return Environment.lockDir().resolve("instance-secret").resolve(name + ".lock");
     }
 
     /**

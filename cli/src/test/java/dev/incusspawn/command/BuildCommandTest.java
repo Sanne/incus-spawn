@@ -4,6 +4,8 @@ import dev.incusspawn.config.Printed;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.ThreadStack;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
@@ -724,10 +726,13 @@ class BuildCommandTest {
             cmd.yes = true;
             var hookKeeping = new CountDownLatch(1);
             var hookKept = new AtomicBoolean();
+            var buildReturned = new AtomicBoolean();
+            var buildThread = Thread.currentThread();
             doAnswer(invocation -> {
                 hookKeeping.countDown();
-                // pause is the test: the build's thread must not return while the hook keeps the build
-                Thread.sleep(300);
+                // Kept only once the build's thread waits for the hook, or has returned without waiting
+                Eventually.await("the build's thread to wait or return", () -> buildReturned.get()
+                        || ThreadStack.isIn(buildThread, BuildCommand.FailureHandling.class, "awaitOtherOwner"));
                 hookKept.set(true);
                 return null;
             }).when(incus).rename(eq("tpl-minimal-rebuilding"), anyString());
@@ -743,6 +748,7 @@ class BuildCommandTest {
             var out = bothStreams(() -> assertThrows(BuildCommand.BuildFailedException.class,
                     () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef))));
             boolean keptBeforeReturn = hookKept.get();
+            buildReturned.set(true);
             assertDoesNotThrow(() -> hook.join(Duration.ofSeconds(10)));
 
             assertTrue(keptBeforeReturn, "the build's thread returned while the exit hook was keeping its failure");
@@ -801,7 +807,8 @@ class BuildCommandTest {
                 var thread = new Thread(cmd::reportInterruptedBuild);
                 hook.set(thread);
                 thread.start();
-                thread.join(Duration.ofMillis(300));
+                Eventually.await("the hook to wait or return", () -> !thread.isAlive()
+                        || ThreadStack.isIn(thread, BuildCommand.FailureHandling.class, "awaitOtherOwner"));
                 hookDoneDuringKeep.set(!thread.isAlive());
                 return null;
             }).when(incus).rename(eq("tpl-minimal-rebuilding"), anyString());

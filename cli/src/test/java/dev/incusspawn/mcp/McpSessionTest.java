@@ -3,6 +3,7 @@ package dev.incusspawn.mcp;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
@@ -649,7 +650,7 @@ class McpSessionTest {
         var held = withAHungInstance(release, asked);
         held.tasks().startCommand(held.instance(), "/", Map.of(), "make serve", null); // times out: quiet
         release.countDown(); // ...then it answers, one running task: too late to be believed for long
-        Thread.sleep(100);
+        Eventually.await("the late answer to be taken", held.tasks().probing::isEmpty);
         config.setMaxConcurrentTasks(2); // ours and its would fill it
         for (int i = 0; i < 3; i++) held.tasks().checkCapacityForNewAgent(); // not refused: it counts nothing
         assertEquals(1, asked.get(), "and is not asked again while it cools down");

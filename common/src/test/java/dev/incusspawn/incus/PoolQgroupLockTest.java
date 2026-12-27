@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.lifecycle.TempHome;
+import dev.incusspawn.util.HostLockWaiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -37,7 +38,8 @@ class PoolQgroupLockTest {
         waiter.setDaemon(true);
         waiter.start();
 
-        assertThrows(java.util.concurrent.TimeoutException.class, () -> second.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
+        HostLockWaiter.await(PoolQgroupLock.lockFile("p3"));
+        assertFalse(second.isDone(), "it took the lock the first still holds");
         first.release();
         var got = second.get(10, java.util.concurrent.TimeUnit.SECONDS);
         got.release();
@@ -74,8 +76,8 @@ class PoolQgroupLockTest {
             t.setDaemon(true);
             t.start();
 
-            assertThrows(java.util.concurrent.TimeoutException.class,
-                    () -> second.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
+            HostLockWaiter.await(PoolQgroupLock.lockFile("p5"));
+            assertFalse(second.isDone(), "it decided without the lock");
             holder.release();
             var got = second.get(10, java.util.concurrent.TimeUnit.SECONDS);
             assertNotNull(got.lock(), "it took the lock, which its settle releases");

@@ -18,8 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * loop of its own that sleeps, parks or spins (#2504, #2686).
  * A hand-rolled loop picks its own pause and step count, so it either wastes time on every run or gives up too
  * soon on a loaded CI host, and its failure rarely says what it was waiting for.
- * A loop whose pause is the test (it paces a producer, spaces the retries of an action run again, or leaves time
- * for something that must not happen) says so with a {@value #MARKER} comment on the pause's line.
+ * A loop whose pause is the test (it paces a producer, or spaces the retries of an action run again) says so
+ * with a {@value #MARKER} comment on the pause's line.
  */
 class PollingLoopGateTest {
 

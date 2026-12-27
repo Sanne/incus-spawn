@@ -1973,7 +1973,8 @@ class IncusApi {
         } finally {
             // All WebSockets are closed now so reader threads unblock promptly; join before
             // returning so no background write can touch stdout/stderr after execWebSocket throws.
-            joinQuietly(stdoutThread, stderrThread, controlDrain, stdinDrain);
+            joinReaders(stdoutThread, stderrThread);
+            joinQuietly(controlDrain, stdinDrain);
         }
     }
 
@@ -2119,6 +2120,11 @@ class IncusApi {
             return scheduleNext();
         }
 
+        /** Whether a next ping is scheduled (for tests). */
+        synchronized boolean pingDue() {
+            return pending != null;
+        }
+
         /** Stop pinging. Returns at once: a ping already being written is left to finish. */
         synchronized void stop() {
             stopped = true;
@@ -2183,7 +2189,7 @@ class IncusApi {
         if (stdoutThread.isAlive() || stderrThread.isAlive()) {
             stdoutWs.close();
             stderrWs.close();
-            joinQuietly(stdoutThread, stderrThread);
+            joinReaders(stdoutThread, stderrThread);
         }
     }
 
@@ -2435,6 +2441,11 @@ class IncusApi {
         } catch (IOException e) {
             // Nothing more to do from here: the caller's own bound still holds.
         }
+    }
+
+    /** Waits for the threads writing to the caller's streams; apart from other joins, so a test sees which this is. */
+    private static void joinReaders(Thread stdoutThread, Thread stderrThread) {
+        joinQuietly(stdoutThread, stderrThread);
     }
 
     private static void joinQuietly(Thread... threads) {

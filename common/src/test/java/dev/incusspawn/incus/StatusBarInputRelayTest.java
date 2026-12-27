@@ -152,7 +152,16 @@ class StatusBarInputRelayTest {
     void aShrinkThatClosesTheMenuGivesTheKeysBackToTheShell() throws Exception {
         // The menu closed with no menu on screen: Enter and the shortcut's letter are typed text.
         var runs = new java.util.concurrent.atomic.AtomicInteger();
-        var bar = bar(List.of(counted(runs)));
+        // Counted where the key starts the action, before the thread that runs it
+        var bar = new ShellStatusBar("dev-1", new ByteArrayOutputStream()) {
+            @Override
+            Thread runAction(ToolAction action) {
+                runs.incrementAndGet();
+                return super.runAction(action);
+            }
+        };
+        bar.setMenuActions(List.of(action()), null);
+        bar.setup(80, 24, true);
         var parser = IncusApi.inputParserFor(bar);
         var shell = new Shell();
         IncusApi.relayInput(F12, F12.length, parser, bar, shell);
@@ -162,7 +171,6 @@ class StatusBarInputRelayTest {
         IncusApi.relayInput(keys, keys.length, parser, bar, shell);
         assertArrayEquals(keys, shell.received.toByteArray());
         assertFalse(parser.isMenuMode());
-        Thread.sleep(50); // pause is the test: an action would run on a virtual thread
         assertEquals(0, runs.get(), "no action may run from a menu nobody sees");
     }
 

@@ -68,7 +68,7 @@ class HostLockTest {
                         return lock.waited();
                     }
                 });
-                Thread.sleep(200);
+                HostLockWaiter.await(lockFile());
                 assertFalse(waiter.isDone(), "a second thread took the lock while the first held it");
                 assertEquals(List.of(), log, "a brief wait between threads is not said");
                 Eventually.holdsWithin(Duration.ofSeconds(10), () -> !(log.isEmpty()));
@@ -342,7 +342,7 @@ class HostLockTest {
                         return true;
                     }
                 });
-                Thread.sleep(200);
+                HostLockWaiter.await(unusable);
                 assertFalse(second.isDone(), "the degraded lock let a second thread in");
                 release.countDown();
                 assertTrue(second.get(10, TimeUnit.SECONDS));
@@ -427,7 +427,7 @@ class HostLockTest {
                         return true;
                     }
                 });
-                Thread.sleep(200);
+                HostLockWaiter.await(lockFile());
                 assertFalse(exclusive.isDone(), "taken exclusively while shared");
                 release.countDown();
                 for (var holder : holders) holder.get(10, TimeUnit.SECONDS);
