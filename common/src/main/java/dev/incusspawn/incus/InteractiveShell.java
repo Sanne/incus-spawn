@@ -363,12 +363,26 @@ final class InteractiveShell {
      * one event. {@code clock} is in milliseconds. Once no reconnect follows, however that came
      * about, {@code statusBar} (null for none) puts the terminal back; before a reconnect it must
      * not, since the program may still run, and draws on as if nothing happened.
+     * A signal that ends isx runs no {@code finally}, during a connection or in the wait between
+     * two, where the terminal takes Ctrl-C again: a shutdown hook covers both.
      */
     static void reconnecting(ShellStatusBar statusBar, Connection connection, Pause pause, LongSupplier clock) {
+        if (statusBar == null) {
+            untilOver(connection, pause, clock);
+            return;
+        }
+        // A connection may still be up, whose own hook runs beside this one in no set order
+        var hook = new Thread(statusBar::sessionOver);
+        Runtime.getRuntime().addShutdownHook(hook);
         try {
             untilOver(connection, pause, clock);
         } finally {
-            if (statusBar != null) statusBar.sessionOver();
+            statusBar.sessionOver();
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ignored) {
+                // isx is ending already, and the hook runs
+            }
         }
     }
 

@@ -95,6 +95,8 @@ public class ShellStatusBar {
     // may bring the scroll region or the bar back (a late frame, a flash timer, an action that
     // finishes after the session), and the TUI path keeps the JVM alive to see it.
     private boolean open;
+    /** Whether {@link #sessionOver} gave the terminal back: nothing of the session's is written to it after. */
+    private boolean over;
     private OutputBoundary childOutput = new OutputBoundary();
     /** A paint the user is waiting for, held back while the child's output stands inside a sequence. */
     private boolean userPaintPending;
@@ -221,6 +223,7 @@ public class ShellStatusBar {
      */
     public void setup(int width, int height, boolean clear) {
         synchronized (lock) {
+            if (over) return;
             open = true;
             // A reconnect's cleanup left the host terminal on the full screen a program entered
             // with 1049, and a reattach need not enter it again: leaving must still use 1049.
@@ -291,6 +294,8 @@ public class ShellStatusBar {
     void writeOutput(byte[] data, int off, int len, TerminalReply reply) throws IOException {
         List<byte[]> answers = null;
         synchronized (lock) {
+            // The shutdown hook put the terminal back while the output loop still runs
+            if (over) return;
             int end = off + len;
             while (off < end) {
                 int query = childOutput.scanToSizeQuery(data, off, end);
@@ -697,8 +702,7 @@ public class ShellStatusBar {
             userPaintPending = false;
             pendingWrite = null;
             cancelTimerUnsync();
-            // A child killed mid-sequence would swallow what follows into it.
-            if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
+            cancelOpenSequenceUnsync();
             if (left) {
                 emit(resetModes());
                 childOutput = new OutputBoundary();
@@ -721,25 +725,39 @@ public class ShellStatusBar {
         }
     }
 
+    /** A child killed mid-sequence would swallow what follows into it. */
+    private void cancelOpenSequenceUnsync() {
+        if (childOutput.atBoundary()) return;
+        emit(CANCEL_SEQUENCE);
+        childOutput.ground();
+    }
+
     /** What puts the terminal back from the screen the child is on. */
     private String resetModes() {
         return childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES;
     }
 
     /**
-     * After {@link #cleanup}, once no reconnect follows: puts the terminal back when the child was
+     * Once no reconnect follows: {@link #cleanup}, then puts the terminal back when the child was
      * cut off with modes still changed, as an agent is whose instance another isx destroys (#3599).
      * What isx says next then starts a line of its own, with what the program drew below the
-     * cursor erased. Writes nothing after a child that put its modes back itself.
+     * cursor erased. Writes nothing after a child that put its modes back itself. Either way the
+     * bar is done: when a signal ends isx, a frame that comes after this could set the modes again.
+     * All under one lock, so no frame and no reconnect's {@link #setup} comes in between.
      */
     void sessionOver() {
         synchronized (lock) {
-            if (open || !childOutput.leftModes()) return;
-            emit(resetModes());
-            emit("\r\n");
-            emit(ERASE_BELOW);
+            cleanup();
+            over = true;
+            // A frame after an earlier cleanup may have ended inside one
+            cancelOpenSequenceUnsync();
+            if (childOutput.leftModes()) {
+                emit(resetModes());
+                emit("\r\n");
+                emit(ERASE_BELOW);
+                childOutput = new OutputBoundary();
+            }
             flush();
-            childOutput = new OutputBoundary();
         }
     }
 
