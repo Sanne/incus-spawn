@@ -207,6 +207,16 @@ class ClaudeAccountsTest {
         assertEquals("sk-ant-api03-flat", config.getClaude().accountNamed("default").getApiKey());
     }
 
+    /** The flat credential serves while the default names no account, and must go on serving. */
+    @Test
+    void addingTheAccountAStaleDefaultNamesDoesNotSwitchToIt() throws Exception {
+        var claude = Jjq.spawnConfig("claude: {apiKey: sk-ant-api03-flat, default: work}\n").getClaude();
+        assertEquals("sk-ant-api03-flat", claude.getApiKey());
+        claude.putAccount("work", ClaudeAccount.ofApiKey("sk-ant-api03-work"));
+
+        assertEquals("sk-ant-api03-flat", claude.getApiKey());
+    }
+
     @Test
     void writingAnAccountDropsTheLegacyLayout() throws Exception {
         var yaml = """

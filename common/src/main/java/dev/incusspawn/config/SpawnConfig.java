@@ -568,7 +568,8 @@ public class SpawnConfig extends UnreadableFile {
             var legacy = legacyAccount();
             if (legacy == null || !legacy.isComplete()) return;
             accounts.put(LEGACY_ACCOUNT_NAME, legacy);
-            if (defaultAccount.isBlank()) defaultAccount = LEGACY_ACCOUNT_NAME;
+            // As NamespaceAccounts.materialize: a name no account has would start serving once one is added
+            if (!AccountResolver.INHERIT.equals(defaultAccount.strip())) defaultAccount = LEGACY_ACCOUNT_NAME;
             clearLegacyFields();
         }
 
