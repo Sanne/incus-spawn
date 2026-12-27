@@ -298,6 +298,11 @@ The Arch leg found at once that isx init needed `which`, which Arch's base syste
 - `IncusClientSmokeTest` — high-level API: pollUntilReady, shellExec, execBidirectional, execPty, runAsUser, copy, filePush, filePushRecursive (directory placement + permission preservation), login PATH
 - `BuildPipelineSmokeTest` — full buildFromScratch + buildFromParent operation sequence
 
+On a Mac they run only when a person names the VM's socket with `-Disx.test.incus-socket=$HOME/.local/state/incus-spawn/vm.incus.sock` (`LiveIncus`, #3873).
+`ExecStreamLiveTest`, `BranchAndShellIT` and `InitSafetyIT`, each run by name with `-Dtest`, take the same property.
+Surefire's `user.home` hides that socket, which keeps an ordinary `mvn test` off the VM, so the tests take a path rather than look in the real home.
+A named socket that does not answer fails the tests, since a skip would pass for the run that was asked for.
+
 The live tests skip without an Incus socket, so CI never runs them, and the exec that outlives its stdin needs a real Incus to fail (#2734).
 Incus 7.7 started sending SIGPIPE to a command whose stdin socket closed without status 1000 (#2720), which killed `git receive-pack` after it read the pack.
 Only `release.yml`'s `profiles` job noticed, through the PGO flows of `bench/cli.sh`, which do not run on PRs.

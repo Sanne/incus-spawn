@@ -32,14 +32,14 @@ class BuildPipelineSmokeTest {
 
     @BeforeAll
     static void setUp() {
-        client = new IncusClient();
-        if (client.checkConnectivity() != null) {
+        var http = LiveIncus.connect();
+        if (http == null) {
             System.out.println("Skipping build pipeline tests: Incus daemon not accessible.");
             available = false;
             return;
         }
-        var http = IncusApi.tryConnect();
-        if (http == null || !http.get("/1.0/images/aliases/" + IMAGE).isSuccess()) {
+        client = new IncusClient(http);
+        if (!http.get("/1.0/images/aliases/" + IMAGE).isSuccess()) {
             System.out.println("Skipping build pipeline tests: image '" + IMAGE + "' not cached.");
             available = false;
             return;
@@ -69,8 +69,7 @@ class BuildPipelineSmokeTest {
     void buildFromScratchSequenceProducesCorrectlyTaggedTemplate() throws Exception {
         if (skip()) return;
 
-        var http = IncusApi.tryConnect();
-        assertNotNull(http);
+        var http = client.http();
 
         // 1. launch — create container from base image (simulates incus.launch)
         System.out.println("Step 1: launching base container...");

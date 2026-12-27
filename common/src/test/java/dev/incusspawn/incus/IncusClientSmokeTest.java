@@ -39,16 +39,16 @@ class IncusClientSmokeTest {
 
     @BeforeAll
     static void setUp() {
-        // IncusClient can be instantiated directly; CDI annotations are irrelevant for unit/live tests.
-        client = new IncusClient();
+        var http = LiveIncus.connect();
 
         // Skip cleanly if Incus socket isn't accessible or image isn't cached.
-        if (client.checkConnectivity() != null) {
+        if (http == null) {
             System.out.println("Skipping smoke tests: Incus daemon not accessible.");
             available = false;
             return;
         }
-        if (!imageAvailable()) {
+        client = new IncusClient(http);
+        if (!http.get("/1.0/images/aliases/" + IMAGE).isSuccess()) {
             System.out.println("Skipping smoke tests: image '" + IMAGE + "' not cached. " +
                     "Run: incus image copy images:alpine/edge local: --alias " + IMAGE);
             available = false;
@@ -59,7 +59,6 @@ class IncusClientSmokeTest {
         // Use IncusApi directly so we can set security.privileged=true (required
         // for nested Incus environments that lack a functional idmap setup).
         System.out.println("Creating smoke test container: " + CONTAINER);
-        var http = IncusApi.tryConnect();
         var imgsResp = http.get("/1.0/images/aliases/" + IMAGE);
         var fingerprint = imgsResp.body().path("metadata").path("target").asText();
 
@@ -108,13 +107,6 @@ class IncusClientSmokeTest {
 
     private static boolean skip() {
         return !available;
-    }
-
-    private static boolean imageAvailable() {
-        var resp = IncusApi.tryConnect();
-        if (resp == null) return false;
-        var imgs = resp.get("/1.0/images/aliases/" + IMAGE);
-        return imgs.isSuccess();
     }
 
     // =========================================================================
@@ -361,9 +353,7 @@ class IncusClientSmokeTest {
         long startMs = System.currentTimeMillis();
         boolean connectionLost;
         try {
-            var http = IncusApi.tryConnect();
-            assertNotNull(http, "IncusApi should be connectable");
-            connectionLost = http.execPty(CONTAINER,
+            connectionLost = client.http().execPty(CONTAINER,
                     List.of("sh", "-c", "echo pty-output-ok; exit 0"),
                     0, 0, "/root", java.util.Map.of(), 80, 24);
         } finally {

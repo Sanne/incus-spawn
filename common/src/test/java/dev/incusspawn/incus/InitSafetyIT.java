@@ -27,7 +27,8 @@ class InitSafetyIT {
 
     @BeforeAll
     static void setUp() {
-        client = new IncusClient();
+        var http = LiveIncus.connect();
+        client = http == null ? new IncusClient() : new IncusClient(http);
         var error = client.checkConnectivity();
         Assumptions.assumeTrue(error == null,
                 "Incus not reachable — skipping: " + error);

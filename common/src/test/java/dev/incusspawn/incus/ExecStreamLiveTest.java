@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * chosen throwaway container. A plain {@code mvn test} never runs these tests.
  *
  *   mvn test -Dtest=ExecStreamLiveTest -Disx.test.container=isx-validate-exec
+ *
+ * On macOS, with the VM running, name its socket too:
+ *   mvn -pl common test -Dtest=ExecStreamLiveTest -Disx.test.container=isx-validate-exec \
+ *       -Disx.test.incus-socket=$HOME/.local/state/incus-spawn/vm.incus.sock
  */
 class ExecStreamLiveTest {
 
@@ -40,7 +44,7 @@ class ExecStreamLiveTest {
             System.out.println("Skipping exec stream live tests: set -Disx.test.container=<throwaway> to run.");
             return;
         }
-        http = IncusApi.tryConnect();
+        http = LiveIncus.connect();
         if (http == null) {
             System.out.println("Skipping exec stream live tests: Incus not reachable.");
             return;

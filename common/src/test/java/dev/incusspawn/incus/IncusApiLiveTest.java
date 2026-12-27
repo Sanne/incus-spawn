@@ -24,7 +24,7 @@ class IncusApiLiveTest {
 
     @BeforeAll
     static void connect() {
-        http = IncusApi.tryConnect();
+        http = LiveIncus.connect();
         if (http == null) {
             System.out.println("Skipping live tests: Incus socket not accessible.");
         }

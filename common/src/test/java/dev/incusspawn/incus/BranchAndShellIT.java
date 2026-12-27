@@ -14,7 +14,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * Run with:
  *   mvn verify -DskipITs=false -Dit.test=BranchAndShellIT
  *
- * On macOS, the VM must be running (isx vm start).
+ * On macOS, with the VM running (isx vm start), name its socket:
+ *   mvn -pl common test -Dtest=BranchAndShellIT \
+ *       -Disx.test.incus-socket=$HOME/.local/state/incus-spawn/vm.incus.sock
+ *
  * Skips gracefully if Incus is not reachable.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -28,7 +31,8 @@ class BranchAndShellIT {
 
     @BeforeAll
     static void setUp() {
-        client = new IncusClient();
+        var http = LiveIncus.connect();
+        client = http == null ? new IncusClient() : new IncusClient(http);
         var error = client.checkConnectivity();
         Assumptions.assumeTrue(error == null,
                 "Incus not reachable — skipping: " + error);
