@@ -15,9 +15,9 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Moments after a container started, incusd answered an exec with "Failed to retrieve PID of
- * executing child process" (exit 255): it could not attach to the guest, so the command never ran,
- * and host-distro's proxy-only phase failed with no change to blame (#2084).
+ * Moments after a container started, incusd ended an exec with exit 255 because it could not attach
+ * to the guest, so the command never ran, and host-distro's proxy-only phase failed with no change
+ * to blame (#2084). Incus 7.8 added a second message, for an attach that stalls (#3849).
  * {@code .github/scripts/guest-exec.sh} runs such an exec again, and only such an exec: a
  * command's own failure, which the no-egress checks rely on, is returned at once.
  */
@@ -35,9 +35,10 @@ class GuestExecScriptTest {
     @TempDir
     Path dir;
 
-    @Test
-    void anExecIncusCouldNotAttachRunsAgain() throws Exception {
-        var result = guestExec(2, NO_ATTACH, 255);
+    @ParameterizedTest
+    @ValueSource(strings = {NO_ATTACH, "Error: Timed out attaching to the instance"})
+    void anExecIncusCouldNotAttachRunsAgain(String message) throws Exception {
+        var result = guestExec(2, message, 255);
         assertEquals(0, result.exitCode, result.output);
         assertEquals("3", runs(), result.output);
         assertTrue(result.output.contains("ran in the guest"), result.output);

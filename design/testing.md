@@ -156,6 +156,9 @@ A daily job on `main` (`maven-central-watch.yml`) downloads one artifact from Ce
 **An exec Incus could not attach is tried again.**
 On an Arch host, incusd answered an exec into a container that had just started, 150 ms after another exec had run, with `Failed to retrieve PID of executing child process` and exit 255, and host-distro's proxy-only phase failed with no change to blame (#2084).
 That message means its forkexec helper could not attach to the guest (liblxc's attach failed), so the command never ran, and running it again is safe whatever it does.
+Incus 7.8 and later end an attach that stalls with `Timed out attaching to the instance` after 30 s, which failed that phase again until the helper knew that message too (#3849).
+They keep the older message for a forkexec that ends without reporting a PID.
+isx's own execs retry both messages as well ([host-processes.md](host-processes.md) "A guest command Incus could not attach is run again").
 So `test-proxy-only.sh` and `test-host-distro.sh` exec only through `.github/scripts/guest-exec.sh`'s `guest_exec`, which tries such an exec again after 1, 2 and 4 seconds and prints the instance's `forkexec.log` before each new try.
 Any other result is returned at once, since the no-egress checks rely on a command's own failure.
 It did not reproduce on a Fedora host, idle or loaded, in 27 branches of 30 execs each, so the cause in liblxc is not known.
