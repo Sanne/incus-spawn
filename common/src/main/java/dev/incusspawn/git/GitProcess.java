@@ -19,7 +19,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -150,8 +152,11 @@ final class GitProcess {
     /**
      * Stops Git once it, and every helper it started, has done nothing for {@code stall}: no output, no
      * I/O and next to no CPU (null: never). Reports progress on each look.
+     * <p>
+     * A sample can take a while ({@code ps} on a loaded Mac), and Git goes on meanwhile: output that
+     * came during one is dated after it, or the sample's own time would read as Git's silence (#3847).
      */
-    private static final class StallWatch implements Subprocess.Watch {
+    static final class StallWatch implements Subprocess.Watch {
         private final Tail tail;
         private final Duration stall;
         private final Consumer<Progress> progress;
@@ -160,8 +165,10 @@ final class GitProcess {
          * but busy tree is sampled before it could be called stalled.
          */
         private final long sampleNanos;
-        private final long start = System.nanoTime();
-        private long lastActivity = start, lastCpuSample = start, lastChars;
+        private final LongSupplier clock;
+        private final BiFunction<ProcessHandle, Long, Activity> sampler;
+        private final long start;
+        private long lastActivity, lastCpuSample, lastChars;
         private boolean sampled;
         /** Whether this watch stopped Git, as a stall; read after the run, on the same thread. */
         private boolean stalled;
@@ -169,6 +176,15 @@ final class GitProcess {
         private Activity previous;
 
         StallWatch(Tail tail, Duration stall, Consumer<Progress> progress) {
+            this(tail, stall, progress, System::nanoTime, GitProcess::activity);
+        }
+
+        /** {@code sampler} reads the usage of a process's tree at a time of {@code clock}, in nanoseconds. */
+        StallWatch(Tail tail, Duration stall, Consumer<Progress> progress, LongSupplier clock,
+                   BiFunction<ProcessHandle, Long, Activity> sampler) {
+            this.clock = clock;
+            this.sampler = sampler;
+            this.start = clock.getAsLong();
             this.tail = tail;
             this.stall = stall;
             this.progress = progress;
@@ -184,19 +200,20 @@ final class GitProcess {
 
         @Override
         public boolean keepGoing(ProcessHandle process) {
-            long now = System.nanoTime();
             if (stall != null && !sampled) {
                 sampled = true;
-                previous = activity(process, now);
+                previous = sampler.apply(process, clock.getAsLong());
+                // The stall clock starts here: starting Git and the first sample are isx's own time.
+                lastActivity = lastCpuSample = clock.getAsLong();
             }
-            if (tail.chars() != lastChars) {
-                lastChars = tail.chars();
-                lastActivity = now;
-            }
+            long now = clock.getAsLong();
+            noteOutput(now);
             // Sampling scans the process table: only when a stall could be declared and output is quiet.
             if (stall != null && now - lastActivity >= sampleNanos && now - lastCpuSample >= sampleNanos) {
                 lastCpuSample = now;
-                var sample = activity(process, now);
+                var sample = sampler.apply(process, now);
+                now = clock.getAsLong();
+                noteOutput(now);
                 // Against the previous sample, a second ago (or from before output that just stopped,
                 // which only starts the stall clock a second later): a burst of work late in a long
                 // quiet spell is not diluted by the spell.
@@ -204,13 +221,22 @@ final class GitProcess {
                 previous = sample;
             }
             // Without CPU times, silence alone proves nothing: only the total limit applies.
+            // Only up to the last sample's start: whether Git worked after that is not known yet.
             // Compared as Durations: a bound of centuries must not overflow nanoseconds.
-            if (stall != null && previous != null && Duration.ofNanos(now - lastActivity).compareTo(stall) >= 0) {
+            if (stall != null && previous != null && Duration.ofNanos(lastCpuSample - lastActivity).compareTo(stall) >= 0) {
                 stalled = true;
                 return false;
             }
             progress.accept(new Progress(Duration.ofNanos(now - start), tail.latest()));
             return true;
+        }
+
+        /** Output since the last look is activity at {@code now}. */
+        private void noteOutput(long now) {
+            long chars = tail.chars();
+            if (chars == lastChars) return;
+            lastChars = chars;
+            lastActivity = now;
         }
     }
 
