@@ -555,20 +555,24 @@ class IncusApiLiveTest {
         var config = resp.body().path("metadata").path("config");
         var original = config.path("raw.dnsmasq").isMissingNode() ? "" : config.path("raw.dnsmasq").asText();
 
-        // Set a test value
-        var setResp = http.requestAndWait("PATCH", "/1.0/networks/incusbr0",
-                java.util.Map.of("config", java.util.Map.of("raw.dnsmasq", "# live-test")));
-        assertTrue(setResp.isSuccess(), "Network config set should succeed");
+        // The real bridge, whose raw.dnsmasq holds isx's DNS overrides: it is restored however this
+        // ends, and the test value adds to it, so running instances keep resolving meanwhile
+        var changed = original.isEmpty() ? "# live-test" : original.stripTrailing() + "\n# live-test";
+        try {
+            var setResp = http.requestAndWait("PATCH", "/1.0/networks/incusbr0",
+                    java.util.Map.of("config", java.util.Map.of("raw.dnsmasq", changed)));
+            assertTrue(setResp.isSuccess(), "Network config set should succeed");
 
-        // Read it back
-        var readResp = http.get("/1.0/networks/incusbr0");
-        assertEquals("# live-test",
-                readResp.body().path("metadata").path("config").path("raw.dnsmasq").asText(),
-                "raw.dnsmasq should be updated");
-
-        // Restore
-        http.requestAndWait("PATCH", "/1.0/networks/incusbr0",
-                java.util.Map.of("config", java.util.Map.of("raw.dnsmasq", original)));
+            // Read it back
+            var readResp = http.get("/1.0/networks/incusbr0");
+            assertEquals(changed,
+                    readResp.body().path("metadata").path("config").path("raw.dnsmasq").asText(),
+                    "raw.dnsmasq should be updated");
+        } finally {
+            var restored = http.requestAndWait("PATCH", "/1.0/networks/incusbr0",
+                    java.util.Map.of("config", java.util.Map.of("raw.dnsmasq", original)));
+            assertTrue(restored.isSuccess(), "raw.dnsmasq should be restored: " + restored.body());
+        }
     }
 
     @Test
