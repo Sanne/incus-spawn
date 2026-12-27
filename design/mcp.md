@@ -270,6 +270,8 @@ The bound leaves room for the largest patch within what isx reads of a task scri
 `ask` on `exec`, `task_result` and `get_diff` goes further.
 The text is produced in the instance and piped, there, into `claude -p --model <summary-model> --tools '' --no-session-persistence` in an empty directory with the question, and only the answer (plus what was read: lines and bytes) comes back.
 A fresh one-shot rather than the worker's session, which would spend the worker's context and inherit its framing; no tools, because the text is untrusted and may carry instructions; the default model is the alias `haiku`, so a template whose Claude Code maps models elsewhere (Vertex, Bedrock) is followed.
+The model has a time limit in the guest (`AskScript.MODEL_LIMIT_SECONDS`), and `ask` on `task_result` and `get_diff` is bounded on the host as well, since no cancel ends those (#3839).
+A summary past its limit is answered as failed, and the agent can still read the text itself.
 The answer is as untrusted as any output and lossy besides, so the tool descriptions say never to gate a merge on it.
 
 **Fewer calls per tick.**

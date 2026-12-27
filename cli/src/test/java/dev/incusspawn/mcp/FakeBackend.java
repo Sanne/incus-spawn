@@ -338,7 +338,7 @@ class FakeBackend implements InstanceBackend {
     /** The limit each {@link #probe} was given, in order. */
     final List<java.time.Duration> limits = new CopyOnWriteArrayList<>();
 
-    /** Records the limit, then runs as {@link #exec}: the limit itself is IncusApi's to keep. */
+    /** Records the limit, then runs the script: the limit itself is IncusApi's to keep. */
     @Override
     public int probe(String name, String script, OutputStream stdout, java.time.Duration limit) {
         limits.add(limit);
@@ -350,11 +350,13 @@ class FakeBackend implements InstanceBackend {
     final java.util.Set<String> hangingProfile = ConcurrentHashMap.newKeySet();
     /** Instances where every command hangs, with a login shell or without. */
     final java.util.Set<String> hanging = ConcurrentHashMap.newKeySet();
+    /** Which scripts run past their limit in any instance, the others there being answered. */
+    volatile java.util.function.Predicate<String> pastLimit = script -> false;
 
     @Override
     public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr,
                           java.time.Duration limit) {
-        if (hanging.contains(name) || hangingProfile.contains(name)) {
+        if (hanging.contains(name) || hangingProfile.contains(name) || pastLimit.test(script)) {
             timedOut.add(script);
             throw killedAt(limit);
         }
@@ -375,7 +377,7 @@ class FakeBackend implements InstanceBackend {
     @Override
     public dev.incusspawn.incus.IncusClient.ExecResult endRun(String name, String script, java.time.Duration limit) {
         endRunLimits.add(limit);
-        return new dev.incusspawn.incus.IncusClient.ExecResult(exec(name, script, null, null, null), "", "");
+        return new dev.incusspawn.incus.IncusClient.ExecResult(run(name, script, null, null), "", "");
     }
 
     /** Each {@link #giveSecretIfMissing} call, as {@code <instance>@<execs before it>}: which call came first. */
@@ -387,7 +389,7 @@ class FakeBackend implements InstanceBackend {
     }
 
     @Override
-    public int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr) {
+    public int execUnbounded(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, String why) {
         if (hanging.contains(name) || hangingProfile.contains(name)) {
             try {
                 new java.util.concurrent.CountDownLatch(1).await(); // no limit, as the real one: until the test gives up

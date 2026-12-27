@@ -120,6 +120,15 @@ Its helpers (`exec`, `sh`, `runQuiet`, `shAsUser`, `runAsUser` and the rest) run
 `Container.within(limit)` kills each command at the limit and bounds its captured output, for work outside a build: the start path's account re-derive uses it (`InstanceLifecycle.IDENTITY_STEP_LIMIT`).
 There is no constructor, so a new `Container` names one of the two.
 
+**A method that wraps an unbounded exec takes the reason from its caller (#3839).**
+`isx mcp`'s one exec method gave its own reason, that a cancel ends it.
+That held for the `exec` tool, but isx's control scripts called the same method, and no cancel ends those (#3621).
+The gate below could not see it: it checks where `GuestExec` is called, not who calls the method around it.
+So `InstanceBackend` has no plain `exec`: a caller picks `execWithin`, with a limit, or `execUnbounded`, with why none is right for it.
+A wrapper whose every caller is a build or update step may give `GuestExec.BUILD_STEP` itself, since that is true of all of them.
+No gate holds this rule, because telling whether a reason is true of each caller takes reading them.
+It gives up catching a false reason, which is left to review.
+
 **A gate keeps new code on it.**
 `GuestExecGateTest` fails a call of an older entry point anywhere but `IncusClient`, `GuestExec` and the files its `EXEMPT` map names, each with why; an entry that no longer calls one fails too.
 `EXEMPT` is empty, and no caller may be added to it.

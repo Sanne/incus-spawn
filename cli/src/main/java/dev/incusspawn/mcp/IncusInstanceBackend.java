@@ -486,15 +486,17 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     @Override
-    public int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr) {
-        // isx mcp's exec has no default limit: a caller's cancel kills the process tree (design/mcp.md)
-        var run = GuestExec.in(incus, name).unbounded("isx mcp's exec, which a cancel ends").loginShell(AGENT_USER, script);
-        return (stdin == null ? run.stream(stdout, stderr) : run.piped(stdin, stdout, stderr)).orThrow().exitCode();
+    public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit) {
+        return login(GuestExec.in(incus, name).within(limit), script, stdin, stdout, stderr);
     }
 
     @Override
-    public int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit) {
-        var run = GuestExec.in(incus, name).within(limit).loginShell(AGENT_USER, script);
+    public int execUnbounded(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, String why) {
+        return login(GuestExec.in(incus, name).unbounded(why), script, stdin, stdout, stderr);
+    }
+
+    private static int login(GuestExec.CommandStage stage, String script, InputStream stdin, OutputStream stdout, OutputStream stderr) {
+        var run = stage.loginShell(AGENT_USER, script);
         return (stdin == null ? run.stream(stdout, stderr) : run.piped(stdin, stdout, stderr)).orThrow().exitCode();
     }
 

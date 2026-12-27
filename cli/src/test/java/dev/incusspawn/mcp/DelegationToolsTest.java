@@ -369,6 +369,17 @@ class DelegationToolsTest {
     }
 
     @Test
+    void anAskNobodyAnswersEndsAndTheReportCanStillBeRead() throws Exception {
+        var task = delegateFresh();
+        taskState = "finished";
+        backend.pastLimit = script -> script.contains("echo exit=$?; ");
+        var asked = call("task_result", "{\"task_id\":\"" + task + "\",\"ask\":\"What was fixed?\"}");
+        assertTrue(asked.path("isError").asBoolean(false));
+        assertTrue(text(asked).contains("omit ask"), text(asked));
+        assertTrue(text(call("task_result", "{\"task_id\":\"" + task + "\"}")).contains("Fixed the race in A.java"));
+    }
+
+    @Test
     void aFreshInstanceTakesItsNameHint() throws Exception {
         var plain = instanceOf(delegateFresh());
         assertTrue(plain.matches("mcp-agent-task-[a-z0-9]{5}"), plain);
