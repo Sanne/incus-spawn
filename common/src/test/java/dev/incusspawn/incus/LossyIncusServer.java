@@ -573,7 +573,10 @@ final class LossyIncusServer implements AutoCloseable {
             streamUntilEnded();
             return;
         }
-        if (runsForever) return; // only a signal, if anything, ends it
+        if (runsForever) { // only a signal, if anything, ends it
+            if (!interactive && !stdout.isEmpty()) sendStdout(stdout);
+            return;
+        }
         if (interactive && cutsControl) { // the operation stays Running
             endControl();
             return;
