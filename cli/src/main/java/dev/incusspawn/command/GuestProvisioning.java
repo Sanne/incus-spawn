@@ -866,11 +866,10 @@ public class GuestProvisioning {
     }
 
     void unmountDnfCache(String container, MachineType machineType) {
-        // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
-        // deviceRemove; unmount it in the guest first so cleanCaches can't run against it.
+        // Before the device goes, so cleanCaches can't run against a mount incus-agent has yet to remove
         if (machineType == MachineType.VM) {
             GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("sh", "-c",
-                    "mountpoint -q " + DNF_CACHE_PATH + " && umount " + DNF_CACHE_PATH + "; true").captureEnds();
+                    Container.unmountIfMounted(DNF_CACHE_PATH)).captureEnds();
         }
         // Safe even if mountDnfCache was skipped: deviceRemove is a read-modify-write
         // that filters the device map — a missing device is a no-op, not an error.

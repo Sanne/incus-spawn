@@ -1428,7 +1428,7 @@ class UpdateAllCommandTest {
         order.verify(incus).deviceAdd(eq(COPY), eq(dev.incusspawn.lifecycle.DnfCacheDevice.NAME), eq("disk"), any(String[].class));
         order.verify(incus).start(COPY);
         order.verify(incus).shellExec(COPY, "sh", "-c",
-                "mountpoint -q " + GuestProvisioning.DNF_CACHE_PATH + " && umount " + GuestProvisioning.DNF_CACHE_PATH + "; true");
+                dev.incusspawn.incus.Container.unmountIfMounted(GuestProvisioning.DNF_CACHE_PATH));
         order.verify(incus).deviceRemove(COPY, dev.incusspawn.lifecycle.DnfCacheDevice.NAME);
         order.verify(incus).shellExec(COPY, "sh", "-c", GuestUpdate.CLEAN_CACHES_SCRIPT);
     }

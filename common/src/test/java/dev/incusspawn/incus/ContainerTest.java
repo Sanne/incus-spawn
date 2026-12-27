@@ -9,9 +9,12 @@ import org.mockito.ArgumentCaptor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -347,16 +350,18 @@ class ContainerTest {
 
     // Only the wait's own limit is a timeout: a command Incus lost says why it has no exit code
     @Test
-    void aWaitForAPathIsATimeoutOnlyWhenItsLimitPassed() {
+    void aWaitForAShareIsATimeoutOnlyWhenItsLimitPassed() {
         var incus = mock(IncusClient.class);
-        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString()))
+        when(incus.shellExec(eq("test"), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, "", ""));
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), startsWith("if command -v mountpoint")))
                 .thenReturn(new IncusClient.ExecResult(Container.WAIT_TIMED_OUT, "", ""))
                 .thenReturn(new IncusClient.ExecResult(-1, "", "", "the connection to Incus was lost"));
         var container = Container.forBuildSteps(incus, "test");
 
-        var late = assertThrows(IncusException.class, () -> container.waitForPath("/mnt/x"));
+        var late = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", "/src", "/mnt/x"));
         assertEquals("Timed out waiting for /mnt/x in test", late.getMessage());
-        var lost = assertThrows(IncusException.class, () -> container.waitForPath("/mnt/x"));
+        var lost = assertThrows(IncusException.class, () -> container.shareHostDirectory("dl", "/src", "/mnt/x"));
         assertEquals("Failed to wait for /mnt/x in test: the connection to Incus was lost", lost.getMessage());
+        verify(incus, times(2)).deviceRemove("test", "dl");
     }
 }

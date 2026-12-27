@@ -1256,8 +1256,7 @@ class GuestProvisioningTest {
         var order = inOrder(incus);
         order.verify(incus).shellExec(eq("b"), eq("sh"), eq("-c"), captor.capture());
         order.verify(incus).deviceRemove("b", "dnf-cache");
-        assertTrue(captor.getValue().contains("umount " + GuestProvisioning.DNF_CACHE_PATH),
-                captor.getValue());
+        assertEquals(dev.incusspawn.incus.Container.unmountIfMounted(GuestProvisioning.DNF_CACHE_PATH), captor.getValue());
     }
 
     @Test
