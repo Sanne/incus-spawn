@@ -932,14 +932,23 @@ public class TemplatesCommand extends BaseCommand {
      * templates edit}, {@code isx tools edit} and the workshop review.
      */
     static TerminalText editorNotStarted(String editor, IOException e) {
-        var words = WHITESPACE.split(editor.strip());
-        var program = words.length == 0 ? editor : words[0];
-        var installed = program.contains("/")
+        return editorInstalled(editor)
+                ? format("isx tried %s: %s", line(editor), line(String.valueOf(e.getMessage())))
+                : format("isx tried %s, which is not installed.", line(editorProgram(editor)));
+    }
+
+    /** Whether the program {@code editor} names is installed, so that installing it is no advice. */
+    static boolean editorInstalled(String editor) {
+        var program = editorProgram(editor);
+        return program.contains("/")
                 ? Files.isExecutable(Path.of(program))
                 : dev.incusspawn.util.HostPath.isOnPath(program);
-        return installed
-                ? format("isx tried %s: %s", line(editor), line(String.valueOf(e.getMessage())))
-                : format("isx tried %s, which is not installed.", line(program));
+    }
+
+    /** The program of {@code editor}, which may carry arguments. */
+    private static String editorProgram(String editor) {
+        var words = WHITESPACE.split(editor.strip());
+        return words.length == 0 ? editor : words[0];
     }
 
     static int launchEditor(Path file) throws IOException, InterruptedException {

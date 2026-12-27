@@ -1280,9 +1280,13 @@ class WorkshopReview {
                 BuildOutput.warn(literal("The editor was stopped, so the proposal is unchanged."));
                 return false;
             } catch (IOException e) {
+                // This isx cannot see an EDITOR set after it started: another one needs a new review
+                var editor = editorCommand();
                 warnWrapped(literal("The editor did not start, so the proposal is unchanged."),
-                        TemplatesCommand.editorNotStarted(editorCommand(), e),
-                        literal(TemplatesCommand.EDITOR_ADVICE + ", and press e again."));
+                        TemplatesCommand.editorNotStarted(editor, e),
+                        literal((TemplatesCommand.editorInstalled(editor) ? "Press Enter" : "Install it and press e again, or press Enter")
+                                + " to leave the proposals staged and review them with another editor:"),
+                        format("EDITOR=<editor> isx workshop review %s", line(StagingStore.shortId(id))));
                 return true;
             }
             if (code != 0) {

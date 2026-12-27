@@ -73,6 +73,8 @@ class WorkshopReviewTest {
     Consumer<Path> editor = file -> { };
     /** What the editor seam throws instead, as when the editor could not start. */
     IOException editorFails;
+    /** The editor the seam names, which is not installed. */
+    String editorCommand = "isx-test-no-such-editor";
     /** What isx build would read in the working directory, when its .incus-spawn/ adds to the trusted layers. */
     Map<String, ImageDef> project = Map.of();
     /** The tools isx build would take from the working directory's .incus-spawn/tools/. */
@@ -152,7 +154,7 @@ class WorkshopReviewTest {
                 return defs;
             }
             @Override Set<String> projectTools(dev.incusspawn.tool.ToolDefLoader hereTools) { return tools; }
-            @Override String editorCommand() { return "isx-test-no-such-editor"; }
+            @Override String editorCommand() { return editorCommand; }
             @Override boolean build(List<String> templates, Set<String> built) {
                 builds.add(List.copyOf(templates));
                 if (buildSucceeds && !rebuildDeclined) built.addAll(templates);
@@ -797,8 +799,23 @@ class WorkshopReviewTest {
         var text = WRAPPED.matcher(run.text()).replaceAll(" ");
         assertTrue(text.contains("The editor did not start, so the proposal is unchanged."), run.text());
         assertTrue(text.contains("isx tried isx-test-no-such-editor, which is not installed."), run.text());
-        assertTrue(text.contains("Set EDITOR to the editor you use, for example EDITOR=nano, and press e again."), run.text());
+        // #3608: the open review cannot see a variable set later, so the advice names what works from here
+        assertTrue(text.contains("Install it and press e again, or press Enter to leave the proposals staged"), run.text());
+        assertTrue(run.text().contains("EDITOR=<editor> isx workshop review s1"), run.text());
         assertFalse(run.text().contains("Cannot run program"), run.text());
+    }
+
+    /** An installed editor that fails to start is not one to install, so only a new review can use another. */
+    @Test
+    void anInstalledEditorThatDoesNotStartIsNotOneToInstall() throws Exception {
+        stageCreate("tpl-web", "name: tpl-web\nparent: tpl-minimal\n", "");
+        editorCommand = "sh";
+        editorFails = new IOException("error=8, Exec format error");
+
+        var run = run("12c-editor-fails", "e", "");
+
+        assertTrue(run.text().contains("EDITOR=<editor> isx workshop review s1"), run.text());
+        assertFalse(run.text().contains("Install it"), run.text());
     }
 
     @Test
