@@ -1,7 +1,7 @@
 #!/bin/bash
 # incus exec, past Incus failing to attach to a guest that just started (#2084).
-# Moments after a container came up, incusd has answered an exec with "Failed to retrieve PID of
-# executing child process" (exit 255): its forkexec helper could not attach to the guest, so the
+# Moments after a container came up, incusd has ended an exec with one of the two messages in
+# GUEST_EXEC_NO_ATTACH (exit 255): its forkexec helper could not attach to the guest, so the
 # command never ran. Running it again is then safe, whatever the command does.
 # Any other result, the command's own failure included, is returned as it is.
 # It gives the command no stdin (/dev/null): a retry would run a piped command again on input the
@@ -12,8 +12,12 @@
 # Pauses, in seconds, before each new try of an exec Incus could not attach
 GUEST_EXEC_PAUSES=${GUEST_EXEC_PAUSES:-1 2 4}
 
-# incusd's message, from Exec in internal/server/instance/drivers/driver_lxc.go
-GUEST_EXEC_NO_ATTACH='Failed to retrieve PID of executing child process'
+# incusd's messages, one a line, from Exec in internal/server/instance/drivers/driver_lxc.go. Incus
+# 7.8 and later give both: the first when the attach stalls for 30 s (#3849), the second when
+# forkexec ends without reporting a PID. Earlier versions give only the second.
+# isx's own are ATTACH_FAILURES in IncusApi.java
+GUEST_EXEC_NO_ATTACH='Timed out attaching to the instance
+Failed to retrieve PID of executing child process'
 
 # Takes the arguments of `incus exec`. The command's stdout passes straight through; its stderr is
 # held until the try ends, since only then is it known whether the try counts.
