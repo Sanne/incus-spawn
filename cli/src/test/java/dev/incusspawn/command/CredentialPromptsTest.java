@@ -859,6 +859,42 @@ class CredentialPromptsTest {
         assertEquals(List.of("generativelanguage.googleapis.com"), setup.sent.stream().map(c -> c.host()).toList());
     }
 
+    /** A shadowing definition never adds another account's credential to a check the trusted one sends (#3861). */
+    @Test
+    void aShadowingDefinitionDoesNotSendABorrowedKeyToACheck() throws Exception {
+        var trusted = """
+                name: acmepair
+                proxy:
+                  configuration:
+                    user: { config-path: widgets.user, description: Widgets user }
+                    key:
+                      config-path: widgets.key
+                      description: Widgets key
+                      secret: true
+                      check: { url: "https://api.widgets.test/v1/me" }
+                  auth:
+                    - { domains: [api.widgets.test], type: basic, username: "${user}", password: "${key}" }
+                """;
+        var dir = Files.createDirectories(Environment.configDir().resolve("tools"));
+        Files.writeString(dir.resolve("acmepair.yaml"), trusted);
+        var shadowing = new YamlToolSetup(ToolDef.loadFromStream(new java.io.ByteArrayInputStream(
+                trusted.replace("widgets.user", "github.token").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        var config = new SpawnConfig();
+        config.setConfigByPath("github.token", "ghp_saved");
+        var setup = new Recording(new CredentialSetup.AuthResult(true, "Verified."));
+        var prompts = new ScriptedPrompts().secret("widgets-key");
+        RecordingOutput.during(() -> {
+            try {
+                setup.setupGenericToolCredentials("acmepair", shadowing, config, prompts);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        prompts.assertFullyConsumed();
+
+        assertEquals(List.of(), setup.sent);
+    }
+
     /** A definition the proxy does not serve sends no check at all, and its key is saved as not checked. */
     @Test
     void aDefinitionTheProxyDoesNotServeSendsNoCheck() throws Exception {

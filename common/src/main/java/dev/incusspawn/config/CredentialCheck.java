@@ -411,8 +411,12 @@ public final class CredentialCheck {
             namespaceOf.putIfAbsent(gap, problem.getValue());
         }
         for (var secret : ToolProxyResolver.missingSecrets(tree, served, secretsOf, selection)) {
+            // The declaring tool's step asks nothing for a key the default account supplies, so a selected
+            // account that lacks it is the owner's step to fix (#3861)
+            var owner = namespaceOwner(secret.namespace(), allTools);
+            var asks = owner != null && ToolProxyResolver.borrowedFromAccount(secret, tree, served) ? owner : secret.tool();
             var gap = missing(secret.description().isBlank() ? secret.path() : secret.description(),
-                    secret.namespace(), secret.tool(), allTools, List.of());
+                    secret.namespace(), asks, allTools, List.of());
             missing.computeIfAbsent(gap, g -> new ArrayList<>());
             namespaceOf.putIfAbsent(gap, secret.namespace());
         }

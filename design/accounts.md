@@ -52,6 +52,12 @@ Claude's rules won, for every namespace:
 What the resolver needs to know about a namespace is an `AccountShape`, declared rather than coded.
 `ToolSetup.accountShape()` derives it from the tool's proxy definition: its `secret: true` entries are the credential (so a leftover `github.email`, or the `apiKey: ""` older releases wrote for every namespace, is not an account), every entry the user supplies is held per account, and `confirm` entries — Bob's licence consent — stay at the namespace level, where every account inherits them.
 A fresh key left blank skips the `confirm` entries after it, so Bob Shell asks no licence consent for a key nobody gave, while a plain setting after it is still asked (`CredentialSetup.setupGenericToolCredentials`, #2528).
+A tool with no `config-namespace` that borrows another namespace's key is not asked for that key while an account supplies it, under `accounts:` or flat with no `accounts:` block (`ToolProxyResolver.borrowedFromAccount`, #3861).
+The step judges that as the proxy resolves an instance that pins no account, names the account the key comes from, and asks only for the keys still missing.
+A sign-in kept outside `config.yaml` supplies no key to borrow, so the key is still asked for.
+A flat key beside an `accounts:` block is in no account and the owner's step does not replace it, so the borrowing tool's step still offers to.
+A key that the namespace's own tool does not declare belongs to the borrowing tool, wherever it is held, so that tool's step still asks for it: no other step does.
+This gives up replacing the borrowed key from the borrowing tool's step: `isx account add <namespace>` does that, with the owner's own checks and account menu.
 Two built-in tools override it.
 `GhSetup` names `email` and `name` as per-account, because the commit identity belongs to an account but neither is something the proxy injects.
 `ClaudeConfig.ACCOUNT_SHAPE` recognises the flat Vertex setup (`useVertex: true` is not a secret) and judges each account by its type.
