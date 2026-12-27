@@ -964,9 +964,12 @@ class WorkshopReview {
                 var defs = liveDefs(config());
                 nextSteps.built(built, defs);
                 if (succeeded) return Outcome.APPLIED;
+                var left = nextSteps.stillToBuild(names, defs);
+                // Every template was built and what failed after them has been reported: nothing to build again
+                if (left.isEmpty()) return Outcome.BUILD_FAILED;
                 // The command is on a line of its own: with the parents between, it can be long
                 BuildOutput.note("The files are written. This builds them again:");
-                BuildOutput.step(format("isx build %s", line(String.join(" ", nextSteps.withStaleParents(names, defs)))));
+                BuildOutput.step(format("isx build %s", line(String.join(" ", left))));
                 return Outcome.BUILD_FAILED;
             }
         }

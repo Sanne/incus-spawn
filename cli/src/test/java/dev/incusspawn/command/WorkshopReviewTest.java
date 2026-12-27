@@ -67,6 +67,8 @@ class WorkshopReviewTest {
     int columns = 80;
     /** What the build seam answers. */
     boolean buildSucceeds = true;
+    /** The templates whose build fails while the others of the same run are built. */
+    Set<String> buildsFailing = Set.of();
     /** Whether the person declines to replace the template's old build, which the build command counts as a success. */
     boolean rebuildDeclined;
     /** What the editor seam does to the file it opens. */
@@ -155,8 +157,9 @@ class WorkshopReviewTest {
             @Override String editorCommand() { return "isx-test-no-such-editor"; }
             @Override boolean build(List<String> templates, Set<String> built) {
                 builds.add(List.copyOf(templates));
-                if (buildSucceeds && !rebuildDeclined) built.addAll(templates);
-                return buildSucceeds;
+                if (!buildSucceeds) return false;
+                if (!rebuildDeclined) templates.stream().filter(name -> !buildsFailing.contains(name)).forEach(built::add);
+                return buildsFailing.isEmpty();
             }
             @Override int addAccount(String namespace) {
                 accountsAdded.add(namespace);
@@ -930,6 +933,35 @@ class WorkshopReviewTest {
 
         assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
         assertTrue(run.text().contains("This builds them again:\n    isx build tpl-gp tpl-p tpl-q tpl-c\n"), run.text());
+    }
+
+    /** #3607: the command to try again leaves out a template the failed run did build. */
+    @Test
+    void aPartlyFailedBuildNamesOnlyTheTemplatesLeftToBuild() throws Exception {
+        stageCreate("tpl-acme", "name: tpl-acme\nparent: tpl-minimal\n", "");
+        stageCreate("tpl-bad", "name: tpl-bad\nparent: tpl-minimal\n", "");
+        buildsFailing = Set.of("tpl-bad");
+
+        var run = run("25e-build-partly-failed", "a");
+
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(run.text().contains("This builds them again:\n    isx build tpl-bad\n"), run.text());
+    }
+
+    /** #3607: a template built from a parent that still lacks the change is built again, after that parent. */
+    @Test
+    void aPartlyFailedBuildNamesATemplateBuiltFromAStaleParent() throws Exception {
+        Files.writeString(userImages.resolve("tpl-gp.yaml"), "name: tpl-gp\nparent: tpl-minimal\n");
+        Files.writeString(userImages.resolve("tpl-p.yaml"), "name: tpl-p\nparent: tpl-gp\n");
+        stageEdit("tpl-gp", "name: tpl-gp\nparent: tpl-minimal\npackages: [git]\n", "");
+        stageCreate("tpl-c", "name: tpl-c\nparent: tpl-p\n", "");
+        stageCreate("tpl-bad", "name: tpl-bad\nparent: tpl-minimal\n", "");
+        buildsFailing = Set.of("tpl-bad");
+
+        var run = run("25f-build-partly-failed-stale-parent", "a");
+
+        assertEquals(WorkshopReview.Outcome.BUILD_FAILED, run.outcome());
+        assertTrue(run.text().contains("This builds them again:\n    isx build tpl-p tpl-c tpl-bad\n"), run.text());
     }
 
     /** #3487: a tool written beside the template whose build failed is still named as one no build installs. */
