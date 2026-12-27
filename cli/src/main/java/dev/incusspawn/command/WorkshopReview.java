@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
@@ -160,9 +161,14 @@ class WorkshopReview {
         return prompts != null && Report.onTerminal() ? Report.width() : Integer.MAX_VALUE;
     }
 
+    /** What this review said already of an account a tool cannot use: its account step hands it on to its build. */
+    private final AccountWarnings accountWarnings = new AccountWarnings();
+
     /** Runs {@code isx account add <namespace>}'s step at this terminal; its exit code. */
     int addAccount(String namespace) throws Exception {
-        return new InitCommand().addCredential(namespace);
+        var init = new InitCommand();
+        init.credentials.accountWarnings = accountWarnings;
+        return init.addCredential(namespace);
     }
 
     /** Opens {@code file} in the person's editor; its exit code. */
@@ -267,6 +273,7 @@ class WorkshopReview {
     boolean build(List<String> templates, Set<String> built) {
         var build = new BuildCommand();
         build.names = new ArrayList<>(templates);
+        build.accountWarnings = accountWarnings;
         build.suggestWorkshop = namesWorkshop();
         try {
             return build.doExecute().getResultValue() == 0;

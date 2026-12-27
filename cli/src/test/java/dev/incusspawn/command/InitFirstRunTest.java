@@ -891,6 +891,26 @@ class InitFirstRunTest {
         assertEquals("name: tpl-agent\nparent: tpl-minimal\n# mine\n", Files.readString(ExampleTemplate.file()));
     }
 
+    /** The parent warned of the subscription among its questions: the continuation's build is told so (#3614). */
+    @Test
+    void theContinuationsBuildIsToldWhatItsParentWarnedOf() throws Exception {
+        IsolatedHome.seed("preferred-agent: opencode\nclaude: { oauthToken: \"sk-ant-oat01-x\" }\n");
+        var init = new FirstRunInit();
+        init.continued = true;
+        var params = Map.of("provider", "anthropic");
+        init.handedOver = new InitCommand.FirstRunAnswers(false, false, true, true, params, List.of());
+        init.prompts = ScriptedPrompts.lines();
+
+        RecordingOutput.during(() -> init.runFirstRun(false));
+
+        assertEquals(List.of("tpl-agent"), init.built);
+        var warning = init.agent("opencode").credentialWarning(SpawnConfig.load(), params, Map.of());
+        assertNotNull(warning);
+        var again = new ArrayList<String>();
+        init.credentials.accountWarnings.sayOfTemplates(() -> Map.of(warning, List.of("tpl-agent")), (w, t) -> again.add(w.message()));
+        assertEquals(List.of(), again);
+    }
+
     /**
      * The continuation under {@code sg} asks nothing: it reads the settings from config.yaml, and
      * keeps each declined answer it was handed.

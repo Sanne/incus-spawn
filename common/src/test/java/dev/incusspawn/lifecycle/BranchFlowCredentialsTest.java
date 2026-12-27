@@ -202,7 +202,7 @@ class BranchFlowCredentialsTest {
     void aMissingAccountGivenWhenAskedLetsTheBranchGoAhead() throws Exception {
         var defs = defs("name: tpl-dev\ntools: [claude]\n");
         var asked = new java.util.ArrayList<String>();
-        var preflight = preflight(template(), defs, List.of(), (template, missing) -> {
+        var preflight = preflight(template(), defs, List.of(), (template, missing, said) -> {
             asked.add(template + ": " + missing.stream().map(m -> m.credential() + " (" + m.command() + ")").toList());
             try {
                 Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "claude:\n  apiKey: \"sk-ant-x\"\n",
@@ -224,7 +224,7 @@ class BranchFlowCredentialsTest {
     void aSkippedAccountIsRefusedAsBefore() throws Exception {
         var defs = defs("name: tpl-dev\ntools: [claude]\n");
         var e = assertThrows(BranchFlow.BranchException.class,
-                () -> preflight(template(), defs, List.of(), (template, missing) -> false));
+                () -> preflight(template(), defs, List.of(), (template, missing, said) -> false));
         assertTrue(e.getMessage().contains("Anthropic API key"), e.getMessage());
         assertTrue(e.getMessage().contains("isx account add claude"), e.getMessage());
     }
@@ -246,7 +246,7 @@ class BranchFlowCredentialsTest {
         var defs = defs("name: tpl-dev\ntools: [gh]\n");
         var calls = new int[1];
         var e = assertThrows(BranchFlow.BranchException.class, () -> preflight(template(), defs,
-                List.of("github=spare"), (template, missing) -> {
+                List.of("github=spare"), (template, missing, said) -> {
                     calls[0]++;
                     return true; // as if a step ran, adding nothing to 'spare'
                 }));
@@ -268,7 +268,7 @@ class BranchFlowCredentialsTest {
                 """);
         var defs = defs("name: tpl-dev\ntools:\n  - claude\n  - pi: {provider: openai}\n");
         var e = assertThrows(BranchFlow.BranchException.class, () -> preflight(template(), defs, List.of(),
-                (template, missing) -> {
+                (template, missing, said) -> {
                     throw new AssertionError("asked for " + missing);
                 }));
         assertTrue(e.getMessage().contains("ChatGPT sign-in"), e.getMessage());
@@ -279,7 +279,7 @@ class BranchFlowCredentialsTest {
     @Test
     void aBranchWithEveryAccountIsNotAsked() throws Exception {
         var defs = defs("name: tpl-dev\ntools: [gh]\n");
-        preflight(template(), defs, List.of(), (template, missing) -> {
+        preflight(template(), defs, List.of(), (template, missing, said) -> {
             throw new AssertionError("asked for " + missing);
         });
     }

@@ -50,6 +50,12 @@ class BranchCopilotTokenTest {
 
     private static List<String> warnings(String tools, List<String> accountOverrides,
                                          BranchFlow.MissingAccounts missingAccounts) throws Exception {
+        return warnings(tools, accountOverrides, missingAccounts, new dev.incusspawn.config.AccountWarnings());
+    }
+
+    private static List<String> warnings(String tools, List<String> accountOverrides,
+                                         BranchFlow.MissingAccounts missingAccounts,
+                                         dev.incusspawn.config.AccountWarnings said) throws Exception {
         var daemon = new FakeIncusDaemon().container("tpl-cop",
                 Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PROFILE, "tpl-cop"));
         var defs = Map.of("tpl-cop", ImageDef.parseYaml("name: tpl-cop\ntools: " + tools + "\n"));
@@ -59,7 +65,7 @@ class BranchCopilotTokenTest {
         var original = BranchFlow.proxyHealthCheck;
         BranchFlow.proxyHealthCheck = (i, bridge) -> dev.incusspawn.proxy.ProxyHealthCheck.Reached.UNKNOWN;
         try (var ignored = BuildOutput.bind(out)) {
-            BranchFlow.preflight(daemon.client(), request, defs, missingAccounts);
+            BranchFlow.preflight(daemon.client(), request, defs, missingAccounts, null, null, null, said);
         } finally {
             BranchFlow.proxyHealthCheck = original;
         }
@@ -72,6 +78,14 @@ class BranchCopilotTokenTest {
         var warnings = copilotWarnings(List.of());
         assertEquals(1, warnings.size(), warnings.toString());
         assertTrue(warnings.getFirst().contains("'classic'"), warnings.getFirst());
+    }
+
+    /** What the caller's run said already, as init's questions or the template's build did, is not said again (#3614). */
+    @Test
+    void whatTheCallerSaidAlreadyIsNotSaidAgain() throws Exception {
+        var said = new dev.incusspawn.config.AccountWarnings();
+        assertEquals(1, warnings("[copilot]", List.of(), null, said).size());
+        assertEquals(List.of(), warnings("[copilot]", List.of(), null, said));
     }
 
     @Test
@@ -91,23 +105,38 @@ class BranchCopilotTokenTest {
         assertEquals(1, copilotWarnings(List.of("github=classic")).size());
     }
 
+    /** A warning given of one classic token does not hide that of another account the branch uses. */
+    @Test
+    void aWarningOfOneAccountDoesNotHideThatOfAnother() throws Exception {
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), """
+                github:
+                  accounts:
+                    old: { token: "ghp_old" }
+                    given: { token: "ghp_given" }
+                  default: given
+                """);
+        var said = new dev.incusspawn.config.AccountWarnings();
+        said.alreadySaid(defaultTokenWarning());
+        var warnings = warnings("[copilot]", List.of("github=old"), null, said);
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("'old'"), warnings.getFirst());
+    }
+
+    /** What Copilot CLI says of the default GitHub account config.yaml holds now. */
+    private static dev.incusspawn.tool.ToolSetup.CredentialWarning defaultTokenWarning() {
+        return new dev.incusspawn.tool.CopilotSetup().credentialWarning(SpawnConfig.load(), Map.of(), Map.of());
+    }
+
     /** A stand-in for the GitHub step a branch asks for its missing account: it saves a classic token. */
     private static BranchFlow.MissingAccounts givingAClassicToken(boolean stepWarned) {
-        return new BranchFlow.MissingAccounts() {
-            @Override
-            public boolean ask(String template, List<dev.incusspawn.config.CredentialCheck.Missing> missing) {
-                try {
-                    Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n");
-                } catch (java.io.IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-                return true;
+        return (template, missing, said) -> {
+            try {
+                Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
             }
-
-            @Override
-            public boolean warnedOfClassicToken() {
-                return stepWarned;
-            }
+            if (stepWarned) said.alreadySaid(defaultTokenWarning());
+            return true;
         };
     }
 
@@ -123,22 +152,15 @@ class BranchCopilotTokenTest {
     void theAskingsWarningDoesNotHideOneOfAClaudeSubscription() throws Exception {
         Files.writeString(SpawnConfig.configDir().resolve("config.yaml"),
                 "claude:\n  accounts:\n    max: { type: oauth, oauthToken: \"sk-ant-oat01-x\" }\n  default: max\n");
-        var asking = new BranchFlow.MissingAccounts() {
-            @Override
-            public boolean ask(String template, List<dev.incusspawn.config.CredentialCheck.Missing> missing) {
-                try {
-                    Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n",
-                            java.nio.file.StandardOpenOption.APPEND);
-                } catch (java.io.IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-                return true;
+        BranchFlow.MissingAccounts asking = (template, missing, said) -> {
+            try {
+                Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n",
+                        java.nio.file.StandardOpenOption.APPEND);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
             }
-
-            @Override
-            public boolean warnedOfClassicToken() {
-                return true;
-            }
+            said.alreadySaid(defaultTokenWarning());
+            return true;
         };
         var warnings = warnings("[copilot, opencode]", List.of(), asking);
         assertEquals(1, warnings.size(), warnings.toString());

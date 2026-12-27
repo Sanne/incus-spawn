@@ -12,6 +12,7 @@ import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ScrubbedText;
 import dev.incusspawn.config.SecretRedactor;
@@ -3377,6 +3378,8 @@ public class BuildCommand extends BaseCommand {
     /** Whether {@link #warnUnbranchable} warns about missing accounts; false in {@code isx init}, whose closing box lists them. */
     boolean warnMissingAccounts = true;
 
+    /** What was said already of the accounts the tools are given; {@code isx init} hands its own on to its build. */
+    AccountWarnings accountWarnings = new AccountWarnings();
 
     /** Who asks for the accounts a build lacks: init's credential steps, at a terminal; overridden by tests. */
     InitCommand accountSetup() {
@@ -3389,8 +3392,7 @@ public class BuildCommand extends BaseCommand {
      * still missing: the build goes ahead, but {@code isx branch} refuses its instances (#1438).
      */
     private void warnUnbranchable(Collection<String> templates, Map<String, ImageDef> defs) {
-        if (!warnMissingAccounts) return;
-        warnMissing(templates, defs);
+        if (warnMissingAccounts) warnMissing(templates, defs);
         warnOfAccounts(templates, defs);
     }
 
@@ -3417,26 +3419,15 @@ public class BuildCommand extends BaseCommand {
      * token. Each warning once, naming the templates it is said for.
      */
     private void warnOfAccounts(Collection<String> templates, Map<String, ImageDef> defs) {
-        Map<ToolSetup.CredentialWarning, List<String>> warnings;
-        try {
-            warnings = CredentialCheck.warningsByTemplate(SpawnConfig.load(), templates, defs, toolDefLoader.allToolSetups());
-        } catch (RuntimeException e) {
-            // Only advice, as the missing-credential check
-            ClientLog.warn("Account warning check skipped: " + e);
-            return;
-        }
-        // Not again for a classic token the GitHub step just saved and warned of itself
-        if (warnedOfClassicToken) {
-            warnings.keySet().removeIf(w -> dev.incusspawn.tool.GhSetup.NAMESPACE.equals(w.namespace()));
-        }
-        warnAccounts(warnings);
+        accountWarnings.sayOfTemplates(() -> CredentialCheck.warningsByTemplate(SpawnConfig.load(), templates, defs,
+                toolDefLoader.allToolSetups()), BuildCommand::warnAccount);
     }
 
-    /** Each of {@code warnings}, naming the templates it is said for, wrapped to init's frame. */
-    static void warnAccounts(Map<ToolSetup.CredentialWarning, List<String>> warnings) {
-        warnings.forEach((warning, names) -> Lines.warnWrapped(warning.message(),
-                Stream.concat(Stream.of("Templates that use it: " + String.join(", ", names) + "."),
-                        warning.details().stream()).toArray(String[]::new)));
+    /** {@code warning}, naming the templates it is said for, wrapped to init's frame. */
+    static void warnAccount(ToolSetup.CredentialWarning warning, List<String> templates) {
+        Lines.warnWrapped(warning.message(),
+                Stream.concat(Stream.of("Templates that use it: " + String.join(", ", templates) + "."),
+                        warning.details().stream()).toArray(String[]::new));
     }
 
     /** Each credential {@code templates} lack, with the templates that need it; null when it cannot be told. */
@@ -3455,19 +3446,14 @@ public class BuildCommand extends BaseCommand {
     private boolean askedForMissing(Map<CredentialCheck.Missing, List<String>> missing) {
         var setup = accountSetup();
         try {
-            return setup.askForMissing(missing);
+            return setup.askForMissing(missing, accountWarnings);
         } catch (Exception e) {
             BuildOutput.warn(format("Account setup failed: %s", lines(e.getMessage())),
                     TerminalText.literal("The build goes on; 'isx account add' sets the account up later."));
             // Something may have been written before it failed
             return true;
-        } finally {
-            warnedOfClassicToken |= setup.credentials.warnedOfClassicToken;
         }
     }
-
-    /** Whether the GitHub step {@link #askedForMissing} ran warned of the classic token it saved. */
-    private boolean warnedOfClassicToken;
 
     /**
      * That {@code isx branch} refuses {@code refused} while {@code credential} is not configured,

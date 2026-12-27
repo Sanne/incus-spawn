@@ -138,11 +138,10 @@ class CredentialSetup {
     boolean forCopilot;
 
     /**
-     * Whether the GitHub step warned that Copilot CLI does not take a classic token it saved, so
-     * {@code isx account add} does not say it again for the same token (#3211). Changing the
-     * default or removing an account saves no token, so it warns of nothing.
+     * What was said already of an account a tool cannot use. The GitHub step adds that Copilot CLI
+     * does not take a classic token it saved, so whoever ran the step does not say it again (#3211).
      */
-    boolean warnedOfClassicToken;
+    dev.incusspawn.config.AccountWarnings accountWarnings = new dev.incusspawn.config.AccountWarnings();
 
     /** Whether GitHub Copilot CLI is signed in on this computer already. */
     boolean copilotSignedInHere;
@@ -1850,8 +1849,15 @@ class CredentialSetup {
             return GhTokenOutcome.FAILED;
         }
         saveGitHubToken(config, account, token, result, true);
-        if (forCopilot && warnIfCopilotCannotUse(token)) warnedOfClassicToken = true;
+        if (forCopilot && warnIfCopilotCannotUse(token)) copilotWarningSaid(config, account);
         return GhTokenOutcome.SAVED;
+    }
+
+    /** Records that the step warned, in its own words, of the classic token {@code config} now holds in {@code account}. */
+    private void copilotWarningSaid(SpawnConfig config, AccountTarget account) {
+        var warning = new dev.incusspawn.tool.CopilotSetup()
+                .credentialWarning(config, Map.of(), Map.of(GhSetup.NAMESPACE, account.name()));
+        if (warning != null) accountWarnings.alreadySaid(warning);
     }
 
     /**
@@ -2892,7 +2898,7 @@ class CredentialSetup {
                     }
                     case SAVE_UNVERIFIED -> {
                         saveGitHubToken(config, account, token, null, false);
-                        if (forCopilot && warnIfCopilotCannotUsePasted(token)) warnedOfClassicToken = true;
+                        if (forCopilot && warnIfCopilotCannotUsePasted(token)) copilotWarningSaid(config, account);
                         return GitHubOutcome.SAVED;
                     }
                     case RETRY -> {
@@ -2903,7 +2909,7 @@ class CredentialSetup {
             // Same target for every save in this flow, so a re-minted PAT lands in the account
             // the user picked rather than back in the flat field.
             saveGitHubToken(config, account, token, result, true);
-            if (forCopilot && warnIfCopilotCannotUsePasted(token)) warnedOfClassicToken = true;
+            if (forCopilot && warnIfCopilotCannotUsePasted(token)) copilotWarningSaid(config, account);
             return GitHubOutcome.SAVED;
         }
     }
