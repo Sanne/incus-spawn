@@ -599,19 +599,66 @@ public final class ToolProxyResolver {
                 var configKey = configEntry.getKey();
                 var configDef = configEntry.getValue();
                 if (configDef.isConfirm()) continue;
-                // Map.of() means "no pin", so each entry resolves against its namespace's
-                // default -- a namespace on the accounts layout is not reported as missing
-                // its credential just because the flat field is empty.
-                var value = configDef.isList()
-                        ? (listItems(toolName, proxyDef, configKey, configTree, toolSetups, Map.of()).isEmpty() ? "" : "items")
-                        : resolveConfigValue(proxyDef, configDef, configTree, toolSetups, Map.of());
-                if ((value == null || value.isBlank())
+                if (!hasValueByDefault(toolName, proxyDef, configKey, configTree, toolSetups)
                         && !heldOutsideConfig(proxyDef, configKey, configTree, toolSetups, Map.of())) {
                     result.add(new UnresolvedToolProxy(toolName, configKey, proxyDef.namespaceOf(configDef)));
                 }
             }
         }
         return result;
+    }
+
+    /**
+     * Whether {@code config.yaml} holds a value for entry {@code configKey} for an instance that
+     * pins no account: flat, in the account its namespace resolves to, or a served list item.
+     */
+    private static boolean hasValueByDefault(String toolName, ToolDef.ProxyDef proxyDef, String configKey,
+                                             JqValue configTree, Map<String, ToolSetup> toolSetups) {
+        var configDef = proxyDef.getConfiguration().get(configKey);
+        // Map.of() means "no pin", so each entry resolves against its namespace's
+        // default -- a namespace on the accounts layout is not reported as missing
+        // its credential just because the flat field is empty.
+        return configDef.isList()
+                ? !listItems(toolName, proxyDef, configKey, configTree, toolSetups, Map.of()).isEmpty()
+                : !resolveConfigValue(proxyDef, configDef, configTree, toolSetups, Map.of()).isBlank();
+    }
+
+    /**
+     * Whether an account already supplies entry {@code configKey}, which {@code proxyDef} borrows:
+     * its tool declares no {@code config-namespace}, the namespace's own tool declares the key, and
+     * the value is in the account the namespace resolves to, or flat with no {@code accounts:}
+     * beside it. Judged as the proxy resolves it for an instance that pins nothing, an account
+     * inherited from the parent instance included. A flat key beside {@code accounts:} is in no
+     * account, and the namespace's own step does not replace it, so the borrowing tool's step does.
+     * A sign-in kept outside {@code config.yaml} supplies no key to borrow. A key no other tool
+     * declares is the borrowing tool's own, wherever it is held: only its step asks for it.
+     */
+    public static boolean borrowedFromAccount(String toolName, ToolDef.ProxyDef proxyDef, String configKey,
+                                              JqValue configTree, Map<String, ToolSetup> toolSetups) {
+        if (!proxyDef.getConfigNamespace().isBlank()) return false;
+        var configDef = proxyDef.getConfiguration().get(configKey);
+        var namespace = proxyDef.namespaceOf(configDef);
+        // Always so for a list, whose path is one key (ToolDefValidator.listProblems)
+        if (namespace.isBlank()) return false;
+        var key = proxyDef.fullConfigPath(configDef).substring(namespace.length() + 1);
+        var declared = toolSetups.values().stream().anyMatch(tool -> tool.proxy() != null
+                && namespace.equals(tool.proxy().getConfigNamespace())
+                && (tool.accountShape().flatKeys().contains(key) || tool.accountShape().accountKeys().contains(key)));
+        if (!declared) return false;
+        if (inherited(proxyDef, configKey, configTree, Map.of())) return true;
+        if (!hasValueByDefault(toolName, proxyDef, configKey, configTree, toolSetups)) return false;
+        var inAccount = proxyDef.accountConfigSegments(configDef,
+                accountFor(proxyDef, configDef, configTree, toolSetups, Map.of()));
+        if (inAccount.length > 0 && !AccountResolver.navigate(configTree, inAccount).isBlank()) return true;
+        return !AccountResolver.hasAccountsBlock(configTree, namespace);
+    }
+
+    /** As above, for the entry {@code missing} names, which another account selection lacks. */
+    public static boolean borrowedFromAccount(MissingSecret missing, JqValue configTree, Map<String, ToolSetup> toolSetups) {
+        var proxyDef = toolSetups.get(missing.tool()).proxy();
+        return proxyDef.getConfiguration().entrySet().stream()
+                .filter(e -> !e.getValue().isConfirm() && missing.path().equals(proxyDef.fullConfigPath(e.getValue())))
+                .anyMatch(e -> borrowedFromAccount(missing.tool(), proxyDef, e.getKey(), configTree, toolSetups));
     }
 
     /**

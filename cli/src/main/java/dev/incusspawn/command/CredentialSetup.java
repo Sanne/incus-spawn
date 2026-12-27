@@ -3255,7 +3255,12 @@ class CredentialSetup {
         var answers = new LinkedHashMap<String, String>();
         // A key is checked only as the definition the proxy serves declares it: never one a cloned
         // repository's .incus-spawn/tools/ ships, which could name its own host for the check (#2566)
-        var trusted = toolsOf(config).get(toolName);
+        var tools = toolsOf(config);
+        var trusted = tools.get(toolName);
+        // Keys an account of another namespace already supplies (#3861): used as they are, never asked for
+        var borrowed = new java.util.HashSet<String>();
+        // One of them is a credential, so a key left blank does not leave the tool without one
+        var borrowedSecret = false;
         var checkProxy = trusted == null ? null : trusted.proxy();
         choice:
         while (true) {
@@ -3321,6 +3326,32 @@ class CredentialSetup {
                 var key = target != null && fullPath.startsWith(namespace + ".")
                         ? fullPath.substring(namespace.length() + 1) : "";
                 var perAccount = !key.isEmpty() && shape.flatKeys().contains(key);
+                // Judged as the proxy resolves it: the flat path alone misses a key held under accounts:,
+                // and an answer would be saved beside it as a second one
+                if (!configDef.isConfirm()
+                        && ToolProxyResolver.borrowedFromAccount(toolName, proxyDef, configKey, configTree, tools)) {
+                    borrowed.add(configKey);
+                    borrowedSecret |= configDef.isSecret();
+                    // As a secret entered here does: the consents after it are asked, whatever was skipped before it
+                    if (configDef.isSecret()) freshSecretSkipped = false;
+                    // A check sends the answers to the trusted definition's host, so nobody having confirmed this
+                    // one, it is an answer only where that definition reads the same key: never a project's choice
+                    var served = checkProxy == null ? null : checkProxy.getConfiguration().get(configKey);
+                    if (served != null && checkProxy.fullConfigPath(served).equals(proxyDef.fullConfigPath(configDef))) {
+                        answers.put(configKey, configuredValue(proxyDef, configDef, configTree, tools));
+                    }
+                    var lender = proxyDef.namespaceOf(configDef);
+                    if (dev.incusspawn.config.AccountResolver.inherits(configTree, lender, null)) {
+                        // No account here holds it, and adding one would not change what is inherited
+                        BuildOutput.step(format("%s: comes from the instance isx runs in.", line(label)));
+                        continue;
+                    }
+                    BuildOutput.step(format("%s: comes from your %s account.", line(label), line(accountName(lender))));
+                    if (CredentialCheck.credentialTool(lender, tools) != null) {
+                        BuildOutput.stepNote(format("'isx account add %s' changes it.", line(lender)));
+                    }
+                    continue;
+                }
                 if (configDef.isList()) {
                     // A list is a question of its own: the intro below is for a first question that is a key
                     first = false;
@@ -3345,7 +3376,10 @@ class CredentialSetup {
                     for (var helpLine : configDef.getHelp()) BuildOutput.step(line(helpLine));
                     if (configDef.getHelp().isEmpty() && !description.isBlank()) BuildOutput.step(line(label));
                     var items = askListItems(configDef, prompts);
-                    if (items.isEmpty()) continue;
+                    if (items.isEmpty()) {
+                        secretSkipped |= configDef.hasSecretField();
+                        continue;
+                    }
                     secretEntered |= configDef.hasSecretField();
                     // No check reads a list's items
                     secretUnchecked |= configDef.hasSecretField();
@@ -3451,7 +3485,7 @@ class CredentialSetup {
                     // Skipping a fresh secret skips the consents after it (such as a licence prompt), never another
                     // setting; a later secret entered is an account again, whose consents are asked
                     if (!value.isBlank()) freshSecretSkipped = false;
-                    else if (!secretHeld) freshSecretSkipped = true;
+                    else if (!secretHeld && !borrowedSecret) freshSecretSkipped = true;
                 }
                 if (value.isBlank()) continue;
                 answers.put(configKey, value);
@@ -3486,7 +3520,9 @@ class CredentialSetup {
 
         if (savedAny) config.save();
         // A list whose items hold a secret is the credential too (AccountShape.declaredBy)
-        var secret = proxyDef.getConfiguration().values().stream().filter(c -> c.isSecret() || c.hasSecretField())
+        // One an account supplies was neither saved nor skipped here, so the outcome never names it
+        var secret = proxyDef.getConfiguration().entrySet().stream().filter(e -> !borrowed.contains(e.getKey()))
+                .map(Map.Entry::getValue).filter(c -> c.isSecret() || c.hasSecretField())
                 .map(c -> OutputFormat.oneLine(c.getDescription())).filter(d -> !d.isBlank()).findFirst().orElse("Credential");
         // What was saved without a new credential is said by name, never reported as nothing
         var answered = proxyDef.getConfiguration().values().stream().filter(c -> !c.isSecret())
@@ -3496,7 +3532,7 @@ class CredentialSetup {
                 : answered.size() == 1 ? "Your answer to " + answered.getFirst() + " is saved."
                 : "Your answers to " + OutputFormat.andList(answered) + " are saved.";
         // A key kept as it was is not newly saved, so never "not checked" (#2528)
-        if (savedAny && (secretEntered || (!secretHeld && !secretSkipped))) {
+        if (savedAny && (secretEntered || (!secretHeld && !secretSkipped && borrowed.isEmpty()))) {
             // The one outcome line says how the key was checked, and what to do when it was not (#2528, #2566)
             // "verified" only when a check passed, "unverified" only when the person chose to save a key a check could not judge
             var checked = secretVerified && !secretUnchecked && !secretUnverified;
@@ -3512,7 +3548,7 @@ class CredentialSetup {
                     new dev.incusspawn.tool.ToolDefLoader().allToolSetups()))));
             return;
         }
-        if (secretHeld) {
+        if (secretHeld || (!borrowed.isEmpty() && !secretSkipped)) {
             // A credential kept as it was is still there: never "add one later"
             if (savedAny && targetExists && !NamespaceAccounts.names(config, namespace).contains(target.name())) {
                 BuildOutput.step(format("The %s account '%s' was removed by another command or an editor meanwhile, and stays removed.",

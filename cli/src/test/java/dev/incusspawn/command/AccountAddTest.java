@@ -1,8 +1,11 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.config.SpawnConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.util.regex.Pattern;
@@ -99,6 +102,222 @@ class AccountAddTest {
         prompts.assertFullyConsumed();
         assertEquals("acme-first", saved("acmeCloud.accounts.default.apiKey"));
         assertEquals("acme-work", saved("acmeCloud.accounts.work.apiKey"));
+    }
+
+    /** A user's own tool that spends GitHub's token beside a key of its own (#3861). */
+    private static void both() throws Exception {
+        var dir = Files.createDirectories(Environment.configDir().resolve("tools"));
+        Files.writeString(dir.resolve("both.yaml"), """
+                name: both
+                proxy:
+                  configuration:
+                    git: { config-path: github.token, description: Borrowed GitHub token, secret: true }
+                    other: { config-path: widgets.key, description: Widgets key, secret: true }
+                  auth:
+                    - { domains: [api.both.example], type: bearer, token: "${git}" }
+                    - { domains: [widgets.both.example], type: bearer, token: "${other}" }
+                """);
+    }
+
+    /** A key another namespace's account holds, flat or under accounts:, is used and never asked for (#3861). */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "github:\n  accounts:\n    default:\n      token: ghp_saved\n",
+            "github:\n  accounts:\n    work:\n      token: ghp_saved\n  default: work\n",
+            "github:\n  token: ghp_saved\n"})
+    void aBorrowedKeyAnAccountHoldsIsNotAskedFor(String github) throws Exception {
+        both();
+        seed(github);
+        var before = SpawnConfig.load().tree().getField("github").toJsonString();
+        var prompts = new ScriptedPrompts().secret("widgets-secret");
+
+        var run = add("both", prompts);
+
+        assertEquals(0, run.exit(), run.err());
+        prompts.assertFullyConsumed();
+        assertEquals(before, SpawnConfig.load().tree().getField("github").toJsonString());
+        assertEquals("widgets-secret", saved("widgets.key"));
+        assertTrue(run.out().contains("Borrowed GitHub token: comes from your GitHub account."), run.out());
+        assertTrue(run.out().contains("Widgets key saved on"), run.out());
+        assertFalse(run.out().contains("ghp_"), run.out());
+    }
+
+    /** An inherited key is in no account of this host, so the step names neither one nor a command for it. */
+    @Test
+    void anInheritedKeyIsSaidToComeFromTheOuterInstance() throws Exception {
+        both();
+        seed("github:\n  default: inherit\n");
+        var prompts = new ScriptedPrompts().secret("widgets-secret");
+
+        var run = add("both", prompts);
+
+        prompts.assertFullyConsumed();
+        assertTrue(run.out().contains("Borrowed GitHub token: comes from the instance isx runs in."), run.out());
+        assertFalse(run.out().contains("GitHub account"), run.out());
+        assertFalse(run.out().contains("isx account add github"), run.out());
+        assertEquals("", saved("github.token"));
+    }
+
+    /** With no account to borrow from, the key is still asked for, and the tool's own flat key can still be replaced. */
+    @Test
+    void aBorrowedKeyNoAccountHoldsIsAskedFor() throws Exception {
+        both();
+        seed("widgets:\n  key: widgets-old\n");
+        var prompts = new ScriptedPrompts().secret("ghp_typed").line("n").secret("widgets-new");
+
+        assertEquals(0, add("both", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("ghp_typed", saved("github.token"));
+        assertEquals("widgets-new", saved("widgets.key"));
+    }
+
+    /** A user's own tool with the one {@code configuration:} block given, indented as it stands in the file. */
+    private static void borrower(String configuration) throws Exception {
+        var dir = Files.createDirectories(Environment.configDir().resolve("tools"));
+        Files.writeString(dir.resolve("borrower.yaml"), """
+                name: borrower
+                proxy:
+                  configuration:
+                """ + configuration.indent(4) + """
+                  auth:
+                    - { domains: [api.borrower.example], type: bearer, token: "${key}" }
+                """);
+    }
+
+    /** A ChatGPT sign-in holds no API key, so it supplies none to a tool that needs one. */
+    @Test
+    void aSignInSuppliesNoKeyToBorrow() throws Exception {
+        borrower("key: { config-path: openai.apiKey, description: OpenAI key, secret: true }");
+        seed("openai:\n  accounts:\n    default:\n      type: chatgpt\n");
+        var prompts = new ScriptedPrompts().secret("sk-typed");
+
+        var run = add("borrower", prompts);
+
+        assertEquals(0, run.exit(), run.err());
+        prompts.assertFullyConsumed();
+        assertFalse(run.out().contains("comes from your"), run.out());
+        assertEquals("sk-typed", saved("openai.apiKey"));
+        assertEquals("chatgpt", saved("openai.accounts.default.type"));
+    }
+
+    /** A setting the tool keeps under another tool's namespace is its own, so its step can still replace it. */
+    @Test
+    void aKeyTheNamespacesToolDoesNotDeclareCanBeReplaced() throws Exception {
+        borrower("""
+                key: { config-path: github.token, description: GitHub token, secret: true }
+                team: { config-path: github.team, description: Team }""");
+        seed("github:\n  team: old\n  accounts:\n    default:\n      token: ghp_saved\n");
+        var prompts = new ScriptedPrompts().line("n", "new");
+
+        assertEquals(0, add("borrower", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("new", saved("github.team"));
+    }
+
+    /** Nor is one held in an account borrowed: the GitHub step never asks for it, so this step does. */
+    @Test
+    void aKeyInAnAccountTheNamespacesToolDoesNotDeclareIsAskedFor() throws Exception {
+        borrower("key: { config-path: github.mcpKey, description: MCP key, secret: true }");
+        seed("github:\n  accounts:\n    default:\n      token: ghp_saved\n      mcpKey: mcp-saved\n");
+        var prompts = new ScriptedPrompts().secret("mcp-typed");
+
+        var run = add("borrower", prompts);
+
+        prompts.assertFullyConsumed();
+        assertFalse(run.out().contains("isx account add github"), run.out());
+        assertEquals("mcp-typed", saved("github.mcpKey"));
+    }
+
+    /** A list of keys left empty beside a borrowed key is reported as skipped, as a plain key is. */
+    @Test
+    void anEmptyListOfKeysBesideABorrowedKeyIsSaidToBeSkipped() throws Exception {
+        borrower("""
+                key: { config-path: github.token, description: GitHub token, secret: true }
+                servers:
+                  config-path: widgetServers
+                  description: Widgets servers
+                  for-each:
+                    host: { description: Server host }
+                    access-key: { config-path: accessKey, description: Access key, secret: true }""");
+        seed("github:\n  accounts:\n    default:\n      token: ghp_saved\n");
+        var prompts = new ScriptedPrompts().line("");
+
+        var run = add("borrower", prompts);
+
+        prompts.assertFullyConsumed();
+        assertTrue(run.out().contains("Skipped the Widgets servers."), run.out());
+        assertFalse(run.out().contains("stays as it was"), run.out());
+    }
+
+    /** With a borrowed credential in use, leaving another key blank does not skip the consent after it. */
+    @Test
+    void aConsentIsAskedWhileABorrowedKeyIsInUse() throws Exception {
+        borrower("""
+                key: { config-path: github.token, description: GitHub token, secret: true }
+                extra: { config-path: widgets.key, description: Widgets key, secret: true }
+                licence: { config-path: widgets.licence, description: Accept the licence, type: confirm }""");
+        seed("github:\n  accounts:\n    default:\n      token: ghp_saved\n");
+        var prompts = new ScriptedPrompts().secret("").line("y");
+
+        assertEquals(0, add("borrower", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("true", saved("widgets.licence"));
+    }
+
+    /** The order of the two keys does not matter: a borrowed one after the blank one still leads to the consent. */
+    @Test
+    void aConsentIsAskedWhenTheBorrowedKeyFollowsASkippedOne() throws Exception {
+        borrower("""
+                extra: { config-path: widgets.key, description: Widgets key, secret: true }
+                key: { config-path: github.token, description: GitHub token, secret: true }
+                licence: { config-path: widgets.licence, description: Accept the licence, type: confirm }""");
+        seed("github:\n  accounts:\n    default:\n      token: ghp_saved\n");
+        var prompts = new ScriptedPrompts().secret("").line("y");
+
+        assertEquals(0, add("borrower", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("true", saved("widgets.licence"));
+    }
+
+    /** A flat key beside accounts is in none of them, so the owner's step cannot replace it and this one can. */
+    @Test
+    void aFlatKeyBesideAccountsCanBeReplaced() throws Exception {
+        borrower("key: { config-path: claude.apiKey, description: Claude key, secret: true }");
+        seed("claude:\n  apiKey: sk-old\n  accounts:\n    signedin:\n      type: oauth\n      oauthToken: token-saved\n  default: signedin\n");
+        var prompts = new ScriptedPrompts().line("n").secret("sk-new");
+
+        assertEquals(0, add("borrower", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("sk-new", saved("claude.apiKey"));
+    }
+
+    /** What an instance inherits is the namespace's credential, never a setting only the borrowing tool declares. */
+    @Test
+    void aKeyTheNamespacesToolDoesNotDeclareIsNotInherited() throws Exception {
+        borrower("""
+                key: { config-path: github.token, description: GitHub token, secret: true }
+                team: { config-path: github.team, description: Team }""");
+        seed("github:\n  team: old\n  default: inherit\n");
+        var prompts = new ScriptedPrompts().line("n", "new");
+
+        assertEquals(0, add("borrower", prompts).exit());
+        prompts.assertFullyConsumed();
+        assertEquals("new", saved("github.team"));
+    }
+
+    /** Skipping the tool's own key names that key, and leaves the account it borrows from alone. */
+    @Test
+    void skippingTheOtherKeyNamesItAlone() throws Exception {
+        both();
+        seed("github:\n  accounts:\n    default:\n      token: ghp_saved\n");
+        var prompts = new ScriptedPrompts().secret("");
+
+        var run = add("both", prompts);
+
+        prompts.assertFullyConsumed();
+        assertTrue(run.out().contains("Skipped the Widgets key."), run.out());
+        assertEquals("", saved("github.token"));
+        assertEquals("", saved("widgets.key"));
     }
 
     /** Without a name it is init's credential menu, then the steps picked there. */

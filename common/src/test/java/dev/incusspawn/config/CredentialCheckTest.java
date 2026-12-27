@@ -376,6 +376,24 @@ class CredentialCheckTest {
         assertEquals("Missing credentials: Borrowed key. Run 'isx account add borrower' to configure it.", result);
     }
 
+    /** The borrowing tool's step asks nothing for a key the default account holds, so the owner's is named (#3861). */
+    @Test
+    void aBorrowedKeyOnlyTheSelectedAccountLacksNamesItsOwner() throws Exception {
+        var tool = yamlTool(BORROWER.replace("elsewhere.key", "claude.apiKey"));
+        var accounts = """
+                claude:
+                  accounts:
+                    keyed: { type: api-key, apiKey: sk-saved }
+                    signedin: { type: oauth, oauthToken: token-saved }
+                  default: keyed
+                """;
+        assertEquals("", check(accounts, template("[borrower]"), Map.of(), tool));
+        assertEquals("Missing credentials: Borrowed key. Run 'isx account add claude' to configure it.",
+                check(accounts, template("[borrower]"), Map.of("claude", "signedin"), tool));
+        assertEquals("Missing credentials: Borrowed key. Run 'isx account add borrower' to configure it.",
+                check("{}", template("[borrower]"), Map.of(), tool));
+    }
+
     private static final String BORROWER = """
             name: borrower
             proxy:

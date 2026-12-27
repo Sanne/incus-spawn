@@ -369,6 +369,7 @@ It takes the namespace, as `isx account set` does, or the tool that owns it (`gh
 A missing secret names its namespace's owner, the first tool with a step that declares it.
 A tool that borrows the key without a step (Copilot's `github.token`) is sent there too.
 A tool with a step of its own that is not the owner is named itself, since the owner's step never asks for another tool's key.
+The owner is named when the default account supplies the key and the selected one lacks it, since the borrowing tool's step then asks nothing (#3861).
 With no step on either side, the remedy falls back to `isx init`.
 An `isx init <step>` selector was the alternative.
 It was not taken because init's other steps are host setup, and `isx account` already names credentials by namespace.
