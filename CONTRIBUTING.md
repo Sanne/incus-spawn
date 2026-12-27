@@ -79,7 +79,7 @@ Pushing a tag triggers a workflow that will:
 4. Build native binaries via GraalVM (Linux amd64/aarch64, macOS aarch64; Intel Macs are not shipped, see design/native-image.md) for both `isx` and `isx-proxy`
 5. Create a GitHub Release (marked as pre-release for dev tags)
 6. Update the [Homebrew tap](https://github.com/Sanne/homebrew-tap): `incus-spawn.rb` for stable, `incus-spawn-dev.rb` for dev
-7. Publish RPM to [Fedora COPR](https://copr.fedorainfracloud.org/coprs/sanne/incus-spawn/): `incus-spawn` project for stable, `incus-spawn-dev` for dev
+7. Publish RPM to [Fedora COPR](https://copr.fedorainfracloud.org/coprs/sanne/incus-spawn/): `incus-spawn` project for stable, `isx-dev` for dev
 8. Publish `.deb` packages to the [APT repository](https://sanne.github.io/isx-apt-releases): `stable` suite for stable, `dev` suite for dev
 9. Submit a [Nixpkgs](https://github.com/NixOS/nixpkgs) PR with updated hashes (stable only, currently disabled)
 10. Bump the POM version to the next snapshot
