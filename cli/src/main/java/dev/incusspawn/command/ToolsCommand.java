@@ -486,7 +486,7 @@ public class ToolsCommand extends BaseCommand {
                 } catch (IOException e) {
                     BuildOutput.error(literal("the editor did not start."),
                             TemplatesCommand.editorNotStarted(TemplatesCommand.resolveEditor(), e),
-                            literal(TemplatesCommand.EDITOR_ADVICE + "."));
+                            literal(TemplatesCommand.EDITOR_ADVICE));
                     return false;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

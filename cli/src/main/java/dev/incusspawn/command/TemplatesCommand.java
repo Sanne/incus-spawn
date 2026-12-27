@@ -923,8 +923,12 @@ public class TemplatesCommand extends BaseCommand {
         return !installed.test("vi") && installed.test("nano") ? "nano" : "vi";
     }
 
-    /** How to choose an editor, which every edit says when the editor did not start; its caller ends the sentence. */
-    static final String EDITOR_ADVICE = "Set EDITOR to the editor you use, for example EDITOR=nano";
+    /**
+     * How to choose an editor, which an edit of a template or tool says when the editor did not start.
+     * It names no editor, since that one may be missing too, and says to start isx again, since the
+     * TUI, which runs this edit too, cannot see a variable set after it started.
+     */
+    static final String EDITOR_ADVICE = "Set EDITOR in your shell to an editor that is installed, then start isx again.";
 
     /**
      * Why {@code editor} did not start, in words rather than the exception's (#3482): that the
@@ -1026,7 +1030,7 @@ public class TemplatesCommand extends BaseCommand {
                 }
             } catch (IOException e) {
                 BuildOutput.error(literal("the editor did not start."), editorNotStarted(resolveEditor(), e),
-                        literal(EDITOR_ADVICE + "."));
+                        literal(EDITOR_ADVICE));
                 if (isBuiltinCopy) {
                     abandonCopy(file, copy, originalName);
                 }
