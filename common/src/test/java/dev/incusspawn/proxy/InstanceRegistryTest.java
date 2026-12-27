@@ -569,7 +569,8 @@ class InstanceRegistryTest {
         listing.set(after);
         var waiter = new Thread(() -> registry.refreshAfterNow(5_000));
         waiter.start();
-        Thread.sleep(50);
+        dev.incusspawn.util.Eventually.await("the waiter waits for the listing under way",
+                () -> waiter.getState() == Thread.State.TIMED_WAITING);
         release.countDown();
         waiter.join(5_000);
         inFlight.join(5_000);
