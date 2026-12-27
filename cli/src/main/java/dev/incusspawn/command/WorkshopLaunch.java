@@ -374,9 +374,22 @@ class WorkshopLaunch {
     /**
      * Destroys {@code instance} when it holds {@code session}; whether none that does is left. By
      * its name and stamp: a copy a person makes has another name.
+     *
+     * @throws RemovedAtExit.LeftAlone for one renamed meanwhile, or that may be: only its session leads back to it
      */
     boolean destroyUnused(String instance, String session) {
-        return !WorkshopDiscard.holdsSession(incus(), instance, session, null) || destroy(instance);
+        if (WorkshopDiscard.holdsSession(incus(), instance, session, null)) return destroy(instance);
+        WorkshopManifest manifest;
+        try {
+            manifest = store.load(session).orElse(null);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        if (manifest == null) return true;
+        var match = WorkshopSessions.match(listing(), manifest.metadata());
+        if (match.node() != null) throw new RemovedAtExit.LeftAlone("it was renamed to " + match.name());
+        if (match.unsure()) throw new RemovedAtExit.LeftAlone("it may have been renamed");
+        return true;
     }
 
     /**
@@ -392,7 +405,7 @@ class WorkshopLaunch {
         };
     }
 
-    /** {@link #removeUnused}, where an instance Incus cannot be asked about counts as left. */
+    /** {@link #removeUnused}, where an instance left alone, or one Incus cannot be asked about, counts as left. */
     private boolean removedUnused(String instance, String session) {
         try {
             return removeUnused(instance, session);
@@ -630,8 +643,11 @@ class WorkshopLaunch {
     private boolean removeSetup(String session, InstanceName instance) throws IOException {
         setup.requireNotExiting();
         if (!removedUnused(instance.value(), session)) {
+            var made = setup.copy() == WorkshopSetup.Copy.MADE;
             setupOver();
-            keptNote(instance, session);
+            // One Incus may still be copying can look gone, so it is read again only once it was made
+            if (made) leave(session, instance, Leaving.ENDING);
+            else keptNote(instance, session);
             return false;
         }
         store.discardSession(session);

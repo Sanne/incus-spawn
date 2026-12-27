@@ -51,7 +51,8 @@ final class WorkshopSetup extends RemovedAtExit {
     private volatile Runnable hostEntries;
 
     /**
-     * @param destroyed destroys the session's instance when there is one; whether none is left
+     * @param destroyed destroys the session's instance when there is one; whether none is left.
+     *                  Throws {@link LeftAlone} for one it never destroys
      * @param bundle    the host's copy of the repository while the instance reads it
      */
     private WorkshopSetup(StagingStore store, String session, TerminalText instance, BooleanSupplier destroyed, java.nio.file.Path bundle) {
@@ -128,12 +129,24 @@ final class WorkshopSetup extends RemovedAtExit {
     @Override
     RuntimeException attempt() {
         if (copy == Copy.UNDER_WAY) return new IllegalStateException("Incus is still copying it");
-        if (!destroyed.getAsBoolean()) return new IllegalStateException("it was not destroyed");
-        var entries = hostEntries;
-        if (copy == Copy.MADE && entries != null) {
-            awaitBranchOver();
-            entries.run();
+        try {
+            if (!destroyed.getAsBoolean()) return new IllegalStateException("it was not destroyed");
+        } catch (LeftAlone e) {
+            // The session stays with the instance, but nothing removes the rest later: what the host
+            // holds under the name it no longer has, and the host's copy of the repository
+            try {
+                removeHostEntries();
+            } catch (RuntimeException unremoved) {
+                e.addSuppressed(unremoved);
+            }
+            try {
+                HostFile.delete(bundle).under(store.stagingRoot()).ifPresent();
+            } catch (IOException undeleted) {
+                e.addSuppressed(undeleted);
+            }
+            return e;
         }
+        removeHostEntries();
         try {
             HostFile.delete(bundle).under(store.stagingRoot()).ifPresent();
             store.discardSession(session);
@@ -143,7 +156,16 @@ final class WorkshopSetup extends RemovedAtExit {
         }
     }
 
-    /** Waits for the branch, which fails now that its instance is gone, within {@link #BRANCH_END_LIMIT}. */
+    /** Takes the instance's name out of the host's SSH config and tools, once the branch adds nothing more to them. */
+    private void removeHostEntries() {
+        var entries = hostEntries;
+        if (copy == Copy.MADE && entries != null) {
+            awaitBranchOver();
+            entries.run();
+        }
+    }
+
+    /** Waits for the branch, which fails now that no instance has its name, within {@link #BRANCH_END_LIMIT}. */
     private void awaitBranchOver() {
         try {
             branchOver.await(BRANCH_END_LIMIT.toNanos(), TimeUnit.NANOSECONDS);

@@ -298,6 +298,7 @@ class WorkshopLaunchTest {
             }
             @Override boolean destroyUnused(String instance, String session) {
                 whileRemoving.run();
+                if (renamedTo != null) throw new RemovedAtExit.LeftAlone("it was renamed to " + renamedTo);
                 return destroy(instance);
             }
             @Override Iterable<ToolSetup> toolSetups() { return List.of(); }
@@ -2568,6 +2569,21 @@ class WorkshopLaunchTest {
         assertTrue(run.text().contains("Workshop ended"), run.text());
     }
 
+    /** Renamed while the report was read, only its session leads back to the instance (#3821). */
+    @Test
+    void endOfInputAtTheReportQuestionKeepsTheSessionOfARenamedInstance() throws Exception {
+        saveReport("tpl-app");
+        whileBranching = session -> renamedTo = "my-workshop";
+
+        var run = run("114-report-end-of-input-renamed", withReport("tpl-app"), (String) null);
+
+        assertEquals(1, run.exit());
+        assertEquals(List.of(), destroyed);
+        assertTrue(run.text().contains("isx workshop --resume my-workshop"), run.text());
+        assertFalse(run.text().contains("Workshop ended"), run.text());
+        assertEquals(1, store.listSessions().size());
+    }
+
     /** On a return the agent has a conversation to lose, so stopping keeps it, as at the menu before it (#3602). */
     @Test
     void endOfInputAtTheReportQuestionOfAReturnKeepsTheWorkshop() throws Exception {
@@ -2910,6 +2926,41 @@ class WorkshopLaunchTest {
         assertEquals(1, destroyed.size(), destroyed.toString());
     }
 
+    /** Trying again would find the same instance, so the exit does not wait for its limit (#3821). */
+    @Test
+    void anExitLeavesARenamedInstanceAndItsSessionAtOnce() throws Exception {
+        var hooks = new ArrayList<Thread>();
+        var passes = new java.util.concurrent.atomic.AtomicInteger();
+        whileRemoving = passes::incrementAndGet;
+        var entriesRemoved = new java.util.concurrent.atomic.AtomicInteger();
+        whileBranching = session -> launched.addingHostEntries(entriesRemoved::incrementAndGet);
+        var bundles = store.stagingRoot().resolve("bundles");
+        whileInGuest = () -> {
+            renamedTo = "my-workshop";
+            try {
+                // The host's copy of the repository, as it is while the instance reads it
+                Files.createDirectories(bundles);
+                Files.writeString(bundles.resolve("workshop-" + store.listSessions().getFirst().substring(0, 8) + ".bundle"), "commits");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            exit(hooks.getFirst());
+        };
+
+        var run = interrupted("115-exit-of-a-renamed-instance", hooks::add);
+
+        assertEquals(130, run.exit());
+        assertEquals(1, passes.get(), "another pass would find the same");
+        assertEquals(1, entriesRemoved.get(), "the host's entries under the old name lead nowhere");
+        try (var left = Files.list(bundles)) {
+            assertEquals(List.of(), left.toList(), "nothing deletes the host's copy of the repository later");
+        }
+        assertEquals(List.of(), destroyed);
+        assertEquals(1, store.listSessions().size());
+        assertTrue(run.text().contains("it was renamed to my-workshop"), run.text());
+        assertFalse(run.text().contains("Workshop ended"), run.text());
+    }
+
     /** herdr, hc or Rex may be told of the instance on another thread, after the destroy removed it from them. */
     @Test
     void anExitRemovesTheInstanceFromHostToolsAgainOnceItIsDestroyed() throws Exception {
@@ -2980,6 +3031,28 @@ class WorkshopLaunchTest {
         assertEquals(0, run.exit());
         assertEquals(List.of(), destroyed);
         assertEquals(1, store.listSessions().size());
+    }
+
+    @Test
+    void aRenamedInstanceIsLeftAloneAndACopyCountsAsNoneLeft() throws Exception {
+        var renamed = Metadata.newWorkshopSession();
+        var copied = Metadata.newWorkshopSession();
+        for (var session : List.of(renamed, copied)) {
+            store.createSession(session, ReadTier.BUILTIN, "first-name", "tpl-agent", null, "claude", null);
+            store.recordInstance(session, "first-name", "uuid-own");
+        }
+        var client = new FakeIncusDaemon().container("new-name", stamped(renamed, "uuid-own"))
+                .container("a-copy", stamped(copied, "uuid-copy")).client();
+        var launch = new WorkshopLaunch(store, null) {
+            @Override IncusClient incus() { return client; }
+            @Override boolean destroy(String instance) { return destroyed.add(instance); }
+        };
+
+        var left = assertThrows(RemovedAtExit.LeftAlone.class, () -> launch.destroyUnused("first-name", renamed),
+                "only its session leads back to it");
+        assertEquals("it was renamed to new-name", left.getMessage());
+        assertTrue(launch.destroyUnused("first-name", copied));
+        assertEquals(List.of(), destroyed);
     }
 
     @Test
