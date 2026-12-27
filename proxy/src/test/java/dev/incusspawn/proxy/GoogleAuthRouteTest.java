@@ -72,6 +72,9 @@ class GoogleAuthRouteTest {
     /** While true, the stub holds each backend answer here until the test lets it go, as a 401. */
     static volatile boolean holdBackendAnswers;
     static final ConcurrentLinkedQueue<Runnable> heldBackendAnswers = new ConcurrentLinkedQueue<>();
+    /** While true, the stub holds its refusal of a refresh with a wrong client secret here until the test lets it go. */
+    static volatile boolean holdClientRefusals;
+    static final ConcurrentLinkedQueue<Runnable> heldClientRefusals = new ConcurrentLinkedQueue<>();
 
     /**
      * The proxy's clock, and its registry's: a refused proof waits for the next listing, up to a
@@ -142,8 +145,11 @@ class GoogleAuthRouteTest {
         stallTokenAnswer = false;
         holdBackendAnswers = false;
         heldBackendAnswers.clear();
+        holdClientRefusals = false;
+        heldClientRefusals.clear();
         proxy.clearAuthError();
         proxy.googleAuth.forgetMinted();
+        proxy.googleAuth.forgetRefusedRequests();
         proxy.proofIdentifies = (remote, local) -> false;
         store.remove(ACCOUNT);
         store.remove("office");
@@ -237,6 +243,20 @@ class GoogleAuthRouteTest {
                 }
                 if (tokenError != null) {
                     resp.setStatusCode(tokenErrorStatus).end("{\"error\":\"" + tokenError + "\",\"error_description\":\"stub\"}");
+                    return;
+                }
+                var sent = GoogleAuthRoute.parseForm(body);
+                var secret = sent.getOrDefault("client_secret", "");
+                if ("refresh_token".equals(sent.get("grant_type")) && !CLIENT_SECRET.equals(secret)) {
+                    // RFC 6749 5.2: a missing secret is a malformed request, a wrong one an unknown client
+                    Runnable refusal = () -> resp.setStatusCode(secret.isEmpty() ? 400 : 401)
+                            .end("{\"error\":\"" + (secret.isEmpty() ? "invalid_request" : "invalid_client") + "\"}");
+                    if (holdClientRefusals) {
+                        var context = Vertx.currentContext();
+                        heldClientRefusals.add(() -> context.runOnContext(v -> refusal.run()));
+                    } else {
+                        refusal.run();
+                    }
                     return;
                 }
                 var minted = real(mintedTtlSeconds);
@@ -861,6 +881,74 @@ class GoogleAuthRouteTest {
         assertNotNull(proxy.authError, "the default account's standing error is reported");
         assertTrue(proxy.authError.contains("gemini account 'home'"), proxy.authError);
         assertNull(store.read(ACCOUNT).refreshing(), "the abandoned attempt leaves no record");
+    }
+
+    /** A refresh carrying {@code secret} as agy's client secret, from the instance {@code digest} proves. */
+    private static ChatGptRouteTest.Reply refreshWith(String secret, String digest) throws Exception {
+        var form = refreshForm(GooglePlaceholders.refreshToken(digest));
+        form.put("client_secret", secret);
+        return token(form(form));
+    }
+
+    /** Two running instances on the account, told apart by their proofs since the test client has one address. */
+    private static void twoInstances() {
+        macOs(listed(INSTANCE, "10.0.0.2", SECRET, SECRET, null),
+                listed("other", "10.0.0.3", OTHER_SECRET, OTHER_SECRET, null));
+    }
+
+    @Test
+    void aRefreshRefusedForItsOwnClientSecretFailsAloneAndMakesOnlyItsInstanceWait() throws Exception {
+        for (var secret : java.util.List.of("x", "")) {
+            fresh();
+            twoInstances();
+            store.create(ACCOUNT, real(-10));
+
+            var refused = refreshWith(secret, digest());
+            assertEquals(secret.isEmpty() ? 400 : 401, refused.status(), refused.body());
+            assertEquals(secret.isEmpty() ? "invalid_request" : "invalid_client", json(refused).pathText("error", ""));
+            assertFalse(refused.body().contains("sign in again"), refused.body());
+            assertNull(proxy.authError, "the account's session is not reported as ended");
+            assertNull(store.read(ACCOUNT).refreshing());
+
+            assertEquals(503, refreshWith(secret, digest()).status());
+            assertEquals(1, tokenRequests.get(), "the refused instance waits before it reaches Google again");
+
+            var renewed = refreshWith(CLIENT_SECRET, otherDigest());
+            assertEquals(200, renewed.status(), renewed.body());
+            assertEquals(2, tokenRequests.get());
+        }
+    }
+
+    @Test
+    void aRefreshThatJoinedOneRefusedForItsClientSecretIsSentItself() throws Exception {
+        twoInstances();
+        store.create(ACCOUNT, real(-10));
+        holdClientRefusals = true;
+        var joinedBefore = proxy.googleAuth.refreshes.joined();
+        var bad = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return refreshWith("x", digest());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        Eventually.await("the wrong secret reached Google", Duration.ofSeconds(5), () -> !heldClientRefusals.isEmpty());
+        var good = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return refreshWith(CLIENT_SECRET, otherDigest());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        Eventually.await("the other instance joined that refresh", Duration.ofSeconds(5),
+                () -> proxy.googleAuth.refreshes.joined() > joinedBefore);
+        heldClientRefusals.poll().run();
+
+        assertEquals(401, bad.get(5, TimeUnit.SECONDS).status());
+        var renewed = good.get(5, TimeUnit.SECONDS);
+        assertEquals(200, renewed.status(), renewed.body());
+        assertEquals(2, tokenRequests.get());
+        assertNull(proxy.authError);
     }
 
     @Test
