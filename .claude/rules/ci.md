@@ -192,6 +192,10 @@ A `wrangler-action` step also sets an exact `wranglerVersion` and an `npm_config
 A new action is added as a member, its file to the item's `files`, and its commit taken from `git ls-remote --tags`, never from a log.
 `upstream-verify` reads the item's `files` from `main`'s manifest, so a new file that will hold a member's only uses is listed in a PR merged before the one that moves them there (#2873).
 
+**A step that holds a secret runs no package installed at a floating version** (#2210).
+`release.yml` publishes to COPR with `.github/scripts/publish-copr.sh`, `curl` and `jq`, in a job that holds no other publishing secret, and installs no COPR client (#3808, design/upstream.md "COPR is published without its client").
+Only a release tag runs it, so `PublishCoprScriptTest` holds the script against a stand-in for COPR's API.
+
 **An artifact a later job or the release needs is uploaded through `.github/actions/upload-artifact-retry`**, which tries once more when the first attempt fails (#1672, design/testing.md "Testing").
 Diagnostic uploads (`if: always()` or `failure()`) call `actions/upload-artifact` directly.
 `WorkflowArtifactUploadRetryTest` fails when a deliverable upload bypasses the action, or the action stops retrying.

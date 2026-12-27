@@ -47,6 +47,7 @@ UNIT_ONLY=(
     'proxy/src/test/**'
     '.github/workflows/*.yml'
     '.github/scripts/release-sha256sums.sh'
+    '.github/scripts/publish-copr.sh'
     '.github/scripts/check-pgo-quality.sh'
     '.github/scripts/update-homebrew-formula.sh'
     '.github/scripts/macos-keychain-smoke.sh'
