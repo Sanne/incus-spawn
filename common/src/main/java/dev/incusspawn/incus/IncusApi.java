@@ -1766,6 +1766,8 @@ class IncusApi {
      * cases Incus kills the attached child before it runs the command, so the command never ran.
      */
     private static final List<String> ATTACH_FAILURES = List.of(
+            // A message added here goes in GUEST_EXEC_NO_ATTACH of .github/scripts/guest-exec.sh too,
+            // for the execs CI's scripts run (#3851)
             "Timed out attaching to the instance", "Failed to retrieve PID of executing child process");
 
     /** How many more times an exec that failed to attach is run. */
