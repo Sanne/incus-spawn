@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,6 +61,51 @@ class GitProcessTest {
         assertTrue(lines.size() >= 3, "progress seen as it happened: " + lines);
         assertTrue(lines.getFirst().startsWith("Receiving objects: "), lines.getFirst());
         assertEquals("Receiving objects: 100%, done.", result.diagnostics());
+    }
+
+    /**
+     * On macOS the watch's own sample is a {@code ps}, which a loaded machine can hold up for most of the
+     * budget: output that comes meanwhile is activity after it, and the wait is not Git's silence (#3847).
+     */
+    @Test
+    void aSlowSampleIsNotTakenForGitsSilence() {
+        var clock = new AtomicLong();
+        var tail = new GitProcess.Tail();
+        var writesDuringSample = new AtomicBoolean(true);
+        var watch = new GitProcess.StallWatch(tail, Duration.ofMillis(400), p -> {}, clock::get, (process, at) -> {
+            clock.addAndGet(Duration.ofMillis(350).toNanos());
+            if (writesDuringSample.get()) tail.write('x');
+            return activity(at, 1, 0, 0);
+        });
+        assertTrue(looksAfter(100, clock, watch), "the first sample took 350 ms");
+        assertTrue(looksAfter(100, clock, watch), "silent for 100 ms since the first sample");
+        assertTrue(looksAfter(300, clock, watch), "output came during the second sample");
+        writesDuringSample.set(false);
+        assertTrue(looksAfter(100, clock, watch), "silent for 100 ms since the second sample");
+        assertFalse(looksAfter(300, clock, watch), "silent for the whole budget");
+    }
+
+    /** Git may work while a sample is held up: only the next sample can tell, so that time is not idle yet. */
+    @Test
+    void aSlowSamplesOwnTimeIsNotIdleUntilTheNextSampleSaysSo() {
+        var clock = new AtomicLong();
+        var cpu = new AtomicLong();
+        var watch = new GitProcess.StallWatch(new GitProcess.Tail(), Duration.ofMillis(1500), p -> {}, clock::get, (process, at) -> {
+            clock.addAndGet(Duration.ofMillis(600).toNanos());
+            return activity(at, 1, cpu.get(), 0);
+        });
+        assertTrue(looksAfter(100, clock, watch), "the first sample");
+        assertTrue(looksAfter(1000, clock, watch), "idle for 1 s when the second sample began");
+        assertTrue(looksAfter(250, clock, watch), "no sample since");
+        cpu.set(Duration.ofSeconds(1).toNanos());
+        assertTrue(looksAfter(750, clock, watch), "the third sample shows work");
+        assertTrue(looksAfter(1000, clock, watch), "idle for 1 s since");
+        assertFalse(looksAfter(1000, clock, watch), "idle for the whole budget");
+    }
+
+    private static boolean looksAfter(long millis, AtomicLong clock, GitProcess.StallWatch watch) {
+        clock.addAndGet(Duration.ofMillis(millis).toNanos());
+        return watch.keepGoing(ProcessHandle.current());
     }
 
     @Test
