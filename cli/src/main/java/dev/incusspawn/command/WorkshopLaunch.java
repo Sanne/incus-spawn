@@ -10,6 +10,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.BuildSource;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
@@ -126,6 +127,8 @@ class WorkshopLaunch {
     final Prompts prompts;
     /** What this workshop's reviews wrote, whose next steps are its last lines. */
     final WorkshopNextSteps nextSteps = new WorkshopNextSteps();
+    /** What was said already of an account a tool cannot use, by the build of the template this workshop branches. */
+    private final AccountWarnings accountWarnings = new AccountWarnings();
     /** The id Incus gave this workshop's instance: tells it from a copy once the session that recorded it is removed; null when not read. */
     String instanceId;
     /** What an exit of isx removes while the workshop is set up; null once its agent opens, and on a resume. */
@@ -196,11 +199,11 @@ class WorkshopLaunch {
      * Asks for the accounts the source template needs and lacks, as {@code isx branch} does at a
      * terminal (#2405): whether any was set up, so the branch checks again.
      */
-    boolean askForMissing(String template, List<CredentialCheck.Missing> missing) {
+    boolean askForMissing(String template, List<CredentialCheck.Missing> missing, AccountWarnings said) {
         var needing = new LinkedHashMap<CredentialCheck.Missing, List<String>>();
         missing.forEach(credential -> needing.put(credential, List.of(template)));
         try {
-            return new InitCommand().askForMissing(needing);
+            return new InitCommand().askForMissing(needing, said);
         } catch (Exception e) {
             BuildOutput.warn(format("Account setup failed: %s", lines(e.getMessage())),
                     literal("'isx account add' sets the account up later."));
@@ -222,7 +225,8 @@ class WorkshopLaunch {
             }
             var request = new BranchFlow.Request(source.value(), instance.value(), false, null, NetworkMode.FULL, null, null, null, null,
                     List.of(), true, stamps, false);
-            var preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), this::askForMissing, sourceInstance);
+            var preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), this::askForMissing, sourceInstance,
+                    null, null, accountWarnings);
             try (var block = BuildOutput.branchHeader(instance.shown(), source.shown())) {
                 branching(copied -> {
                     var integrations = new AtomicReference<>(HostIntegration.Pending.NONE);
@@ -1361,6 +1365,7 @@ class WorkshopLaunch {
     boolean buildTemplate(String template) {
         var build = new BuildCommand();
         build.names = List.of(template);
+        build.accountWarnings = accountWarnings;
         try {
             return build.doExecute().getResultValue() == 0;
         } catch (Exception e) {

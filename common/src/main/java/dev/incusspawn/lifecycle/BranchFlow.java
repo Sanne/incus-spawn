@@ -6,6 +6,7 @@ import dev.incusspawn.config.AccountOrigin;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
@@ -509,19 +510,12 @@ public final class BranchFlow {
     @FunctionalInterface
     public interface MissingAccounts {
         /**
-         * Asks for {@code missing}, which {@code template} needs.
+         * Asks for {@code missing}, which {@code template} needs. A step that warns of the account
+         * it saves adds that to {@code said}, so the branch does not say it again (#3211).
          *
          * @return whether any account was set up, so the check is worth making again
          */
-        boolean ask(String template, List<CredentialCheck.Missing> missing);
-
-        /**
-         * Whether asking already warned of the classic token the GitHub step saved, with Copilot
-         * CLI as the agent: the branch then does not warn of its GitHub account again (#3211).
-         */
-        default boolean warnedOfClassicToken() {
-            return false;
-        }
+        boolean ask(String template, List<CredentialCheck.Missing> missing, AccountWarnings said);
     }
 
     /**
@@ -536,7 +530,7 @@ public final class BranchFlow {
     /** {@link #preflight(IncusClient, Request, Map, MissingAccounts)} reusing a source read the caller already made. */
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource) {
-        return preflight(incus, req, defs, missingAccounts, prefetchedSource, null, null);
+        return preflight(incus, req, defs, missingAccounts, prefetchedSource, null);
     }
 
     /**
@@ -547,17 +541,19 @@ public final class BranchFlow {
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource,
                                       BridgeRead callersBridge) {
-        return preflight(incus, req, defs, missingAccounts, prefetchedSource, callersBridge, null);
+        return preflight(incus, req, defs, missingAccounts, prefetchedSource, callersBridge, null, new AccountWarnings());
     }
 
     /**
      * {@link #preflight(IncusClient, Request, Map, MissingAccounts, JqValue, BridgeRead)} on the
      * config.yaml the caller already read, such as the one {@code defs} were loaded from, or a
      * read of its own when {@code settings} is null. The branch then reads it no more (#3374).
+     * {@code said} is what the caller's run said already of an account a tool cannot use, such as
+     * at the build of the template it now branches: the branch does not say it again (#3614).
      */
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts, JqValue prefetchedSource,
-                                      BridgeRead callersBridge, SpawnConfig settings) {
+                                      BridgeRead callersBridge, SpawnConfig settings, AccountWarnings said) {
         // Before any Incus request: the request alone says it asks for KVM
         var refusal = kvmUnsupportedOnMacOs(Boolean.TRUE.equals(req.kvm()));
         if (refusal != null) throw new BranchException(refusal);
@@ -669,7 +665,7 @@ public final class BranchFlow {
             }
         }
         if (!credError.isEmpty()) {
-            var asked = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
+            var asked = requireAccountsAfterAsking(missingAccounts, said, config, served, accounts, defs, loader);
             config = asked.config();
             served = asked.served();
             // A person's answer can take minutes, in which the host's CAs may change: the check
@@ -679,8 +675,7 @@ public final class BranchFlow {
         // Once nothing else refuses the branch, and with what was just set up: an airgapped one
         // reaches no account, so it is not checked
         if (req.networkMode() != NetworkMode.AIRGAP) {
-            warnOfAccounts(config, accounts, defs, loader.allToolSetups(),
-                    missingAccounts != null && missingAccounts.warnedOfClassicToken());
+            warnOfAccounts(said, config, accounts, defs, loader);
         }
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
@@ -1098,27 +1093,14 @@ public final class BranchFlow {
 
     /**
      * Says what a tool of the branch cannot do with an account it is given, though nothing
-     * refuses it (#3211): Copilot CLI on a GitHub account holding a classic token, which is left
-     * out when {@code warnedOfClassicToken}.
+     * refuses it (#3211): Copilot CLI on a GitHub account holding a classic token.
      */
-    private static void warnOfAccounts(SpawnConfig config, ResolvedAccounts accounts, Map<String, ImageDef> defs,
-                                       Map<String, ToolSetup> allTools, boolean warnedOfClassicToken) {
+    private static void warnOfAccounts(AccountWarnings said, SpawnConfig config, ResolvedAccounts accounts,
+                                       Map<String, ImageDef> defs, ToolDefLoader loader) {
         var inherited = accounts.inherited();
         // The selection the branch is stamped with: --account on top of what it inherits
         var branch = new Inherited(inherited.template(), accounts.accounts(), accounts.origins(), inherited.builtFrom());
-        List<ToolSetup.CredentialWarning> warnings;
-        try {
-            warnings = accountWarnings(config, branch, defs, allTools);
-        } catch (RuntimeException e) {
-            // Only advice, as at build and account change: it never refuses the branch
-            dev.incusspawn.ClientLog.warn("Account warning check skipped: " + e);
-            return;
-        }
-        for (var warning : warnings) {
-            if (warnedOfClassicToken && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(warning.namespace())) continue;
-            BuildOutput.warn(lines(warning.message()),
-                    warning.details().stream().map(TerminalText::lines).toArray(TerminalText[]::new));
-        }
+        said.sayOfInstance(() -> accountWarnings(config, branch, defs, loader.allToolSetups()), BuildOutput.bound());
     }
 
     /**
@@ -1140,10 +1122,10 @@ public final class BranchFlow {
      * Returns the reloaded config and what the proxy serves under it when setup ran, or
      * {@code config} and {@code served} unchanged otherwise.
      */
-    private static AfterAsking requireAccountsAfterAsking(MissingAccounts missingAccounts, SpawnConfig config,
+    private static AfterAsking requireAccountsAfterAsking(MissingAccounts missingAccounts, AccountWarnings said, SpawnConfig config,
                                                   Map<String, ToolSetup> served, ResolvedAccounts accounts,
                                                   Map<String, ImageDef> defs, ToolDefLoader loader) {
-        if (askForMissing(missingAccounts, config, accounts, defs, loader.allToolSetups(), served)) {
+        if (askForMissing(missingAccounts, said, config, accounts, defs, loader.allToolSetups(), served)) {
             // What was just set up is in config.yaml, and so in what the proxy serves
             config = SpawnConfig.load();
             served = ToolProxyResolver.proxyToolSetups(config, loader);
@@ -1158,7 +1140,7 @@ public final class BranchFlow {
     private record AfterAsking(SpawnConfig config, Map<String, ToolSetup> served) {}
 
     /** Asks {@code missingAccounts} for what the branch lacks: whether it set anything up. */
-    private static boolean askForMissing(MissingAccounts missingAccounts, SpawnConfig config,
+    private static boolean askForMissing(MissingAccounts missingAccounts, AccountWarnings said, SpawnConfig config,
                                          ResolvedAccounts accounts, Map<String, ImageDef> defs,
                                          Map<String, ToolSetup> allTools, Map<String, ToolSetup> served) {
         var inherited = accounts.inherited();
@@ -1168,7 +1150,7 @@ public final class BranchFlow {
         var missing = CredentialCheck.missing(config, template, definitions, accounts.accounts(), allTools, served);
         // A gap no step fixes refuses the branch whatever else is set up, so nothing is asked (#2525)
         if (missing.isEmpty() || missing.stream().anyMatch(m -> CredentialCheck.stepTool(m, allTools) == null)) return false;
-        return missingAccounts.ask(inherited.template(), missing);
+        return missingAccounts.ask(inherited.template(), missing, said);
     }
 
     /**

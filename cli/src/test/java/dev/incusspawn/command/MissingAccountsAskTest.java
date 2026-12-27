@@ -85,7 +85,7 @@ class MissingAccountsAskTest {
     /** Whether a step ran, with what the steps said recorded rather than printed. */
     private static boolean ask(Prompts prompts, Map<CredentialCheck.Missing, List<String>> missing) {
         var ran = new boolean[1];
-        RecordingOutput.during(() -> ran[0] = ScriptedInit.with(prompts).askForMissing(missing));
+        RecordingOutput.during(() -> ran[0] = ScriptedInit.with(prompts).askForMissing(missing, new dev.incusspawn.config.AccountWarnings()));
         return ran[0];
     }
 
@@ -103,7 +103,7 @@ class MissingAccountsAskTest {
                 .line("y").secret("acme-secret");       // Acme: yes, its key
 
         var ran = new boolean[1];
-        var said = InitStepOutputTest.capture(() -> ran[0] = ScriptedInit.with(prompts).askForMissing(missing())).out();
+        var said = InitStepOutputTest.capture(() -> ran[0] = ScriptedInit.with(prompts).askForMissing(missing(), new dev.incusspawn.config.AccountWarnings())).out();
 
         assertTrue(ran[0]);
         prompts.assertFullyConsumed();
@@ -139,7 +139,7 @@ class MissingAccountsAskTest {
         acme();
         var gaps = missing();
 
-        assertFalse(ScriptedInit.with(null).askForMissing(gaps));
+        assertFalse(ScriptedInit.with(null).askForMissing(gaps, new dev.incusspawn.config.AccountWarnings()));
         assertNothingSaved();
     }
 
@@ -180,7 +180,7 @@ class MissingAccountsAskTest {
         missing.put(new CredentialCheck.Missing("Project key", "isx account add projectOnly"), List.of("tpl-dev"));
         var prompts = new ScriptedPrompts();
 
-        assertFalse(ScriptedInit.with(prompts).askForMissing(missing));
+        assertFalse(ScriptedInit.with(prompts).askForMissing(missing, new dev.incusspawn.config.AccountWarnings()));
         assertEquals(List.of(), prompts.questions());
     }
     /**

@@ -119,6 +119,7 @@ An agent takes the whole terminal, so opening one unasked would hide the complet
 A person may not have the credential at hand, or may want to see isx work first.
 Init then does everything else, so the agent opens as soon as the credential is added.
 The build inside init runs with `BuildCommand.askForAccounts` and `warnMissingAccounts` off, so it neither asks again for the credential just declined nor warns about `isx branch` before the closing box introduces it.
+It still warns of an account a tool cannot use, unless the questions did (design/accounts.md "An account a tool cannot use is warned about, never refused").
 The completion message says the agent has no account yet, with the command that adds each one it lacks, and init does not ask to open the agent, which could not sign in.
 The first `isx branch` at a terminal asks for it (#2405).
 

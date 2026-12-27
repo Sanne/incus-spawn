@@ -661,6 +661,30 @@ class BuildCommandBatchTest {
         assertEquals(0, warnings.stream().filter(w -> w.contains("'isx branch' cannot copy")).count(), warnings::toString);
     }
 
+    /**
+     * That build still warns of an account a tool cannot use when init's questions did not, and
+     * only then: turning off the missing-account warning once turned this one off too (#3614).
+     */
+    @Test
+    void initsBuildWarnsOfAnAccountAToolCannotUseUnlessInitDid() throws Exception {
+        allToolSetups = builtInTools();
+        extraDefs.put("tpl-oc", ImageDef.parseYaml("name: tpl-oc\nparent: tpl-base\ntools: [opencode]\n"));
+        builtAt(Map.of("tpl-base", "2026-10-01T09:00:00"));
+        IsolatedHome.seed("claude: { oauthToken: \"sk-ant-oat01-x\" }\n");
+        var saidByInit = new dev.incusspawn.config.AccountWarnings();
+        onLoader = c -> {
+            c.askForAccounts = false;
+            c.warnMissingAccounts = false;
+            c.accountWarnings = saidByInit;
+        };
+
+        assertEquals(0, build("tpl-oc"));
+        assertEquals(1, warnings.stream().filter(w -> w.contains("may not work with Claude account")).count(), warnings::toString);
+
+        assertEquals(0, build("tpl-oc"));
+        assertEquals(0, warnings.stream().filter(w -> w.contains("may not work with Claude account")).count(), warnings::toString);
+    }
+
     /** The build isx init runs is the one {@link #initsBuildDoesNotWarnOfAMissingAccount} sets up. */
     @Test
     void initsBuildIsSetUpNotToAskOrWarn() throws Exception {
@@ -682,6 +706,38 @@ class BuildCommandBatchTest {
         assertEquals(List.of("tpl-agent"), ran.getFirst().names);
         assertFalse(ran.getFirst().askForAccounts);
         assertFalse(ran.getFirst().warnMissingAccounts);
+        assertSame(init.credentials.accountWarnings, ran.getFirst().accountWarnings);
+    }
+
+    /** The branch init opens the agent with, and the build that branch may run, are told what init said (#3614). */
+    @Test
+    void initsBranchAndItsBuildAreToldWhatInitSaid() throws Exception {
+        var ran = new java.util.ArrayList<dev.incusspawn.config.AccountWarnings>();
+        var init = new InitCommand() {
+            @Override BranchCommand newBranch() {
+                return new BranchCommand() {
+                    @Override protected org.aesh.command.CommandResult doExecute() {
+                        ran.add(accountWarnings);
+                        buildTemplate("tpl-agent");
+                        return org.aesh.command.CommandResult.SUCCESS;
+                    }
+
+                    @Override BuildCommand newBuild() {
+                        return new BuildCommand() {
+                            @Override protected org.aesh.command.CommandResult doExecute() {
+                                ran.add(accountWarnings);
+                                return org.aesh.command.CommandResult.SUCCESS;
+                            }
+                        };
+                    }
+                };
+            }
+        };
+
+        assertEquals(0, init.openAgent("tpl-agent", "my-first"));
+
+        assertEquals(2, ran.size());
+        for (var said : ran) assertSame(init.credentials.accountWarnings, said);
     }
 
     /**
@@ -704,9 +760,11 @@ class BuildCommandBatchTest {
             }
 
             @Override
-            boolean askForMissing(Map<dev.incusspawn.config.CredentialCheck.Missing, List<String>> missing) throws Exception {
+            boolean askForMissing(Map<dev.incusspawn.config.CredentialCheck.Missing, List<String>> missing,
+                                  dev.incusspawn.config.AccountWarnings said) throws Exception {
                 IsolatedHome.seed(alsoSaved + "github:\n  token: \"ghp_classic\"\n");
-                credentials.warnedOfClassicToken = stepWarned;
+                if (stepWarned) said.alreadySaid(new dev.incusspawn.tool.CopilotSetup().credentialWarning(
+                        dev.incusspawn.config.SpawnConfig.load(), Map.of(), Map.of()));
                 return true;
             }
         };

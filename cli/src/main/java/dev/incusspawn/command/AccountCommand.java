@@ -4,6 +4,7 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.AccountUsage;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
@@ -539,7 +540,7 @@ public class AccountCommand extends BaseCommand {
     private static int warningOfMoves(java.util.function.IntSupplier change) {
         var before = SpawnConfig.load();
         var exit = change.getAsInt();
-        InitCommand.warnOfChangedAccounts(before, false);
+        InitCommand.warnOfChangedAccounts(before, new AccountWarnings());
         return exit;
     }
 

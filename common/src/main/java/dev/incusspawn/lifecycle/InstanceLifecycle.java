@@ -606,27 +606,21 @@ public final class InstanceLifecycle {
      * Says what a tool of the instance cannot do with an account of a namespace just changed,
      * though nothing refuses it (#3211): Copilot CLI on a GitHub account holding a classic token.
      * Read from the template the instance was built from, at the instance's {@code pins} after the change.
-     * Only advice, so a failure to tell is logged and the change stands.
      */
     private static void warnOfAccounts(JqValue instanceMeta, String instance, SpawnConfig config,
                                        Map<String, String> pins, Set<String> changed, Output out) {
         // Nothing moved: no definitions or instance to read
         if (changed.isEmpty()) return;
-        try {
+        new dev.incusspawn.config.AccountWarnings().sayOfInstance(() -> {
             var defs = ImageDef.loadAll(warning -> { });
             // Only the template and what it was built from: the accounts are the instance's pins
             // alone, since a namespace it does not pin follows the default, not the template
             var built = BranchFlow.inheritedAccounts(instanceMeta, instance, defs);
             var inherited = new BranchFlow.Inherited(built.template(), pins, built.origins(), built.builtFrom());
             var tools = new dev.incusspawn.tool.ToolDefLoader(config.getSearchPaths()).allToolSetups();
-            for (var warning : BranchFlow.accountWarnings(config, inherited, defs, tools)) {
-                if (!changed.contains(warning.namespace())) continue;
-                out.warn(lines(warning.message()),
-                        warning.details().stream().map(TerminalText::lines).toArray(TerminalText[]::new));
-            }
-        } catch (RuntimeException e) {
-            dev.incusspawn.ClientLog.warn("Account warning check skipped for " + instance + ": " + e);
-        }
+            return BranchFlow.accountWarnings(config, inherited, defs, tools).stream()
+                    .filter(warning -> changed.contains(warning.namespace())).toList();
+        }, out);
     }
 
     /**

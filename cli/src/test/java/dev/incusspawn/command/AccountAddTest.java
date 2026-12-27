@@ -219,7 +219,11 @@ class AccountAddTest {
         Files.writeString(images.resolve("tpl-both.yaml"), "name: tpl-both\ntools: [copilot, opencode]\n");
         var before = dev.incusspawn.config.Jjq.spawnConfig("{}\n");
 
-        var err = stripAnsi(InitStepOutputTest.capture(() -> InitCommand.warnOfChangedAccounts(before, true)).err());
+        var said = new dev.incusspawn.config.AccountWarnings();
+        said.alreadySaid(new dev.incusspawn.tool.CopilotSetup().credentialWarning(
+                dev.incusspawn.config.SpawnConfig.load(), java.util.Map.of(), java.util.Map.of()));
+
+        var err = stripAnsi(InitStepOutputTest.capture(() -> InitCommand.warnOfChangedAccounts(before, said)).err());
 
         assertTrue(err.contains("Claude account 'max'"), err);
         assertFalse(err.contains("Copilot CLI does not take"), err);

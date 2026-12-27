@@ -731,10 +731,25 @@ Pi and opencode say the same of a Claude subscription when one of their provider
 Anthropic bills a program other than Claude Code as extra usage, or refuses it with the opaque 429 that "The help assistant" below describes, so a person sees `Error: Error` and no cause (#2211).
 It is a warning because the account works where extra usage is enabled, and a refusal would take that away.
 An inherited account is not warned about, since its type is known only to the parent instance's host.
-The first run of `isx init` says it among its questions (`InitCommand.warnOfFirstTemplateAccounts`), since its own build does not print account warnings and a later one would cost a second build.
+The first run of `isx init` says it among its questions (`InitCommand.warnOfFirstTemplateAccounts`), since a warning at its own build would cost a second build.
 There it links to the docs for the remedy, which edits and builds a template, words that run has not explained yet.
 The proxy relays the 429 unchanged and cannot tell it from a real rate limit, so its log names third-party use only as a possible cause, once per instance in a `WarningWindow`.
 It does not read the client's `User-Agent` to decide, since a program can send Claude Code's.
+
+**One owner says it, and is told what was said** (#3614).
+Every path goes through an `AccountWarnings`, which leaves out what it said before, and a path that leads into another hands its own on.
+`isx init` hands it to the build it runs and to the branch that opens the agent.
+Its continuation under `sg` is another process, so it works out again what its parent's questions warned of and records that as said.
+`isx branch` and `isx workshop` hand it to the build of a template that is not built yet, and then to their branch, and a workshop's review from its account step to its build.
+A build or a branch hands it to the credential step it asks with, which adds the warning it gave in its own words.
+Two paths do not hand it on, so a warning may be said once more there.
+The setup another command runs first on a new host (`InitCommand.requireInit`) does not tell that command what it said.
+A workshop does not tell its review, on purpose: the review builds another template, possibly hours after the workshop's branch warned, and its warning names that template.
+Before, each path kept its own flag for that, and the first run turned the build's whole check off to avoid a repeat, so what its questions did not say was never said.
+A path can now only pass on what was said, not turn the check off, and a branch cannot ask for an account without handing the step its record.
+This gives up a guarantee that a path of a new kind asks at all: nothing fails when one does not.
+A test running one account problem through every path was not added, since it would list the same paths by hand and miss the new one just the same.
+In practice a new front end builds through `BuildCommand`, branches through `BranchFlow.preflight` and moves accounts through `InstanceLifecycle.changeAccounts`, which ask for it.
 
 ## The help assistant (`isx ask`)
 

@@ -4,6 +4,7 @@ import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.proxy.HostRouteSecret;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.AccountResolver;
@@ -1692,6 +1693,7 @@ public class InitCommand extends BaseCommand {
                 chosenAgent = answers.noAgent() ? null : preferredAgentTool();
                 // The provider its parent asked for, which the first template it writes names (#2536)
                 agentParams = answers.agentParams();
+                recordFirstTemplateWarningsSaid();
             } else {
                 printFirstRunIntro(false, asksAboutPodman());
                 // Before the pause: the base image comes down while the person reads the welcome
@@ -2059,7 +2061,7 @@ public class InitCommand extends BaseCommand {
         var noCredential = false;
         recap.clear();
         credentials.savedUnchecked.clear();
-        accountWarningsSaid.clear();
+        credentials.accountWarnings = new AccountWarnings();
         try {
             begin(agentStep());
             // With the answer to the agent's own question, such as Pi's provider (#2536)
@@ -2839,41 +2841,42 @@ public class InitCommand extends BaseCommand {
     private static final String CLAUDE_SUBSCRIPTION_GUIDE =
             "https://isx.run/docs/agents#using-a-claude-subscription";
 
-    /** The warnings {@link #warnOfFirstTemplateAccounts} gave in this run, so that each is given once. */
-    private final Set<ToolSetup.CredentialWarning> accountWarningsSaid = new java.util.HashSet<>();
-
     /**
      * Says, among the questions, what a tool of the first template cannot do with an account it
-     * is given: Pi or opencode on a Claude subscription. The build inside init does not say it,
-     * and the branch says it only once the template is built for that kind of account. Only
-     * advice, so a failure to tell is logged.
+     * is given: Pi or opencode on a Claude subscription. The build inside init would say it only
+     * once the questions are over; it is handed what was said here, and says the rest.
      */
     private void warnOfFirstTemplateAccounts() {
         if (chosenAgent == null && ownTemplate == null) return;
-        try {
-            var config = SpawnConfig.load();
-            var warnings = CredentialCheck.warningsByTemplate(config, List.of(firstTemplateName()),
-                    withFirstTemplate(trustedTemplates(), config), trustedToolLoader().allToolSetups());
-            // The GitHub step warned of the classic token it saved itself
-            warnings.keySet().removeIf(w -> credentials.warnedOfClassicToken
-                    && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(w.namespace()) || !accountWarningsSaid.add(w));
-            for (var warning : warnings.keySet()) {
-                if (!SpawnConfig.ClaudeConfig.NAMESPACE.equals(warning.namespace())) {
-                    Lines.warnWrapped(warning.message(), warning.details().toArray(String[]::new));
-                    continue;
-                }
-                // Its other details change and build a template, which this run has not explained yet
-                var details = new ArrayList<TerminalText>();
-                var wrapped = Lines.wrap(warning.message(), Lines.WIDTH - 2);
-                for (var line : wrapped.subList(1, wrapped.size())) details.add(line(line));
-                for (var line : Lines.wrap(warning.details().getFirst(), Lines.WIDTH - 2)) details.add(line(line));
-                details.add(literal("To use an API key instead, see:"));
-                details.add(line(CLAUDE_SUBSCRIPTION_GUIDE));
-                BuildOutput.warn(line(wrapped.getFirst()), details.toArray(TerminalText[]::new));
+        credentials.accountWarnings.sayOfTemplates(this::firstTemplateWarnings, (warning, templates) -> {
+            if (!SpawnConfig.ClaudeConfig.NAMESPACE.equals(warning.namespace())) {
+                Lines.warnWrapped(warning.message(), warning.details().toArray(String[]::new));
+                return;
             }
-        } catch (IOException | RuntimeException e) {
-            ClientLog.warn("Account warning check skipped: " + e);
-        }
+            // Its other details change and build a template, which this run has not explained yet
+            var details = new ArrayList<TerminalText>();
+            var wrapped = Lines.wrap(warning.message(), Lines.WIDTH - 2);
+            for (var line : wrapped.subList(1, wrapped.size())) details.add(line(line));
+            for (var line : Lines.wrap(warning.details().getFirst(), Lines.WIDTH - 2)) details.add(line(line));
+            details.add(literal("To use an API key instead, see:"));
+            details.add(line(CLAUDE_SUBSCRIPTION_GUIDE));
+            BuildOutput.warn(line(wrapped.getFirst()), details.toArray(TerminalText[]::new));
+        });
+    }
+
+    /**
+     * In the continuation under {@code sg}: its parent ended the questions with
+     * {@link #warnOfFirstTemplateAccounts}, so its build does not say the same again (#3614).
+     */
+    private void recordFirstTemplateWarningsSaid() {
+        if (chosenAgent == null && ownTemplate == null) return;
+        credentials.accountWarnings.sayOfTemplates(this::firstTemplateWarnings, (warning, templates) -> { });
+    }
+
+    private Map<ToolSetup.CredentialWarning, List<String>> firstTemplateWarnings() throws IOException {
+        var config = SpawnConfig.load();
+        return CredentialCheck.warningsByTemplate(config, List.of(firstTemplateName()),
+                withFirstTemplate(trustedTemplates(), config), trustedToolLoader().allToolSetups());
     }
 
     /** The step that sets up the account {@code agent} spends, and verifies it; the person may skip it. */
@@ -3284,6 +3287,7 @@ public class InitCommand extends BaseCommand {
         build.names = List.of(template);
         build.askForAccounts = false;
         build.warnMissingAccounts = false;
+        build.accountWarnings = credentials.accountWarnings;
         // As the block of setup: one line per outcome, the details in the log (#2528)
         var quiet = dev.incusspawn.proxy.ProxyLog.setSuppressStderr(true);
         try (var details = BuildOutput.bind(dev.incusspawn.util.Output.detailsLogged(BuildOutput.current(), ClientLog::debug))) {
@@ -3300,10 +3304,16 @@ public class InitCommand extends BaseCommand {
 
     /** Branches the first instance of {@code template}, which opens its agent; tests record it instead. */
     int openAgent(String template, String instance) throws Exception {
-        var branch = new BranchCommand();
+        var branch = newBranch();
         branch.name = instance;
         branch.source = template;
+        branch.accountWarnings = credentials.accountWarnings;
         return branch.doExecute().getResultValue();
+    }
+
+    /** The branch {@link #openAgent} runs; overridden by tests. */
+    BranchCommand newBranch() {
+        return new BranchCommand();
     }
 
     /** {@code my-first}, or the first {@code my-first-<n>} no instance has. */
@@ -3587,7 +3597,7 @@ public class InitCommand extends BaseCommand {
         } finally {
             credentials.closeHttpClient();
         }
-        warnOfChangedAccounts(before, credentials.warnedOfClassicToken);
+        warnOfChangedAccounts(before, credentials.accountWarnings);
         return 0;
     }
 
@@ -3596,11 +3606,11 @@ public class InitCommand extends BaseCommand {
      * refuses it (#3211): Copilot CLI on a GitHub account now holding a classic token. A template
      * is named only when the account it resolves to, or that account's entry, differs from
      * {@code before}: adding another account beside an unchanged default is not this command's
-     * to warn about. With {@code warnedOfClassicToken}, the GitHub step warned of the token it
-     * saved, so its account is not warned of again. Only advice, so a failure to tell is logged.
+     * to warn about. What {@code said} holds is not said again: the GitHub step warns of a classic
+     * token as it saves it.
      */
-    static void warnOfChangedAccounts(SpawnConfig before, boolean warnedOfClassicToken) {
-        try {
+    static void warnOfChangedAccounts(SpawnConfig before, AccountWarnings said) {
+        said.sayOfTemplates(() -> {
             var config = SpawnConfig.load();
             var defs = ImageDef.loadAll(warning -> { });
             var tools = new ToolDefLoader(config.getSearchPaths()).allToolSetups();
@@ -3611,16 +3621,13 @@ public class InitCommand extends BaseCommand {
                 if (template.isDeprecated()) continue;
                 var selection = ImageDef.resolveAccounts(template, defs);
                 for (var warning : CredentialCheck.warnings(config, template, defs, selection, tools)) {
-                    if (warnedOfClassicToken && dev.incusspawn.tool.GhSetup.NAMESPACE.equals(warning.namespace())) continue;
                     if (accountChanged(before, config, warning.namespace(), selection.get(warning.namespace()))) {
                         byWarning.computeIfAbsent(warning, w -> new ArrayList<>()).add(name);
                     }
                 }
             }
-            BuildCommand.warnAccounts(byWarning);
-        } catch (RuntimeException e) {
-            ClientLog.warn("Account warning check skipped: " + e);
-        }
+            return byWarning;
+        }, BuildCommand::warnAccount);
     }
 
     /**
@@ -3653,9 +3660,11 @@ public class InitCommand extends BaseCommand {
      * never turns into a question for a secret: a gap only such a tool closes is not asked for.
      *
      * @param missing each missing credential, mapped to the templates that need it
+     * @param said    the caller's, to which a step adds what it warns of itself
      * @return whether any step ran, so the caller's check is worth making again
      */
-    boolean askForMissing(Map<CredentialCheck.Missing, List<String>> missing) throws Exception {
+    boolean askForMissing(Map<CredentialCheck.Missing, List<String>> missing, AccountWarnings said) throws Exception {
+        credentials.accountWarnings = said;
         if (missing.isEmpty()) return false;
         var prompts = prompts();
         if (prompts == null) return false;

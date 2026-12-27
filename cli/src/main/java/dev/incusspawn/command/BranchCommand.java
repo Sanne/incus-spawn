@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.AccountWarnings;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpScope;
@@ -423,17 +424,8 @@ public class BranchCommand extends BaseCommand {
         try {
             // The branch's one read of config.yaml: its definitions, preflight and start take it (#3374)
             var settings = SpawnConfig.load();
-            preflight = BranchFlow.preflight(incus, request, loadDefinitions(settings), asksForAccounts() ? new BranchFlow.MissingAccounts() {
-                @Override
-                public boolean ask(String template, List<CredentialCheck.Missing> missing) {
-                    return askForMissing(template, missing);
-                }
-
-                @Override
-                public boolean warnedOfClassicToken() {
-                    return warnedOfClassicToken;
-                }
-            } : null, sourceInstance, null, settings);
+            preflight = BranchFlow.preflight(incus, request, loadDefinitions(settings), asksForAccounts() ? this::askForMissing : null,
+                    sourceInstance, null, settings, accountWarnings);
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(lines(failure(e)));
             return null;
@@ -479,6 +471,12 @@ public class BranchCommand extends BaseCommand {
         return ImageDef.loadAll(settings.getSearchPaths());
     }
 
+    /**
+     * What this run said already of an account a tool cannot use, which the build of an unbuilt
+     * template and the branch share; {@code isx init} hands its own on to the branch it runs.
+     */
+    AccountWarnings accountWarnings = new AccountWarnings();
+
     /** The build run when a person asks to build an unbuilt template first; overridden by tests. */
     BuildCommand newBuild() {
         return new BuildCommand();
@@ -488,6 +486,7 @@ public class BranchCommand extends BaseCommand {
     boolean buildTemplate(String template) {
         var build = newBuild();
         build.names = List.of(template);
+        build.accountWarnings = accountWarnings;
         try {
             return build.doExecute().getResultValue() == 0;
         } catch (InterruptedException e) {
@@ -520,24 +519,19 @@ public class BranchCommand extends BaseCommand {
      * Asks, at a terminal, for the accounts {@code template} needs and lacks, before the branch
      * is refused for them (#2405): whether any was set up. Without one nothing is asked.
      */
-    boolean askForMissing(String template, List<CredentialCheck.Missing> missing) {
+    boolean askForMissing(String template, List<CredentialCheck.Missing> missing, AccountWarnings said) {
         var needing = new LinkedHashMap<CredentialCheck.Missing, List<String>>();
         missing.forEach(credential -> needing.put(credential, List.of(template)));
         var setup = accountSetup();
         try {
-            return setup.askForMissing(needing);
+            return setup.askForMissing(needing, said);
         } catch (Exception e) {
             BuildOutput.warn(format("Account setup failed: %s", lines(e.getMessage())),
                     TerminalText.literal("'isx account add' sets the account up later."));
             // Something may have been written before it failed, and the check says what is still missing
             return true;
-        } finally {
-            warnedOfClassicToken |= setup.credentials.warnedOfClassicToken;
         }
     }
-
-    /** Whether the GitHub step {@link #askForMissing} ran warned of the classic token it saved. */
-    private boolean warnedOfClassicToken;
 
     /**
      * Explains why {@code named} was not found in Incus, or offers to build it first when it is a
