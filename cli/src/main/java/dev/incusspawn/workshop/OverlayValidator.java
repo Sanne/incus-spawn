@@ -798,8 +798,9 @@ public final class OverlayValidator {
                     ReachDelta.between(List.of(), List.of()), List.of());
         }
 
-        // Validate against the virtual overlay. Pass an unreachable project dir so trusted host
-        // templates are never mistaken for project-local definitions.
+        // Validate against the virtual overlay. A target in the working directory's own
+        // .incus-spawn/images/, by its path or through a link, is checked as project-local, though
+        // the workshop loads only trusted layers: the stricter answer, as isx templates validate gives.
         var baseResult = TemplateValidator.validate(entry.candidateYaml(), entry.targetPath(), overlay);
         var hasDanglingParent = parsed != null && !parsed.isRoot()
                 && InstanceName.isValid(parsed.getParent())
