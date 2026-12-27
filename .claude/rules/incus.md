@@ -322,7 +322,7 @@ The reset and the clipboard's OSC 52 go through the bar's stream like every othe
 The leave entry ends the session by closing isx's side of the connection; `execPty` must return it as ended, never as a lost connection, or the shell reconnects.
 Its label (`InteractiveShell.leave`) says Detach only where `innerScript` enters a zmx or tmux session, and Disconnect for everything isx cannot tell from the host (`InteractiveShellSessionTest`).
 `cleanup()` closes the bar: it must leave nothing behind, on exit and from the shutdown hook alike, and nothing may draw after it until the next `setup()` (every paint goes through `paintUnsync`, which checks).
-What a cut-off program left on the terminal is put back by `sessionOver()`, only once no reconnect follows (`InteractiveShell.reconnecting`, the shutdown hook): a mode added to `RESET_MODES` is added to `OutputBoundary.mode` too.
+What a cut-off program left on the terminal is put back by `sessionOver()`, only once no reconnect follows (`InteractiveShell.reconnecting` and the shutdown hook it holds across the waits between connections): a mode added to `RESET_MODES` is added to `OutputBoundary.mode` too.
 Menu actions run through `executeWithoutPrompting`, whose default refuses; F12 is intercepted only when the menu has an entry, which every shell's has since the leave entry.
 The TUI resolves its menu fresh (`ActionResolver.shellMenu`), not from its list cache.
 The input parser forwards everything that is not F12, a bare Esc at the end of a read immediately, swallows CSI and SS3 keys whole while the menu is open, and reports `consumed` so no byte after an event is lost.

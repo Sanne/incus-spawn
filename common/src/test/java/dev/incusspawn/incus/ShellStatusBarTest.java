@@ -653,6 +653,40 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aSessionThatEndsWithTheBarOpenStillPutsTheTerminalBack() throws Exception {
+        // A signal just as a reconnect's setup opened the bar again
+        bar.setup(80, 24, true);
+        write(bar, "\033[?1049h\033[?1000h");
+        drained();
+        bar.sessionOver();
+        assertEquals("\0337\033[23;1H\033[J\033[r\0338" + ShellStatusBar.RESET_MODES_SAVED_SCREEN + "\r\n\033[J", drained());
+    }
+
+    @Test
+    void aStringALateFrameLeftOpenIsCancelledBeforeTheReset() throws Exception {
+        bar.setup(80, 24, true);
+        write(bar, "\033[?1000h");
+        bar.cleanup();
+        write(bar, "\033]0;a title never ended");
+        drained();
+        bar.sessionOver();
+        assertEquals("\030" + ShellStatusBar.RESET_MODES + "\r\n\033[J", drained());
+    }
+
+    @Test
+    void aFrameAfterTheTerminalWasPutBackIsDropped() throws Exception {
+        // SIGTERM while an agent draws: the hook puts the terminal back beside the output loop
+        bar.setup(80, 24, true);
+        write(bar, "\033[?1049h\033[?1000h");
+        bar.cleanup();
+        bar.sessionOver();
+        drained();
+        write(bar, "\033[?1000hlate frame");
+        bar.setup(80, 24, true);
+        assertEquals("", drained());
+    }
+
+    @Test
     void aBarWithNoEntryOfItsOwnAndNoActionsLeavesF12ToTheShell() {
         assertFalse(bar.interceptsF12());
         bar.setup(80, 24, true);

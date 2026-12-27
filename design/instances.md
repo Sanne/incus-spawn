@@ -524,6 +524,7 @@ A program is cut off as well when its instance is stopped or destroyed from else
 The same reset is then written once no reconnect follows (`ShellStatusBar.sessionOver`), and only when `OutputBoundary` saw the program change a mode and not put it back, so a shell that ends by itself writes nothing more.
 The choice does not rest on the exit code, since a killed program and a shell that returned that code look alike.
 Between a dropped connection and its reconnect the modes stay as they are, because the program may still be running and would not set them again.
+A signal that ends isx puts them back as well, in the wait between two connections too, where Ctrl-C is how a person gives up on the retries.
 What it gives up: a program that changed only the key encoding, which `OutputBoundary` does not follow, is not noticed.
 The entry is drawn before the tools' actions, so a narrow terminal cuts an action short and never the words that say whether the shell ends.
 The commands say which entry was taken in their closing lines (`ShellFarewell`), never that the shell ended, which a Disconnect of a session isx could not see does not do.

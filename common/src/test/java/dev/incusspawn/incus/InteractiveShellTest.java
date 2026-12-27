@@ -7,6 +7,7 @@ import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.RecordingOutput.Event;
 import dev.incusspawn.util.RecordingOutput.Kind;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -137,6 +138,60 @@ class InteractiveShellTest {
         assertFalse(atReconnect.get(0).contains("\033[?1049l"), atReconnect.get(0));
         var all = terminal.toString(StandardCharsets.US_ASCII);
         assertTrue(all.endsWith(ShellStatusBar.RESET_MODES_SAVED_SCREEN + "\r\n\033[J"), all);
+    }
+
+    /**
+     * Ctrl-C while isx waits to reconnect ends it by a signal, which runs no {@code finally}: the
+     * terminal is put back all the same. In a child JVM, since a signal ends the whole of it.
+     */
+    @Test
+    @Timeout(60)
+    void aSignalWhileWaitingToReconnectPutsTheTerminalBack() throws Exception {
+        var java = ProcessHandle.current().info().command().orElseThrow();
+        var process = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), WaitsToReconnect.class.getName())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            var said = new StringBuilder();
+            int b;
+            while (said.indexOf(WaitsToReconnect.WAITING) < 0 && (b = process.getInputStream().read()) >= 0) said.append((char) b);
+            assertTrue(said.toString().endsWith(WaitsToReconnect.WAITING), said.toString());
+            assertFalse(said.toString().contains("\033[?1049l"), said.toString());
+            // Not process.destroy(), which closes the output read next
+            process.toHandle().destroy();
+            assertEquals(ShellStatusBar.RESET_MODES_SAVED_SCREEN + "\r\n\033[J",
+                    new String(process.getInputStream().readAllBytes(), StandardCharsets.US_ASCII));
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    /** A shell whose program is on its full screen when the connection drops, then waits to reconnect. */
+    static final class WaitsToReconnect {
+        static final String WAITING = "waiting to reconnect";
+
+        public static void main(String[] args) {
+            var terminal = new java.io.FileOutputStream(java.io.FileDescriptor.out);
+            var bar = new ShellStatusBar("dev", terminal);
+            InteractiveShell.reconnecting(bar, () -> {
+                bar.setup(80, 24, true);
+                var drawn = "\033[?1049h\033[?1000;1006hagent".getBytes(StandardCharsets.US_ASCII);
+                try {
+                    bar.writeOutput(drawn, 0, drawn.length, answer -> { });
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                bar.cleanup();
+                return true;
+            }, millis -> {
+                try {
+                    terminal.write(WAITING.getBytes(StandardCharsets.US_ASCII));
+                    Thread.sleep(60_000);
+                } catch (IOException | InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return false;
+            }, () -> 0L);
+        }
     }
 
     /**
