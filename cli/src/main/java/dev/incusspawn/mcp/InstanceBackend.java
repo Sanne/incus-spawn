@@ -244,14 +244,19 @@ interface InstanceBackend {
         return result;
     }
 
-    /** Run a script as agentuser in a login shell, for as long as it runs: only for what the caller's agent asked to run. */
-    int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr);
-
     /**
-     * {@link #exec}, killed once {@code limit} has passed and given up on shortly after, throwing
-     * {@link dev.incusspawn.incus.ExecTimeLimitException}: for isx's own scripts, which no cancel ends (#3621).
+     * Run a script as agentuser in a login shell, killed once {@code limit} has passed and given
+     * up on shortly after, throwing {@link dev.incusspawn.incus.ExecTimeLimitException}: for isx's
+     * own scripts, which no cancel ends (#3621).
      */
     int execWithin(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit);
+
+    /**
+     * {@link #execWithin} for as long as the script runs. {@code why} says why no limit is right for
+     * this caller, as {@link dev.incusspawn.incus.GuestExec.LimitStage#unbounded} asks: this method
+     * cannot say it for all of them (#3839).
+     */
+    int execUnbounded(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr, String why);
 
     /**
      * Run one of isx's own read-only scripts as agentuser, but without a login shell (nothing

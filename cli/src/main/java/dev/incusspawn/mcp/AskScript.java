@@ -21,6 +21,8 @@ final class AskScript {
     static final int INPUT_LIMIT = 400 * 1024;
     static final int ANSWER_LIMIT = 16 * 1024;
     static final int MAX_QUESTION = 2000;
+    /** How long the model may take: Claude Code retries an overloaded API, and the call waits. */
+    static final int MODEL_LIMIT_SECONDS = 300;
 
     private static final String BRIEF = """
             You answer a question about data produced inside a sandboxed Linux instance, for a \
@@ -56,6 +58,14 @@ final class AskScript {
      * @param mergeStderr whether the producer's stderr is part of the text (a command's is)
      */
     static String build(String producer, boolean mergeStderr, String question, String model) {
+        return build(producer, mergeStderr, question, model, MODEL_LIMIT_SECONDS);
+    }
+
+    /**
+     * {@link #build}, the model given up on after {@code limitSeconds}, and killed if it ignores
+     * that: a cancel of {@code exec} ends the command but not the model reading its output.
+     */
+    static String build(String producer, boolean mergeStderr, String question, String model, int limitSeconds) {
         var prompt = BRIEF.formatted(question);
         return "f=$(mktemp); w=$(mktemp -d); trap 'rm -rf \"$f\" \"$w\"' EXIT; "
                 + "( " + producer + " ) > \"$f\"" + (mergeStderr ? " 2>&1" : "") + "; echo exit=$?; "
@@ -66,9 +76,12 @@ final class AskScript {
                 + "[ \"$b\" -gt 0 ] || { echo '(there was nothing to summarise)'; exit 0; }; "
                 + "command -v claude >/dev/null || { echo '(no Claude Code in this instance to answer: ask needs a template with supports_ask)'; exit 0; }; "
                 + "cd \"$w\" && { echo " + TaskScripts.b64(prompt) + " | base64 -d; head -c " + INPUT_LIMIT + " \"$f\"; "
-                + "printf '\\n</data>\\n'; } | " + oneShot(model)
+                + "printf '\\n</data>\\n'; } | timeout -k 5 " + limitSeconds + " " + oneShot(model)
                 + " --output-format text > \"$w/answer\" 2> \"$w/err\"; "
-                + "rc=$?; head -c " + ANSWER_LIMIT + " \"$w/answer\"; "
+                + "rc=$?; case $rc in 124) echo 'no answer within " + limitSeconds + " s';; "
+                // timeout's own KILL and one from outside, such as an out-of-memory kill, both exit 137
+                + "137) echo 'killed: no answer within " + limitSeconds + " s, or out of memory';; esac >> \"$w/err\"; "
+                + "head -c " + ANSWER_LIMIT + " \"$w/answer\"; "
                 + "[ \"$rc\" = 0 ] || { c=; [ \"$(stat -c %s \"$w/err\")\" -le " + TaskScripts.QUOTED_STDERR + " ] || c='" + CUT + "'; "
                 + "echo \"" + FAILED + "$rc$c: $(tail -c " + TaskScripts.QUOTED_STDERR + " \"$w/err\"))\"; }; exit 0";
     }

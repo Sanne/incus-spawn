@@ -1151,9 +1151,9 @@ final class McpTools {
         var start = System.nanoTime();
         int exit;
         try {
-            exit = backend.exec(name, script,
+            exit = backend.execUnbounded(name, script,
                     stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)),
-                    out, err);
+                    out, err, "the caller's own command, which its cancel ends");
         } finally {
             if (progress != null) {
                 progress.interrupt();
@@ -1207,12 +1207,23 @@ final class McpTools {
         }
     }
 
+    /** Past the guest's own limits on the longest producer, a diff, and on the model, which say more about why. */
+    static final java.time.Duration ASK_LIMIT =
+            java.time.Duration.ofSeconds(TaskScripts.DIFF_LIMIT_SECONDS + AskScript.MODEL_LIMIT_SECONDS + 30);
+
     /** Ask about {@code producer} after the caller has checked {@link #requireAsk}. */
     private AskScript.Answer ask(String instance, String producer, boolean mergeStderr, String stdin, String question) {
         var out = new TailBuffer(Math.max(AskScript.ANSWER_LIMIT + 4096, 256 * 1024));
         var err = new TailBuffer(64 * 1024);
-        var exit = backend.exec(instance, AskScript.build(producer, mergeStderr, question, summaryModel()),
-                stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err);
+        int exit;
+        try {
+            exit = backend.execWithin(instance, AskScript.build(producer, mergeStderr, question, summaryModel()),
+                    stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err, ASK_LIMIT);
+        } catch (dev.incusspawn.incus.ExecTimeLimitException e) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "could not ask about it in " + instance + ": no answer within "
+                    + ASK_LIMIT.toSeconds() + " s. The instance may be overloaded, or agentuser's login profile may hang. "
+                    + "Try again, or omit ask to read the text itself.", e);
+        }
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "could not ask about it in " + instance + " (exit " + exit + "): "
                     + err.text(exit));

@@ -853,6 +853,14 @@ class TaskScriptsTest {
 
         var fromStdin = AskScript.parse(sh(AskScript.build("cat", false, "q", "haiku"), "a report"));
         assertEquals("0 lines, 8 bytes", fromStdin.summarised());
+
+        stub("claude", "exec sleep 60");
+        var late = AskScript.parse(sh(AskScript.build("echo data", false, "q", "haiku", 1), ""));
+        assertEquals("(the summary failed, exit 124: no answer within 1 s)", late.text());
+
+        stub("claude", "trap '' TERM; sleep 60 & wait; sleep 60");
+        var stuck = AskScript.parse(sh(AskScript.build("echo data", false, "q", "haiku", 1), ""));
+        assertEquals("(the summary failed, exit 137: killed: no answer within 1 s, or out of memory)", stuck.text());
     }
 
     private static final String URL = "https://bob:hunter2secret@git.example/x";
