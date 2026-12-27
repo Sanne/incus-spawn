@@ -240,10 +240,9 @@ class CleanCommandTest {
     @Test
     void cleanAllKeepsTheDataDiskAndSaysSo() throws Exception {
         seedVmState();
-        var all = new CleanCommand.All();
-        all.skipConfirmation = true;
 
-        var out = run(all);
+        // Not through doExecute: on Linux it asks the machine's Incus, and would delete its DNF cache volume
+        var out = capture(() -> CleanCommand.All.clean(null, false, false, q -> true));
 
         assertTrue(Files.exists(Environment.vmDataImage()), out);
         assertFalse(Files.exists(Environment.vmLogFile()));
