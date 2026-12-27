@@ -133,7 +133,7 @@ class VmStopTest {
         var began = System.nanoTime();
         var closer = Thread.ofVirtual().start(() -> {
             try {
-                Thread.sleep(200);
+                Thread.sleep(200); // pause is the test: the file stays open for writing a while
                 writer.close();
             } catch (Exception e) {
                 throw new IllegalStateException(e);
@@ -213,6 +213,7 @@ class VmStopTest {
         // Before #881 this guest was signalled at once. Its agent takes a
         // moment to bring it down, as rcK does, and stop() waits for that.
         agentAnswering("shutting down", () -> {
+            // pause is the test: a guest that takes a moment to shut down
             try { Thread.sleep(400); } catch (InterruptedException ignored) {}
             vm.destroy();
         });

@@ -48,7 +48,7 @@ class ConnectionPoolTest {
         var pool = new ConnectionPool(SHORT_TTL_NANOS);
         var c = used();
         pool.release(c);
-        Thread.sleep(150);
+        Thread.sleep(150); // pause is the test: the connection idles past its TTL
         assertNull(pool.borrow(server.socketPath()), "a connection idle past its TTL must not be handed out");
         assertEquals(KeepAliveConnection.State.DEAD, c.state());
     }
@@ -71,7 +71,7 @@ class ConnectionPoolTest {
         var pool = new ConnectionPool(SHORT_TTL_NANOS);
         var old = used();
         pool.release(old);
-        Thread.sleep(150);
+        Thread.sleep(150); // pause is the test: the connection idles past its TTL
         var fresh = used();
         pool.release(fresh);
         assertEquals(1, pool.idleCount(server.socketPath()));

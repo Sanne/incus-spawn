@@ -100,7 +100,7 @@ class RepoClonerReferenceTest {
         doAnswer(inv -> {
             String script = inv.getArgument(2);
             if (script.contains(" clone ")) {
-                Thread.sleep(20); // let the clones overlap
+                Thread.sleep(20); // pause is the test: a clone slow enough for the others to overlap it
                 if (script.contains("--no-hardlinks")) {
                     // Straight after the attach the mount point is still an empty directory.
                     if (!script.contains("mountpoint -q")) return NOT_A_REPOSITORY;

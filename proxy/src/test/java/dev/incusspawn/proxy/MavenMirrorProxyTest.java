@@ -268,7 +268,7 @@ class MavenMirrorProxyTest {
             });
             asking.setDaemon(true);
             asking.start();
-            Thread.sleep(500);
+            Thread.sleep(500); // pause is the test: time for an answer, which must not come yet
             assertFalse(second.isDone(), "the second request waits for the first one's commit");
         }
         assertEquals(new Answer(200, CONTENT), second.get(20, TimeUnit.SECONDS));

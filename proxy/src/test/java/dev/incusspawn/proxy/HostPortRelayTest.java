@@ -124,7 +124,7 @@ class HostPortRelayTest {
         var port = exposed(server.getLocalPort());
         relay.listen(List.of(port));
         try (var guest = connect(port)) {
-            // Slow to start reading, so the relay has to stop its writer rather than buffer
+            // pause is the test: slow to start reading, so the relay has to stop its writer rather than buffer
             Thread.sleep(500);
             var in = guest.getInputStream();
             var digest = MessageDigest.getInstance("SHA-256");

@@ -74,7 +74,7 @@ class TaskRunLogTest {
         var before = java.time.Instant.now();
         log.launching(TASK);
         var sent = java.time.Instant.now();
-        Thread.sleep(20); // the launch round trip
+        Thread.sleep(20); // pause is the test: the launch round trip, which the start line must not include
         log.started(TASK, "implement", null);
         var at = java.time.Instant.parse(lines().getFirst().pathText("t", ""));
         assertTrue(!at.isBefore(before) && !at.isAfter(sent), "stamped when the exec went out, not when it returned: " + at);

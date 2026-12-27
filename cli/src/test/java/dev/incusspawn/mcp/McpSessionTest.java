@@ -647,7 +647,7 @@ class McpSessionTest {
         var held = withAHungInstance(release, asked);
         held.tasks().startCommand(held.instance(), "/", Map.of(), "make serve", null); // times out: quiet
         release.countDown(); // ...then it answers, one running task: too late to be believed for long
-        Thread.sleep(100);
+        Thread.sleep(100); // pause is the test: time for the late answer, which must not be counted
         config.setMaxConcurrentTasks(2); // ours and its would fill it
         for (int i = 0; i < 3; i++) held.tasks().checkCapacityForNewAgent(); // not refused: it counts nothing
         assertEquals(1, asked.get(), "and is not asked again while it cools down");
@@ -661,7 +661,7 @@ class McpSessionTest {
                 // In time, but past half of it: a FIFO a loop feeds just in time.
                 // The margin to the timeout is wide: a loaded runner that oversleeps would otherwise
                 // push the answer past it, where it counts nothing and the test sees no refusal (#2502).
-                Thread.sleep(1700);
+                Thread.sleep(1700); // pause is the test: an instance slow to answer
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

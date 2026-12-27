@@ -39,7 +39,7 @@ class ExecAdmissionTest {
                                    Map<String, String> headers, byte[] body) throws IOException {
             if (path.contains("/wait")) {
                 try {
-                    Thread.sleep(100); // the command runs; outside the daemon's lock
+                    Thread.sleep(100); // pause is the test: the command runs; outside the daemon's lock
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }

@@ -61,7 +61,7 @@ class KeepaliveTest {
         socket.release.countDown();
 
         assertFalse(socket.interruptedDuringPing.get(5, TimeUnit.SECONDS), "the ping's write was interrupted");
-        Thread.sleep(50);
+        Thread.sleep(50); // pause is the test: time for another ping, which must not happen
         assertEquals(1, socket.pings.get(), "no ping may follow stop");
         assertEquals(0, ended.get(), "a stopped keepalive did not end by itself");
     }

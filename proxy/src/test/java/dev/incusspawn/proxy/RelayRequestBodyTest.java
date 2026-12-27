@@ -510,7 +510,7 @@ class RelayRequestBodyTest {
 
     /** Long enough for the early answer to fill what a client that does not read can take, which nothing here can see. */
     static void letTheAnswerFillUp() throws InterruptedException {
-        Thread.sleep(250);
+        Thread.sleep(250); // pause is the test: nothing here can see when the socket buffers are full
     }
 
     /**

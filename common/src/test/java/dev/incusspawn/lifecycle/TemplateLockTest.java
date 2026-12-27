@@ -43,7 +43,7 @@ class TemplateLockTest {
             var reading = TemplateLock.reading("tpl", RecordingOutput.QUIET);
             try {
                 var swap = pool.submit(() -> TemplateLock.replace(incus, "tpl-rebuilding", "tpl", RecordingOutput.QUIET));
-                Thread.sleep(200);
+                Thread.sleep(200); // pause is the test: time for the swap, which must not happen yet
                 assertFalse(swap.isDone(), "the template was swapped while it was being copied");
                 verifyNoInteractions(incus);
                 reading.close();
@@ -79,7 +79,7 @@ class TemplateLockTest {
                         return true;
                     }
                 });
-                Thread.sleep(200);
+                Thread.sleep(200); // pause is the test: time for the copy, which must not happen yet
                 assertFalse(copy.isDone(), "a copy went ahead while the template was missing");
                 finishSwap.countDown();
                 swap.get(10, TimeUnit.SECONDS);

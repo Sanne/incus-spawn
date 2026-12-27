@@ -348,10 +348,14 @@ A test that waits for something asynchronous uses `Eventually` (`common` test-ja
 It samples after 1 ms, doubling up to 10 ms, so a wait lasts barely longer than the condition takes.
 A long timeout therefore costs nothing when the condition is met, and only a hung test pays it.
 `Eventually.await(what, timeout, condition)` fails naming what was awaited, `poll` returns the first non-null value, and `holdsWithin` answers a boolean for a test that asserts afterwards.
-A fixed `Thread.sleep` stays only where the test asserts that something does not happen within a period.
-In a loop, a pause stays only where the pause is the test: it paces a producer, spaces the retries of an action run again, or leaves time for something that must not happen.
-Such a pause says so on its line with a `// pause is the test:` comment.
-`PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
+A fixed sleep does not stand in for that wait: on a loaded machine the other side has sometimes not acted yet, and the test fails with no change in the code.
+When nothing shows that the other side got there, the test's stand-in is given something that does, such as a latch it counts down or a file it creates.
+Where nothing can show it, such as when the kernel's socket buffers are full, a fixed sleep is all that is left, and its comment says what cannot be seen.
+Otherwise a pause stays only where the pause is the test: it makes a stand-in slow, paces a producer, spaces the retries of an action run again, lets real time pass, or leaves time for something that must not happen.
+Such a pause says so with a `// pause is the test:` comment, on its line or on the comment line just above it.
+`TestPauseGateTest` fails any other sleep, park or spin in the test sources of every module.
+It first looked at loops only (#2686), and tests that slept once before going on kept being fixed one at a time (#3788).
+The price is a comment on every legitimate pause, and the gate cannot tell whether the reason given is true, so a reviewer reads it.
 
 ## Reading a response's body where it arrives
 

@@ -769,6 +769,7 @@ class TaskScriptsTest {
         pb.environment().put(TaskScripts.TASK_ENV, "t2-abc");
         var own = pb.start();
         try {
+            // pause is the test: time for the task's own process to be seen, which must not count as a person
             Thread.sleep(300);
             assertEquals("finished", Tasks.parse(sh(TaskScripts.status("t1-abc", 0), "")).state());
         } finally {

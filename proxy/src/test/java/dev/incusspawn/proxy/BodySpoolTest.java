@@ -328,7 +328,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        Thread.sleep(200); // pause is the test: time for a read, which must not happen
         assertEquals(0, store.reads, "read from disk while the socket was full");
         assertFalse(replay.isComplete());
         on(() -> {
@@ -419,7 +419,7 @@ class BodySpoolTest {
             sink.release();
             return null;
         });
-        Thread.sleep(200);
+        Thread.sleep(200); // pause is the test: time for a read, which must not happen
         assertTrue(replay.failed());
         assertEquals(0, store.reads, "read on after it was stopped");
         on(() -> {
@@ -472,7 +472,7 @@ class BodySpoolTest {
         } catch (java.util.concurrent.TimeoutException e) {
             fail("the replay stalled on a drain it missed; " + sink.got.size() + " bytes sent");
         }
-        Thread.sleep(200);
+        Thread.sleep(200); // pause is the test: time for a second write of a byte, which must not happen
         assertArrayEquals(body(chunks), sink.got.toByteArray(), "every byte once, in order");
         on(() -> {
             spool.close();
@@ -516,7 +516,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        Thread.sleep(200); // pause is the test: time for a write, which must not happen
         assertEquals(0, sink.got.size(), "written while the socket was full");
         on(() -> {
             sink.release();

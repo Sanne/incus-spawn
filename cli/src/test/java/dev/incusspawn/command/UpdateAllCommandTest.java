@@ -449,7 +449,7 @@ class UpdateAllCommandTest {
                 doAnswer(call -> said("force-stop", call)).when(incus).forceStop(COPY);
                 doAnswer(call -> said("delete", call)).when(incus).delete(COPY, true);
                 System.out.println("updating");
-                Thread.sleep(60_000);
+                Thread.sleep(60_000); // pause is the test: an update that runs until it is interrupted
                 return OK;
             }).when(incus).shellExec(COPY, DNF_UPDATE);
             update(incus);

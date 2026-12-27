@@ -457,6 +457,7 @@ class ChatGptSignInTest {
                     if (!trickleConnected.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
                         throw new IllegalStateException("the trickling client never connected");
                     }
+                    // pause is the test: the trickling client has the listener for a while before the browser comes
                     Thread.sleep(200);
                     var started = System.nanoTime();
                     var state = paramOf(lastAuthorizeUrl, "state");
@@ -565,7 +566,7 @@ class ChatGptSignInTest {
                     new java.net.Socket("127.0.0.1", callbackPort()).close();
                     // And one that stays idle past the read timeout
                     try (var idle = new java.net.Socket("127.0.0.1", callbackPort())) {
-                        Thread.sleep(900);
+                        Thread.sleep(900); // pause is the test: a connection idle past the read timeout
                     }
                     var state = paramOf(lastAuthorizeUrl, "state");
                     if (browseTo(CALLBACK + "?code=browser-code-1&state=" + state) != 200) {

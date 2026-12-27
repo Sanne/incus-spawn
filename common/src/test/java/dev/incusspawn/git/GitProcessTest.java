@@ -224,7 +224,7 @@ class GitProcessTest {
         });
         started.await();
         caller.interrupt();
-        Thread.sleep(500); // inside the two-second wait after SIGTERM
+        Thread.sleep(500); // pause is the test: the second interrupt lands inside the two-second wait after SIGTERM
         caller.interrupt();
         caller.join(15_000);
         assertFalse(caller.isAlive(), "the wait was released");

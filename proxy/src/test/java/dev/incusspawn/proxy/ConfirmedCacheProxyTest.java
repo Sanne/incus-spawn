@@ -347,7 +347,7 @@ class ConfirmedCacheProxyTest {
             releaseStalled();
 
             awaitCopy("/actions-results/a", content);
-            Thread.sleep(300);
+            Thread.sleep(300); // pause is the test: time for a cache write, which must not happen
             assertNull(copyAt("/actions-results/b"), "a fill past max-size was stored");
         } finally {
             configure("");
@@ -363,7 +363,7 @@ class ConfirmedCacheProxyTest {
         }
         Eventually.await("the fills never started", Duration.ofSeconds(5),
                 () -> wholePaths.size() == ConfirmedCacheHandler.MAX_BACKGROUND_FILLS);
-        Thread.sleep(300);
+        Thread.sleep(300); // pause is the test: time for one fill too many, which must not happen
 
         assertEquals(ConfirmedCacheHandler.MAX_BACKGROUND_FILLS, wholePaths.size(), wholePaths.toString());
     }

@@ -450,7 +450,7 @@ class VmManagerTest {
         var swapImage = Environment.vmSwapImage();
         var modifiedFirst = Files.getLastModifiedTime(swapImage);
 
-        Thread.sleep(50);
+        Thread.sleep(50); // pause is the test: past the timestamp granularity, so a write would show
         VmManager.ensureSwap();
         var modifiedSecond = Files.getLastModifiedTime(swapImage);
 

@@ -499,9 +499,8 @@ class WebSocketProxyTest {
         try {
             await(onClient(() -> ws.writeTextMessage("close-with-4008")));
             closed.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            // Wait for any async exception handlers on the server event loop
-            // to fire while stderr is still captured.
-            Thread.sleep(500);
+            // Stderr stays captured meanwhile
+            Thread.sleep(500); // pause is the test: time for an exception on the server, which must not be printed
         } finally {
             System.setErr(origStderr);
         }

@@ -331,7 +331,7 @@ final class LossyIncusServer implements AutoCloseable {
                 && req.path().indexOf('/', INSTANCES.length()) < 0) {
             if (instanceStallMillis > 0) {
                 try {
-                    Thread.sleep(instanceStallMillis);
+                    Thread.sleep(instanceStallMillis); // pause is the test: a stalled answer
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -458,7 +458,7 @@ final class LossyIncusServer implements AutoCloseable {
         var running = "{\"type\":\"sync\",\"status_code\":200,\"metadata\":{\"id\":\"op1\",\"status\":\"Running\"}}";
         if (waitStallMillis > 0) {
             try {
-                Thread.sleep(waitStallMillis);
+                Thread.sleep(waitStallMillis); // pause is the test: a stalled answer
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -584,7 +584,7 @@ final class LossyIncusServer implements AutoCloseable {
             return;
         }
         try {
-            if (runMillis > 0) Thread.sleep(runMillis);
+            if (runMillis > 0) Thread.sleep(runMillis); // pause is the test: how long the command runs
             if (interactive) { // the shell exited: Incus closes control, and the client hangs up fd "0"
                 if (!stdout.isEmpty()) execFds.get("0").send(0x2, stdout.getBytes(StandardCharsets.UTF_8));
                 awaitPings(runsUntilPinged);

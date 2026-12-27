@@ -221,7 +221,7 @@ public final class TuiDemo {
         // The model takes its time, so the preview says it is merging
         tui.overviewModel = (config, target, system, question) -> {
             try {
-                Thread.sleep(1500);
+                Thread.sleep(1500); // pause is the test: a model that takes its time
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

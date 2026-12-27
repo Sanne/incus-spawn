@@ -381,7 +381,7 @@ class BuildOutputTest {
         BuildOutput.stepStart("Installing foo");
         System.err.println("    ⚠ careful");
         var afterWarning = text().length();
-        Thread.sleep(250); // several spinner ticks
+        Thread.sleep(250); // pause is the test: several spinner ticks, none of which may draw
         assertEquals(afterWarning, text().length(), "the spinner must not draw over later output");
         BuildOutput.stepDone();
         assertEquals(List.of("    … Installing foo", "    ⚠ careful", "    ✓ Installing foo"), lastLines());

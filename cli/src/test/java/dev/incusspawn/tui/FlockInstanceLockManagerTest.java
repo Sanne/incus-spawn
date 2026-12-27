@@ -295,7 +295,7 @@ class FlockInstanceLockManagerTest {
         var timeout = Duration.ofMillis(100);
         var lock = mgr.acquire("late", "stopping", timeout, () -> {
             try {
-                Thread.sleep(timeout.plusMillis(50));
+                Thread.sleep(timeout.plusMillis(50)); // pause is the test: the lock is freed only past the deadline
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }

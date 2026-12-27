@@ -904,6 +904,7 @@ class DownloadCacheTest {
             assertEquals(BODY.length / 2, reports.getFirst()[0]);
             assertEquals(BODY.length, reports.getFirst()[1], "with the length the holder's record names");
             var count = reports.size();
+            // pause is the test: time for another report, which must not happen
             Thread.sleep(DownloadCache.WATCH_INTERVAL.toMillis() * 3);
             assertEquals(count, reports.size(), "nothing is reported once the wait has ended");
         } finally {

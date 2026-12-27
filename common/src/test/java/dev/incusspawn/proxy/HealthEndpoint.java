@@ -26,7 +26,7 @@ public final class HealthEndpoint implements AutoCloseable {
         server.createContext("/health", exchange -> {
             var body = answer.apply(asked.incrementAndGet());
             try {
-                Thread.sleep(delay);
+                Thread.sleep(delay); // pause is the test: a slow answer
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

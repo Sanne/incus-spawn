@@ -71,7 +71,7 @@ class StaticIpClaimTest {
 
     private static void sleep(long ms) {
         try {
-            Thread.sleep(ms);
+            Thread.sleep(ms); // pause is the test: a slow write, which a second claim must wait out
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

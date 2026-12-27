@@ -150,7 +150,7 @@ class BuildInterruptTest {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println("Build interrupted")));
             try (var ignored = BuildInterrupt.install(() -> true)) {
                 System.out.println("building");
-                Thread.sleep(60_000);
+                Thread.sleep(60_000); // pause is the test: a build that runs until it is interrupted
             }
         }
     }

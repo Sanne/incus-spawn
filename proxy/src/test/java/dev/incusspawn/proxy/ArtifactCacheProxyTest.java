@@ -779,12 +779,12 @@ class ArtifactCacheProxyTest {
     }
 
     static void assertStaysPresent(Path file, String content) throws Exception {
-        Thread.sleep(300);
+        Thread.sleep(300); // pause is the test: time for a removal, which must not happen
         assertEquals(content, Files.readString(file), file + " should have stayed cached");
     }
 
     static void assertStaysAbsent(Path file) throws Exception {
-        Thread.sleep(300);
+        Thread.sleep(300); // pause is the test: time for a cache write, which must not happen
         assertFalse(Files.exists(file), file + " should not have been cached");
     }
 
@@ -1026,7 +1026,7 @@ class ArtifactCacheProxyTest {
 
         // Idle for 1.6 read-idle periods, then an answer that takes 0.6 of one: well inside the
         // period counted from the HEAD, across the one counted from the connection's last read (#1007)
-        Thread.sleep(1600);
+        Thread.sleep(1600); // pause is the test: the pooled connection idles
         headDelayMs = 600;
         var heads = headsAnswered.get();
         assertNotEquals(ArtifactCacheHandler.SidecarAnswer.UNREACHABLE, confirm());

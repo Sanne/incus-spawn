@@ -401,7 +401,7 @@ class IncusApiLossyTunnelTest {
 
             @Override
             public void write(byte[] b, int off, int len) {
-                // Slow down the first write slightly so an unjoined reader would still be active after throw
+                // pause is the test: a slow writer, so a reader not joined would still be writing after the throw
                 try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 if (returned.get()) wroteAfterReturn.set(true);
             }
@@ -469,7 +469,7 @@ class IncusApiLossyTunnelTest {
                 due = ++pauses % pausesPerChunk == 0 && chunks.hasNext() ? chunks.next() : null;
             }
             if (due != null) server.sendStdout(due);
-            if (realPauses) Thread.sleep(millis);
+            if (realPauses) Thread.sleep(millis); // pause is the test: paces the chunks in real time
         }
     }
 
@@ -1136,7 +1136,7 @@ class IncusApiLossyTunnelTest {
         @Override
         public void sleep(long millis) throws InterruptedException {
             if (readerEndedBeforeThisPoll) pollsAfterStdoutEnded++;
-            Thread.sleep(millis);
+            Thread.sleep(millis); // pause is the test: the drain's own pause, for real
             var reader = stdoutReader;
             readerEndedBeforeThisPoll = reader != null && !reader.isAlive();
         }

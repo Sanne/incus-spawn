@@ -110,7 +110,7 @@ class IsxAgentPoolLockTest {
             dev.incusspawn.util.Eventually.await("the threshold put back",
                     () -> Files.readString(threshold).equals("3\n"));
             // A settle that went on after putting it back would run btrfs now
-            Thread.sleep(300);
+            Thread.sleep(300); // pause is the test: time for a btrfs run, which must not happen
             assertTrue(Files.notExists(log), "btrfs-settle must not run btrfs unlocked after flock times out");
         } finally {
             holder.descendants().forEach(ProcessHandle::destroyForcibly);

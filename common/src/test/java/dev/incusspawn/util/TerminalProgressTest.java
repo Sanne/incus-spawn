@@ -59,6 +59,7 @@ class TerminalProgressTest {
         TerminalProgress.run(20, maxConcurrency, i -> {
             int now = inFlight.incrementAndGet();
             peak.accumulateAndGet(now, Math::max);
+            // pause is the test: work long enough to overlap
             try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             inFlight.decrementAndGet();
         }, (i, f) -> "", i -> {});

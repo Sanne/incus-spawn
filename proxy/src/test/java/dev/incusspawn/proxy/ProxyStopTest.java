@@ -75,7 +75,7 @@ class ProxyStopTest {
         stallEventLoop();
         var releaser = new Thread(() -> {
             try {
-                // Past the 2 s the MITM listener used to get, well inside the budget
+                // pause is the test: past the 2 s the MITM listener used to get, well inside the budget
                 Thread.sleep(3_000);
             } catch (InterruptedException ignored) {
             } finally {
@@ -103,7 +103,7 @@ class ProxyStopTest {
 
             var selecting = new Thread(() -> {
                 try {
-                    Thread.sleep(50);
+                    Thread.sleep(50); // pause is the test: a selector that runs only a moment later
                     selector.selectNow();
                 } catch (Exception ignored) {
                 }

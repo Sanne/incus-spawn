@@ -1463,7 +1463,7 @@ class RepoClonerTest {
                 primes.incrementAndGet();
                 if (mounted.get() > 0) primesWhileMounted.incrementAndGet();
             }
-            if (cmdLine.contains("clone --no-hardlinks")) Thread.sleep(50); // slow local clones
+            if (cmdLine.contains("clone --no-hardlinks")) Thread.sleep(50); // pause is the test: slow local clones
             return OK;
         });
         doAnswer(inv -> { mounted.decrementAndGet(); return null; }).when(incus).deviceRemove(eq("test"), anyString());

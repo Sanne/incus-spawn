@@ -643,7 +643,7 @@ public final class FakeIncusDaemon implements IncusTransport {
         long run = execRunMillis;
         Thread.ofVirtual().start(() -> {
             try {
-                if (run > 0) Thread.sleep(run);
+                if (run > 0) Thread.sleep(run); // pause is the test: how long the command runs
             } catch (InterruptedException e) {
                 return;
             }
@@ -1155,7 +1155,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             long run = e.getValue().toMillis();
             Thread.ofVirtual().start(() -> {
                 try {
-                    Thread.sleep(run);
+                    Thread.sleep(run); // pause is the test: how long the command runs
                 } catch (InterruptedException interrupted) {
                     return;
                 }
