@@ -139,7 +139,9 @@ A limit bounds how long isx waits, not what the guest keeps running: a command t
 ## A guest command Incus could not attach is run again
 
 Right after a container starts, Incus sometimes fails to attach a command to it (#3414).
-It ends the exec's operation as failed, with `Timed out attaching to the instance` after 30 s on Incus 7.8 and later, or `Failed to retrieve PID of executing child process` on earlier ones.
+It ends the exec's operation as failed, with one of two messages.
+`Timed out attaching to the instance` comes from Incus 7.8 and later, when the attach stalls for 30 s.
+`Failed to retrieve PID of executing child process` comes from every version, when forkexec ends without reporting a PID.
 The stall is inside liblxc, and it is likelier on a busy host, with several builds, branches or agents starting at once.
 Running the next exec into the same container then works.
 

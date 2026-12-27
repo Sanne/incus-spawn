@@ -1760,10 +1760,11 @@ class IncusApi {
 
     /**
      * Incus's reasons for ending an exec's operation when it could not attach the command to the
-     * instance (#3414): {@code Timed out attaching to the instance} (Incus 7.8 and later, after 30 s)
-     * and {@code Failed to retrieve PID of executing child process} (earlier). liblxc stalls so now
-     * and then, likelier on a busy host just after a start, and the next exec attaches. In both
-     * cases Incus kills the attached child before it runs the command, so the command never ran.
+     * instance (#3414): {@code Timed out attaching to the instance} (Incus 7.8 and later, when the
+     * attach stalls for 30 s) and {@code Failed to retrieve PID of executing child process} (every
+     * version, when forkexec ends without reporting a PID). liblxc stalls so now and then, likelier
+     * on a busy host just after a start, and the next exec attaches. The command did not run, but for
+     * a narrow window before 7.8 (design/host-processes.md).
      */
     private static final List<String> ATTACH_FAILURES = List.of(
             "Timed out attaching to the instance", "Failed to retrieve PID of executing child process");
