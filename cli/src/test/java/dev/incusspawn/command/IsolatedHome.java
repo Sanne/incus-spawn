@@ -22,8 +22,8 @@ import dev.incusspawn.proxy.ProxyService;
  * {@code ~/.config/incus-spawn/config.yaml}. The static helpers read and write that file for
  * the tests using it, so they can assert on what actually reached disk.
  *
- * <p>It also stands in for the proxy's account-refresh signal, which would otherwise reach
- * whatever isx proxy runs on the developer's machine; {@link #proxySignals()} counts the calls.
+ * <p>It also stands in for the proxy's account-refresh signal, so {@link #proxySignals()} counts
+ * this test's calls; without it {@code NoProxySignals} only keeps them from the machine's proxy.
  * And it gives {@link CredentialSetup} an Incus of its own, empty until a test adds to it through
  * {@link #incus()}, so no flow reads the instances of an Incus the developer runs (#1965).
  * A clean's backup of the config directory goes to a directory of the test's, {@link #backups()},

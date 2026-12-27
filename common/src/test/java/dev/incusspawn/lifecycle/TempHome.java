@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * host-wide static IP lock under the home directory: against the real one, a test would wait
  * on (and delay) whatever isx is branching on the developer's machine.
  *
- * <p>It also stands in for the proxy's account-refresh signal, which would otherwise reach
- * whatever isx proxy runs on the developer's machine; {@link #proxySignals()} counts the calls.
+ * <p>It also stands in for the proxy's account-refresh signal, so {@link #proxySignals()} counts
+ * this test's calls; without it {@code NoProxySignals} only keeps them from the machine's proxy.
  */
 public final class TempHome implements BeforeEachCallback, AfterEachCallback {
 

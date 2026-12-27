@@ -18,10 +18,7 @@ class IncusApiTest {
 
     @Test
     void tryConnectReturnsNullWhenNoSocketExists() {
-        var result = IncusApi.tryConnect();
-        // In CI/unit test environment, socket is not accessible — null is correct.
-        // In a live Incus environment this could be non-null; both are valid.
-        assertTrue(result == null || result instanceof IncusApi);
+        assertNull(IncusApi.tryConnect());
     }
 
     // --- diagnoseConnectionFailure covers all three cases ---
@@ -34,6 +31,16 @@ class IncusApiTest {
         // In an environment without any Incus socket, the message describes what to do
         // In an environment WITH a socket, the message describes the specific failure
         System.out.println("Diagnosis: " + msg.strip());
+    }
+
+    @Test
+    void aSocketNobodyListensOnIsDiagnosedAsADaemonNotRunning(@TempDir Path dir) throws Exception {
+        var socket = dir.resolve("s");
+        try (var server = java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {
+            server.bind(java.net.UnixDomainSocketAddress.of(socket));
+        }
+        var msg = IncusApi.diagnoseConnectionFailure(List.of(dir.resolve("missing").toString(), socket.toString()));
+        assertTrue(msg.contains("daemon is not running (socket at " + socket), msg);
     }
 
     @Test

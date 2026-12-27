@@ -960,8 +960,9 @@ public final class ProxyService {
 
     /**
      * What {@link #signalAccountRefresh()} does. The real one signals whatever proxy runs on the
-     * developer's machine, so a test reaching any caller -- branch, destroy, clean, an account
-     * change -- runs under a test home ({@code TempHome}, {@code IsolatedHome}), which replaces it.
+     * developer's machine, so {@code NoProxySignals} drops it in every unit test JVM. A test home
+     * ({@code TempHome}, {@code IsolatedHome}) only counts it, for a test that checks how often it
+     * was sent (design/testing.md "Testing").
      */
     private static final Runnable SEND_ACCOUNT_REFRESH = ProxyService::sendAccountRefreshSignal;
     private static volatile Runnable accountRefreshSignal = SEND_ACCOUNT_REFRESH;
