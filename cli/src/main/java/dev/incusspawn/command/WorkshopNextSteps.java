@@ -102,7 +102,12 @@ final class WorkshopNextSteps {
 
     /** What {@code isx build} is given to build {@link #unbuiltTemplates} with everything written: their stale parents too. */
     List<String> toBuild(Map<String, ImageDef> defs) {
-        return withStaleParents(unbuiltTemplates(), defs);
+        return stillToBuild(List.copyOf(templates), defs);
+    }
+
+    /** What {@code isx build} is given to build those of {@code templates} whose builds lack something written, their stale parents too. */
+    List<String> stillToBuild(List<String> templates, Map<String, ImageDef> defs) {
+        return withStaleParents(templates.stream().filter(stale::contains).toList(), defs);
     }
 
     /** {@code templates}, each after its stale parents: what {@code isx build} is given to build them with everything written. */
