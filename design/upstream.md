@@ -338,6 +338,29 @@ What this gives up: a wrangler fix waits for that bump.
 npm's registry is still trusted to serve the same files for a version, since no checksum is kept here.
 A committed lockfile would hold the checksums, but `preview-deploy.yml` would have to check out the repository beside the token to read it.
 
+## COPR is published without its client
+
+A release's source RPM reaches COPR through `.github/scripts/publish-copr.sh`, which uploads it with `curl` and waits for the build (#3808).
+COPR's own client, `copr-cli`, did this until then.
+The release installed its newest version from PyPI each time, in the step that holds the token that can publish isx's COPR packages.
+That is the external code beside a CI secret that #2210 settled must be pinned.
+
+The release used the client for one command, so the script makes that command's requests instead of pinning it.
+Pinning was the alternative: about twenty Python packages, the ones that build copr-cli included, each with its checksums.
+They would still have run beside the token, and nothing would have watched their versions, so a security fix would have waited for a bump by hand.
+
+The script calls `api_3`, the versioned HTTP API that the client itself calls.
+It gives `curl` the token in a file that it deletes after the upload, since any process on the machine can read a command line.
+It fails when the build fails, is canceled or has not ended within its time limit, and it prints the build's URL first.
+It never sends the upload twice, since COPR would then build the package twice.
+
+Publishing to COPR is a job of its own.
+The steps of one job share its machine, so in the `release` job anything this one left running could read the APT signing key and the tokens that write to this repository, the tap and the APT repository.
+
+What this gives up: when COPR changes that API, the fix is in our script, not in a new version of the client.
+The client also asks COPR whether the token may build in the project before it uploads, and the script does not, so a wrong token fails after the upload.
+The script runs only for a release tag, and its failure does not fail the release, so such a change shows only as a failed `copr` job.
+
 ## The maven-central source type
 
 A version the poms pin, of an artifact on Maven Central, is watched by a `maven-central` item (#2210): the build plugins and assertj, aesh, jjq and json-schema-validator.

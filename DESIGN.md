@@ -281,6 +281,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - The rpm-repo source type
   - The apt-repo source type
   - The github-action source type
+  - COPR is published without its client
   - The maven-central source type
   - The model-deprecations source type
   - The git-main-paths source type
