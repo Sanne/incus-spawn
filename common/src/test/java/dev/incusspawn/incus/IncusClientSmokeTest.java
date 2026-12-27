@@ -6,12 +6,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.PrintStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -333,38 +334,30 @@ class IncusClientSmokeTest {
     }
 
     // =========================================================================
-    // execPty — tested with piped stdin/stdout to avoid terminal dependencies
+    // execPty — given its terminal's two ends, since surefire's JVM has no terminal
     // =========================================================================
 
     @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
     void execPtyRunsCommandAndReturnsInstantly() throws Exception {
         if (skip()) return;
-        // execPty test: use InputStream.nullInputStream() for stdin (returns EOF immediately,
-        // but as a virtual thread the stdinThread blocks harmlessly).
-        // The watcher in execPty closes the fd0 channel when the control WebSocket closes
-        // (command exited), unblocking the read loop without losing buffered output.
-        // execPty returns immediately after the process exits (instant logout) without waiting
-        // for Incus operation finalization.
+        // A real daemon closes control when the command exits: that must end the session at once,
+        // as an exit and not as a lost connection, with the command's output kept.
         var ptyCapture = new ByteArrayOutputStream();
-        var savedIn  = System.in;
-        var savedOut = System.out;
-        System.setIn(InputStream.nullInputStream());
-        System.setOut(new PrintStream(ptyCapture));
         long startMs = System.currentTimeMillis();
         boolean connectionLost;
-        try {
+        // Nobody types: stdin ends at once.
+        try (var stdin = FileChannel.open(Path.of("/dev/null"))) {
             connectionLost = client.http().execPty(CONTAINER,
                     List.of("sh", "-c", "echo pty-output-ok; exit 0"),
-                    0, 0, "/root", java.util.Map.of(), 80, 24);
-        } finally {
-            System.setIn(savedIn);
-            System.setOut(savedOut);
+                    0, 0, "/root", java.util.Map.of(), 80, 24,
+                    null, false, stdin, ptyCapture, "dumb");
         }
         long durationMs = System.currentTimeMillis() - startMs;
         assertFalse(connectionLost, "execPty should not report connection lost");
         assertTrue(ptyCapture.toString().contains("pty-output-ok"),
                 "execPty output: " + ptyCapture);
-        assertTrue(durationMs < 2000, "execPty should return instantly");
+        assertTrue(durationMs < 2000, "execPty should return instantly, took " + durationMs + "ms");
         System.out.println("execPty: instant logout confirmed (" + durationMs + "ms), output captured");
     }
 
