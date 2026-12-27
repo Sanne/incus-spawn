@@ -888,7 +888,7 @@ class WorkshopLaunch {
                     if (BaseCommand.askYesNo(prompts, "Keep the workshop instance, to return to it later?", true)) {
                         return keep(session, instance);
                     }
-                    destroy(instance.value());
+                    if (!destroy(instance.value()) && !noLongerThere(session, instance)) return Next.END;
                     BuildOutput.step("The proposals stay staged. This shows them again:");
                     BuildOutput.step(format("isx workshop review %s", line(StagingStore.shortId(session))));
                     return Next.END;
@@ -946,6 +946,21 @@ class WorkshopLaunch {
             else endedElsewhere(session, renamed);
         }
         return match;
+    }
+
+    /** Whether the instance a destroy failed on is gone all the same; where it stands is said. */
+    private boolean noLongerThere(String session, InstanceName instance) throws IOException {
+        switch (standing(instance.value(), session)) {
+            case GONE -> {
+                var match = lookElsewhere(session, instance);
+                if (match.node() != null) return false;
+                if (!match.unsure()) sayGone(instance);
+                return true;
+            }
+            case ENDING -> endedElsewhere(session, instance);
+            case HELD -> keptNote(instance, session);
+        }
+        return false;
     }
 
     /** {@link #gone(String, InstanceName, WorkshopSessions.Match)}, unless the instance was only renamed. */
