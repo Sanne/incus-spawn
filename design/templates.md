@@ -1594,6 +1594,7 @@ A report that cannot be written costs a warning, and the agent opens without it.
 `--with-failure-report` asks about the report only once the instance is branched.
 The branch asks for a missing account and may end the workshop there, and a person would then have read the report for nothing.
 Ctrl-D at that question therefore removes the new instance and its session again, as Ctrl-D at an earlier question stops before either is made (#3602).
+An instance renamed meanwhile is left alone with its session, there and when isx is interrupted during the setup, since only the session leads back to it.
 On a return to the agent it keeps the workshop instead, since the instance holds a conversation by then.
 
 What this gives up: some failures an agent could fix do not name the workshop, and handing over a report takes an answer each time.

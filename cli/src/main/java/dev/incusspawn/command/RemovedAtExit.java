@@ -36,6 +36,13 @@ abstract class RemovedAtExit implements AutoCloseable {
         }
     }
 
+    /** Why {@link #attempt} leaves what was made alone for good: another pass would find the same, so none is made. */
+    static final class LeftAlone extends IllegalStateException {
+        LeftAlone(String why) {
+            super(why);
+        }
+    }
+
     static ExitHooks exitHooks = hook -> Runtime.getRuntime().addShutdownHook(hook);
 
     /** What is removed, as the last warning names it. */
@@ -177,7 +184,7 @@ abstract class RemovedAtExit implements AutoCloseable {
                 sayRemoved(out);
                 return;
             }
-            if (System.nanoTime() - deadline + RETRY_PAUSE.toNanos() * 2 > 0) {
+            if (failure instanceof LeftAlone || System.nanoTime() - deadline + RETRY_PAUSE.toNanos() * 2 > 0) {
                 warnLeft(out, format("Could not delete %s: %s", shown, lines(BaseCommand.failure(failure))));
                 return;
             }
