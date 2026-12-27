@@ -208,8 +208,12 @@ class BuildOutputTest {
         BuildOutput.forceAnsi = true;
         var value = new java.util.concurrent.atomic.AtomicReference<String>();
         BuildOutput.stepStart("Downloading image");
-        BuildOutput.stepProgress(() -> java.util.Objects.requireNonNull(value.get()));
-        Thread.sleep(200);
+        var asked = new java.util.concurrent.atomic.AtomicInteger();
+        BuildOutput.stepProgress(() -> {
+            asked.incrementAndGet();
+            return java.util.Objects.requireNonNull(value.get());
+        });
+        Eventually.await("the spinner asks again after a detail that threw", () -> asked.get() >= 2);
         value.set("1 MB/s\u001b[2J");
         awaitScreen("Downloading image  1 MB/s [2J");
         BuildOutput.stepDone();

@@ -69,8 +69,10 @@ class IsxAgentPoolLockTest {
         // which has no qgroups (whether the settle rescans depends on the filesystem its directory is on)
         dev.incusspawn.util.Eventually.await("the settle to finish",
                 () -> Files.exists(log) && Files.readString(log).split("filesystem sync", -1).length >= 3);
-        Thread.sleep(300);
-        assertEquals("error: no qgroups", ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous"));
+        assertEquals("error: no qgroups", dev.incusspawn.util.Eventually.poll("the settle to let go of the lock", () -> {
+            var answer = ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous");
+            return answer.equals("error: settle running") ? null : answer;
+        }));
     }
 
     @Test

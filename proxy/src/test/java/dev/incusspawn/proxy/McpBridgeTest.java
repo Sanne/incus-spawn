@@ -77,6 +77,7 @@ class McpBridgeTest {
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
      * "echo" is answered with the request itself, as the process read it.
+     * "slow" creates {@code <pids>.slow}, then takes half a second to answer.
      * "lines" writes how many lines it has read to {@code <pids>.lines}.
      * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
      * a SIGTERM then takes half a second, after which its pid is appended to {@code <pids>.released}.
@@ -97,7 +98,7 @@ class McpBridgeTest {
               fi
               if [ "$method" = echo ]; then printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$line"; continue; fi
               if [ "$method" = lines ]; then echo "$lines" > "$2.lines"; fi
-              if [ "$method" = slow ]; then sleep 0.5; fi
+              if [ "$method" = slow ]; then touch "$2.slow"; sleep 0.5; fi
               if [ "$method" = linger ]; then trap 'sleep 0.5; echo $$ >> "$2.released"; exit 0' TERM; fi
               if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
               if [ "$method" = ask ]; then
@@ -524,7 +525,7 @@ class McpBridgeTest {
                 throw new RuntimeException(e);
             }
         });
-        Thread.sleep(200);
+        Eventually.await("the slow request is being answered", () -> Files.exists(home.resolve("pids.slow")));
         var fast = post(session, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}");
         assertEquals(8, fast.messages().getFirst().path("id").asInt(0));
         assertEquals(7, slow.get(10, TimeUnit.SECONDS).messages().getFirst().path("id").asInt(0));
@@ -1133,14 +1134,14 @@ class McpBridgeTest {
         var received = new CompletableFuture<String>();
         var text = new StringBuilder();
         // The handler is set in the same turn as the response arrives, on the client's context.
-        onClient(() -> client.request(options(HttpMethod.GET, McpBridge.PATH, SECRET, session)).compose(req -> req.send())
+        var opened = onClient(() -> client.request(options(HttpMethod.GET, McpBridge.PATH, SECRET, session)).compose(req -> req.send())
                 .onSuccess(resp -> resp.handler(chunk -> {
                     synchronized (text) {
                         text.append(chunk.toString());
                         if (text.toString().contains("task_changed")) received.complete(text.toString());
                     }
                 })));
-        Thread.sleep(300);
+        assertEquals(200, opened.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS).statusCode());
         var reply = post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"notify\"}");
         assertEquals(3, reply.messages().getFirst().path("id").asInt(0), "the answer goes to its POST");
         assertFalse(reply.body().contains("task_changed"), "and the notification does not");

@@ -323,7 +323,7 @@ class SshProxyCommandTest {
         daemon.lastUsedAt("box", "2026-10-28T08:00:00Z");
         locks.hold("box");
         var release = new Thread(() -> {
-            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+            try { locks.awaitContended(); } catch (InterruptedException e) { return; }
             locks.release("box");
         });
         release.start();
@@ -347,7 +347,7 @@ class SshProxyCommandTest {
         command.start = true;
         command.preparer = (incus, name, out) -> fail("the other connection's start prepared it");
         var otherStart = new Thread(() -> {
-            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+            try { locks.awaitContended(); } catch (InterruptedException e) { return; }
             // The other start: the boot, and its stamp once the secret is delivered
             daemon.client().start("box");
             daemon.lastUsedAt("box", "2026-11-02T19:04:00Z");
@@ -583,7 +583,7 @@ class SshProxyCommandTest {
         command.start = true;
         command.preparer = (incus, name, out) -> fail("a stopped instance is not started again");
         var stopper = new Thread(() -> {
-            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+            try { locks.awaitContended(); } catch (InterruptedException e) { return; }
             daemon.client().stop("box");
             locks.release("box");
         });
