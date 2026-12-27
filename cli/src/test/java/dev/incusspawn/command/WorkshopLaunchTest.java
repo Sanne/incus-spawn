@@ -1456,6 +1456,33 @@ class WorkshopLaunchTest {
         assertTrue(store.listSessions().isEmpty(), run.text());
     }
 
+    /** Declining to keep an instance that was renamed meanwhile destroys nothing, and says where it is. */
+    @Test
+    void decliningToKeepARenamedInstanceSaysItIsStillThere() throws Exception {
+        agent = this::stage;
+        reviews.add(session -> {
+            renamedTo = "my-workshop";
+            return WorkshopReview.Outcome.LEFT;
+        });
+
+        var run = run("92-declined-renamed", options(), "n");
+
+        assertTrue(run.text().contains("isx workshop --resume my-workshop"), run.text());
+        assertEquals(1, store.listSessions().size());
+    }
+
+    @Test
+    void decliningToKeepAnInstanceAlreadyDestroyedSaysItIsGone() throws Exception {
+        agent = this::stage;
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("93-declined-gone", options(), "n");
+
+        assertTrue(run.text().contains("no longer exists, and its agent with it."), run.text());
+        assertTrue(run.text().contains("The proposals stay staged."), run.text());
+        assertEquals(1, store.listSessions().size());
+    }
+
     /** The same for the question a review left with proposals asks: they stay, and are not reviewed again at once. */
     @Test
     void anInstanceDestroyedWhileAskedToKeepItLeavesItsProposals() throws Exception {
