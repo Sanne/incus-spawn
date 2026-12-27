@@ -393,6 +393,7 @@ class IncusApiLossyTunnelTest {
         server.diesOnSignal = true;
         server.stdout = "before-timeout";
         var caller = Thread.currentThread();
+        var wrote = new AtomicBoolean();
         var writing = new AtomicBoolean();
         var returned = new AtomicBoolean();
         // A reader is inside its write until the exec's thread waits for it, or returned without doing so
@@ -412,6 +413,7 @@ class IncusApiLossyTunnelTest {
                     throw new IllegalStateException(e);
                 }
                 writing.set(false);
+                wrote.set(true);
             }
         };
 
@@ -420,6 +422,7 @@ class IncusApiLossyTunnelTest {
         var stillWriting = writing.get();
         returned.set(true);
         assertFalse(stillWriting, "reader threads must be joined before execWebSocket throws");
+        assertTrue(wrote.get(), "no output reached the reader, so this tested nothing");
     }
 
     // The trailing chunks are timed by the drain's own polls, never by a sleep in the fake: a
