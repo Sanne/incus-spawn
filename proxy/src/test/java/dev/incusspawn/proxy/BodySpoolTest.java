@@ -413,7 +413,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        Eventually.await("the replay waits for its socket", () -> on(() -> sink.drain != null));
         on(() -> {
             spool.stopReplay();
             sink.release();
@@ -493,7 +493,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        Eventually.await("the replay waits for its socket", () -> on(() -> sink.drain != null));
         on(() -> {
             spool.close();
             return null;

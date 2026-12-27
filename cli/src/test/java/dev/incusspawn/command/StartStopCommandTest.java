@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,10 +30,19 @@ class StartStopCommandTest {
     static final class Locks implements InstanceLockManager {
         private final Set<String> held = new HashSet<>();
         final List<String> taken = new ArrayList<>();
+        private final CountDownLatch contended = new CountDownLatch(1);
 
         /** Holds the name as another isx process would, until {@link #release}. */
         synchronized void hold(String instanceName) {
             held.add(instanceName);
+        }
+
+        /**
+         * Waits until a caller of {@link #acquire} has found the name held and waits for it. Gives up after a
+         * while, so a caller that never asks for the lock fails its test's assertions rather than hanging it.
+         */
+        void awaitContended() throws InterruptedException {
+            contended.await(10, TimeUnit.SECONDS);
         }
 
         /** Frees the name and wakes whoever waits for it in {@link #acquire}. */
@@ -54,6 +65,7 @@ class StartStopCommandTest {
             var lock = tryAcquire(instanceName, operation);
             if (lock.isPresent() || timeout.isZero()) return lock;
             onContended.run();
+            contended.countDown();
             while (lock.isEmpty()) {
                 var remaining = deadline - System.nanoTime();
                 if (remaining <= 0) return lock;

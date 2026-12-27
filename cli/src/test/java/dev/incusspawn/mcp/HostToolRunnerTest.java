@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -62,40 +63,32 @@ class HostToolRunnerTest {
     }
 
     @Test
-    void concurrencyGuardRefusesOverlapWhenRateLimited() throws Exception {
-        var slow = new McpConfig.HostTool("slow", "sleep 10", "Slow",
+    void concurrencyGuardRefusesOverlapWhenRateLimited(@TempDir Path dir) throws Exception {
+        var running = dir.resolve("running");
+        var slow = new McpConfig.HostTool("slow", "touch '" + running + "'; sleep 60", "Slow",
                 60, 10);
-        var started = new java.util.concurrent.CountDownLatch(1);
         var thread = Thread.startVirtualThread(() -> {
-            started.countDown();
             try {
                 runner.run(slow, new ToolContext(null));
             } catch (ToolError expected) {
                 // the interrupt below ends it
             }
         });
-        started.await();
-        Thread.sleep(200);
+        Eventually.await("the first call runs its command", () -> Files.exists(running));
         var error = assertThrows(ToolError.class, () -> runner.run(slow, new ToolContext(null)));
         assertTrue(error.getMessage().contains("already running"), error.getMessage());
         thread.interrupt();
     }
 
     @Test
-    void concurrencyBlocksWhenNotRateLimited() throws Exception {
-        var fast = new McpConfig.HostTool("fast", "sleep 0.3", "Fast",
+    void concurrencyBlocksWhenNotRateLimited(@TempDir Path dir) throws Exception {
+        var log = dir.resolve("log");
+        var fast = new McpConfig.HostTool("fast", "echo start >> '" + log + "'; sleep 0.3; echo end >> '" + log + "'", "Fast",
                 60, 0);
-        var started = new java.util.concurrent.CountDownLatch(1);
-        var done = new java.util.concurrent.atomic.AtomicBoolean(false);
-        Thread.startVirtualThread(() -> {
-            started.countDown();
-            runner.run(fast, new ToolContext(null));
-            done.set(true);
-        });
-        started.await();
-        Thread.sleep(100);
-        assertFalse(done.get(), "first call should still be running");
+        Thread.startVirtualThread(() -> runner.run(fast, new ToolContext(null)));
+        Eventually.await("the first call runs its command", () -> Files.exists(log));
         var result = runner.run(fast, new ToolContext(null));
+        assertEquals(List.of("start", "end", "start", "end"), Files.readAllLines(log), "one call at a time");
         assertEquals(0, result.exitCode(), "second call should succeed after first finishes");
     }
 
