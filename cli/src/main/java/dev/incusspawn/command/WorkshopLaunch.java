@@ -711,7 +711,7 @@ class WorkshopLaunch {
                 return 1;
             }
             gone(session, InstanceName.of(InstanceName.isValid(meta.instanceName()) ? meta.instanceName()
-                    : INSTANCE_PREFIX + StagingStore.shortId(session)));
+                    : INSTANCE_PREFIX + StagingStore.shortId(session)), match);
             return 1;
         }
         var instance = InstanceName.of(match.name());
@@ -919,16 +919,25 @@ class WorkshopLaunch {
         return match;
     }
 
-    /**
-     * The workshop's instance is gone, destroyed in another terminal (#3476): what its session
-     * still holds can be reviewed here, without a return, or is left for {@code isx workshop review}.
-     */
+    /** {@link #gone(String, InstanceName, WorkshopSessions.Match)}, unless the instance was only renamed. */
     private Next gone(String session, InstanceName instance) throws IOException {
-        sayGone(instance);
+        var match = lookElsewhere(session, instance);
+        return match.node() != null ? Next.END : gone(session, instance, match);
+    }
+
+    /**
+     * The workshop's instance is gone, destroyed in another terminal (#3476), or {@code match} is
+     * unsure of it: what its session still holds can be reviewed here, without a return, or is left
+     * for {@code isx workshop review}.
+     */
+    private Next gone(String session, InstanceName instance, WorkshopSessions.Match match) throws IOException {
         var manifest = store.load(session).orElse(null);
         // Read requests alone are not worth a review: no agent is left to read the answers
-        if (manifest != null && !manifest.stagedEntries().isEmpty()) review(session, false);
-        sayWhatIsLeft(session, new WorkshopSessions.Match(null, List.of(), false));
+        var reviewed = manifest != null && !manifest.stagedEntries().isEmpty();
+        // Of an instance with copies left, the note on them says it is gone, but only after the review
+        if (!match.unsure() && (reviewed || match.others().isEmpty())) sayGone(instance);
+        if (reviewed) review(session, false);
+        sayWhatIsLeft(session, match);
         return Next.END;
     }
 
@@ -985,9 +994,15 @@ class WorkshopLaunch {
 
     /** Ends the workshop: destroys its instance, then its session, which holds nothing waiting. */
     private Next end(String session, InstanceName instance) throws IOException {
-        var standing = destroy(instance.value()) ? Standing.GONE : standing(instance.value(), session);
-        switch (standing) {
+        var destroyed = destroy(instance.value());
+        switch (destroyed ? Standing.GONE : standing(instance.value(), session)) {
             case GONE -> {
+                if (!destroyed) {
+                    // Renamed while the question was open, it is still there: its session is what leads to it.
+                    // Copies alone do not keep the session, as they do not when the destroy succeeds
+                    var match = lookElsewhere(session, instance);
+                    if (match.node() != null || match.unsure()) return Next.END;
+                }
                 store.discardSession(session);
                 BuildOutput.ok("Workshop ended");
             }

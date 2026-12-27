@@ -1517,6 +1517,7 @@ After each exit of the agent one read checks that the instance still holds the s
 Keeping the instance reads it again, since it may have been destroyed while the question was open (#3600).
 One renamed meanwhile is kept under its new name, and when Incus does not answer that look, isx says neither kept nor gone and leaves the session.
 A session with nothing waiting ends there only when neither the instance nor a copy is left.
+A typed end is held back by the instance alone, since a copy does not keep the session of a workshop that was destroyed either.
 An instance another isx is destroying carries the `deleting` mark before it stops, so the same read tells the launcher that the workshop was ended in another terminal.
 The launcher says so and exits, without a question or a destroy of its own (#3512).
 The mark counts only while another isx holds the instance's lock: one left by a destroy that was killed leaves the instance to the launcher.
