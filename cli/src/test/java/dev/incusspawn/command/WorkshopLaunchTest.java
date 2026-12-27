@@ -1414,9 +1414,27 @@ class WorkshopLaunchTest {
         assertEquals(1, store.listSessions().size(), "the session leads to the renamed instance: " + run.text());
     }
 
+    /** Renamed while "What now?" was open: neither a return that finds no instance nor an end that destroys none drops its session. */
+    @ParameterizedTest
+    @ValueSource(strings = {"1", "3"})
+    void anInstanceRenamedBeforeAReturnOrAnEndKeepsItsSession(String choice) throws Exception {
+        agent = this::stage;
+        attachFailsAt = 2;
+        reviews.add(session -> {
+            renamedTo = "my-workshop";
+            return takesAll(WorkshopReview.Outcome.LEFT).run(session);
+        });
+
+        var run = run("88-renamed-before-choice-" + choice, options(), choice);
+
+        assertFalse(run.text().contains("Workshop ended"), run.text());
+        assertTrue(run.text().contains("isx workshop --resume my-workshop"), run.text());
+        assertEquals(1, store.listSessions().size(), "the session leads to the renamed instance: " + run.text());
+    }
+
     /** Renamed, and then being destroyed by another isx under its new name: never called kept. */
     @ParameterizedTest
-    @ValueSource(strings = {"2"})
+    @ValueSource(strings = {"2", "3"})
     void anInstanceRenamedAndBeingDestroyedIsNotCalledKept(String choice) throws Exception {
         agent = this::stage;
         reviews.add(session -> {
@@ -1433,7 +1451,7 @@ class WorkshopLaunchTest {
 
     /** Gone by its name, and Incus then fails to list the rest: neither kept nor ended, whatever was chosen. */
     @ParameterizedTest
-    @ValueSource(strings = {"2"})
+    @ValueSource(strings = {"1", "2", "3"})
     void anInstanceThatCannotBeLookedUpIsNeitherKeptNorEnded(String choice) throws Exception {
         standingAfterQuestion = WorkshopLaunch.Standing.GONE;
         attachFailsAt = 2;
@@ -1448,6 +1466,35 @@ class WorkshopLaunchTest {
         assertFalse(run.text().contains("--resume workshop-"), run.text());
         assertFalse(run.text().contains("Workshop ended"), run.text());
         assertEquals(1, store.listSessions().size(), run.text());
+    }
+
+    /** A copy left behind keeps the session, and the proposals are still reviewed at once. */
+    @Test
+    void anInstanceGoneWithACopyLeftStillHasItsProposalsReviewed() throws Exception {
+        copies = List.of("a-copy");
+        agent = session -> {
+            stage(session);
+            instanceGone = true;
+        };
+        reviews.add(takesAll(WorkshopReview.Outcome.LEFT));
+
+        var run = run("90-gone-copy-left", options());
+
+        assertEquals(List.of(false), reviewsOfferingReturn, run.text());
+        assertTrue(run.text().contains("a-copy"), run.text());
+        assertEquals(1, store.listSessions().size(), "the copy's stamp names the session: " + run.text());
+    }
+
+    /** The end was typed: a copy does not keep the session, as it does not when the destroy succeeds. */
+    @Test
+    void endingAWorkshopOfWhichOnlyACopyIsLeftEndsItsSession() throws Exception {
+        copies = List.of("a-copy");
+        standingAfterQuestion = WorkshopLaunch.Standing.GONE;
+
+        var run = run("91-end-copy-left", options(), "3");
+
+        assertTrue(run.text().contains("Workshop ended"), run.text());
+        assertTrue(store.listSessions().isEmpty(), run.text());
     }
 
     /** The same for the question a review left with proposals asks: they stay, and are not reviewed again at once. */
