@@ -629,6 +629,26 @@ class YamlToolSetupTest {
         }
     }
 
+    // The earlier share would pass for the new one, and its files be copied in place of the new ones
+    @Test
+    void aVmsDownloadIsRefusedWhileAnEarlierShareIsStillMounted(@TempDir Path tempDir) throws Exception {
+        var incus = mockIncusWithArch();
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.shellExec(CONTAINER, "rm", "-rf", "/mnt/isx-download")).thenReturn(new IncusClient.ExecResult(
+                1, "", "rm: cannot remove '/mnt/isx-download': Device or resource busy"));
+        var downloaded = archive(tempDir, Files.createDirectory(tempDir.resolve("scratch")));
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        var refused = assertThrows(dev.incusspawn.incus.IncusException.class,
+                () -> new YamlToolSetup(extractingTool("vm-tool"), downloadCache)
+                        .install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
+
+        assertTrue(refused.getMessage().contains("Device or resource busy"), refused.getMessage());
+        verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("cp -a"));
+    }
+
     @Test
     void destinationFileTranslatesVmMountPathOnMac(@TempDir Path tempDir) throws IOException {
         var incus = mockIncusWithArch();

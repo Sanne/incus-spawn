@@ -189,6 +189,24 @@ The reasons:
   The design keeps it off the hotplug pool so that this does not happen.
   Any future attach against a *running* instance must keep failing loudly on slot exhaustion rather than warn and skip.
 
+### Sharing a directory with a running build is one operation
+
+A VM's incus-agent mounts a hot-plugged share some time after Incus has answered the request to add it, and unmounts it some time after the request to remove it.
+Two bugs came from a build step that did not allow for that: a clone read an empty directory (#1233), and a tool download took the previous download's directory for its own (#3682).
+So a build attaches such a directory with `Container.shareHostDirectory`, which returns once the share is mounted and, when closed, unmounts it in the guest before it removes the device (#3706).
+`Container` offers no separate way to attach, wait or detach.
+A share whose mount point cannot be cleared first is refused, and the build fails: what is in the way is an earlier share, whose files would be copied in place of the new ones.
+What it gives up: a share takes a few guest commands of its own around the one that uses it.
+
+Two kinds of disk stay outside it:
+
+- **Repo references.**
+  Their wait runs in the clone's own guest command, which saves a request per repo, and their detach shares a lock and a slot budget with other clones (design/git.md "Parallel cloning").
+  They use the same wait, `Container.waitUntil`.
+- **Disks attached before start.**
+  They are mounted before the first guest command, as above, so nothing waits for them.
+  The DNF cache is still detached from a running build, and is unmounted first with the same script, `Container.unmountIfMounted`.
+
 ### Mounts may not target system directories
 
 Attaching before start means a from-scratch build has its host resources mounted from first boot, before `dnf upgrade`, user creation and every boot-time service.

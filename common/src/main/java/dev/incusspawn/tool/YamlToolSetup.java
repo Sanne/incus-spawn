@@ -1,6 +1,7 @@
 package dev.incusspawn.tool;
 
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.Interrupts;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
@@ -439,16 +440,15 @@ public class YamlToolSetup implements ToolSetup {
         try {
             linkOrCopy(absoluteCached, staged);
             ensureWorldReadable(stagingDir);
-            container.exec("rm", "-rf", mountPath);
-            container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), mountPath, true);
-            container.waitForPath(mountPath);
-            container.runQuiet("Failed to copy download for " + toolName, "sh", "-c", String.join("\n",
-                    "set -e",
-                    parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
-                    "cp -- " + Container.shellQuote(mountPath + "/" + staged.getFileName()) + " " + Container.shellQuote(destination),
-                    "chmod -- a+r " + Container.shellQuote(destination)));
+            try (var _ = container.shareHostDirectory(deviceName,
+                    HostResourceSetup.translateForVm(stagingDir.toString()), mountPath)) {
+                container.runQuiet("Failed to copy download for " + toolName, "sh", "-c", String.join("\n",
+                        "set -e",
+                        parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
+                        "cp -- " + Container.shellQuote(mountPath + "/" + staged.getFileName()) + " " + Container.shellQuote(destination),
+                        "chmod -- a+r " + Container.shellQuote(destination)));
+            }
         } finally {
-            removeMount(container, deviceName, mountPath);
             HostFile.delete(stagingDir).madeHere().treeQuietlyGivingOwnerWrite();
         }
     }
@@ -494,33 +494,6 @@ public class YamlToolSetup implements ToolSetup {
             return readable && (execute.isEmpty() || execute.size() == 3);
         } catch (IOException | UnsupportedOperationException e) {
             return false;
-        }
-    }
-
-    /** Detach a download's mount and remove its mount point, also after an interrupted wait for the mount. */
-    private static void removeMount(Container container, String deviceName, String mountPath) {
-        withoutInterrupt(() -> {
-            // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
-            // deviceRemove; unmount it in the guest first so rm -rf and the next download never
-            // hit a busy or stale mount point.
-            var quoted = Container.shellQuote(mountPath);
-            try { container.sh("mountpoint -q " + quoted + " && umount " + quoted + "; true"); } catch (Exception ignored) {}
-            try { container.removeDiskDevice(deviceName); } catch (Exception ignored) {}
-            try { container.exec("rm", "-rf", mountPath); } catch (Exception ignored) {}
-        });
-    }
-
-    /**
-     * Runs {@code cleanup} with the thread's interrupt flag held aside, and sets it again afterwards.
-     * On an interrupted thread an Incus request fails at once and a host command is stopped as it
-     * starts, so the cleanup would leave behind what it is there to remove.
-     */
-    private static void withoutInterrupt(Runnable cleanup) {
-        var interrupted = Thread.interrupted();
-        try {
-            cleanup.run();
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -591,19 +564,16 @@ public class YamlToolSetup implements ToolSetup {
         try {
             extractOnHost(cached, extractDir);
 
-            // Remove stale mount point from a previous tool's download so
-            // waitForPath detects the new virtio-fs mount, not the leftover dir
-            container.exec("rm", "-rf", mountPath);
-            container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(extractDir.toString()), mountPath, true);
-            container.waitForPath(mountPath);
-            container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
-                    "set -e",
-                    "mkdir -p -- " + Container.shellQuote(dl.getExtract()),
-                    "cp -a " + Container.shellQuote(mountPath + "/.") + " " + Container.shellQuote(dl.getExtract()),
-                    readableOutsideMounts(dl.getExtract()),
-                    linksScript(dl)));
+            try (var _ = container.shareHostDirectory(deviceName,
+                    HostResourceSetup.translateForVm(extractDir.toString()), mountPath)) {
+                container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
+                        "set -e",
+                        "mkdir -p -- " + Container.shellQuote(dl.getExtract()),
+                        "cp -a " + Container.shellQuote(mountPath + "/.") + " " + Container.shellQuote(dl.getExtract()),
+                        readableOutsideMounts(dl.getExtract()),
+                        linksScript(dl)));
+            }
         } finally {
-            removeMount(container, deviceName, mountPath);
             HostFile.delete(extractDir).madeHere().treeQuietlyGivingOwnerWrite();
         }
     }
@@ -665,7 +635,7 @@ public class YamlToolSetup implements ToolSetup {
             extractWithin(new ExtractedSize(maxEntries, maxBytes), command, archive, destDir);
         } catch (IOException e) {
             // tar can write paths too long for Java to delete, which would stay on the host's disk; chmod and rm can
-            withoutInterrupt(() -> {
+            Interrupts.heldAside(() -> {
                 hostProcess(List.of("chmod", "-R", "u+rwX", destPath)).run();
                 hostProcess(List.of("rm", "-rf", destPath)).run();
             });

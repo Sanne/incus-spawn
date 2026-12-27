@@ -3,6 +3,7 @@ package dev.incusspawn.incus;
 import dev.incusspawn.config.Printed;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Interrupts;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
@@ -125,7 +126,53 @@ public class Container {
         return "timeout " + seconds + " sh -c 'until " + test + " \"$1\"; do sleep 0.1; done' sh " + shellQuote(path);
     }
 
-    public void waitForPath(String path) {
+    /**
+     * Shell that unmounts {@code path} if it is a mount point, and succeeds either way. A VM's share
+     * is mounted by incus-agent and goes away some time after its device's removal returned, so it is
+     * unmounted in the guest before the device is removed.
+     */
+    public static String unmountIfMounted(String path) {
+        var quoted = shellQuote(path);
+        return "mountpoint -q " + quoted + " && umount " + quoted + "; true";
+    }
+
+    /**
+     * A host directory shared read-only with a running guest by {@link #shareHostDirectory}, mounted
+     * for as long as this is open. {@link #close} is best effort and never throws, also on an
+     * interrupted thread, so it does not hide why the work on the share failed.
+     */
+    public interface HostShare extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * Shares {@code hostSource} read-only at {@code path} of the running guest, returning once it is
+     * mounted there. A VM's incus-agent mounts and unmounts a hot-plugged share some time after Incus
+     * answered, so attaching, waiting, unmounting and detaching are this one operation: a caller
+     * cannot use the share too early or leave it behind for the next one at the same path (#3706).
+     * {@code path} is the share's alone: it is removed before and after.
+     */
+    public HostShare shareHostDirectory(String deviceName, String hostSource, String path) {
+        // What cannot be removed is an earlier share still mounted, which would pass for the new one
+        exec("rm", "-rf", path).assertSuccess("Failed to clear " + path + " in " + name);
+        HostShare share = () -> Interrupts.heldAside(() -> {
+            try { sh(unmountIfMounted(path)); } catch (Exception ignored) {}
+            try { incus.deviceRemove(name, deviceName); } catch (Exception ignored) {}
+            try { exec("rm", "-rf", path); } catch (Exception ignored) {}
+        });
+        try {
+            incus.deviceAdd(name, deviceName, "disk", "source=" + hostSource, "path=" + path, "readonly=true");
+            awaitMounted(path);
+            return share;
+        } catch (RuntimeException e) {
+            // Also after a refused add, which Incus may have applied before its answer was lost
+            share.close();
+            throw e;
+        }
+    }
+
+    private void awaitMounted(String path) {
         if (Thread.currentThread().isInterrupted()) {
             throw new IncusException("Interrupted waiting for " + path + " in " + name);
         }
@@ -135,18 +182,6 @@ public class Container {
             throw new IncusException("Timed out waiting for " + path + " in " + name);
         }
         requireSuccess(result, "Failed to wait for " + path + " in " + name);
-    }
-
-    public void addDiskDevice(String deviceName, String hostSource, String containerPath, boolean readonly) {
-        var args = new java.util.ArrayList<>(java.util.List.of(
-                "source=" + hostSource,
-                "path=" + containerPath));
-        if (readonly) args.add("readonly=true");
-        incus.deviceAdd(name, deviceName, "disk", args.toArray(String[]::new));
-    }
-
-    public void removeDiskDevice(String deviceName) {
-        incus.deviceRemove(name, deviceName);
     }
 
     /** Run a command as root. Returns the result for inspection. */
