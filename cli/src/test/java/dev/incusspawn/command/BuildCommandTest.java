@@ -26,6 +26,7 @@ import dev.incusspawn.tool.ToolSetup;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -50,6 +51,7 @@ import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+@ExtendWith(IsolatedHome.class)
 class BuildCommandTest {
 
     private static final IncusClient.ExecResult OK = new IncusClient.ExecResult(0, "", "");

@@ -4,10 +4,12 @@ import dev.incusspawn.command.CleanCommand;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.command.IsolatedHome;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import dev.tamboui.tui.event.KeyModifiers;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The pool-cleanup dialog on its own: which keys it keeps, and which it hands back to the TUI. */
+@ExtendWith(IsolatedHome.class)
 class CleanModalTest {
 
     private static final TuiTheme THEME = TuiTheme.dark();

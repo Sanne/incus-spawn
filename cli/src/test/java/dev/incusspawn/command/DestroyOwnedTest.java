@@ -5,6 +5,7 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@code isx destroy --owner} (#1720): an orchestrator deletes only its own instances, and only
  * once the user granted it in {@code drivers:}. A plain destroy of such an instance asks.
  */
+@ExtendWith(IsolatedHome.class)
 class DestroyOwnedTest {
 
     private static final String GRANTED = "drivers:\n  orca:\n    destroy: true\n";
