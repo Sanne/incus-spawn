@@ -70,7 +70,9 @@ import java.util.regex.Pattern;
  * only when the real token needs it, within {@link #REFRESH_WINDOW_SECONDS} of expiry or after a
  * 401 from the backend, and otherwise answered from the session. Google does not rotate the
  * refresh token, so a lost answer costs nothing, but one refresh per session goes upstream at a
- * time and at most one per {@link #MIN_UPSTREAM_INTERVAL_MILLIS}, as for ChatGPT.
+ * time and at most one per {@link #MIN_UPSTREAM_INTERVAL_MILLIS}, as for ChatGPT. One that Google
+ * refuses for what the guest wrote, such as its client secret, is that request's alone (#3853):
+ * only its instance waits, and a caller that had joined it goes again with its own.
  *
  * <p>Built from a probe of agy 1.5.12 against a stub of Google's endpoints: it shows that isx
  * works with the tested client, not that Google supports the integration.
@@ -127,6 +129,8 @@ final class GoogleAuthRoute {
     /** The sessions whose token the backend refused, by {@link #sessionKey} and generation. */
     private final Map<String, Set<Long>> refused = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUpstream = new ConcurrentHashMap<>();
+    /** By instance name: when Google last refused a refresh for what that instance sent ({@link #refusesTheRequest}). */
+    private final Map<String, Long> lastRefusedRequest = new ConcurrentHashMap<>();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     /** By instance name: those told to sign in ({@link #NOT_SIGNED_IN}) within {@link #SIGN_IN_WINDOW_MILLIS}. */
     private final Map<String, SigningIn> signingIn = new ConcurrentHashMap<>();
@@ -628,6 +632,11 @@ final class GoogleAuthRoute {
         signingIn.clear();
     }
 
+    /** Tests only: lets every instance whose own refresh Google refused ask again at once. */
+    void forgetRefusedRequests() {
+        lastRefusedRequest.clear();
+    }
+
     /**
      * The session tokens Google's token answer {@code tokens} names, on top of {@code current}
      * for a refresh (which keeps its refresh token and email where the answer names none); null
@@ -674,9 +683,19 @@ final class GoogleAuthRoute {
 
     // --- Refresh ---
 
-    /** A refresh's outcome: the session's tokens after it, or why the caller gets none. */
+    /**
+     * A refresh's outcome: the session's tokens after it, or why the caller gets none.
+     *
+     * @param refusedRequest the request Google refused for what it held, so the outcome is that
+     *                       request's alone; null when it is every caller's that shared the refresh
+     */
     record Refreshed(GoogleSessionStore.Tokens tokens, int status, String code, String message,
-                     List<Map.Entry<String, String>> retryHeaders) {
+                     List<Map.Entry<String, String>> retryHeaders, HttpServerRequest refusedRequest) {
+        Refreshed(GoogleSessionStore.Tokens tokens, int status, String code, String message,
+                  List<Map.Entry<String, String>> retryHeaders) {
+            this(tokens, status, code, message, retryHeaders, null);
+        }
+
         static Refreshed ok(SessionStore.Session<GoogleSessionStore.Tokens> session) {
             return new Refreshed(session.tokens(), 200, null, null, List.of());
         }
@@ -688,40 +707,14 @@ final class GoogleAuthRoute {
 
     private static final String NOT_SIGNED_IN =
             "this gemini account has no Google session yet; run agy in the instance and sign in";
+    private static final String REQUEST_REFUSED = "Google refused the refresh request this instance sent, and isx kept"
+            + " the account's session; if it happens again, update agy in the instance";
     private static final String NOT_NOW = "Google could not refresh the session just now; try again shortly";
 
     /** A recognised refresh from a caller that proved it may make it. */
     private void refresh(HttpServerRequest req, Map<String, String> form, Binding binding) {
         var resp = req.response();
-        currentSession(binding.account()).compose(session -> {
-            if (session == null) {
-                toldToSignIn(binding);
-                return Future.succeededFuture(Refreshed.refused(401, "invalid_grant", NOT_SIGNED_IN));
-            }
-            var key = sessionKey(session);
-            var secondsLeft = session.tokens().expiry() - System.currentTimeMillis() / 1000;
-            var tokenRefused = isRefused(session);
-            if (secondsLeft > REFRESH_WINDOW_SECONDS && !tokenRefused) return Future.succeededFuture(Refreshed.ok(session));
-            var usable = secondsLeft > 0 && !tokenRefused;
-            var tokenKey = tokenKey(session);
-            if (usable) {
-                if (refreshes.isInFlight(tokenKey)) return Future.succeededFuture(Refreshed.ok(session));
-            } else {
-                // Joined only, never started here: a refresh that ended since leaves the throttle to decide
-                var running = refreshes.joinRunning(tokenKey);
-                if (running != null) return running;
-            }
-            var last = lastUpstream.get(key);
-            var waitMillis = last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
-            if (waitMillis > 0) {
-                return usable ? Future.succeededFuture(Refreshed.ok(session))
-                        : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
-            }
-            if (!usable) return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
-            // Started only, never joined: one another caller started since stays its alone
-            var started = refreshes.startIfIdle(tokenKey, () -> upstreamRefresh(req, session, form));
-            return started != null ? started : Future.succeededFuture(Refreshed.ok(session));
-        }).onComplete(ar -> {
+        currentSession(binding.account()).compose(session -> refreshed(req, form, binding, session)).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("Google refresh failed: " + ar.cause().getMessage());
                 refuse(resp, 502, "server_error", "the refresh could not be completed");
@@ -738,9 +731,60 @@ final class GoogleAuthRoute {
         });
     }
 
+    /** What a refresh from {@code binding}'s caller gets, going by {@code session} as it was just read; null for none. */
+    private Future<Refreshed> refreshed(HttpServerRequest req, Map<String, String> form, Binding binding,
+                                        SessionStore.Session<GoogleSessionStore.Tokens> session) {
+        if (session == null) {
+            toldToSignIn(binding);
+            return Future.succeededFuture(Refreshed.refused(401, "invalid_grant", NOT_SIGNED_IN));
+        }
+        var key = sessionKey(session);
+        var secondsLeft = session.tokens().expiry() - System.currentTimeMillis() / 1000;
+        var tokenRefused = isRefused(session);
+        if (secondsLeft > REFRESH_WINDOW_SECONDS && !tokenRefused) return Future.succeededFuture(Refreshed.ok(session));
+        var usable = secondsLeft > 0 && !tokenRefused;
+        var tokenKey = tokenKey(session);
+        if (usable) {
+            if (refreshes.isInFlight(tokenKey)) return Future.succeededFuture(Refreshed.ok(session));
+        } else {
+            // Joined only, never started here: a refresh that ended since leaves the throttle to decide
+            var running = refreshes.joinRunning(tokenKey);
+            if (running != null) return unlessAnothers(running, req, form, binding);
+        }
+        var waitMillis = Math.max(waitMillis(lastUpstream.get(key)), waitMillis(lastRefusedRequest.get(binding.instance())));
+        if (waitMillis > 0) {
+            return usable ? Future.succeededFuture(Refreshed.ok(session))
+                    : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
+        }
+        if (!usable) {
+            return unlessAnothers(refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form, binding.instance())),
+                    req, form, binding);
+        }
+        // Started only, never joined: one another caller started since stays its alone
+        var started = refreshes.startIfIdle(tokenKey, () -> upstreamRefresh(req, session, form, binding.instance()));
+        return started != null ? started : Future.succeededFuture(Refreshed.ok(session));
+    }
+
+    /**
+     * {@code shared}'s outcome, unless Google refused another caller's request for what that one
+     * held: then {@code req} is judged afresh. It ends, since the refused instance now waits
+     * before it may send another.
+     */
+    private Future<Refreshed> unlessAnothers(Future<Refreshed> shared, HttpServerRequest req, Map<String, String> form,
+                                             Binding binding) {
+        return shared.compose(outcome -> outcome.refusedRequest() == null || outcome.refusedRequest() == req
+                ? Future.succeededFuture(outcome)
+                : currentSession(binding.account()).compose(now -> refreshed(req, form, binding, now)));
+    }
+
+    /** How long after {@code last}, null for never, a refresh still has to wait; not positive when it need not. */
+    private static long waitMillis(Long last) {
+        return last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
+    }
+
     /** One refresh of {@code session} upstream, with the guest's form as its template and the real refresh token in it. */
     private Future<Refreshed> upstreamRefresh(HttpServerRequest req, SessionStore.Session<GoogleSessionStore.Tokens> session,
-                                              Map<String, String> guestForm) {
+                                              Map<String, String> guestForm, String instance) {
         var key = sessionKey(session);
         return vertx.executeBlocking(() -> store.beginRefresh(session), false).compose(begun -> {
             if (!begun) return vertx.executeBlocking(() -> current(session), false);
@@ -750,7 +794,7 @@ final class GoogleAuthRoute {
             substituted.put("refresh_token", session.tokens().refreshToken());
             var body = Buffer.buffer(encodeForm(substituted));
             return send(req, body)
-                    .compose(answer -> vertx.executeBlocking(() -> settle(session, answer), false),
+                    .compose(answer -> vertx.executeBlocking(() -> settle(session, answer, req, instance), false),
                             e -> {
                                 ProxyLog.warn("Google refresh for gemini account '" + session.account()
                                         + "' got no answer: " + e.getMessage());
@@ -764,25 +808,42 @@ final class GoogleAuthRoute {
         });
     }
 
-    /** Commits or discards what Google answered a refresh of {@code session} with. Blocks. */
-    private Refreshed settle(SessionStore.Session<GoogleSessionStore.Tokens> session, Answer answer) {
+    /**
+     * Whether Google's refusal of a refresh judges the request, which the guest wrote but for the
+     * refresh token, rather than the session: of a token error's codes only {@code invalid_grant}
+     * is about the token (RFC 6749, 5.2). A 429 is Google's limit, not the request's fault.
+     */
+    private static boolean refusesTheRequest(int status, String code) {
+        return status >= 400 && status < 500 && status != 429 && !"invalid_grant".equals(code);
+    }
+
+    /** Commits or discards what Google answered {@code instance}'s refresh of {@code session} with. Blocks. */
+    private Refreshed settle(SessionStore.Session<GoogleSessionStore.Tokens> session, Answer answer,
+                             HttpServerRequest req, String instance) {
         var status = answer.status();
         if (status != 200) {
             store.abandonRefresh(session);
             var code = errorCode(answer.body());
             ProxyLog.warn("Google refresh for gemini account '" + session.account() + "' refused upstream: HTTP "
-                    + status + (code == null ? "" : " " + code));
-            if (status != 400 && status != 401) {
+                    + status + (code == null ? "" : " " + code) + ", sent by instance '" + instance + "'");
+            if (refusesTheRequest(status, code)) {
+                var now = System.currentTimeMillis();
+                lastRefusedRequest.values().removeIf(at -> now - at >= MIN_UPSTREAM_INTERVAL_MILLIS);
+                lastRefusedRequest.put(instance, now);
+                // Before the refresh ends, so that whoever comes next may send its own at once
+                lastUpstream.remove(sessionKey(session));
+                return new Refreshed(null, status, code == null ? "invalid_request" : code, REQUEST_REFUSED, List.of(), req);
+            }
+            if (status == 429 || status < 400 || status >= 500) {
                 return status == 429
                         ? new Refreshed(null, 429, "server_error", NOT_NOW, answer.retryHeaders())
                         : Refreshed.refused(502, "server_error", NOT_NOW);
             }
             if (isDefaultAccount(session.account())) {
                 proxy.setAuthError(authErrorPrefix(session.account()) + "can no longer be refreshed"
-                        + (code == null ? "" : " (" + code + ")") + ". Run agy in an instance and sign in again.",
-                        "agy");
+                        + " (invalid_grant). Run agy in an instance and sign in again.", "agy");
             }
-            return Refreshed.refused(401, code == null ? "invalid_grant" : code,
+            return Refreshed.refused(401, "invalid_grant",
                     "the Google session can no longer be refreshed; run agy in the instance and sign in again");
         }
         JqValue tokens;
