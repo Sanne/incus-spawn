@@ -1174,7 +1174,17 @@ class WorkshopLaunch {
             qualifying.add(line(name).text() + (built.containsKey(name) ? " (built)" : ""));
         }
         if (qualifying.isEmpty()) {
-            details.add(format("'isx init agent' writes %s with your agent.", line(DEFAULT_SOURCE)));
+            var name = line(DEFAULT_SOURCE);
+            if (WorkshopAgent.of(chainTools(definitions, requires, DEFAULT_SOURCE), preferred) != null) {
+                // Only its last build lacks the agent, or it would have qualified
+                details.add(format("The definition of %s has one, but its last build does not.", name));
+                details.add(format("'isx build %s' rebuilds it.", name));
+            } else if (definitions.containsKey(DEFAULT_SOURCE)) {
+                // Init never changes a tpl-agent of the person's own, so it would not help one who has it
+                details.add(format("'isx templates edit %s' lets you add one to %s.", name, name));
+            } else {
+                details.add(format("'isx init agent' writes %s with your agent.", name));
+            }
         } else {
             details.add(format("Templates with an agent: %s.", line(String.join(", ", qualifying))));
         }

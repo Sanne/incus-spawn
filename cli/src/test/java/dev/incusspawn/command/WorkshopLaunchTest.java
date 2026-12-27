@@ -948,6 +948,35 @@ class WorkshopLaunchTest {
         assertTrue(branched.isEmpty());
     }
 
+    /** With no template that qualifies, the way to one is to edit a tpl-agent the person has, which init never changes, else to have init write it (#3604). */
+    @Test
+    void fromATemplateWithoutAnAgentAndNoneThatQualifiesNamesWhatWorksOnThisHost() throws Exception {
+        built = new LinkedHashMap<>();
+        writeTemplate("tpl-plain", "tools:\n  - gh\n");
+        var from = new WorkshopLaunch.Options(null, null, "tpl-plain", "builtin");
+
+        var without = run("42-from-no-agent-no-tpl-agent", from).text();
+        writeTemplate("tpl-agent", "tools:\n  - gh\n");
+        var with = run("42-from-no-agent-tpl-agent-without-one", from).text();
+
+        assertTrue(without.contains("'isx init agent' writes tpl-agent with your agent."), without);
+        assertTrue(with.contains("isx templates edit tpl-agent"), with);
+        assertFalse(with.contains("isx init agent"), with);
+    }
+
+    /** A tpl-agent whose definition has an agent that its last build lacks is to be rebuilt, not edited. */
+    @Test
+    void fromATemplateWithoutAnAgentNamesTheRebuildOfATplAgentWithAnOldBuild() throws Exception {
+        writeAgentTemplate();
+        writeTemplate("tpl-plain", "tools:\n  - gh\n");
+        built = new LinkedHashMap<>(Map.of("tpl-agent", Set.of("gh")));
+
+        var text = run("42-from-no-agent-tpl-agent-old-build", new WorkshopLaunch.Options(null, null, "tpl-plain", "builtin")).text();
+
+        assertTrue(text.contains("'isx build tpl-agent' rebuilds it."), text);
+        assertFalse(text.contains("isx templates edit") || text.contains("isx init agent"), text);
+    }
+
     @Test
     void aLocalPathGivenToRepoIsToldToRunTheWorkshopInsideIt() throws Exception {
         var run = run("43-repo-local-path", new WorkshopLaunch.Options(null, tmp.toString(), null, null));
