@@ -59,10 +59,9 @@ class FileLocksTest {
             in.println("lock a");
             // The kernel refused the blocking wait, or it could not have waited here
             assertEquals("refused", out.readLine(), "the kernel let the other process block on a");
-            // Let go of a only once the other process waits for it in FileLocks.lock, which the
-            // kernel keeps refusing while this process still waits for b
-            assertEquals("trying a", out.readLine());
-            Thread.sleep(200); // pause is the test: FileLocks.lock must get past refusals, not find a free
+            // Let go of a only once the kernel has refused FileLocks.lock twice, which it goes on
+            // doing while this process still waits for b: the lock must get past refusals, not find a free
+            assertEquals("refused twice", out.readLine());
             heldA.release();
             assertEquals("locked a", out.readLine());
             in.println("release");
@@ -75,7 +74,8 @@ class FileLocksTest {
 
     /**
      * Another process: on {@code hold b} it takes b and says so; on {@code lock a} it first tries a
-     * plain blocking lock of a, which the kernel refuses, then {@link FileLocks#lock}.
+     * plain blocking lock of a, which the kernel refuses, then {@link FileLocks#lock}, on a channel
+     * that says when the kernel refused that one's blocking call twice.
      */
     private Process other(Path a, Path b) throws Exception {
         var source = tmp.resolve("Other.java");
@@ -98,8 +98,18 @@ class FileLocksTest {
                             } catch (IOException e) {
                                 System.out.println("refused");
                             }
-                            System.out.println("trying a");
-                            try (var heldA = dev.incusspawn.util.FileLocks.lock(a, false)) {
+                            var refusals = new java.util.concurrent.atomic.AtomicInteger();
+                            var watched = org.mockito.Mockito.mock(FileChannel.class, call -> {
+                                try {
+                                    return call.getMethod().invoke(a, call.getArguments());
+                                } catch (java.lang.reflect.InvocationTargetException e) {
+                                    if (call.getMethod().getName().equals("lock") && refusals.incrementAndGet() == 2) {
+                                        System.out.println("refused twice");
+                                    }
+                                    throw e.getCause();
+                                }
+                            });
+                            try (var heldA = dev.incusspawn.util.FileLocks.lock(watched, false)) {
                                 System.out.println("locked a");
                                 in.readLine();
                             }

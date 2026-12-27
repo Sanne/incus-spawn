@@ -62,6 +62,14 @@ class BodySpoolTest {
         return result.get(10, TimeUnit.SECONDS);
     }
 
+    /**
+     * Runs the event loop until the spool has nothing left to do on it. A spool waiting for its socket or disk
+     * has nothing queued there, and one that is not waiting queues each next step from the one before: far fewer than these.
+     */
+    static void settle() throws Exception {
+        for (int i = 0; i < 20; i++) on(() -> null);
+    }
+
     /** A disk whose writes wait until {@link #completeWrites} (unless {@code instant}), and that counts. */
     static final class FakeStore implements SpoolStore {
         boolean instant = true;
@@ -328,7 +336,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        settle();
         assertEquals(0, store.reads, "read from disk while the socket was full");
         assertFalse(replay.isComplete());
         on(() -> {
@@ -419,7 +427,7 @@ class BodySpoolTest {
             sink.release();
             return null;
         });
-        Thread.sleep(200);
+        settle();
         assertTrue(replay.failed());
         assertEquals(0, store.reads, "read on after it was stopped");
         on(() -> {
@@ -472,7 +480,7 @@ class BodySpoolTest {
         } catch (java.util.concurrent.TimeoutException e) {
             fail("the replay stalled on a drain it missed; " + sink.got.size() + " bytes sent");
         }
-        Thread.sleep(200);
+        settle();
         assertArrayEquals(body(chunks), sink.got.toByteArray(), "every byte once, in order");
         on(() -> {
             spool.close();
@@ -516,7 +524,7 @@ class BodySpoolTest {
         var sink = new Sink();
         sink.full = true;
         var replay = on(() -> spool.replay(sink));
-        Thread.sleep(200);
+        settle();
         assertEquals(0, sink.got.size(), "written while the socket was full");
         on(() -> {
             sink.release();
@@ -600,9 +608,7 @@ class BodySpoolTest {
             }
             start.countDown();
             for (var thread : threads) thread.join();
-            on(() -> null);
-            Thread.sleep(5); // pause is the test: time for a second give-back, which must not happen
-            on(() -> null);
+            settle(); // a second give-back would have come by now
             assertEquals(0, budget.held(), "round " + round);
         }
     }

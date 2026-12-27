@@ -10,10 +10,10 @@ import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -59,6 +59,8 @@ public class ConfigWatcher {
     private final Runnable onReload;
     private final BooleanSupplier stale;
     private volatile boolean running = true;
+    /** The tool directories watched now, and the host routes' secrets; changed by the watch loop alone. */
+    private final Map<Path, WatchKey> toolDirKeys = new ConcurrentHashMap<>();
     /**
      * {@code stale} when last asked, and when it last called for a reload: it calls for one when
      * it turns true, and again every {@link #STALE_RETRY_NANOS} while reloads fail, never one a second.
@@ -88,13 +90,16 @@ public class ConfigWatcher {
         running = false;
     }
 
+    /** Whether {@code dir} is watched as a tool directory now (for tests). */
+    boolean watches(Path dir) {
+        return toolDirKeys.containsKey(dir);
+    }
+
     private void watchLoop() {
         try (var watchService = FileSystems.getDefault().newWatchService()) {
             var configKey = configDir.register(watchService, KINDS);
-            var toolDirKeys = new HashMap<Path, WatchKey>();
-
             while (running) {
-                watchToolDirs(watchService, toolDirKeys);
+                watchToolDirs(watchService);
                 WatchKey key;
                 try {
                     key = watchService.poll(pollMillis, TimeUnit.MILLISECONDS);
@@ -166,19 +171,19 @@ public class ConfigWatcher {
      * valid (its directory was deleted, possibly while events were drained) is dropped, so the
      * directory is registered again once it exists.
      */
-    private void watchToolDirs(WatchService watchService, Map<Path, WatchKey> keys) {
+    private void watchToolDirs(WatchService watchService) {
         var wanted = new java.util.HashSet<>(toolDirs.get());
         wanted.add(hostRoutesDir());
-        for (var it = keys.entrySet().iterator(); it.hasNext(); ) {
+        for (var it = toolDirKeys.entrySet().iterator(); it.hasNext(); ) {
             var entry = it.next();
             if (wanted.contains(entry.getKey()) && entry.getValue().isValid()) continue;
             entry.getValue().cancel();
             it.remove();
         }
         for (var dir : wanted) {
-            if (keys.containsKey(dir) || !Files.isDirectory(dir)) continue;
+            if (toolDirKeys.containsKey(dir) || !Files.isDirectory(dir)) continue;
             try {
-                keys.put(dir, dir.register(watchService, KINDS));
+                toolDirKeys.put(dir, dir.register(watchService, KINDS));
             } catch (IOException e) {
                 // Unreadable: retried on the next poll, and its edits still show as drift.
             }

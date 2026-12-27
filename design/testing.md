@@ -363,8 +363,15 @@ A test that waits for something asynchronous uses `Eventually` (`common` test-ja
 It samples after 1 ms, doubling up to 10 ms, so a wait lasts barely longer than the condition takes.
 A long timeout therefore costs nothing when the condition is met, and only a hung test pays it.
 `Eventually.await(what, timeout, condition)` fails naming what was awaited, `poll` returns the first non-null value, and `holdsWithin` answers a boolean for a test that asserts afterwards.
-A fixed `Thread.sleep` stays only where the test asserts that something does not happen within a period.
-In a loop, a pause stays only where the pause is the test: it paces a producer, spaces the retries of an action run again, or leaves time for something that must not happen.
+A test that something does not happen waits for the event after which it no longer can, never for a while (#3788).
+A pause passes over a bug that comes later than the pause, as it does on a busy host, while an event that never comes fails the test by name.
+For a second holder of a lock, that event is its thread having found the lock held (`HostLockWaiter`), and for a thread that must wait elsewhere, the thread being inside the method that waits (`ThreadStack`).
+For work that runs on by itself, it is the end of the thread or process that would do it, or the map of the work under way becoming empty.
+An empty map settles it only when the entry is made before the test can look, since otherwise it can also mean that the work has not begun (`ArtifactCacheProxyTest.awaitDownloadsSettled`).
+For an event loop, it is a task queued behind what must not have run.
+The price is a few package-private accessors in the code under test that only tests read, and a test that knows what the code waits on.
+Such a test is run once against code broken on purpose, since one that waits for the wrong event passes just as well.
+In a loop, a pause stays only where the pause is the test: it paces a producer or spaces the retries of an action run again.
 Such a pause says so on its line with a `// pause is the test:` comment.
 `PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
 

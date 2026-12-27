@@ -159,9 +159,9 @@ final class Tasks {
     /**
      * Probes of other sessions' instances not yet over, by instance: never more than one each, so
      * the reservations that arrive while a silent instance is first waited for share its probe
-     * rather than each starting another {@code su -} in it.
+     * rather than each starting another {@code su -} in it. Package-private for tests.
      */
-    private final Map<String, CompletableFuture<Long>> probing = new ConcurrentHashMap<>();
+    final Map<String, CompletableFuture<Long>> probing = new ConcurrentHashMap<>();
     /** Instances that did not answer in time, with when ({@link System#nanoTime}) to ask again. */
     private final Map<String, Long> quietUntil = new ConcurrentHashMap<>();
 
@@ -1023,13 +1023,18 @@ final class Tasks {
      */
     static <T> void forEachInstance(Map<String, T> byInstance,
                                     java.util.function.BiConsumer<String, T> action) {
+        forEachInstance(byInstance, new java.util.concurrent.Semaphore(MAX_CONCURRENT_PROBES), action);
+    }
+
+    /** As above, on the caller's {@code slots}, whose queue shows a test which instances wait for their turn. */
+    static <T> void forEachInstance(Map<String, T> byInstance, java.util.concurrent.Semaphore slots,
+                                    java.util.function.BiConsumer<String, T> action) {
         if (byInstance.isEmpty()) return;
         if (byInstance.size() == 1) {
             var only = byInstance.entrySet().iterator().next();
             action.accept(only.getKey(), only.getValue());
             return;
         }
-        var slots = new java.util.concurrent.Semaphore(MAX_CONCURRENT_PROBES);
         var runs = new java.util.ArrayList<java.util.concurrent.Future<?>>(byInstance.size());
         try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             for (var entry : byInstance.entrySet()) {

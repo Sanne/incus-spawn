@@ -9,6 +9,8 @@ import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.InstanceSecret;
+import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.HostLockWaiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -38,16 +40,14 @@ import static org.mockito.Mockito.spy;
  * the pair the one delivering last can be the one whose hash was overwritten, and the boot is
  * stamped as holding its secret, so nothing repairs it before the next isx start.
  *
- * <p>Each test forces the interleaving with a latch that times out: once rotate and deliver are
- * serialized, the forced order cannot happen, and the second process waits for the first instead.
+ * <p>Each test forces the interleaving: the first process holds its delivery back until the second
+ * is done, or, as rotate and deliver are serialized, until the second is queued on their lock.
  */
 @ExtendWith({TempHome.class, LinuxBranching.class})
 class InstanceSecretConcurrencyTest {
 
     private static final String NAME = "box";
     private static final String BOOTED = "2026-10-05T07:30:00.987654321Z";
-    /** How long the first process holds its delivery back for the second; only waited out once fixed. */
-    private static final long HOLD_BACK_MS = 500;
 
     /** What the guest was handed: the secret it holds, and how many deliveries it took. */
     private static final class Guest {
@@ -91,9 +91,10 @@ class InstanceSecretConcurrencyTest {
         return () -> {
             signal.countDown();
             try {
-                until.await(HOLD_BACK_MS, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                Eventually.await("the second process to end or queue on the lock", () -> until.getCount() == 0
+                        || HostLockWaiter.isWaiting(InstanceLifecycle.secretLockFile(NAME)));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
             }
         };
     }
@@ -384,7 +385,8 @@ class InstanceSecretConcurrencyTest {
                 assertFalse(created.integrations().isDone());
                 var shell = pool.submit(() -> InstanceLifecycle.ensureReady(b, InstanceName.of(NAME), daemon.instance(NAME),
                         MachineType.CONTAINER, RecordingOutput.QUIET));
-                assertThrows(java.util.concurrent.TimeoutException.class, () -> shell.get(300, TimeUnit.MILLISECONDS));
+                HostLockWaiter.await(InstanceLifecycle.secretLockFile(NAME));
+                assertFalse(shell.isDone());
                 record.countDown();
                 shell.get(10, TimeUnit.SECONDS);
                 created.integrations().finish(RecordingOutput.QUIET);

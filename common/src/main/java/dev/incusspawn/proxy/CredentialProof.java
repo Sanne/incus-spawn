@@ -56,10 +56,15 @@ public final class CredentialProof {
     public static Path keyFile() { return Environment.configDir().resolve("credential-proofs/host.key"); }
 
     public static dev.incusspawn.util.HostLock lock(String instance) {
-        return dev.incusspawn.util.HostLock.acquire(Environment.lockDir().resolve("credential-proofs")
-                .resolve(dev.incusspawn.tool.ToolDef.sha256hex(instance) + ".lock"),
+        return dev.incusspawn.util.HostLock.acquire(lockFile(instance),
                 "updating credential proofs for " + instance,
                 waiting -> dev.incusspawn.Warnings.warn(dev.incusspawn.util.TerminalText.lines(waiting)));
+    }
+
+    /** The file {@link #lock} takes (public for the test of the reset, in another package). */
+    public static Path lockFile(String instance) {
+        return Environment.lockDir().resolve("credential-proofs")
+                .resolve(dev.incusspawn.tool.ToolDef.sha256hex(instance) + ".lock");
     }
 
     /**

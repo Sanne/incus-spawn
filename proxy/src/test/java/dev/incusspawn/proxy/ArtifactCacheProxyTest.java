@@ -778,13 +778,24 @@ class ArtifactCacheProxyTest {
         awaitSidecar(Sidecar.SHA1.storedFile(cached(host, path)));
     }
 
+    /**
+     * Returns once every download into {@code dir} whose answer a client has whole is committed or dropped.
+     * With a {@code Content-Length} the client has the body before the entry in {@code committing} is made,
+     * so an empty map alone can mean the commit has not begun. The temp file is there from before the first
+     * byte until the commit, which has made its entry by then, takes it: so it is looked for first.
+     */
+    static void awaitDownloadsSettled(MitmProxy proxy, Path dir) throws Exception {
+        await("the downloads into " + dir + " to be committed or dropped",
+                () -> noDownloadInFlight(dir) && proxy.artifactCache.committing.isEmpty());
+    }
+
     static void assertStaysPresent(Path file, String content) throws Exception {
-        Thread.sleep(300);
+        awaitDownloadsSettled(proxy, file.getParent());
         assertEquals(content, Files.readString(file), file + " should have stayed cached");
     }
 
     static void assertStaysAbsent(Path file) throws Exception {
-        Thread.sleep(300);
+        awaitDownloadsSettled(proxy, file.getParent());
         assertFalse(Files.exists(file), file + " should not have been cached");
     }
 
@@ -1510,6 +1521,9 @@ class ArtifactCacheProxyTest {
 
         offline();
         assertEquals("v1", get(CENTRAL, JAR).text());
+        // Queued after the serve, so its refused connect is waited for before its end
+        await("the background confirmation to find upstream unreachable", () -> proxy.artifactCache.inBackoff(CENTRAL));
+        awaitBackgroundConfirmations(proxy);
         assertStaysPresent(cached(CENTRAL, JAR), "v1");
         assertEquals(before, Files.getLastModifiedTime(stored), "an unreachable upstream confirms nothing");
     }

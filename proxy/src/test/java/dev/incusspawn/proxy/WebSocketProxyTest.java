@@ -469,24 +469,29 @@ class WebSocketProxyTest {
         close(client);
     }
 
-    @Test
-    void anOpenWebSocketIsInFlightAndCountsItsFramesOnceClosed() throws Exception {
-        // #935: an instance holding a socket open is working, whatever it last sent. Only this
-        // test's socket comes from the instance: another's late close is unattributed
+    /** Registers the loopback caller as an instance called {@code name}, and gives what is counted of it from now on. */
+    private static Supplier<ProxyActivity.Traffic> trafficOfNewCaller(String name) {
         var registry = new InstanceRegistry(new dev.incusspawn.incus.IncusClient() {
             @Override
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
                 return io.hyperfoil.tools.jjq.value.JqValues.parse("""
-                        [{"name":"ws-box","created_at":"2026-10-01T09:00:00Z","config":{"user.incus-spawn.static-ip":"127.0.0.1"}}]
-                        """);
+                        [{"name":"%s","created_at":"2026-10-01T09:00:00Z","config":{"user.incus-spawn.static-ip":"127.0.0.1"}}]
+                        """.formatted(name));
             }
         });
         registry.refresh();
         proxy.useInstanceRegistry(registry);
-        Supplier<dev.incusspawn.proxy.ProxyActivity.Traffic> traffic = () -> {
+        return () -> {
             var known = registry.incarnations();
-            return proxy.apiActivity.snapshot(known.byName(), known.view()).of("ws-box").traffic();
+            return proxy.apiActivity.snapshot(known.byName(), known.view()).of(name).traffic();
         };
+    }
+
+    @Test
+    void anOpenWebSocketIsInFlightAndCountsItsFramesOnceClosed() throws Exception {
+        // #935: an instance holding a socket open is working, whatever it last sent. Only this
+        // test's socket comes from the instance: another's late close is unattributed
+        var traffic = trafficOfNewCaller("ws-box");
         try {
             var client = createClient();
             var echo = new CompletableFuture<String>();
@@ -557,6 +562,7 @@ class WebSocketProxyTest {
         var origStderr = System.err;
         var captureErr = new java.io.PrintStream(stderrCapture);
 
+        var traffic = trafficOfNewCaller("close-box");
         var closed = new CompletableFuture<Void>();
         var ws = connect(client, connectOptions("/v1/close-quiet-test"),
                 socket -> socket.closeHandler(v -> closed.complete(null)));
@@ -565,9 +571,8 @@ class WebSocketProxyTest {
         try {
             await(onClient(() -> ws.writeTextMessage("close-with-4008")));
             closed.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            // Wait for any async exception handlers on the server event loop
-            // to fire while stderr is still captured.
-            Thread.sleep(500);
+            // The proxy's side of the connection ended too, which its exception handler comes before
+            Eventually.await("the proxy to end the connection", () -> traffic.get().total().inFlight() == 0);
         } finally {
             System.setErr(origStderr);
         }

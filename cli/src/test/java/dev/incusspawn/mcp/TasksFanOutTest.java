@@ -3,16 +3,15 @@ package dev.incusspawn.mcp;
 import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -44,7 +43,8 @@ class TasksFanOutTest {
         var running = new AtomicInteger();
         var asked = new AtomicInteger();
         var release = new CountDownLatch(1);
-        var fanOut = Thread.ofVirtual().start(() -> Tasks.forEachInstance(instances, (instance, value) -> {
+        var slots = new Semaphore(Tasks.MAX_CONCURRENT_PROBES);
+        var fanOut = Thread.ofVirtual().start(() -> Tasks.forEachInstance(instances, slots, (instance, value) -> {
             running.incrementAndGet();
             try {
                 release.await(10, TimeUnit.SECONDS);
@@ -55,10 +55,9 @@ class TasksFanOutTest {
             asked.incrementAndGet();
         }));
         try {
-            Eventually.await("the first probes to start", () -> running.get() >= Tasks.MAX_CONCURRENT_PROBES);
-            // pause is the test: with no cap, every instance's probe would be running by now
-            assertFalse(Eventually.holdsWithin(Duration.ofMillis(200), () -> running.get() > Tasks.MAX_CONCURRENT_PROBES),
-                    "at most " + Tasks.MAX_CONCURRENT_PROBES + " at once");
+            Eventually.await("every instance to be asked or wait for its turn",
+                    () -> running.get() + slots.getQueueLength() == instances.size());
+            assertEquals(Tasks.MAX_CONCURRENT_PROBES, running.get(), "that many at once, and no more");
         } finally {
             release.countDown();
             fanOut.join();

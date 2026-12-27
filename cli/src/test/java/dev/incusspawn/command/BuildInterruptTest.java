@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -52,7 +53,8 @@ class BuildInterruptTest {
         while (warning != null && !warning.contains("Press Ctrl+C again"));
         assertTrue(warning != null, "no warning after the first Ctrl+C");
         assertEquals("", out.readLine()); // the blank line that ends a warning
-        assertFalse(build.waitFor(500, TimeUnit.MILLISECONDS), "one Ctrl+C ended the build");
+        build.outputWriter().append("still building?\n").flush();
+        assertEquals("still building", out.readLine(), "one Ctrl+C ended the build");
 
         interrupt();
         assertTrue(build.waitFor(20, TimeUnit.SECONDS), "a second Ctrl+C did not end the build");
@@ -150,7 +152,29 @@ class BuildInterruptTest {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println("Build interrupted")));
             try (var ignored = BuildInterrupt.install(() -> true)) {
                 System.out.println("building");
+                System.in.read(); // asked once the first Ctrl+C was answered
+                awaitSigintHandled();
+                System.out.println("still building");
                 Thread.sleep(60_000);
+            }
+        }
+
+        /**
+         * Returns once no SIGINT is left to act on, one its handler raised again included. The JVM gives each
+         * signal a thread, starting a pending SIGINT's before a SIGTERM's. One that ends this process never ends.
+         */
+        private static void awaitSigintHandled() throws Exception {
+            joinSigintHandlers();
+            var later = new CountDownLatch(1);
+            Signal.handle(new Signal("TERM"), signal -> later.countDown());
+            Signal.raise(new Signal("TERM"));
+            later.await();
+            joinSigintHandlers();
+        }
+
+        private static void joinSigintHandlers() throws Exception {
+            for (var thread : Thread.getAllStackTraces().keySet()) {
+                if (thread.getName().equals("SIGINT handler")) thread.join();
             }
         }
     }

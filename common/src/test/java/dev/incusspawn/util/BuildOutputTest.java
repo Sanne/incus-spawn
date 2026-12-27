@@ -381,7 +381,9 @@ class BuildOutputTest {
         BuildOutput.stepStart("Installing foo");
         System.err.println("    ⚠ careful");
         var afterWarning = text().length();
-        Thread.sleep(250); // several spinner ticks
+        var terminal = (TerminalOutput) BuildOutput.terminal();
+        assertFalse(terminal.isSpinning(), "the spinner still ticks for a line that is behind other output");
+        terminal.ticker.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS); // a tick already under way has ended
         assertEquals(afterWarning, text().length(), "the spinner must not draw over later output");
         BuildOutput.stepDone();
         assertEquals(List.of("    … Installing foo", "    ⚠ careful", "    ✓ Installing foo"), lastLines());

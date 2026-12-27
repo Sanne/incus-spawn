@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.MavenMirrors;
 import dev.incusspawn.config.MavenRepositories;
+import dev.incusspawn.util.Eventually;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -56,6 +58,7 @@ class MavenMirrorProxyTest {
     static int mirrorPort;
     static HttpClient client;
     static MitmProxy proxy;
+    static final AdvancingClock CLOCK = new AdvancingClock();
     /** "METHOD path" of every request each server received, and the mirror's Authorization headers. */
     static final List<String> atCentral = new CopyOnWriteArrayList<>();
     static final List<String> atMirror = new CopyOnWriteArrayList<>();
@@ -122,6 +125,7 @@ class MavenMirrorProxyTest {
 
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load());
         proxy.upstream.upstreamTrustAll = true;
+        proxy.upstream.clock = CLOCK;
         ContainerTls.startInBackground(proxy);
         client = vertx.createHttpClient(new HttpClientOptions()
                 .setSsl(true).setTrustAll(true).setVerifyHost(false).setKeepAlive(false));
@@ -259,6 +263,7 @@ class MavenMirrorProxyTest {
         var second = new java.util.concurrent.CompletableFuture<Answer>();
         synchronized (VerifiedArtifactStore.lockFor(copy())) {
             assertEquals(new Answer(200, CONTENT), get());
+            CLOCK.forget();
             var asking = new Thread(() -> {
                 try {
                     second.complete(get());
@@ -268,7 +273,8 @@ class MavenMirrorProxyTest {
             });
             asking.setDaemon(true);
             asking.start();
-            Thread.sleep(500);
+            Eventually.await("the second request to wait", () -> CLOCK.waits(
+                    Duration.ofMillis(ArtifactCacheHandler.CLIENT_READ_TIMEOUT_MILLIS / 2)));
             assertFalse(second.isDone(), "the second request waits for the first one's commit");
         }
         assertEquals(new Answer(200, CONTENT), second.get(20, TimeUnit.SECONDS));

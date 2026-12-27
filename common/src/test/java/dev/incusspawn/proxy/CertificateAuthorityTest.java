@@ -6,6 +6,8 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.HostLockWaiter;
 import dev.incusspawn.util.MacKeychainTrust;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -796,8 +798,8 @@ class CertificateAuthorityTest {
     void concurrentReconcilesCannotKeepARemovedAnchor() throws Exception {
         // #1381: A reconciles to a set with X, B (after X is removed) to one without. Unserialized,
         // both clean before either writes, so A's X survives B's set and B stamps its set as held:
-        // every later use skips the repair. A's guest exec waits up to 300 ms for B to clean,
-        // which B can only do if nothing holds it off.
+        // every later use skips the repair. A's guest exec waits until B is held off by the lock,
+        // or has cleaned because nothing held it off.
         propagateHostAnchors();
         var ca = CertificateAuthority.loadOrCreate();
         var x = selfSigned("corp root x");
@@ -816,7 +818,8 @@ class CertificateAuthorityTest {
             guest.clear();
             if (Thread.currentThread() == a[0]) {
                 aCleaned.countDown();
-                bCleaned.await(300, TimeUnit.MILLISECONDS);
+                Eventually.await("B to queue on the lock or clean", () -> bCleaned.getCount() == 0
+                        || HostLockWaiter.isWaiting(CertificateAuthority.trustLockFile("dev-1")));
             } else {
                 bCleaned.countDown();
                 aDone.await(5, TimeUnit.SECONDS);

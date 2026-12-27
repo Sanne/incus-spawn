@@ -7,6 +7,7 @@ import dev.incusspawn.tailscale.TailscaleCertificate;
 import dev.incusspawn.tailscale.TailscaleClient;
 import dev.incusspawn.tailscale.TailscaleStatus;
 import dev.incusspawn.tailscale.TailscaleUnavailable;
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -668,7 +669,8 @@ class RexTailscaleBridgeTest {
         closing.add(two);
         two.getOutputStream().write(1);
         two.getOutputStream().flush();
-        assertFalse(second.await(300, TimeUnit.MILLISECONDS), "the second waits while the first is relayed");
+        Eventually.await("the second to wait", bridge::connectionWaits);
+        assertEquals(1, second.getCount(), "the second waits while the first is relayed");
         one.close();
         assertTrue(second.await(5, TimeUnit.SECONDS), "and is relayed once the first ends");
     }

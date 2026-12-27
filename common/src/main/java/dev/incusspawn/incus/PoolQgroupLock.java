@@ -4,6 +4,7 @@ import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.HostLock;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
@@ -76,9 +77,13 @@ public final class PoolQgroupLock {
         }
     }
 
+    static Path lockFile(String pool) {
+        return Environment.lockDir().resolve("btrfs-pool").resolve(pool + ".lock");
+    }
+
     private static void hold(String pool, Duration timeout, boolean say, CompletableFuture<Void> taken,
                              CountDownLatch released) {
-        try (var lock = HostLock.acquireOrDegrade(Environment.lockDir().resolve("btrfs-pool").resolve(pool + ".lock"),
+        try (var lock = HostLock.acquireOrDegrade(lockFile(pool),
                 "deleting from the btrfs pool", say ? ClientLog::warn : s -> {}, ClientLog::warn, timeout)) {
             taken.complete(null);
             released.await();

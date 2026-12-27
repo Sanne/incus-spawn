@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.HostLockWaiter;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.InstanceName;
@@ -114,7 +115,6 @@ class CredentialProofLifecycleTest {
         var daemon = new FakeIncusDaemon().container("box", config);
         var entered = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
-        var resetAttempted = new CountDownLatch(1);
         var acknowledged = new CountDownLatch(1);
         var delivery = CompletableFuture.runAsync(() -> InstanceLifecycle.withCurrentProofs(daemon.client(), "box", planned, current -> {
             entered.countDown();
@@ -126,14 +126,13 @@ class CredentialProofLifecycleTest {
         try {
             assertTrue(entered.await(10, TimeUnit.SECONDS));
             reset = CompletableFuture.runAsync(() -> {
-                resetAttempted.countDown();
                 CredentialProofReset.reset(daemon.client(), "box", (name, generation, hash) -> {
                     acknowledged.countDown();
                     return true;
                 });
             });
-            assertTrue(resetAttempted.await(10, TimeUnit.SECONDS));
-            assertFalse(acknowledged.await(150, TimeUnit.MILLISECONDS), "reset must not overtake delivery");
+            HostLockWaiter.await(CredentialProof.lockFile("box"));
+            assertEquals(1, acknowledged.getCount(), "reset must not overtake delivery");
         } finally {
             finish.countDown();
             delivery.get(10, TimeUnit.SECONDS);

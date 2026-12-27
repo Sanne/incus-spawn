@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class UninstallScriptTest {
 
+    private static final int SIGKILL = 9;
     private static final Path SCRIPT = Path.of("../uninstall.sh").toAbsolutePath();
 
     @TempDir
@@ -615,10 +616,11 @@ class UninstallScriptTest {
                 if (proxies.contains(entry.getKey())) {
                     assertTrue(process.waitFor(10, TimeUnit.SECONDS), entry.getKey() + " still runs:\n" + result.output());
                 } else {
-                    // Long enough for a SIGTERM sent before the script ended to have taken effect
-                    assertFalse(process.waitFor(300, TimeUnit.MILLISECONDS), entry.getKey() + " was ended:\n" + result.output());
                     assertEquals(process != client,
                             result.output().contains("did not stop process " + process.pid() + ","), result.output());
+                    // The kernel ends each at its first deadly signal, so the exit code says whether the script sent one
+                    process.destroyForcibly();
+                    assertEquals(128 + SIGKILL, process.waitFor(), entry.getKey() + " was ended:\n" + result.output());
                 }
             }
         } finally {
@@ -642,7 +644,10 @@ class UninstallScriptTest {
     }
 
     private static Process standIn(String... command) throws IOException {
-        var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
+        // Ended by a SIGTERM at once, as other programs are, not by a handler of the JVM's
+        builder.environment().merge("JAVA_TOOL_OPTIONS", "-Xrs", (set, xrs) -> set + " " + xrs);
+        var process = builder.start();
         // Its first byte: java has replaced the forked child, so its command line is its own
         if (process.getInputStream().read() < 0) throw new IOException("did not start: " + List.of(command));
         return process;
