@@ -878,8 +878,9 @@ class ZmxSocketForwardTest {
         socket(sessionTarget());
         ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
         var inode = inodeOf(ownLink("isx"));
+        // Long ago, so any write would show
+        Files.setLastModifiedTime(dirs.linksDir(NAME), java.nio.file.attribute.FileTime.fromMillis(1_000_000_000_000L));
         var changed = Files.getLastModifiedTime(dirs.linksDir(NAME));
-        Thread.sleep(20); // pause is the test: past the timestamp granularity, so a write would show
 
         ZmxSocketForward.ensureSymlink(InstanceName.of(NAME), dirs, RecordingOutput.FAIL_ON_WARN);
 
