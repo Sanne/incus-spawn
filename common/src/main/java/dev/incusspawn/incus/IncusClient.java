@@ -185,12 +185,8 @@ public class IncusClient {
         return IncusApi.tryConnect() != null;
     }
 
-    /**
-     * Probe the daemon and return its version string, or "unknown" if unreachable.
-     * Used for informational display (isx version, proxy status). Static so it can
-     * be called at class-init time from Environment.java.
-     */
-    private static volatile JqValue cachedDaemonMetadata;
+    /** The daemon's {@code /1.0} metadata once it answered; a daemon that did not is asked again. Tests clear it. */
+    static volatile JqValue cachedDaemonMetadata;
 
     /**
      * The last connection {@link IncusApi#tryConnect} made: its {@code /1.0} bytes stay unparsed
@@ -228,6 +224,7 @@ public class IncusClient {
         return null;
     }
 
+    /** The daemon's version for display (isx version, the TUI's About), or "unknown" while it cannot be asked. */
     public static String daemonVersion() {
         var metadata = daemonMetadata();
         if (metadata == null) return "unknown";

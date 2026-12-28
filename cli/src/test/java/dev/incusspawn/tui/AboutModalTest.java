@@ -3,10 +3,12 @@ package dev.incusspawn.tui;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import java.util.List;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /** The F1 dialog on its own, with fixed versions in place of this build's and the host's. */
 class AboutModalTest {
@@ -18,13 +20,17 @@ class AboutModalTest {
     }
 
     private static AboutModal dialog(boolean macOS) {
+        return dialog(macOS, "6.0", () -> "Linux 6.1");
+    }
+
+    private static AboutModal dialog(boolean macOS, String server, Supplier<String> kernel) {
         return new AboutModal(new ModalRenderer(THEME), THEME, new AboutModal.Source() {
             @Override public String version() { return "1.2.3"; }
             @Override public String gitSha() { return "0000000"; }
             @Override public String incusClient() { return "REST API"; }
-            @Override public String incusServer() { return "6.0"; }
+            @Override public String incusServer() { return server; }
             @Override public String runtime() { return "Java 25"; }
-            @Override public String kernelInfo() { return "Linux 6.1"; }
+            @Override public String kernelInfo() { return kernel.get(); }
             @Override public boolean isMacOS() { return macOS; }
         });
     }
@@ -43,6 +49,14 @@ class AboutModalTest {
     void rendersTheTop() {
         var dialog = dialog();
         TuiSnapshot.assertMatches("about-modal-80x24", TuiSnapshot.render(80, 24, f -> dialog.render(f, f.area())));
+    }
+
+    /** Drawing waits for each question to Incus, seconds long when its socket is silent. */
+    @Test
+    void anIncusThatGaveNoVersionIsNotAskedForItsKernel() {
+        var dialog = dialog(false, "unknown", () -> fail("asked a second time"));
+        var text = TuiSnapshot.toText(TuiSnapshot.render(80, 24, f -> dialog.render(f, f.area())));
+        assertTrue(text.contains("server unknown"), text);
     }
 
     /** Every shortcut, with the digits that stand in for the F-keys and how to get Alt on macOS (#1824). */

@@ -122,6 +122,7 @@ final class AboutModal {
     private List<Line> contentLines() {
         if (cachedLines != null) return cachedLines;
         var info = source;
+        var server = info.incusServer();
         var lines = new ArrayList<>(List.of(
                 Line.from(List.of(
                         Span.styled("incus-spawn", Style.EMPTY.bold().fg(modal.accent()).bg(modal.bg())),
@@ -129,11 +130,12 @@ final class AboutModal {
                         Span.styled(info.version(), Style.EMPTY.fg(theme.statusSuccess()).bg(modal.bg())))),
                 Line.styled("Commit " + info.gitSha(),
                         Style.EMPTY.fg(theme.textDim()).bg(modal.bg())),
-                Line.styled("Incus  client " + info.incusClient() + ", server " + info.incusServer(),
+                Line.styled("Incus  client " + info.incusClient() + ", server " + server,
                         Style.EMPTY.fg(theme.textDim()).bg(modal.bg())),
                 Line.styled(info.runtime(),
                         Style.EMPTY.fg(theme.textDim()).bg(modal.bg()))));
-        var kernelInfo = info.kernelInfo();
+        // An Incus that just gave no version is not asked again: this is the UI thread, and a silent socket takes seconds
+        var kernelInfo = "unknown".equals(server) ? "" : info.kernelInfo();
         if (!kernelInfo.isEmpty()) {
             var kernelLabel = source.isMacOS() ? "VM     " : "Host   ";
             lines.add(Line.styled(kernelLabel + kernelInfo,
