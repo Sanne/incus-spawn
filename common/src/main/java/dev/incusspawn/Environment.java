@@ -427,18 +427,12 @@ public final class Environment {
         );
     }
 
-    private static volatile String incusServer;
-
     public static String incusClient() {
         return "REST API";
     }
 
     public static String incusServer() {
-        var cached = incusServer;
-        if (cached != null) return cached;
-        cached = dev.incusspawn.incus.IncusClient.daemonVersion();
-        incusServer = cached;
-        return cached;
+        return dev.incusspawn.incus.IncusClient.daemonVersion();
     }
 
     public static String kernelInfo() {
