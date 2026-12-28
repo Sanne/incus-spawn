@@ -2,8 +2,9 @@
 # Riding out another service's outage in CI (#3795). GitHub has answered release downloads with
 # 503 and 504 and let connections time out for most of an hour (#2042), and Fedora's mirror list
 # has given dnf no usable URL (#3652), failing jobs no change caused.
-# Neither helper weakens what it guards: a rerun verifies its download as the first run did,
-# and the reachability check still needs a reply to arrive through the host's firewall.
+# No helper weakens what it guards: a rerun verifies its download as the first run did, a pinned
+# file is checked against its SHA-256 whether it was cached or downloaded, and the reachability check
+# still needs a reply to arrive through the host's firewall.
 #
 # Sourced for its functions, or run as `net-retry.sh <function> <args...>`.
 
@@ -86,6 +87,36 @@ outage_entry() {
     return 1
 }
 
+# Not sha256sum -c --status: macOS's sha256sum has no --status, and unit-tests-macos runs this too.
+sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+# fetch_pinned <url> <sha256> <file>: leaves the pinned download in <file>, which CI keeps in the
+# Actions cache. A file already there that matches the pin is used as it is, with no request. A
+# download takes the name only once it matches, so no other content is ever cached. curl's backoff
+# is about four minutes of pauses, with no new attempt after ten. A transfer ends for being stalled,
+# under 10 kB/s for a minute, never for its length: a VM image is over ten times gitleaks' size.
+fetch_pinned() {
+    local url=$1 sha=$2 file=$3
+    if [ -f "$file" ]; then
+        if [ "$(sha256_of "$file")" = "$sha" ]; then
+            echo "net-retry: using the cached ${file##*/}"
+            return 0
+        fi
+        echo "::warning::net-retry: the cached ${file##*/} does not match its pinned SHA-256; downloading it again"
+        rm -f "$file"
+    fi
+    mkdir -p "$(dirname "$file")"
+    echo "net-retry: downloading $url"
+    curl -sSfL --retry 8 --retry-all-errors --retry-max-time 600 --connect-timeout 30 \
+        --speed-limit 10000 --speed-time 60 -o "$file.part" "$url" || return
+    if [ "$(sha256_of "$file.part")" != "$sha" ]; then
+        rm -f "$file.part"
+        echo "::error::net-retry: $url does not match its pinned SHA-256 $sha"
+        return 1
+    fi
+    mv "$file.part" "$file"
+}
+
 # Any HTTP status from any of the URLs proves a reply came back through the host's firewall.
 # Each round asks every URL, so github.com being down does not read as the host blocking
 # HTTPS, and says which it was; only when none answers in any round does the check fail.
@@ -113,7 +144,7 @@ https_reply_from_any() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail
     case "${1:-}" in
-        retry_download_outage|https_reply_from_any) "$@" ;;
-        *) echo "usage: $0 retry_download_outage <command...> | https_reply_from_any <url...>" >&2; exit 2 ;;
+        retry_download_outage|fetch_pinned|https_reply_from_any) "$@" ;;
+        *) echo "usage: $0 retry_download_outage <command...> | fetch_pinned <url> <sha256> <file> | https_reply_from_any <url...>" >&2; exit 2 ;;
     esac
 fi

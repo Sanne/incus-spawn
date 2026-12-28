@@ -51,6 +51,9 @@ set -uo pipefail
 #   BOOT_DEADLINE      seconds to wait for ISX READY (default 120).
 #   VSOCK_BRIDGE       path of isx-vsock-bridge (launcher/, #2031), to bridge the vsock ports with
 #                      the relay isx-vm ships. Default: socat.
+#   BASE_IMAGE         tpl-minimal's base image as isx's download cache names it, from
+#                      .github/scripts/base-image.sh, for the build to use after checking it
+#                      against its pin. Default: the build downloads it.
 #   KEEP_LOGS          directory to copy the console, proxy, DNS and build logs and the build
 #                      failure reports into.
 #   STALL_AFTER        seconds into the tpl-macos-role build at which the guest's state is written
@@ -212,6 +215,10 @@ incus_() { as_user timeout 120 incus "$@" < /dev/null; }
 
 echo "-- Stand-ins for isx-vm's NAT, macOS's leases and Keychain, and GitHub --"
 mkdir -p "$WORK/bin" "$WORK/echo" "$STATE" "$CONFIG"
+if [ -n "${BASE_IMAGE:-}" ]; then
+    mkdir -p "$HOME_DIR/.cache/incus-spawn/downloads"
+    cp "$BASE_IMAGE" "$HOME_DIR/.cache/incus-spawn/downloads/"
+fi
 chown -R "$RUN_AS" "$WORK"
 # user.home is what isx reads, and Java takes it from the password database, not $HOME.
 for pair in "isx:$CLI_JAR" "isx-proxy:$PROXY_JAR"; do

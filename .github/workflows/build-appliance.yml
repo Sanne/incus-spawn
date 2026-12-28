@@ -72,6 +72,7 @@ jobs:
           [ -n "$ver" ] && [ -n "$sha" ] || { echo "::error::KERNEL_VERSION or KERNEL_SHA256 not found in build-kernel.sh"; exit 1; }
 
       - name: Restore cached kernel source
+        id: kernel_cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -91,8 +92,9 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
 
+      # Only main saves: every branch reads main's entry, and a pull request's own is a copy of it
       - name: Cache kernel source
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.kernel_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/kernel-cache/
@@ -187,6 +189,7 @@ jobs:
           [ -n "$ver" ] && [ -n "$sha" ] || { echo "::error::KERNEL_VERSION or KERNEL_SHA256 not found in build-kernel.sh"; exit 1; }
 
       - name: Restore cached kernel source
+        id: kernel_cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -208,8 +211,9 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
 
+      # Only main saves: every branch reads main's entry, and a pull request's own is a copy of it
       - name: Cache kernel source
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.kernel_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/kernel-cache/

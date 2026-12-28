@@ -63,9 +63,9 @@ jobs:
           java-version: '25'
           distribution: 'graalvm'
 
-      - name: Cache Maven dependencies
+      - name: Restore Maven dependencies
         id: maven-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
           key: macos-maven-native-keychain-smoke-${{ hashFiles('**/pom.xml') }}
@@ -86,3 +86,12 @@ jobs:
         run: .github/scripts/mvn-ci.sh '${{ steps.maven-cache.outputs.cache-hit }}' -B -ntp -pl common test -Dtest=KeychainTrustMacTest
         env:
           ISX_TEST_MUTATE_SYSTEM_KEYCHAIN: '1'
+
+      # Only main saves, on its weekly run: a pull request's own entry is about 90 MB that no other
+      # branch reads. After a change of the poms, runs start from main's older entry until then.
+      - name: Cache Maven dependencies
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}

@@ -89,7 +89,8 @@ class MavenCiScriptTest {
                 var jobs = JqYaml.parse(Files.readString(file)).path("jobs");
                 for (var name : jobs.asMap().keySet()) {
                     var steps = jobs.path(name).path("steps").asList();
-                    var cache = steps.stream().filter(s -> s.pathText("uses", "").startsWith("actions/cache@")
+                    var cache = steps.stream().filter(s -> (s.pathText("uses", "").startsWith("actions/cache@")
+                            || s.pathText("uses", "").startsWith("actions/cache/restore@"))
                             && s.path("with").pathText("path", "").equals("~/.m2/repository")).findFirst();
                     if (cache.isEmpty()) {
                         continue;
@@ -105,6 +106,14 @@ class MavenCiScriptTest {
                             where + ": no restore key of its own");
                     var id = cache.get().pathText("id", "");
                     assertFalse(id.isEmpty(), where + ": the cache step has no id");
+                    // A job that only restores must save too, or it would build online on every run (#3795)
+                    if (cache.get().pathText("uses", "").startsWith("actions/cache/restore@")) {
+                        var save = steps.getLast();
+                        assertTrue(save.pathText("uses", "").startsWith("actions/cache/save@"),
+                                where + ": its cache is not saved after everything that downloads");
+                        assertEquals(with.pathText("path", ""), save.path("with").pathText("path", ""), where);
+                        assertEquals("${{ steps." + id + ".outputs.cache-primary-key }}", save.path("with").pathText("key", ""), where);
+                    }
                     var maven = steps.stream().map(s -> s.pathText("run", "")).filter(r -> r.contains("mvn")).toList();
                     assertFalse(maven.isEmpty(), where);
                     for (var run : maven) {

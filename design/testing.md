@@ -131,7 +131,7 @@ That stays in the harness: `isx init`'s own apt on a user's host is unchanged.
 **An outage of a download service is ridden out, never skipped.**
 For most of an hour GitHub answered release downloads with 503s and 504s and let connections time out, failing the gitleaks install, isx's base-image download and host-distro's HTTPS check on `main` and on unrelated PRs (#2042).
 isx's own `DownloadCache` retries a transient failure for about four minutes, which suits a user but not an outage that long.
-So `allowlist-test` downloads gitleaks with `curl --retry 8 --retry-all-errors`, about four minutes of backoff, and `sha256sum -c` still decides.
+So `allowlist-test` downloads gitleaks through `net-retry.sh`'s `fetch_pinned`, which gives `curl` about four minutes of backoff and keeps only a file that matches its pinned SHA-256.
 Fedora's mirror list has given dnf no usable URL as well, in a build and in an instance (#3652).
 So every CI build of a template runs through `.github/scripts/net-retry.sh`'s `retry_download_outage`, which runs it again after growing pauses only when an outage is the error that ended it.
 What counts as an outage is one list in that script, `NET_RETRY_OUTAGES`: each message with its pauses, so the next service to fail is a new entry there and no new helper (#3795).
@@ -145,7 +145,23 @@ An outage longer than the pauses still fails the job, only later.
 No gate looks for downloads that bypass the list: one fails visibly in CI, so the rule in `.claude/rules/ci.md` is enough.
 host-distro's check that an HTTPS reply comes back through the host's firewall asks github.com, Cloudflare and Fedora's mirror in three rounds (`https_reply_from_any`).
 Any status from any of them passes, since a reply from any host proves the firewall passes it, and the log names which one answered when github.com did not.
-`NetRetryScriptTest` drives both against stand-in commands, and checks the workflows and scripts call them.
+`NetRetryScriptTest` drives them against stand-in commands, and checks the workflows and scripts call them.
+
+**A pinned download is cached as published, and only `main` saves it.**
+A retry gives up after about a quarter of an hour at most, and GitHub's outage lasted about an hour, which only a copy CI already has gets a job through (#3795).
+So the Actions cache also holds isx's base images and the gitleaks archive, each under a key that is its SHA-256, so a bump starts a new entry.
+A base image is restored into isx's own download cache, where a build hashes it against its pin before using it and downloads it when the two differ, so CI needs no switch in isx.
+`.github/scripts/base-image.sh` prints that file's name, and `BaseImageCacheScriptTest` compares it with `DownloadCache`'s: were they to differ, every job would still pass by downloading.
+`isx-integration-tests-native` saves the container and VM images of x86_64, `test-vm-kernel.yml` the VM images it boots, and `host-distro` and `macos-role` only restore, handing the file to the isx they test.
+Only `main` saves these, the kernel source and `macos-keychain-trust.yml`'s Maven repository, as for GraalVM and Swift.
+Every branch reads `main`'s entries, while pull requests' own copies of the last two had taken about 2.6 GB of the repository's quota.
+What this gives up is a cached copy on a pull request that changes a pin: each of its runs downloads the file until `main` has saved it.
+GitHub also drops an entry that no run has read for a week.
+`main` reads the kernel source only when it rebuilds the appliance or runs `test-vm-kernel.yml`, and the aarch64 VM image only in that workflow, which runs when its paths change.
+So after a quiet week a pull request that needs one of them downloads it on each run.
+A pull request that changes a pom likewise starts the Keychain job from `main`'s older repository, until `main`'s weekly run.
+apt and dnf packages are not cached, since what failed there was an index or a mirror list, and a cached index names packages the mirrors have dropped.
+A release downloads its GraalVM and Maven dependencies itself.
 
 **A guest's dnf without a usable mirror is run again.**
 dnf inside an instance has failed with `Usable URL not found` for the metalink of Fedora's `updates` repository, in three runs on one day, and the next dnf in the same guest succeeded (#3652).
