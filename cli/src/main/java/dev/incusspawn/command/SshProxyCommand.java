@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -115,13 +116,13 @@ public class SshProxyCommand extends BaseCommand {
             // Every connection runs this, git and scp included: one already up with this boot's secret,
             // which no isx process is starting or stopping, is used as it is. One Incus restored running
             // after a host reboot has an empty /run/isx, so it is prepared like a stopped one
-            var running = "Running".equalsIgnoreCase(read.path("status").asText(""));
+            var running = InstanceStatus.isRunning(read);
             if (running && !locks.isHeldByOther(instance) && InstanceLifecycle.readyForThisBoot(read)) return true;
             // Running but held: a start delivering its proofs, or a stop. Waiting out a stop must not
             // undo it, so an instance that was up when this connection came and is down once it may
             // act is refused, never started again.
             InstanceStart.start(incus, locks, InstanceName.of(instance), BuildOutput.bound(), !running ? preparer : (i, n, out) -> {
-                if (!"Running".equalsIgnoreCase(i.getInstanceStatus(n.value()))) {
+                if (!InstanceStatus.isRunning(i.getInstanceStatus(n.value()))) {
                     throw new InstancePrep.Refused("'" + n + "' was stopped while this connection waited for it.", false);
                 }
                 preparer.prepare(i, n, out);
@@ -142,7 +143,7 @@ public class SshProxyCommand extends BaseCommand {
      */
     private static boolean readyForThisBoot(IncusClient incus, InstanceName name) {
         var read = incus.instanceMetadataOrThrow(name.value());
-        return read != null && "Running".equalsIgnoreCase(read.path("status").asText(""))
+        return InstanceStatus.isRunning(read)
                 && InstanceLifecycle.readyForThisBoot(read);
     }
 
@@ -208,7 +209,7 @@ public class SshProxyCommand extends BaseCommand {
                 BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
                 return false;
             }
-            if (!"Running".equalsIgnoreCase(status)) {
+            if (!InstanceStatus.isRunning(status)) {
                 BuildOutput.error(format("'%s' is not running: its status is %s.", shown, line(status)),
                         format("Start it with 'isx start %s', then connect again.", shown));
                 return false;

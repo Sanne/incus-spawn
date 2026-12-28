@@ -11,6 +11,7 @@ import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
@@ -720,7 +721,7 @@ public final class InstanceNetwork {
                                 format("Once it is resumed and stopped, 'isx shell %s' moves it.", name));
                         continue;
                     }
-                    var running = "Running".equalsIgnoreCase(status);
+                    var running = InstanceStatus.isRunning(status);
                     if (running) {
                         output.warn(format("Stopping %s to move it onto the bridge's new subnet.", name),
                                 "It is started again once it is moved.");

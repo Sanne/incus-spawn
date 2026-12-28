@@ -38,7 +38,7 @@ public final class IncusDiagnostics {
     /** The first running instance, which every read below runs in, or null when none runs. */
     private String firstRunning() {
         return incus.list().stream()
-                .filter(i -> "Running".equals(i.get("status")))
+                .filter(i -> InstanceStatus.isRunning(i.get("status")))
                 .map(i -> i.get("name"))
                 .findFirst().orElse(null);
     }
@@ -294,7 +294,7 @@ public final class IncusDiagnostics {
 
                 for (var instance : instancesJson.asList()) {
                     totalCount++;
-                    if ("Running".equals(instance.pathText("status", ""))) {
+                    if (InstanceStatus.isRunning(instance)) {
                         var name = instance.pathText("name", "");
                         var memUsage = Jjq.longOr(instance.getField("state").getField("memory").getField("usage"), 0);
                         runningInstances.add(Map.of("name", name, "memory", memUsage));

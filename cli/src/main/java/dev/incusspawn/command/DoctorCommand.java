@@ -24,6 +24,7 @@ import dev.incusspawn.incus.UfwCheck;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.LeftoverVm;
 import dev.incusspawn.incus.IncusDiagnostics;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.InstanceSubvolumes;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.DnfCacheDevice;
@@ -1710,7 +1711,7 @@ public class DoctorCommand extends BaseCommand {
 
             var instances = instanceList();
             long running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
+                    .filter(i -> InstanceStatus.isRunning(i.get("status")))
                     .count();
             int perContainer = IncusDiagnostics.INOTIFY_INSTANCES_PER_CONTAINER;
             long estimated = running * perContainer;
@@ -3171,7 +3172,7 @@ public class DoctorCommand extends BaseCommand {
             var incus = incus();
             var instances = instanceList();
             var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
+                    .filter(i -> InstanceStatus.isRunning(i.get("status")))
                     .toList();
 
             if (running.isEmpty()) {

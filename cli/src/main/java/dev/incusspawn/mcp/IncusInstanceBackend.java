@@ -14,6 +14,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.HostIntegration;
@@ -304,7 +305,7 @@ final class IncusInstanceBackend implements InstanceBackend {
                         incarnation.set(instance.path("created_at").asText(""));
                         lastUsed.set(instance.path("last_used_at").asText(""));
                         return session.equals(instance.path("config").path(Metadata.MCP_SESSION).asText(null))
-                                && "Running".equals(instance.path("status").asText());
+                                && InstanceStatus.isRunning(instance);
                     },
                     // Stamped first: stopped without it, the next sweep would destroy it as any stopped orphan.
                     () -> {

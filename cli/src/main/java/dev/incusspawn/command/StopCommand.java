@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.HostIntegration;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
@@ -69,7 +70,7 @@ public class StopCommand extends BaseCommand {
                         status.set(instance.path("status").asText(""));
                         incarnation.set(instance.path("created_at").asText(""));
                         lastUsed.set(instance.path("last_used_at").asText(""));
-                        return "Running".equals(status.get());
+                        return InstanceStatus.isRunning(status.get());
                         // A tool that would start it again is told first, under the mark (#2041)
                     }, () -> {
                         BuildOutput.stepStart("Shutting down instance");

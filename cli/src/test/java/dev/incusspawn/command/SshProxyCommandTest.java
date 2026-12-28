@@ -8,6 +8,8 @@ import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -440,10 +442,11 @@ class SshProxyCommandTest {
      * empty, so without its secret and proofs the agent in that shell got a 401. The connection
      * gives it them, once per boot, without starting anything (#1975).
      */
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"Running", "Ready"})
     @ExtendWith(IsolatedHome.class)
-    void withoutStartARunningBoxWhoseBootHasNoSecretIsGivenItOnce() {
-        var daemon = new FakeIncusDaemon().instance("box", "container", "Running", Map.of(
+    void withoutStartARunningBoxWhoseBootHasNoSecretIsGivenItOnce(String status) {
+        var daemon = new FakeIncusDaemon().instance("box", "container", status, Map.of(
                 Metadata.PARENT, "tpl-dev",
                 Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:"))
                 .lastUsedAt("box", "2026-11-03T16:33:00Z");

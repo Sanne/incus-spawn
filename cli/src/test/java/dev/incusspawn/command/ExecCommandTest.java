@@ -104,6 +104,16 @@ class ExecCommandTest {
         return argv.get(4);
     }
 
+    /** A guest that told Incus it is ready over /dev/incus still runs (#3878). */
+    @Test
+    void runsTheCommandInAReadyInstance() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Ready", Map.of()).execExit("make", 0);
+
+        assertEquals(0, run(command("dev", "make"), daemon, null, new ByteArrayOutputStream()));
+
+        script(daemon);
+    }
+
     @Test
     void runsTheCommandInTheWorkdirOfARunningInstanceAndPassesOnItsOutputAndExit() {
         var daemon = running(Map.of(Metadata.WORKDIR, "/home/agentuser/project"))

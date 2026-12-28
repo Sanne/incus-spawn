@@ -1,6 +1,8 @@
 package dev.incusspawn.proxy;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -304,25 +306,26 @@ class InstanceRegistryTest {
      * (#815). Listing order used to decide which one owned it, and the source's traffic could
      * then be spent on the copy's accounts. Only a running instance can hold the address.
      */
-    @Test
-    void aSharedAddressBelongsToTheOneRunningClaimant() {
+    @ParameterizedTest
+    @ValueSource(strings = {"Running", "Ready"})
+    void aSharedAddressBelongsToTheOneRunningClaimant(String status) {
         var parsed = InstanceRegistry.parse("""
                 [
-                  {"name":"dev-1","status":"Running","config":{
+                  {"name":"dev-1","status":"%s","config":{
                      "user.incus-spawn.static-ip":"10.0.0.5",
                      "user.incus-spawn.account.claude":"work"}},
                   {"name":"dev-2","status":"Stopped","config":{
                      "user.incus-spawn.static-ip":"10.0.0.5",
                      "user.incus-spawn.account.claude":"personal"}}
                 ]
-                """).byAddress();
+                """.formatted(status)).byAddress();
         assertEquals("dev-1", parsed.get("10.0.0.5").instanceName());
         assertEquals("work", parsed.get("10.0.0.5").accountsByNamespace().get("claude"));
     }
 
     @Test
     void aSharedAddressWithNoSingleRunningClaimantIsNobodys() {
-        for (var statuses : new String[][] {{"Stopped", "Stopped"}, {"Running", "Running"}}) {
+        for (var statuses : new String[][] {{"Stopped", "Stopped"}, {"Running", "Running"}, {"Ready", "Running"}}) {
             var parsed = InstanceRegistry.parse("""
                     [
                       {"name":"dev-1","status":"%s","config":{"user.incus-spawn.static-ip":"10.0.0.5"}},

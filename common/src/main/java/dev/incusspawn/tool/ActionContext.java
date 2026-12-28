@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.MachineType;
 
 import java.util.List;
@@ -26,7 +27,7 @@ public record ActionContext(
     public String networkMode() { return instance != null ? instance.networkMode : ""; }
 
     public boolean isRunning() {
-        return instance != null && "RUNNING".equalsIgnoreCase(instance.status);
+        return instance != null && InstanceStatus.isRunning(instance.status);
     }
 
     public record InstanceState(String ipv4, String status, String parent, String networkMode) {}

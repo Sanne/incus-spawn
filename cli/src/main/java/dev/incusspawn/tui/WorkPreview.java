@@ -219,7 +219,7 @@ final class WorkPreview {
      */
     private static String readAge(List<Line> out, Subject s, int width, TuiTheme theme) {
         var guest = s.reading().guestOf(s.instance());
-        if (guest.at() == null || "running".equalsIgnoreCase(s.instance().status())) return null;
+        if (guest.at() == null || Tui.isRunning(s.instance())) return null;
         var age = WorkTable.idleWords(Duration.between(guest.at(), s.now()));
         var started = dev.incusspawn.command.KeptReads.beforeLastStart(guest, s.instance());
         var stale = dev.incusspawn.command.KeptReads.mayHaveChanged(guest, s.instance());

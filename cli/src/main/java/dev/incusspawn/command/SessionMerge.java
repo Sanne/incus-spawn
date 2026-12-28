@@ -9,6 +9,7 @@ import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.util.HostFile;
@@ -301,7 +302,7 @@ public final class SessionMerge {
         public Step step(InstanceInfo instance, GuestRead guest) {
             var incarnation = OverviewCommand.incarnation(instance);
             if (incarnation.isEmpty()) return Step.NONE;
-            boolean running = "running".equalsIgnoreCase(instance.status());
+            boolean running = InstanceStatus.isRunning(instance.status());
             if (guest == null || guest.sessions().state() == AgentSessions.State.NOT_READ) {
                 // Not read: a stopped instance shows its last summary, with its age
                 if (running) return Step.NONE;

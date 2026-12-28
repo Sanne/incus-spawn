@@ -22,6 +22,7 @@ import dev.incusspawn.incus.CommandLog;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.PoolSpace;
 import dev.incusspawn.incus.IncusDiagnostics;
 import dev.incusspawn.Platform;
@@ -1801,7 +1802,7 @@ public class BuildCommand extends BaseCommand {
             if (limit < 0) return null;
             var instances = incus.list();
             long running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
+                    .filter(i -> InstanceStatus.isRunning(i.get("status")))
                     .count();
             // +1: the container that just died isn't Running anymore but was consuming inotify instances
             long estimatedUsage = (running + 1) * IncusDiagnostics.INOTIFY_INSTANCES_PER_CONTAINER;
@@ -2063,7 +2064,7 @@ public class BuildCommand extends BaseCommand {
         if (!created) return false;
         // Written by an exec, which a stopped instance refuses: that refusal was the only line
         // such a failure printed after its report (#2542). The status is the diagnostics' reading
-        if (!diagnosedStatus.isEmpty() && !"Running".equalsIgnoreCase(diagnosedStatus)) return true;
+        if (!diagnosedStatus.isEmpty() && !InstanceStatus.isRunning(diagnosedStatus)) return true;
         try {
             writeFailureInbox(incus, buildName, report);
             savedFailureSummary = true;

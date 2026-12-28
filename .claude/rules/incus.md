@@ -239,6 +239,9 @@ Callers use the `StartResult` enum to distinguish `LAUNCHED` (needs readiness wa
 Call `awaitReady()` (or the equivalent `waitUntilReady()` loop) for `LAUNCHED` within the lock scope so a concurrent `restart()` cannot kill the VM mid-boot.
 The `ALREADY_RUNNING` path does not probe Incus — that is `ensureRunning()`'s job, with its own recovery logic.
 
+**Ask `InstanceStatus.isRunning` whether an instance runs** (#3878), never compare its status with `Running`.
+A guest that sends `Ready` over `/dev/incus` still runs, and Incus then reports `Ready` as its status.
+
 **Instance readiness**: `IncusClient.waitForReady` is the only "wait until it answers exec" -- do not reintroduce a private copy (BuildCommand had one).
 Containers default to 30s, VMs to 120s; both are configurable via `ready-timeouts:` in config.yaml (`ReadyTimeoutsConfig`), taken from the config.yaml the flow already read (`IncusClient.readyTimeoutsFrom`) or read when first needed.
 Every caller passes the known `MachineType` (#953): builds pass `activeBuild.machineType()`, VM-only code passes `MachineType.VM`, and callers on existing instances pass `incus.machineType(name)`.
