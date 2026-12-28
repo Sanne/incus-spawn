@@ -205,6 +205,13 @@ public final class InstanceListing {
                     metadata);
         }
 
+        /** Whether its guest runs: Ready is a running guest that said so over /dev/incus. */
+        boolean running() { return isRunning(status); }
+
+        static boolean isRunning(String status) {
+            return "Running".equalsIgnoreCase(status) || "Ready".equalsIgnoreCase(status);
+        }
+
         /** The external tool that controls it ({@code isx branch --owner}, #1720), or null. */
         public String owner() { return stamp(Metadata.OWNER); }
 

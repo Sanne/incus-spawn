@@ -69,7 +69,12 @@ class OverviewCommandTest {
     }
 
     private String overview(String format) throws Exception {
+        return overview(format, null);
+    }
+
+    private String overview(String format, String status) throws Exception {
         var cmd = new OverviewCommand();
+        cmd.status = status;
         cmd.format = format;
         var read = log();
         cmd.eventLog = () -> read;
@@ -180,6 +185,17 @@ class OverviewCommandTest {
         assertFalse(kept.atStop(), "a live read, not the read before a stop");
         assertEquals("2026-11-03T12:00:00Z", kept.lastUsed(), "the start it was read in, as Incus gave it");
         assertNull(reads.get("gone", "2026-10-01T00:00:00Z"), "an instance the listing no longer holds was destroyed");
+    }
+
+    @Test
+    void aReadyInstanceIsKeptByTheRunningFilterAndReadAsRunning() throws Exception {
+        daemon.instance("ready", "container", "Ready", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE))
+                .createdAt("ready", DEV1);
+
+        var rows = overview("plain", "running").lines().toList();
+
+        var row = rows.stream().filter(r -> r.startsWith("ready\t")).findFirst().orElseThrow();
+        assertTrue(row.contains("\tunsaved\t"), "its guest is read: " + row);
     }
 
     @Test

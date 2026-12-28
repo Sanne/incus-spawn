@@ -153,7 +153,7 @@ public class OverviewCommand extends BaseCommand {
             var sessions = sessionsOf(instance);
             // A kept reading that may miss work (a later start, or a live read before a stop isx did not make): never untouched
             var guest = guestOf(instance);
-            boolean stale = !"running".equalsIgnoreCase(instance.status()) && KeptReads.mayHaveChanged(guest, instance);
+            boolean stale = !instance.running() && KeptReads.mayHaveChanged(guest, instance);
             var summary = AgentSessions.Summary.of(sessions, workOf(instance), effortOf(log, instance).any() || stale);
             var merge = merged.get(instance.name());
             return merge == null ? summary : summary.withMerged(merge, LocalDateTime.now(), sessions.otherAgents());
@@ -163,7 +163,7 @@ public class OverviewCommand extends BaseCommand {
         public GuestRead guestOf(InstanceInfo instance) {
             var read = guests.get(instance.name());
             if (read != null) return read;
-            return "running".equalsIgnoreCase(instance.status())
+            return instance.running()
                     ? GuestRead.unknown("not read since it started") : GuestRead.NOT_READ;
         }
 
@@ -243,7 +243,7 @@ public class OverviewCommand extends BaseCommand {
         var wanted = ListCommand.statusFilter(status);
         var instances = collectEntries(incus.listJsonConfig()).stream()
                 .filter(i -> !Metadata.TYPE_BASE.equals(i.type()))
-                .filter(i -> wanted == null || wanted.equalsIgnoreCase(i.status()))
+                .filter(i -> ListCommand.hasStatus(i, wanted))
                 .toList();
         var host = config.get();
         var summaries = cache.get();
@@ -329,7 +329,7 @@ public class OverviewCommand extends BaseCommand {
             record.put("merged_sessions", merge == null ? null : merge.sessions());
             record.put("merged_at", merge == null ? null : iso(merge.made(), zone));
             // A stopped instance's kept reading: when it was made, and whether the instance ran again after it
-            var kept = "running".equalsIgnoreCase(i.status()) ? null : reading.guestOf(i).at();
+            var kept = i.running() ? null : reading.guestOf(i).at();
             record.put("read_at", iso(kept, zone));
             record.put("read_before_last_start", kept == null ? null : KeptReads.beforeLastStart(reading.guestOf(i), i));
             record.put("read_at_stop", kept == null ? null : reading.guestOf(i).atStop());
@@ -377,7 +377,7 @@ public class OverviewCommand extends BaseCommand {
     static String workCell(Reading reading, InstanceInfo instance) {
         var guest = reading.guestOf(instance);
         var cell = guest.work().cell();
-        if (guest.at() == null || "running".equalsIgnoreCase(instance.status())) return cell;
+        if (guest.at() == null || instance.running()) return cell;
         return cell + ", read " + Metadata.ageDescription(LocalDateTime.ofInstant(guest.at(), ZoneId.systemDefault())
                 .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
                 + (KeptReads.beforeLastStart(guest, instance) ? " before its last start"
