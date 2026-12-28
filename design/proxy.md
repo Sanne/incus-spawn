@@ -814,7 +814,7 @@ Only an unreachable upstream serves an older one.
   `artifact-cache:` is read from the raw YAML value, so a mistyped section (`artifact-cache: 0`) is warned about and ignored instead of failing config.yaml, which would leave the proxy with no credentials.
   The stored checksum goes out as `X-Checksum-SHA1` with bytes the proxy has already opened.
   A worker opens the copy and then checks that the path is still the file the checksum was read with, so a copy replaced after the open has another file key and is confirmed first.
-  The hit path reads the copy without the store's lock (commits hold it across an fsync), re-reading under it when the artifact changed between the reads.
+  The hit path reads the copy without the store's lock (other artifacts share it), re-reading under it when the artifact changed between the reads.
   Why tiers: a warm build that asks for 1,500 artifacts one after another paid ~20 ms per `HEAD`, ~30 s against ~3.5 s with no confirmation (Maven's default depth-first collector cannot overlap them).
   What they give up: within `fresh`, a republished or withdrawn artifact is served until the window ends, and in the background tier it is served once more before the eviction.
   Every repository can withdraw a release, Central included: it lets no publisher change or remove one, but removes releases itself on occasion (copyright, malware).
@@ -1098,7 +1098,12 @@ A miss with no commit pending pays nothing, and the npm tarball and container im
 SNAPSHOTs stay relayed: Central and the Plugin Portal reject them, and where a declared repository serves them, sidecar confirmation would be unsound and offline serves of content replaced on every deploy rarely right.
 
 `VerifiedArtifactStore` owns the on-disk half and serializes commit, reconcile and evict per artifact with a striped lock, so a store racing an eviction cannot leave a sidecar beside an artifact it does not describe.
-A commit is ordered for crashes as well: the download is flushed to disk before it is renamed into place, sidecars of a previous copy are dropped before the rename, and the new checksum is written after it, so an interrupted commit never leaves a checksum beside bytes it does not describe (an artifact without one is hashed before it is trusted).
+A commit is ordered for crashes as well: the download is flushed to disk before it is renamed into place, sidecars of a previous copy are dropped before the rename, and the new checksum is renamed into place after it, so an interrupted commit never leaves a checksum beside bytes it does not describe (an artifact without one is hashed before it is trusted).
+Every file of a commit is written and flushed before the lock is taken, since other artifacts share the lock and would wait out the flushes too (#3827; docs/dev/PERFORMANCE-NOTES.md "A cold cache fill, with a commit's flushes outside the store's lock").
+It gives up those flushes for a download that turns out to be superseded.
+A commit that replaces a cached copy still flushes under the lock, once: the directory, between the artifact's rename and its checksum's, so a power loss cannot keep the new checksum beside the old bytes.
+An eviction flushes the directory after its deletes, under the lock too, so a copy committed after it has no old bytes to come back beside its checksum.
+A commit that finds no copy therefore skips the flush, and a cold fill does not pay for it.
 A commit never replaces a copy upstream confirmed after the commit's own lookup: under the lock, a cached copy whose stored checksum (npm's `.shasum`) is newer than that lookup stays, and the download, already served to its client, is dropped (#1538).
 Since the stored checksum carries the lookup's time, two downloads racing a republish keep the copy from the later lookup whichever finishes last; ordered by finish instead, a slow download from before a republish replaced the republished copy, which a lockfile install then served without a lookup for up to `fresh`.
 npm's version lookups are ordered the same way: a renewal stamps its lookup's time and never moves the confirmation back, and an answer from a lookup older than the copy's confirmation neither evicts, renews nor expires it (the foreground serves the copy), so a slow pre-republish answer cannot evict the republished copy to make room for the old bytes.

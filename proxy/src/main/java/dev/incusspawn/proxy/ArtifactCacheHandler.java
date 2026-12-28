@@ -1997,6 +1997,7 @@ class ArtifactCacheHandler {
         HostFile.delete(cacheFile).madeHere().ifPresent();
         HostFile.delete(Path.of(cacheFile + ".shasum")).madeHere().ifPresent();
         HostFile.delete(Path.of(cacheFile + ".etag")).madeHere().ifPresent();
+        VerifiedArtifactStore.flushEviction(cacheFile);
     }
 
     /**

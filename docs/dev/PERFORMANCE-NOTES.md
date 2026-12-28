@@ -3334,3 +3334,25 @@ So the script's own cost was timed inside the guest, 500 runs of each command, f
 | the same behind the shell's own test of isx's one line | 513 to 775 |
 
 The check is not skipped or run beside the shell: design/network.md "DNS: static resolv.conf + bridge dnsmasq" says why.
+
+## A cold cache fill, with a commit's flushes outside the store's lock (issue #3827)
+
+Measured 2026-12-28 in an isx instance (6 CPUs, 10 GB, btrfs), on the JVM (Java 25), not the native image.
+A harness kept outside the repository ran the whole proxy in one process with a loopback upstream and 64 clients at once, each asking for the next of 2,000 artifacts of 20 kB that were not cached.
+A Maven client asked for the jar and then its `.sha1`, which waits for the jar's commit; an npm client asked for the tarball.
+"Before" is `5e67c19b5`, "after" is the same code with the sidecars written and flushed before the lock.
+The slow disk is emulated: a preloaded library adds 5 ms to every `fsync` and `fdatasync`.
+Each figure is the median of four interleaved rounds, with the range in brackets.
+
+| disk | client | until all were committed, before | after | p50 of a client, before | after | p99, before | after |
+|---|---|---|---|---|---|---|---|
+| this one | Maven | 2.10 s (1.42-2.56) | 1.41 s (0.99-1.59) | 56 ms | 38 ms | 170 ms | 77 ms |
+| this one | npm | 2.02 s (1.51-2.14) | 1.54 s (1.43-2.43) | 53 ms | 41 ms | 147 ms | 151 ms |
+| 5 ms per flush | Maven | 4.47 s (4.27-5.02) | 1.95 s (1.79-2.24) | 155 ms | 53 ms | 275 ms | 152 ms |
+| 5 ms per flush | npm | 4.91 s (4.55-5.74) | 1.87 s (1.63-2.31) | 129 ms | 49 ms | 323 ms | 142 ms |
+
+- **Where a flush is slow, a cold fill finishes in less than half the time.**
+  The commits make as many flushes as before, but no longer queue behind those of other artifacts on the same lock stripe.
+- **On this disk the ranges overlap**, so its rows show no regression rather than a gain.
+- The upstream answers at once, so a fill over a real network gains less.
+- These npm requests stored a `.shasum` alone; a tarball whose packument was fetched through the proxy also stores an `.etag`, one more flush that was under the lock.

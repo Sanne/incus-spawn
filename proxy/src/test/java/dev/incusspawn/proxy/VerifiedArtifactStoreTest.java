@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.proxy.VerifiedArtifactStore.Commit;
 import dev.incusspawn.proxy.VerifiedArtifactStore.FileState;
 import dev.incusspawn.proxy.VerifiedArtifactStore.Outcome;
+import dev.incusspawn.util.Eventually;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,7 +18,12 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -157,6 +163,45 @@ class VerifiedArtifactStoreTest {
 
         assertArrayEquals(JAR, Files.readAllBytes(artifact()));
         assertArrayEquals(sha1Of(JAR), Files.readAllBytes(Sidecar.SHA1.storedFile(artifact())));
+    }
+
+    @Test
+    void aCommitWaitingForTheLockHasWrittenItsSidecarsAndChangedNothing() throws Exception {
+        // Other artifacts share the lock, so no file is written and flushed under it (#3827)
+        var artifact = cached(OTHER);
+        var alongside = new LinkedHashMap<String, byte[]>();
+        alongside.put(".etag", "etag".getBytes(StandardCharsets.UTF_8));
+        alongside.put(".shasum", "digest".getBytes(StandardCharsets.UTF_8));
+        var download = Files.write(Files.createTempFile(dir, "dl-", ".tmp"), JAR);
+        var expected = sha1Of(JAR);
+        var lookedUp = Instant.now().plusSeconds(60);
+        var commit = new FutureTask<>(() -> VerifiedArtifactStore.verifyAndCommit(download, artifact, Sidecar.SHA1,
+                expected, true, alongside, lookedUp));
+        var thread = new Thread(commit);
+        synchronized (VerifiedArtifactStore.lockFor(artifact)) {
+            thread.start();
+            Eventually.await("the commit to block on the lock", () -> thread.getState() == Thread.State.BLOCKED);
+            assertEquals(Set.of(new String(expected, StandardCharsets.US_ASCII), "etag", "digest"),
+                    unnamedSidecars(artifact.getParent()));
+            assertArrayEquals(OTHER, Files.readAllBytes(artifact));
+            assertArrayEquals(sha1Of(OTHER), Files.readAllBytes(Sidecar.SHA1.storedFile(artifact)));
+        }
+
+        assertEquals(Commit.COMMITTED, commit.get(10, TimeUnit.SECONDS));
+        assertArrayEquals(JAR, Files.readAllBytes(artifact));
+        assertArrayEquals(expected, Files.readAllBytes(Sidecar.SHA1.storedFile(artifact)));
+        assertEquals("etag", Files.readString(artifact.resolveSibling("a-1.0.jar.etag")));
+        assertEquals("digest", Files.readString(artifact.resolveSibling("a-1.0.jar.shasum")));
+        assertTrue(ArtifactCacheProxyTest.noDownloadInFlight(dir));
+    }
+
+    /** The contents of the sidecars under {@code dir} still under their temporary names. */
+    private static Set<String> unnamedSidecars(Path dir) throws Exception {
+        var contents = new HashSet<String>();
+        try (var files = Files.newDirectoryStream(dir, "sc-*.tmp")) {
+            for (var file : files) contents.add(Files.readString(file));
+        }
+        return contents;
     }
 
     @Test
