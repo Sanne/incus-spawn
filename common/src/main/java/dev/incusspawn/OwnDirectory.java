@@ -40,25 +40,46 @@ public final class OwnDirectory {
      * That {@code path} is a directory of {@code uid}'s that nobody else can write to. Group write
      * is accepted only when the directory's group is {@code privateGroup}, by number; null accepts
      * none. {@code who} names the process that checks, in what it is told to do.
+     *
+     * <p>All of it is judged on one look at {@code path}, without following a link, so every answer
+     * is about the same directory. The proxy asks this twice for each read of a sign-in session.
      */
     public static void require(Path path, Integer uid, Integer privateGroup, String who) throws IOException {
-        if (Files.isSymbolicLink(path)) {
+        var unix = path.getFileSystem().supportedFileAttributeViews().contains("unix");
+        Map<String, Object> attrs;
+        try {
+            attrs = Files.readAttributes(path, unix ? UNIX_DIRECTORY_ATTRIBUTES : BASIC_DIRECTORY_ATTRIBUTES,
+                    LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException unseen) {
+            // Missing or not to be looked at: refused like anything else that is not a directory
+            attrs = Map.of("isSymbolicLink", false, "isDirectory", false);
+        }
+        if ((Boolean) attrs.get("isSymbolicLink")) {
             throw new NotOwn("is under " + isALink(path, who));
         }
-        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+        if (!(Boolean) attrs.get("isDirectory")) {
             throw new NotOwn("is not in a directory: " + path + " is something else");
         }
-        if (uid != null && uidOf(path) != uid) {
-            throw new NotOwn("is in " + path + ", which belongs to uid " + uidOf(path) + ", not to uid " + uid
-                    + ", whom " + who + " runs as (chown it)");
-        }
-        if (isPosix(path)) {
-            var permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
-            var groupWrite = permissions.contains(PosixFilePermission.GROUP_WRITE)
-                    && (privateGroup == null || !privateGroup.equals(gidOf(path)));
-            if (groupWrite || permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
-                throw new NotOwn("is in " + path + ", which others can write to (chmod go-w it)");
+        if (uid != null) {
+            int owner = unix ? (Integer) attrs.get("uid") : uidOf(path);
+            if (owner != uid) {
+                throw new NotOwn("is in " + path + ", which belongs to uid " + owner + ", not to uid " + uid
+                        + ", whom " + who + " runs as (chown it)");
             }
+        }
+        boolean groupWrite = false;
+        boolean othersWrite = false;
+        if (unix) {
+            int mode = (Integer) attrs.get("mode");
+            groupWrite = (mode & 0020) != 0 && (privateGroup == null || !privateGroup.equals(attrs.get("gid")));
+            othersWrite = (mode & 0002) != 0;
+        } else if (isPosix(path)) {
+            var permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
+            groupWrite = permissions.contains(PosixFilePermission.GROUP_WRITE);
+            othersWrite = permissions.contains(PosixFilePermission.OTHERS_WRITE);
+        }
+        if (groupWrite || othersWrite) {
+            throw new NotOwn("is in " + path + ", which others can write to (chmod go-w it)");
         }
     }
 
@@ -203,6 +224,9 @@ public final class OwnDirectory {
         return attrs;
     }
 
+    private static final String UNIX_DIRECTORY_ATTRIBUTES = "unix:isSymbolicLink,isDirectory,uid,gid,mode";
+    private static final String BASIC_DIRECTORY_ATTRIBUTES = "basic:isSymbolicLink,isDirectory";
+
     private static final String UNIX_FILE_ATTRIBUTES =
             "unix:isSymbolicLink,isRegularFile,uid,mode,size,fileKey,lastModifiedTime,ctime";
     private static final String BASIC_FILE_ATTRIBUTES = "basic:isSymbolicLink,isRegularFile,size,fileKey,lastModifiedTime";
@@ -234,9 +258,5 @@ public final class OwnDirectory {
 
     public static int uidOf(Path path) throws IOException {
         return (Integer) Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private static int gidOf(Path path) throws IOException {
-        return (Integer) Files.getAttribute(path, "unix:gid", LinkOption.NOFOLLOW_LINKS);
     }
 }
