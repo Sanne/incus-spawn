@@ -66,7 +66,7 @@ Around every `pendingAction` it lends the terminal to (a build, a branch, a shel
 The terminal prints a `Warnings` message the TUI has already logged, while the log, the same `drawing` destination, does not take it twice.
 And TUI code passes its `drawing` output to shared code it runs while it draws (`InstanceLifecycle.restartForUse` and `changeAccounts` on background threads, the repairs before a shell through `InstancePrep.Notices`), and `warningLog::add` to the sinks not yet typed (the host-firewall advisory `FirewallDetector.warnIfNotRunning(banner)` that `isx shell` prints as a banner, #1458).
 The log keeps every warning, from any thread, deduplicated (a repeat moves to the end with a new time) and capped at 100.
-`render()` announces what arrived since the last frame on the status line, but only when the line is empty or holds an older announcement (`canAnnounceWarnings()`).
+`render()` announces what arrived since the last frame on the status line, but only when the line is empty or holds an older announcement (`StatusLine.canAnnounce`).
 An action's result such as "Failed to build" is never replaced, the warnings wait for the next key (`WarningLog.statusLine`: the latest, led by the count when several arrived, since a long line is cut off at the terminal width), the header shows "⚠ N warnings (w)" while any are unread, ahead of the running badge, and `w` opens `WarningsModal` (extracted and snapshot-tested like `HelpChatModal`): every warning, newest first, in full with its lines kept.
 `c` clears the log and calls `Warnings.forgetReported(drawing)`, so any that are still true come back on the next reload.
 `reloadData()` sends definition warnings through `Warnings.warn` rather than straight to the log, so the reloads on each TUI re-entry do not re-announce them; `r` calls `Warnings.forgetReported(drawing)` first, so an explicit reload does.
@@ -186,9 +186,10 @@ Each option names the templates it rebuilds (`BuildMenuOption.rebuilds`, a chain
 With instance marks set, F8 opens `DeleteConfirm.ofSeveral` for them, and F7 / Shift+F7 open `MarkedStopConfirm` (`MarkedStopConfirmTest`) for the marked running ones; both are handled before the cursor row's busy check.
 Both list every name they act on through `ModalRenderer.listMessage`: one per line while the dialog fits the screen, wrapped otherwise, never "and N more" (Sanne, #1482).
 On y, `Tui` checks them again, since a refresh may have stopped or busied them while the dialog was open, and stops or restarts those still running.
-Any listed instance it no longer acts on is named, with their count, in the warning log, and announced at once, holding the line (`Tui.holdingStatus`, #1497).
-A held notice keeps the status line until the next key: status messages that arrive meanwhile (a stop failing before the next frame) wait in `waitingStatus` and show after that key, and new warnings wait to be announced.
-A failure and text to copy by hand hold the line too, as design/terminal.md says (`Tui.waitingStatus`).
+Any listed instance it no longer acts on is named, with their count, in the warning log, and announced at once, holding the line (`StatusLine.hold`, #1497).
+A held notice keeps the status line until the next key: status messages that arrive meanwhile (a stop failing before the next frame) wait and show after that key, and new warnings wait to be announced.
+A failure and text to copy by hand hold the line too, as design/terminal.md says.
+A new message picks its `StatusLine` method by kind: `answer` for what a key did or refused, `fail` for what the person asked for and did not get, `hold` for news with no key of its own, `show` for what ended in the background, `offer` for what the screen says elsewhere too.
 A background thread posts a failure with `setFailureMessage`, never `setStatusMessage`.
 With a try's progress line and with its outcome it passes how the messages begin that these make untrue, its own progress and an earlier try's failure in each wording it can have (`Tui.destroyFailures`), so that no later key shows them.
 Such a failure names its instance and change, or one instance's outcome would remove another's failure unseen.

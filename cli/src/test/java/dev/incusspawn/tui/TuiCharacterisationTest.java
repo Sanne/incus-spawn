@@ -332,7 +332,7 @@ class TuiCharacterisationTest {
         old.put(Metadata.BUILD_VERSION, VERSION + "-older");
         var tui = tui(true, new FakeIncusDaemon().container("tpl-dev", old));
         tui.poolUsage = new IncusClient.PoolUsage(63L << 30, 100L << 30);
-        tui.statusMessage = "Created branch work-2";
+        tui.statusLine.hold("Created branch work-2");
         snapshotInContext("main-gauge-legend-status", tui);
     }
 
@@ -405,7 +405,7 @@ class TuiCharacterisationTest {
         assertEquals("c-1", tui.selectedInstance().name());
         assertEquals(Tui.Panel.INSTANCES, tui.focusedPanel);
         assertEquals("c-1", tui.returnedTo, "its row is tinted once the runner draws");
-        assertNull(tui.statusMessage);
+        assertNull(tui.statusMessage());
     }
 
     @Test
@@ -416,7 +416,7 @@ class TuiCharacterisationTest {
         daemon.client().delete("c-1", true);
         comeBack(tui, daemon);
         assertEquals("d-1", tui.selectedInstance().name(), "the next row, not the first");
-        assertEquals("c-1 no longer exists", tui.statusMessage);
+        assertEquals("c-1 no longer exists", tui.statusMessage());
         assertNull(tui.returnedTo);
         assertEquals(Tui.Panel.INSTANCES, tui.focusedPanel);
 
@@ -424,7 +424,7 @@ class TuiCharacterisationTest {
         daemon.client().delete("d-1", true);
         comeBack(tui, daemon);
         assertEquals("b-1", tui.selectedInstance().name(), "the previous row when it was the last");
-        assertEquals("d-1 no longer exists", tui.statusMessage);
+        assertEquals("d-1 no longer exists", tui.statusMessage());
     }
 
     @Test
@@ -439,7 +439,7 @@ class TuiCharacterisationTest {
         tui.leaveFor("new-1");
         comeBack(tui, daemon);
         assertEquals("b-1", tui.selectedInstance().name());
-        assertNull(tui.statusMessage);
+        assertNull(tui.statusMessage());
 
         tui.leaveFor("new-1");
         daemon.instance("new-1", "container", "Running", branch("tpl-minimal", 1));
@@ -470,7 +470,7 @@ class TuiCharacterisationTest {
         daemon.client().delete("c-1", true);
         comeBack(tui, daemon);
         assertFalse(tui.searchActive);
-        assertEquals("c-1 no longer exists", tui.statusMessage);
+        assertEquals("c-1 no longer exists", tui.statusMessage());
         assertEquals(3, tui.entries.size());
     }
 
@@ -729,7 +729,7 @@ class TuiCharacterisationTest {
         editEnds(tui);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals("review", daemon.instance("work-1x").path("config").path(Metadata.PURPOSE).asText(""));
-        assertEquals("Renamed work-1 to work-1x, and set its purpose", tui.statusMessage);
+        assertEquals("Renamed work-1 to work-1x, and set its purpose", tui.statusMessage());
     }
 
     @Test
@@ -766,7 +766,7 @@ class TuiCharacterisationTest {
         editEnds(tui);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals("bisect", daemon.instance("vm-1-b").path("config").path(Metadata.PURPOSE).asText());
-        assertEquals("Renamed vm-1 to vm-1-b, and set its purpose", tui.statusMessage);
+        assertEquals("Renamed vm-1 to vm-1-b, and set its purpose", tui.statusMessage());
     }
 
     /** A failed purpose write still lets the rename go ahead, so a stop the person agreed to is not wasted. */
@@ -782,13 +782,13 @@ class TuiCharacterisationTest {
         press(tui, ENTER);
         editEnds(tui);
         assertEquals("", daemon.instance("vm-1-b").path("config").path(Metadata.PURPOSE).asText(""));
-        assertTrue(tui.statusMessage.startsWith("Failed to set the purpose of vm-1: ")
-                && tui.statusMessage.endsWith("Renamed vm-1 to vm-1-b"), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("Failed to set the purpose of vm-1: ")
+                && tui.statusMessage().endsWith("Renamed vm-1 to vm-1-b"), tui.statusMessage());
         // The failure holds the line: a later task's message waits
-        var failure = tui.statusMessage;
+        var failure = tui.statusMessage();
         tui.setStatusMessage("Stopped beta");
         TuiSnapshot.render(80, 24, tui::render);
-        assertEquals(failure, tui.statusMessage);
+        assertEquals(failure, tui.statusMessage());
     }
 
     /** An Error after Incus renamed it, such as while its kept reading moves, is no failed rename (#3663). */
@@ -801,7 +801,7 @@ class TuiCharacterisationTest {
         typeText(tui, "-b");
         press(tui, ENTER);
         editEnds(tui);
-        assertEquals("Renamed vm-1 to vm-1-b", tui.statusMessage);
+        assertEquals("Renamed vm-1 to vm-1-b", tui.statusMessage());
     }
 
     /** #2621: p in the details edits the purpose and comes back to the details. */
@@ -831,15 +831,15 @@ class TuiCharacterisationTest {
         daemon.refuseNextWrite();
         press(tui, ENTER);
         editEnds(tui);
-        assertTrue(tui.statusMessage.startsWith("Failed to set the purpose of work-1: "), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("Failed to set the purpose of work-1: "), tui.statusMessage());
 
         press(tui, KeyEvent.ofChar('p'));
         typeText(tui, "docs");
         press(tui, ENTER);
         editEnds(tui);
-        assertEquals("Set the purpose of work-1", tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertNull(tui.statusMessage);
+        assertEquals("Set the purpose of work-1", tui.statusMessage());
+        tui.statusLine.release();
+        assertNull(tui.statusMessage());
     }
 
     /** #2621: declining the stop for a new name typed from the details goes back to the details. */
@@ -871,7 +871,7 @@ class TuiCharacterisationTest {
         var tui = tui();
         press(tui, TAB, KeyEvent.ofKey(KeyCode.F9));
         assertEquals(Tui.Mode.BROWSE, tui.mode(), "nothing to offer opens no dialog");
-        assertEquals("work-1 has no tool actions", tui.statusMessage);
+        assertEquals("work-1 has no tool actions", tui.statusMessage());
     }
 
     /** A stopped instance whose actions all need it running has actions: F9 says what they need. */
@@ -888,7 +888,7 @@ class TuiCharacterisationTest {
         press(tui, TAB, DOWN, KeyEvent.ofKey(KeyCode.F9));
         assertEquals("vm-1", tui.selectedInstance().name());
         assertEquals(Tui.Mode.BROWSE, tui.mode(), "nothing it can run opens no dialog");
-        assertEquals("vm-1's tool actions need it running", tui.statusMessage);
+        assertEquals("vm-1's tool actions need it running", tui.statusMessage());
     }
 
     @Test
@@ -1037,7 +1037,77 @@ class TuiCharacterisationTest {
         };
         press(tui, KeyEvent.ofKey(KeyCode.F8));
         assertEquals(Tui.Mode.BROWSE, tui.mode());
-        assertEquals("Failed to act: java.lang.StackOverflowError: test", tui.statusMessage);
+        assertEquals("Failed to act: java.lang.StackOverflowError: test", tui.statusMessage());
+    }
+
+    /** What the key could not do is not hidden by a background task that ends just after it (#3776). */
+    @Test
+    void aFailedReadStaysWhenABackgroundTaskEnds() {
+        var tui = tui();
+        press(tui, TAB);
+        var client = tui.incus;
+        tui.incus = new dev.incusspawn.incus.IncusClient() {
+            @Override public boolean exists(String name) { throw new StackOverflowError("test"); }
+        };
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        tui.setStatusMessage("Stopped beta");
+        TuiSnapshot.render(100, 24, tui::render);
+        assertEquals("Failed to act: java.lang.StackOverflowError: test", tui.statusMessage());
+
+        // The key works on its second try, and brings up what waited
+        tui.incus = client;
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+        assertEquals("Stopped beta", tui.statusMessage());
+    }
+
+    /** No key in a dialog ends a failure, so the second try of the key that failed does (#3776). */
+    @Test
+    void aSecondTryInADialogEndsItsFailedRead() {
+        var tui = tui();
+        press(tui, TAB, KeyEvent.ofKey(KeyCode.F3));
+        assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode());
+        var client = tui.incus;
+        tui.incus = new dev.incusspawn.incus.IncusClient() {
+            @Override public boolean exists(String name) { throw new StackOverflowError("test"); }
+        };
+        press(tui, KeyEvent.ofChar('p'));
+        assertEquals("Failed to act: java.lang.StackOverflowError: test", tui.statusMessage());
+
+        tui.incus = client;
+        press(tui, KeyEvent.ofChar('p'));
+        assertEquals(Tui.Mode.EDIT, tui.mode());
+        assertNull(tui.statusMessage());
+    }
+
+    /** A build or an edit that failed is said on return, whatever a background task did meanwhile (#3776). */
+    @Test
+    void whatTheTerminalWasLentForIsSaidOnReturnThoughATaskEndedMeanwhile() {
+        for (boolean worked : List.of(true, false)) {
+            var tui = tui();
+            tui.setStatusMessage("Stopped beta");
+            tui.sayOnReturn(worked, "the outcome");
+            tui.enterSession(null);
+            TuiSnapshot.render(100, 24, tui::render);
+            assertEquals("the outcome", tui.statusMessage());
+            press(tui, DOWN);
+            assertEquals("Stopped beta", tui.statusMessage());
+        }
+    }
+
+    /** That an instance is gone is said until a key, whatever ends meanwhile (#3776). */
+    @Test
+    void anInstanceThatIsGoneIsSaidWhenABackgroundTaskEnds() {
+        var daemon = fourInstances();
+        var tui = tui(false, daemon);
+        tui.leaveFor("c-1");
+        daemon.client().delete("c-1", true);
+        tui.setStatusMessage("Stopped beta");
+        comeBack(tui, daemon);
+        TuiSnapshot.render(100, 24, tui::render);
+        assertEquals("c-1 no longer exists", tui.statusMessage());
+        press(tui, DOWN);
+        assertEquals("Stopped beta", tui.statusMessage());
     }
 
     /** A read that lands wakes the UI thread, so the key acts at once rather than at the next tick (#3363). */
@@ -1170,7 +1240,7 @@ class TuiCharacterisationTest {
             tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
         }
         press(tui, KeyEvent.ofKey(KeyCode.F7));
-        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage());
         readsLand(tui, reads);
         assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the shell still opens once its repairs end");
     }
@@ -1190,7 +1260,7 @@ class TuiCharacterisationTest {
             tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
         }
         press(tui, ENTER);
-        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage());
         assertEquals(1, reads.size(), "the second Enter starts no read of its own");
         readsLand(tui, reads);
         assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the first Enter's shell opens");
@@ -1210,7 +1280,7 @@ class TuiCharacterisationTest {
             tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(step), runner);
         }
         press(tui, SHIFT_F2);
-        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage());
         assertEquals(1, reads.size(), "Shift+F2 starts no read of its own");
         readsLand(tui, reads);
         assertEquals(Tui.PendingAction.SHELL, tui.pendingAction(), "the Enter's shell opens");
@@ -1229,7 +1299,7 @@ class TuiCharacterisationTest {
         daemon.client().delete("work-1", true);
         readsLand(tui, reads);
         assertEquals(Tui.Mode.BROWSE, tui.mode(), "no Incus error");
-        assertEquals("work-1 no longer exists", tui.statusMessage);
+        assertEquals("work-1 no longer exists", tui.statusMessage());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
     }
 
@@ -1278,7 +1348,7 @@ class TuiCharacterisationTest {
         press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
         tui.dialogReader = reads::add;
         press(tui, KeyEvent.ofChar('y'), KeyEvent.ofKey(KeyCode.F2));
-        assertEquals(Tui.busy("work-1"), tui.statusMessage);
+        assertEquals(Tui.busy("work-1"), tui.statusMessage());
         assertEquals(1, reads.size(), "the destroy's check alone");
     }
 
@@ -1373,7 +1443,7 @@ class TuiCharacterisationTest {
         var clean = reads.removeFirst();
         reads.add(check);
         readsLand(tui, reads);
-        assertEquals(target + " no longer exists", tui.statusMessage);
+        assertEquals(target + " no longer exists", tui.statusMessage());
         assertEquals(Tui.Mode.CLEANING, tui.mode(), "nothing may start beside the clean");
         reads.add(clean);
         readsLand(tui, reads);
@@ -1412,7 +1482,7 @@ class TuiCharacterisationTest {
         press(tui, ENTER);
         readsLand(tui, reads);
         assertEquals(Tui.Mode.CLEAN_RESULT, tui.mode());
-        assertNull(tui.statusMessage);
+        assertNull(tui.statusMessage());
     }
 
     @Test
@@ -1460,7 +1530,7 @@ class TuiCharacterisationTest {
         assertTrue(runner.isRunning());
         press(tui, ENTER);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
-        assertTrue(tui.statusMessage.startsWith("t1-abcd is mid-turn"), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("t1-abcd is mid-turn"), tui.statusMessage());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
         press(tui, SHIFT_F2, DOWN, ENTER);
         assertTrue(tui.pendingShellCommand().contains("claude --resume sess-2; rc=$?"), tui.pendingShellCommand());
@@ -1481,7 +1551,7 @@ class TuiCharacterisationTest {
         daemon.execOutput("prompt-1.md", "task t1-abcd running 1700000000\nsid t1-abcd sess-1\ncwd t1-abcd /a\n");
         press(tui, ENTER);
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction(), "a turn started since it opened");
-        assertTrue(tui.statusMessage.startsWith("t1-abcd is mid-turn"), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("t1-abcd is mid-turn"), tui.statusMessage());
     }
 
     @Test
@@ -1493,7 +1563,7 @@ class TuiCharacterisationTest {
         assertTrue(tui.backgroundTasks.tryClaim("mcp-box"), "a stop or destroy started meanwhile");
         press(tui, ENTER);
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
-        assertEquals(Tui.busy("mcp-box"), tui.statusMessage);
+        assertEquals(Tui.busy("mcp-box"), tui.statusMessage());
     }
 
     @Test
@@ -1510,11 +1580,11 @@ class TuiCharacterisationTest {
     void shiftF2OnAnInstanceWithoutTasksSaysSo() {
         var tui = mcpTui("");
         press(tui, TAB, SHIFT_F2);
-        assertEquals("No delegated task to join in mcp-box.", tui.statusMessage);
+        assertEquals("No delegated task to join in mcp-box.", tui.statusMessage());
         var plain = tui();
         press(plain, TAB, SHIFT_F2);
         assertEquals(Tui.PendingAction.NONE, plain.pendingAction());
-        assertEquals("work-1 was not made by isx mcp: it has no delegated task to join", plain.statusMessage);
+        assertEquals("work-1 was not made by isx mcp: it has no delegated task to join", plain.statusMessage());
     }
 
     @Test
@@ -1549,9 +1619,9 @@ class TuiCharacterisationTest {
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction(), "the branch is refused");
         // The status bar holds one line: what is missing, and where the rest is
-        assertTrue(tui.statusMessage.startsWith("Missing credentials: "), tui.statusMessage);
-        assertTrue(tui.statusMessage.endsWith(". Press w for the rest."), tui.statusMessage);
-        assertFalse(tui.statusMessage.contains("isx account add"), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("Missing credentials: "), tui.statusMessage());
+        assertTrue(tui.statusMessage().endsWith(". Press w for the rest."), tui.statusMessage());
+        assertFalse(tui.statusMessage().contains("isx account add"), tui.statusMessage());
         // The remedy and any tool note no longer fall off the end of it (#1759)
         var refusal = tui.warningMessages();
         assertEquals(1, refusal.size(), refusal.toString());
@@ -1566,7 +1636,7 @@ class TuiCharacterisationTest {
         // The VM is the second instance row.
         press(tui, TAB, DOWN, KeyEvent.ofKey(KeyCode.F4));
         assertEquals(Tui.Mode.BROWSE, tui.mode());
-        assertTrue(tui.statusMessage.endsWith("'vm-1' is a VM. Press w for the rest."), tui.statusMessage);
+        assertTrue(tui.statusMessage().endsWith("'vm-1' is a VM. Press w for the rest."), tui.statusMessage());
         assertEquals(1, tui.warningMessages().size(), tui.warningMessages().toString());
         assertTrue(tui.warningMessages().getFirst().endsWith("Branch a container template instead."),
                 tui.warningMessages().getFirst());
@@ -1581,8 +1651,8 @@ class TuiCharacterisationTest {
         typeText(tui, "-x");
         press(tui, TAB, TAB, TAB, KeyEvent.ofChar(' '), ENTER);
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction(), "the branch is refused");
-        assertTrue(tui.statusMessage.startsWith("KVM passthrough is "), tui.statusMessage);
-        assertTrue(tui.statusMessage.endsWith(". Press w for the rest."), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("KVM passthrough is "), tui.statusMessage());
+        assertTrue(tui.statusMessage().endsWith(". Press w for the rest."), tui.statusMessage());
         assertTrue(tui.warningMessages().getFirst().endsWith("untick KVM passthrough in the branch dialog."),
                 tui.warningMessages().toString());
     }

@@ -485,8 +485,13 @@ A result that lands after the TUI came back from a shell or a build does not rep
 An action's failure, a background task's failure and text to copy by hand hold the status line until a key in the tables, since the person may not have read or copied it yet.
 A key ends only what a frame has shown, since several keys can arrive between two frames.
 When another message is written over one of them, it shows again after the next key.
-A failure goes earlier once the same thing is tried again, a refresh of the listing included, since it no longer says how things are (`Tui.replaceEnded`).
-What arrives meanwhile waits behind them, one message per key, and a failure or text to copy still on the line or waiting when the TUI quits is printed on the terminal (`Tui.waitingStatus`).
+A failure goes earlier once the same thing is tried again, a refresh of the listing included, since it no longer says how things are (`StatusLine.replace`).
+What arrives meanwhile waits behind them, one message per key, and a failure or text to copy still on the line or waiting when the TUI quits is printed on the terminal (`StatusLine.waitForKey`).
+A failure of the build, branch or edit the terminal was lent for, or of the read a key waits for, holds it the same way.
+News that came with no key of its own holds the line until the next key: that build's success, that an instance no longer exists, which instances a batch stop left out.
+A key's plain answer, such as that an instance is busy, holds nothing, since pressing the key again says it again.
+Every message goes through one class, `StatusLine`, whose methods each take one kind of message and whose state is private, so the compiler refuses a write that skips the choice (#3776).
+What this gives up: after a build or a branch, the end of a background task shows only after a key.
 A read that lands wakes the UI thread (`Tui.Wake`), so the key acts at once rather than at the next tick (`Tui.runnerConfig` sets its rate).
 Enter in the clean dialog deletes off the UI thread too, and the dialog stays and says so until the result replaces it (#3448).
 No key closes it meanwhile, since a build started beside a clean could lose the base image it starts from.

@@ -172,7 +172,7 @@ final class ShellLaunch {
         if (status.isEmpty() && !tui.incus.exists(name)) {
             // Deleted between the TUI's check and now: report it back in the TUI (which reloads
             // on re-entry) instead of failing on a start or exec against a missing instance.
-            tui.statusMessage = name + " no longer exists";
+            tui.sayGone(name);
             return;
         }
         // Runs after the TUI has released the terminal, so the reconcile prints its own warnings,

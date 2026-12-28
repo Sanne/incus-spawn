@@ -498,11 +498,10 @@ final class ListingLoader {
             return;
         }
         if (tui.poolUsage.isCritical()) {
-            if (!storageWarningShown && tui.statusMessage == null) {
-                tui.statusMessage = "⚠ Storage " + tui.poolUsage.percent()
+            if (!storageWarningShown) {
+                storageWarningShown = tui.statusLine.offer("⚠ Storage " + tui.poolUsage.percent()
                         + "% full — press C to reclaim space (stale templates, unused images, caches)"
-                        + (Platform.isMacOS() ? ", or grow it with 'isx vm resize'" : "");
-                storageWarningShown = true;
+                        + (Platform.isMacOS() ? ", or grow it with 'isx vm resize'" : ""));
             }
         } else {
             storageWarningShown = false;
@@ -728,9 +727,9 @@ final class ListingLoader {
         qgroupStatus = read.qgroup();
         if (qgroupStatus.untrusted()) {
             accountingRepairPending = true;
-            if (!accountingWarningShown && tui.statusMessage == null) {
-                tui.statusMessage = "Repairing disk accounting (btrfs quota rescan) — sizes may be stale for a moment";
-                accountingWarningShown = true;
+            if (!accountingWarningShown) {
+                accountingWarningShown = tui.statusLine.offer(
+                        "Repairing disk accounting (btrfs quota rescan) — sizes may be stale for a moment");
             }
         } else if (accountingRepairPending && qgroupStatus.available()) {
             accountingRepairPending = false;

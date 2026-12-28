@@ -157,23 +157,8 @@ public class Tui {
     private WorkshopModal.AfterSave workshopAfterBuild;
     /** The template the workshop key named, for {@link PendingAction#WORKSHOP}; null for a new one. */
     private String pendingWorkshopTarget;
-    /** The status line last set by a warning announcement, which a newer one may replace. */
-    private String warningAnnouncement;
-    /**
-     * Whether the status line is held until the next key (#1497): set when a confirmed batch stop
-     * names the instances it no longer acts on, which the batch's own messages, often posted before
-     * the next frame, would otherwise replace before anyone saw it.
-     */
-    boolean holdingStatus;
-    /**
-     * What arrived while the status line was held, shown one per key. A failure and text to copy each
-     * keep their place; of the other messages, one that waits last is replaced by the next. UI thread only.
-     */
-    private final java.util.ArrayDeque<ActionResult> waitingStatus = new java.util.ArrayDeque<>();
-    /** The failure or text to copy put on the status line, until a key ends it; null when neither is. UI thread only. */
-    private ActionResult keptOnLine;
-    /** The last {@link #keptOnLine} a frame drew with the tables in front: until then no key ends it. UI thread only. */
-    private ActionResult keptDrawn;
+    /** The one-line message under the tables; a failure a key ended there is no action's any more. */
+    final StatusLine statusLine = new StatusLine(this::failureSeen);
     /** Counts the TUI's sessions, so an action's result knows whether it lands in the one it started in. */
     private long session;
     // The host checkouts F3 on a template links its repos to, looked for off the UI thread (#3273)
@@ -376,9 +361,6 @@ public class Tui {
     private Mode editReturn = Mode.BROWSE;
     /** The new-template dialog; set when it opens, and read once more to create the template after it closes. */
     private NewTemplateModal newTemplate;
-    String statusMessage;
-    /** The {@link #statusMessage} that holds text to copy by hand, so the line shows it with nothing redacted. */
-    String statusToCopy;
     private String progressMessage;
     // Search/filter state
     boolean searchActive = false;
@@ -941,74 +923,20 @@ public class Tui {
         }
     }
 
-    /** Puts the warnings that arrived since the last announcement on the status line; false if none did. */
-    private boolean announceWarnings() {
-        var announced = WarningLog.statusLine(warningLog.takeUnannounced());
-        if (announced != null) statusMessage = warningAnnouncement = announced;
-        return announced != null;
+    /** What the status line says; null when it is free. */
+    String statusMessage() {
+        return statusLine.message();
     }
 
-    /** A key has been pressed, so the line was seen: what waited behind it takes the line, if anything did (#1497). */
-    void releaseHeldStatus() {
-        requeueReplaced();
-        holdingStatus = false;
-        // Seen, so no later failure in the same words is taken for this one
-        if (keptOnLine != null) failedActions.values().removeIf(keptOnLine.message()::equals);
-        keptOnLine = null;
-        statusMessage = statusToCopy = null;
-        var next = waitingStatus.poll();
-        if (next != null) putOnStatusLine(next);
+    /** A key ended the failure {@code message}, so no later failure in the same words is taken for this one. */
+    private void failureSeen(String message) {
+        failedActions.values().removeIf(message::equals);
     }
 
-    private void putOnStatusLine(ActionResult result) {
-        statusMessage = result.message();
-        statusToCopy = result.toCopy() ? result.message() : null;
-        keptOnLine = mustBeSeen(result) && result.message() != null ? result : null;
-    }
-
-    /**
-     * A failure or text to copy that another message was written over, by the key that brought it
-     * up or by a background read, waits again and shows after the next key.
-     */
-    private void requeueReplaced() {
-        if (keptOnLine == null || showsKept()) return;
-        waitingStatus.addFirst(keptOnLine);
-        keptOnLine = null;
-    }
-
-    /** Whether the status line shows a failure or text to copy that came through {@link #showStatus}, which only a key in the tables ends. */
-    private boolean showsKept() {
-        return keptOnLine != null && keptOnLine.message().equals(statusMessage);
-    }
-
-    /** Whether the status line shows a failure that a key has not yet ended. */
-    boolean showsFailure() {
-        return showsKept() && !keptOnLine.success();
-    }
-
-    /** Whether the status line shows text the person is to copy by hand. */
-    boolean showsTextToCopy() {
-        return statusMessage != null && statusMessage.equals(statusToCopy);
-    }
-
-    /** Whether a new message waits for a key: the line is held, shows a failure or text to copy, or others wait already. */
-    private boolean statusHeld() {
-        return holdingStatus || showsKept() || !waitingStatus.isEmpty();
-    }
-
-    /** Whether losing {@code result} unseen would lose something the person needs. */
-    private static boolean mustBeSeen(ActionResult result) {
-        return !result.success() || result.toCopy();
-    }
-
-    /**
-     * Whether the status line is free for a warning announcement: it is empty, or holds an older
-     * announcement, and is not held. An action's result (a failed build, a created template) is not
-     * replaced; the warnings wait, counted in the header, until the next key clears the line.
-     */
-
-    private boolean canAnnounceWarnings() {
-        return !statusHeld() && (statusMessage == null || statusMessage.equals(warningAnnouncement));
+    /** Says how what the terminal was lent for ended, which nothing that ended meanwhile may hide (#3776). */
+    void sayOnReturn(boolean worked, String message) {
+        if (worked) statusLine.hold(message);
+        else statusLine.fail(message);
     }
 
     /** The TUI has closed: warnings nobody opened the dialog for must not vanish with it. */
@@ -1106,9 +1034,9 @@ public class Tui {
                     case BRANCH -> {
                         try {
                             shellLaunch.createBranchFromModal(InstanceName.of(pendingActionTarget.name()));
-                            statusMessage = "Created branch " + pendingActionTarget.name();
+                            sayOnReturn(true, "Created branch " + pendingActionTarget.name());
                         } catch (Exception e) {
-                            statusMessage = "Failed to create branch " + pendingActionTarget.name() + ": " + e.getMessage();
+                            sayOnReturn(false, "Failed to create branch " + pendingActionTarget.name() + ": " + e.getMessage());
                         }
                     }
                     case BUILD_TEMPLATE, BUILD_THEN_BRANCH -> {
@@ -1135,7 +1063,7 @@ public class Tui {
                             // (a deprecated parent, #1195; dropped tools)
                             var buildResult = Aesh.runner().command(BuildCommand.class).args(args).execute();
                             int exitCode = buildResult != null ? buildResult.getResultValue() : 1;
-                            statusMessage = buildStatusMessage(pendingBuildArgs, exitCode == 0, buildStart);
+                            sayOnReturn(exitCode == 0, buildStatusMessage(pendingBuildArgs, exitCode == 0, buildStart));
                             if (exitCode != 0) {
                                 pendingAction = PendingAction.BUILD_TEMPLATE;
                                 // Its agent has the failure to fix, so its workshop goes on
@@ -1143,7 +1071,7 @@ public class Tui {
                             }
                         } catch (Exception e) {
                             workshopAfterBuild = null;
-                            statusMessage = "Failed to build: " + e.getMessage();
+                            sayOnReturn(false, "Failed to build: " + e.getMessage());
                             pendingAction = PendingAction.BUILD_TEMPLATE;
                         }
                     }
@@ -1155,10 +1083,10 @@ public class Tui {
                             var targetPath = TemplatesCommand.createTemplateFile(pendingActionTarget.name(), parent, dir);
                             var valid = TemplatesCommand.editLoop(targetPath, pendingActionTarget.name(), false);
                             // Not valid when the file was left broken, or the editor never started
-                            statusMessage = "Created template " + pendingActionTarget.name()
-                                    + (valid ? "" : ", but its edit did not end with a valid file");
+                            sayOnReturn(valid, "Created template " + pendingActionTarget.name()
+                                    + (valid ? "" : ", but its edit did not end with a valid file"));
                         } catch (Exception e) {
-                            statusMessage = "Failed to create template: " + e.getMessage();
+                            sayOnReturn(false, "Failed to create template: " + e.getMessage());
                         }
                     }
                     case EDIT_TEMPLATE -> {
@@ -1168,9 +1096,9 @@ public class Tui {
                             editCmd.name = pendingActionTarget.name();
                             // The edit loop ends invalid when the editor could not start or the file was left broken
                             if (editCmd.doExecute().getResultValue() != 0) {
-                                statusMessage = "Editing template " + pendingActionTarget.name() + " did not end with a valid file";
+                                sayOnReturn(false, "Editing template " + pendingActionTarget.name() + " did not end with a valid file");
                             }
-                        } catch (Exception e) { statusMessage = "Failed to edit the template: " + e.getMessage(); }
+                        } catch (Exception e) { sayOnReturn(false, "Failed to edit the template: " + e.getMessage()); }
                     }
                     case EXECUTE_ACTION -> {
                         // As isx run reports it: a failure is an error, which the log keeps too
@@ -1203,7 +1131,7 @@ public class Tui {
                             // The TUI draws over the terminal on return, and a workshop ends by naming
                             // its session and the commands that return to it, or its error: read first
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
-                            if (code != 0) statusMessage = "The workshop ended with an error";
+                            if (code != 0) sayOnReturn(false, "The workshop ended with an error");
                         } catch (Exception e) {
                             BuildOutput.error(format("the workshop did not start: %s", lines(BaseCommand.failure(e))));
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
@@ -1320,7 +1248,7 @@ public class Tui {
                 if (!stayed && !selectNeighbour(instanceTableState, back.rows(), back.row())) {
                     selectFirstDataRow(instanceTableState);
                 }
-                if (back.listed() && reloadError == null) statusMessage = back.name() + " no longer exists";
+                if (back.listed() && reloadError == null) sayGone(back.name());
             }
         } else {
             selectFirstDataRow(instanceTableState);
@@ -1352,9 +1280,9 @@ public class Tui {
     // --- Event handling ---
 
     private boolean handleEvent(Event event, TuiRunner tui, TableState tableState) {
-        var lineBefore = statusMessage;
+        var lineBefore = statusMessage();
         // A key that does nothing else still brings up what waited, which must be drawn to be seen
-        boolean handled = dispatchEvent(event, tui, tableState) | !java.util.Objects.equals(lineBefore, statusMessage);
+        boolean handled = dispatchEvent(event, tui, tableState) | !java.util.Objects.equals(lineBefore, statusMessage());
         // After the key moved the cursor or changed the tab: the merge follows the previewed instance
         notePreviewed();
         return handled;
@@ -1417,13 +1345,12 @@ public class Tui {
             refreshDetailAccountsIfStale();
             repaint |= applyDetailFiles();
             return repaint || !pendingStatusMessages.isEmpty()
-                    || (warningLog.hasUnannounced() && canAnnounceWarnings());
+                    || (warningLog.hasUnannounced() && statusLine.canAnnounce());
         }
         if (!(event instanceof KeyEvent key)) return false;
         // Browse mode releases the hold itself, before the key sets its own message. An action's failure
         // and text to copy stay while keys go to a dialog or the search, which would take them at the first letter typed.
-        requeueReplaced();
-        if (statusHeld() && !showsKept() && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
+        if (statusLine.stays() && !statusLine.showsKept() && (searchActive || mode != Mode.BROWSE)) statusLine.release();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
         // terminal (#1681). In browse mode it also starts a reload; the rows on screen are redrawn meanwhile.
         if (key.hasCtrl() && key.isCharIgnoreCase('l')) {
@@ -1489,14 +1416,13 @@ public class Tui {
             return true;
         }
         // The line has been seen now: what waited behind it takes it, until this key sets its own.
-        // Several keys can arrive between two frames, and what the first brought up is not seen yet
-        if (!showsKept() || keptOnLine == keptDrawn) releaseHeldStatus();
+        statusLine.key();
 
         // Esc has no other meaning in browse mode: it drops the marks on both tables
         int marks = markedTemplates.size() + markedInstances.size();
         if (key.isKey(KeyCode.ESCAPE) && marks > 0) {
             // Said, since the other table's marks are easy to miss
-            statusMessage = "Cleared " + marks + (marks == 1 ? " mark" : " marks");
+            statusLine.answer("Cleared " + marks + (marks == 1 ? " mark" : " marks"));
             markedTemplates.clear();
             markedInstances.clear();
             return true;
@@ -1547,7 +1473,7 @@ public class Tui {
                 }
             }, cleanScan -> {
                 if (cleanScan.isEmpty()) {
-                    statusMessage = NO_POOL_TO_CLEAN;
+                    statusLine.answer(NO_POOL_TO_CLEAN);
                 } else {
                     clean = new CleanModal(modal, theme, cleanScan.get());
                     mode = Mode.CLEAN_CONFIRM;
@@ -1644,7 +1570,7 @@ public class Tui {
 
         // Block all actions if there's a pending operation
         if (isBusy(template)) {
-            statusMessage = busy(template);
+            statusLine.answer(busy(template));
             return true;
         }
 
@@ -1670,7 +1596,7 @@ public class Tui {
             var anyBuilt = templateEntries.stream()
                     .anyMatch(t -> !"not built".equals(t.buildStatus()));
             if (!anyBuilt) {
-                statusMessage = "There is no built template to destroy.";
+                statusLine.answer("There is no built template to destroy.");
                 return true;
             }
             openDeleteConfirm("--all");
@@ -1680,7 +1606,7 @@ public class Tui {
         // F8 or Delete: Destroy template
         if (isDestroyKey(key)) {
             if ("not built".equals(template.buildStatus())) {
-                statusMessage = "Template " + template.name() + " is not built, so there is nothing to destroy.";
+                statusLine.answer("Template " + template.name() + " is not built, so there is nothing to destroy.");
                 return true;
             }
             whenPresent(template.name(), () -> openDeleteConfirm(template.name()));
@@ -1768,7 +1694,7 @@ public class Tui {
         // Shift+F8 or Shift+Delete: Destroy all instances
         if (isDestroyKey(key) && key.hasShift()) {
             if (entries.isEmpty()) {
-                statusMessage = "There are no instances to destroy.";
+                statusLine.answer("There are no instances to destroy.");
                 return true;
             }
             openDeleteConfirm("--all-instances");
@@ -1776,7 +1702,7 @@ public class Tui {
         }
         // Block actions that mutate the selected instance if there's a pending operation
         if (isBusy(selected)) {
-            statusMessage = busy(selected);
+            statusLine.answer(busy(selected));
             return true;
         }
         if (isInstanceActionKey(key, selected)) {
@@ -1842,8 +1768,8 @@ public class Tui {
                     .toList();
             if (actions.isEmpty()) {
                 // A stopped instance's actions may all need it running, which is not having none
-                statusMessage = all.isEmpty() ? selected.name() + " has no tool actions"
-                        : selected.name() + "'s tool actions need it running";
+                statusLine.answer(all.isEmpty() ? selected.name() + " has no tool actions"
+                        : selected.name() + "'s tool actions need it running");
                 return true;
             }
             actionsMenu.open(actions, instanceActions.buildActionContext(selected));
@@ -1884,12 +1810,12 @@ public class Tui {
         var marked = templates.stream().filter(t -> markedTemplates.contains(t.name())).toList();
         var busy = marked.stream().filter(this::isBusy).findFirst();
         if (busy.isPresent()) {
-            statusMessage = busy(busy.get());
+            statusLine.answer(busy(busy.get()));
             return;
         }
         var built = marked.stream().filter(TemplateInfo::isBuilt).map(TemplateInfo::name).toList();
         if (built.isEmpty()) {
-            statusMessage = marked.size() == 1 ? "The marked template is not built" : "The marked templates are not built";
+            statusLine.answer(marked.size() == 1 ? "The marked template is not built" : "The marked templates are not built");
             return;
         }
         deleteConfirm = DeleteConfirm.ofSeveral(modal, derivedFirst(built), DeleteConfirm.Kind.TEMPLATE);
@@ -1903,7 +1829,7 @@ public class Tui {
                 .filter(this::isBusy)
                 .findFirst();
         if (busy.isPresent()) {
-            statusMessage = busy(busy.get());
+            statusLine.answer(busy(busy.get()));
             return;
         }
         whenAllPresent(marked.stream().map(InstanceInfo::name).toList(), () -> actOnMarked(key, marked));
@@ -1919,7 +1845,7 @@ public class Tui {
         }
         var running = marked.stream().filter(Tui::isRunning).toList();
         if (running.isEmpty()) {
-            statusMessage = marked.size() == 1 ? "The marked instance is not running" : "The marked instances are not running";
+            statusLine.answer(marked.size() == 1 ? "The marked instance is not running" : "The marked instances are not running");
             return;
         }
         // Asked first (Sanne, #1482): the marks may be out of sight, and a stop ends what runs there
@@ -1937,7 +1863,7 @@ public class Tui {
         var targets = markedInstanceEntries().stream().filter(e -> names.contains(e.name()) && isRunning(e)).toList();
         var busy = targets.stream().filter(this::isBusy).findFirst();
         if (busy.isPresent()) {
-            statusMessage = busy(busy.get());
+            statusLine.answer(busy(busy.get()));
             return true;
         }
         // The user confirmed a longer list: say which of it is left out, on the status line until the
@@ -1948,7 +1874,8 @@ public class Tui {
             warningLog.add((markedStopConfirm.restart() ? "Not restarted" : "Not stopped") + ", "
                     + dropped.size() + " no longer running or gone: " + String.join(", ", dropped));
             // Announced now and held until the next key, so the stops' own messages wait behind it
-            holdingStatus = announceWarnings();
+            var announced = WarningLog.statusLine(warningLog.takeUnannounced());
+            if (announced != null) statusLine.hold(announced);
         }
         if (targets.isEmpty()) return true;   // the marks stay, for another try
         markedInstances.clear();
@@ -2069,7 +1996,7 @@ public class Tui {
         var source = read.source();
         if (source == null) {
             mode = Mode.BROWSE;
-            statusMessage = sourceName + " no longer exists";
+            sayGone(sourceName);
             return;
         }
         branchSourceRead = source;
@@ -2121,6 +2048,7 @@ public class Tui {
     private <T> void actWhenRead(java.util.function.Supplier<T> read, java.util.function.Consumer<T> act, String failed) {
         long opening = ++dialogOpenings;
         var from = mode;
+        withdrawReadFailure();
         readForDialog(() -> {
             try {
                 var value = read.get();
@@ -2130,7 +2058,7 @@ public class Tui {
             } catch (RuntimeException | Error e) {
                 // A key that does nothing still says why
                 onUiThread.add(() -> {
-                    if (opening == dialogOpenings && mode == from) statusMessage = failed + BaseCommand.failure(e);
+                    if (opening == dialogOpenings && mode == from) readFailed(failed + BaseCommand.failure(e));
                 });
             } finally {
                 landed();
@@ -2138,6 +2066,21 @@ public class Tui {
         });
         // A reader that ran it already, as the tests' does, opens it now
         runUiTasks();
+    }
+
+    /** What the last key that reads before it acts could not read, until such a key is pressed again. UI thread only. */
+    private String readFailure;
+
+    private void readFailed(String message) {
+        readFailure = message;
+        statusLine.fail(message);
+    }
+
+    /** The key is pressed again, in a dialog perhaps, whose keys end no failure: the earlier try's says nothing now. */
+    private void withdrawReadFailure() {
+        if (readFailure == null) return;
+        statusLine.withdraw(readFailure::equals);
+        readFailure = null;
     }
 
     /** After a read left its answer on {@link #onUiThread}: repaint, and wake the UI thread for it. */
@@ -2211,7 +2154,7 @@ public class Tui {
         if (name.isEmpty()) return;
         var validation = validateInstanceName(name);
         if (validation != null) {
-            statusMessage = validation;
+            statusLine.answer(validation);
             mode = Mode.BROWSE;
             return;
         }
@@ -2251,7 +2194,7 @@ public class Tui {
         }
         var purposeProblem = branch.purpose().isEmpty() ? null : Metadata.purposeProblem(branch.purpose());
         if (purposeProblem != null) {
-            statusMessage = refusal(purposeProblem);
+            statusLine.answer(refusal(purposeProblem));
             mode = Mode.BROWSE;
             return;
         }
@@ -2284,8 +2227,8 @@ public class Tui {
         // Announced by this line, so not again, cut off, after the next key
         warningLog.addAnnounced(message);
         int end = message.indexOf(". ");
-        statusMessage = end < 0 ? message
-                : message.substring(0, end + 1) + " Press " + WarningsModal.KEY + " for the rest.";
+        statusLine.answer(end < 0 ? message
+                : message.substring(0, end + 1) + " Press " + WarningsModal.KEY + " for the rest.");
     }
 
     /**
@@ -2336,18 +2279,18 @@ public class Tui {
         if (name.isEmpty()) return false;
         var invalid = TemplatesCommand.newTemplateNameProblem(name);
         if (invalid != null) {
-            statusMessage = invalid;
+            statusLine.answer(invalid);
             mode = Mode.BROWSE;
             return true;
         }
         if (imageDefs.containsKey(name)) {
-            statusMessage = "Template '" + name + "' already exists.";
+            statusLine.answer("Template '" + name + "' already exists.");
             mode = Mode.BROWSE;
             return true;
         }
         var parent = newTemplate.parent();
         if (!parent.isEmpty() && !imageDefs.containsKey(parent)) {
-            statusMessage = "Parent template '" + parent + "' not found.";
+            statusLine.answer("Parent template '" + parent + "' not found.");
             mode = Mode.BROWSE;
             return true;
         }
@@ -2392,14 +2335,14 @@ public class Tui {
         mode = editReturn;
         var problem = purpose.isEmpty() ? null : Metadata.purposeProblem(purpose);
         if (problem != null) {
-            statusMessage = refusal(problem);
+            statusLine.answer(refusal(problem));
             return;
         }
         boolean renaming = editRenames();
         if (renaming) {
             var validation = validateInstanceName(newName);
             if (validation != null) {
-                statusMessage = validation;
+                statusLine.answer(validation);
                 return;
             }
         }
@@ -2443,7 +2386,7 @@ public class Tui {
         var incarnation = listed == null ? "" : dev.incusspawn.command.OverviewCommand.incarnation(listed);
         var lastUsed = listed == null ? "" : lastUsedAt(listed);
         if (!backgroundTasks.tryClaim(source)) {
-            statusMessage = busy(source);
+            statusLine.answer(busy(source));
             return;
         }
         // Before the task runs: a light refresh an Incus event starts may land before it ends, and
@@ -2551,7 +2494,7 @@ public class Tui {
         java.util.function.Predicate<String> ended =
                 message -> endedByEdit(message, source, stopFirst, triedPurpose, newName != null);
         if (outcome.stopFailed() != null) {
-            showOutcome(ActionResult.error(outcome.stopFailed()), ended);
+            statusLine.show(ActionResult.error(outcome.stopFailed()), ended);
             return;
         }
         if (newName != null) {
@@ -2568,9 +2511,9 @@ public class Tui {
                 message = outcome.purposeDone() + ". " + message;
             }
             boolean done = outcome.renamed() && outcome.purposeFailed() == null;
-            showOutcome(done ? ActionResult.ok(message) : ActionResult.error(message), ended);
+            statusLine.show(done ? ActionResult.ok(message) : ActionResult.error(message), ended);
         } else {
-            showOutcome(outcome.purposeFailed() != null ? ActionResult.error(outcome.purposeFailed())
+            statusLine.show(outcome.purposeFailed() != null ? ActionResult.error(outcome.purposeFailed())
                     : ActionResult.ok(outcome.purposeDone()), ended);
         }
         // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose.
@@ -2831,7 +2774,7 @@ public class Tui {
                 .filter(this::isBusy)
                 .findFirst();
         if (busy.isPresent()) {
-            statusMessage = busy(busy.get());
+            statusLine.answer(busy(busy.get()));
             mode = Mode.BROWSE;
             return;
         }
@@ -2889,7 +2832,7 @@ public class Tui {
             try {
                 var result = dialog.clean(client);
                 onUiThread.add(() -> {
-                    withdraw(message -> beginsWithAny(message, CLEAN_FAILED));
+                    statusLine.withdraw(message -> beginsWithAny(message, CLEAN_FAILED));
                     if (result == null) {
                         mode = Mode.BROWSE;
                         setStatusMessage(NO_POOL_TO_CLEAN);
@@ -2972,11 +2915,13 @@ public class Tui {
         // Apply background task state BEFORE layout/rendering so this frame uses fresh data
         backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
         showPendingStatus();
-        requeueReplaced();
         // Announce warnings that arrived since the last frame, from whichever thread raised them.
         // Unless the dialog is open, which shows them already.
         if (mode != Mode.WARNINGS) {
-            if (canAnnounceWarnings()) announceWarnings();
+            if (statusLine.canAnnounce()) {
+                var announced = WarningLog.statusLine(warningLog.takeUnannounced());
+                if (announced != null) statusLine.announce(announced);
+            }
         } else {
             warningLog.markRead();
             warningLog.takeUnannounced();
@@ -2985,7 +2930,7 @@ public class Tui {
         noteTabCounts();
         var area = frame.area();
         lastWidth = area.width();
-        boolean hasStatus = statusMessage != null;
+        boolean hasStatus = statusMessage() != null;
         // A rule ends the last panel, so the messages and keys under it are not read as its rows
         int footerHeight = (hasStatus ? 3 : 2) + (area.height() >= MainScreen.FOOTER_RULE_MIN_HEIGHT ? 1 : 0);
         // The header band is always present — it anchors the app identity (brand chip) and
@@ -3020,7 +2965,7 @@ public class Tui {
         if (view.shows(Panel.TEMPLATES)) mainScreen.renderTemplateTable(frame, chunks.get(2));
         if (view.shows(Panel.INSTANCES)) mainScreen.renderInstanceTable(frame, chunks.get(3), tableState);
         mainScreen.renderToolbar(frame, chunks.get(4), tableState, hasStatus);
-        if (mode == Mode.BROWSE) keptDrawn = keptOnLine;
+        if (mode == Mode.BROWSE) statusLine.drawn();
 
         // Before a dialog is drawn: what moves on the main screen is never drawn across it
         motion.process(frame.buffer());
@@ -3208,7 +3153,7 @@ public class Tui {
             case ACCOUNTS -> {
                 if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
-                    if (isBusy(selected)) statusMessage = busy(selected);
+                    if (isBusy(selected)) statusLine.answer(busy(selected));
                     else openAccountsModal(selected.name(), Mode.INSTANCE_DETAIL);
                 });
                 yield true;
@@ -3216,7 +3161,7 @@ public class Tui {
             case PURPOSE -> {
                 if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
-                    if (isBusy(selected)) statusMessage = busy(selected);
+                    if (isBusy(selected)) statusLine.answer(busy(selected));
                     else openEdit(selected, EditDialog.Field.PURPOSE, Mode.INSTANCE_DETAIL);
                 });
                 yield true;
@@ -3224,7 +3169,7 @@ public class Tui {
             case JOIN_TASK -> {
                 if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> {
-                    if (isBusy(selected)) statusMessage = busy(selected);
+                    if (isBusy(selected)) statusLine.answer(busy(selected));
                     else joinTask(selected, () -> {
                         mode = Mode.BROWSE;
                         tui.quit();
@@ -3265,7 +3210,7 @@ public class Tui {
     private boolean refusedAsBusy() {
         var selected = selectedEntry(instanceTableState);
         if (selected == null || !isBusy(selected)) return false;
-        statusMessage = busy(selected);
+        statusLine.answer(busy(selected));
         return true;
     }
 
@@ -3335,11 +3280,11 @@ public class Tui {
      */
     private void joinTask(InstanceInfo selected, Runnable pending) {
         if (selected.mcp() == null) {
-            statusMessage = selected.name() + " was not made by isx mcp: it has no delegated task to join";
+            statusLine.answer(selected.name() + " was not made by isx mcp: it has no delegated task to join");
             return;
         }
         if (!isRunning(selected)) {
-            statusMessage = selected.name() + " is stopped; isx shell " + selected.name() + " --task starts it and joins its task";
+            statusLine.answer(selected.name() + " is stopped; isx shell " + selected.name() + " --task starts it and joins its task");
             return;
         }
         var target = new ActionContext(selected.name(), selected.machineType());
@@ -3351,7 +3296,7 @@ public class Tui {
                 taskPicker.open(several.entries(), target, mode);
                 mode = Mode.TASK_PICKER;
             } else {
-                statusMessage = TaskJoin.refusal(outcome, selected.name());
+                statusLine.answer(TaskJoin.refusal(outcome, selected.name()));
             }
         });
     }
@@ -3370,7 +3315,7 @@ public class Tui {
         var instance = (allEntries != null ? allEntries : entries).stream()
                 .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
         if (instance != null && isBusy(instance)) {
-            statusMessage = busy(instance);
+            statusLine.answer(busy(instance));
             return;
         }
         whenShellReady(target, () -> {
@@ -3404,7 +3349,7 @@ public class Tui {
                                 tui.quit();
                             });
                         } else {
-                            statusMessage = TaskJoin.refusal(outcome, target.instanceName());
+                            statusLine.answer(TaskJoin.refusal(outcome, target.instanceName()));
                         }
                     });
                 });
@@ -3645,11 +3590,11 @@ public class Tui {
             rows = AccountsModal.rowsFor(config, dev.incusspawn.config.AccountSelection.namespaceSetups(config, toolDefLoader),
                     read.selected());
         } catch (RuntimeException e) {
-            statusMessage = "Failed to read the credential accounts: " + e.getMessage();
+            readFailed("Failed to read the credential accounts: " + e.getMessage());
             return;
         }
         if (rows.isEmpty()) {
-            statusMessage = "There are no credential accounts yet. Run 'isx account add' to add one.";
+            statusLine.answer("There are no credential accounts yet. Run 'isx account add' to add one.");
             return;
         }
         accountsModal = new AccountsModal(modal, theme, instance, rows);
@@ -3725,7 +3670,7 @@ public class Tui {
         }
         closeAccountsModal();
         if (!backgroundTasks.tryClaim(instance)) {
-            statusMessage = busy(instance);
+            statusLine.answer(busy(instance));
             return;
         }
         // Names the change, so that another change of this instance does not end this failure
@@ -3837,7 +3782,7 @@ public class Tui {
     private Optional<ToolAction> findDefaultAction(String ref, InstanceInfo instance) {
         var actions = getActionsForInstance(instance);
         var result = ActionResolver.findActionByRef(ref, actions);
-        if (result.isEmpty()) statusMessage = ActionResolver.unresolvedReason(ref, actions);
+        if (result.isEmpty()) statusLine.answer(ActionResolver.unresolvedReason(ref, actions));
         return result;
     }
 
@@ -4026,12 +3971,12 @@ public class Tui {
     private void runInTui(ToolAction action, ActionContext context) {
         var running = new RunningAction(context.instanceName(), action.toolName(), action.id(), action.label(), action.repoPath());
         if (runningActions.containsKey(running)) {
-            showStatus(running.stillRunning());
+            statusLine.show(ActionResult.ok(running.stillRunning()));
             return;
         }
         var finished = new java.util.concurrent.CompletableFuture<ActionResult>();
         runningActions.put(running, finished);
-        showStatus(running.progress());
+        statusLine.show(ActionResult.ok(running.progress()));
         long startedIn = session;
         readForDialog(() -> {
             ActionResult result;
@@ -4069,75 +4014,23 @@ public class Tui {
         // Another instance's action may have failed in the same words, which stay true
         var over = earlier == null || failedActions.containsValue(earlier) ? null : earlier;
         if (!result.success() && result.message() != null) failedActions.put(ended, result.message());
-        if (replaceEnded(result, message -> ended.isNamedBy(message) || (over != null && over.equals(message)))) return;
-        if (startedIn == session || (!statusHeld() && statusMessage == null)) showStatus(result);
-        else if (result.toCopy()) waitForKey(result);
+        if (statusLine.replace(result, message -> ended.isNamedBy(message) || (over != null && over.equals(message)))) return;
+        if (startedIn == session || statusLine.isFree()) statusLine.show(result);
+        else if (result.toCopy()) statusLine.waitForKey(result);
         else if (!result.success()) {
             failedActions.remove(ended);
             warningLog.add(result.message());
         }
     }
 
-    /**
-     * What {@code ended} matches is no longer true now that {@code result} is known, such as that
-     * something runs or that an earlier try failed: it waits no longer, and on the status line
-     * {@code result} takes its place, even when others wait.
-     *
-     * @return whether {@code result} is on the line now
-     */
-    private boolean replaceEnded(ActionResult result, java.util.function.Predicate<String> ended) {
-        requeueReplaced();
-        waitingStatus.removeIf(waiting -> ended.test(waiting.message()));
-        if (holdingStatus || !ended.test(statusMessage)) return false;
-        waitingStatus.remove(result);
-        putOnStatusLine(result);
-        return true;
-    }
-
-    /** Takes back what {@code ended} matches, which is no longer true, when no message says so in its place. */
-    private void withdraw(java.util.function.Predicate<String> ended) {
-        requeueReplaced();
-        waitingStatus.removeIf(waiting -> ended.test(waiting.message()));
-        if (showsKept() && ended.test(statusMessage)) releaseHeldStatus();
-    }
-
     private static boolean beginsWithAny(String message, String... beginnings) {
         return message != null && java.util.Arrays.stream(beginnings).anyMatch(message::startsWith);
-    }
-
-    /** Shows {@code result}, in place of the messages {@code ended} matches. */
-    private void showOutcome(ActionResult result, java.util.function.Predicate<String> ended) {
-        if (!replaceEnded(result, ended)) showStatus(result);
-    }
-
-    private void showStatus(String message) {
-        showStatus(ActionResult.ok(message));
-    }
-
-    /** Put {@code result} on the status line, or behind a held one until a key frees it (#1497). */
-    private void showStatus(ActionResult result) {
-        requeueReplaced();
-        if (statusHeld()) waitForKey(result);
-        else putOnStatusLine(result);
-    }
-
-    private void waitForKey(ActionResult result) {
-        // Shown again, the same text would look as if the key had done nothing
-        if (mustBeSeen(result) && (result.equals(keptOnLine) || waitingStatus.contains(result))) return;
-        var last = waitingStatus.peekLast();
-        if (last != null && !mustBeSeen(last) && !mustBeSeen(result)) waitingStatus.removeLast();
-        waitingStatus.add(result);
     }
 
     /** The TUI has quit: a failure or text to copy that still waited for a key must not vanish with it. */
     private void printWaitingResults() {
         showPendingStatus();
-        requeueReplaced();
-        // No key ended the one on the line: it may have gone there just now, never drawn
-        if (keptOnLine != null) waitingStatus.addFirst(keptOnLine);
-        keptOnLine = null;
-        waitingStatus.stream().filter(Tui::mustBeSeen).forEach(RunCommand::report);
-        waitingStatus.clear();
+        statusLine.takeUnseen().forEach(RunCommand::report);
     }
 
     /**
@@ -4160,7 +4053,7 @@ public class Tui {
             });
             var result = finished.getNow(null);
             if (result == null) BuildOutput.warn(format("%s did not finish before isx exited", what));
-            else if (mustBeSeen(result)) RunCommand.report(result);
+            else if (StatusLine.mustBeSeen(result)) RunCommand.report(result);
         });
         runningActions.clear();
     }
@@ -4246,8 +4139,8 @@ public class Tui {
                                   String targetName, String successMessage, String pendingOp,
                                   Runnable action, java.util.function.Consumer<String> ended) {
         if (!backgroundTasks.tryClaim(targetName)) {
-            statusMessage = busy(targetName);
-            ended.accept(statusMessage);
+            statusLine.answer(busy(targetName));
+            ended.accept(busy(targetName));
             return;
         }
 
@@ -4329,7 +4222,7 @@ public class Tui {
     void showPendingStatus() {
         for (var next = pendingStatusMessages.poll(); next != null; next = pendingStatusMessages.poll()) {
             var ended = next.ended().toArray(String[]::new);
-            showOutcome(next.result(), message -> beginsWithAny(message, ended));
+            statusLine.show(next.result(), message -> beginsWithAny(message, ended));
         }
     }
 
@@ -4386,7 +4279,7 @@ public class Tui {
             var selected = focusedPanel == Panel.INSTANCES ? selectedEntry(instanceTableState) : null;
             if (selected == null) return true;
             if (isBusy(selected)) {
-                statusMessage = busy(selected);
+                statusLine.answer(busy(selected));
                 return true;
             }
             whenPresent(selected.name(), () -> joinTask(selected, tui::quit));
@@ -5366,8 +5259,9 @@ public class Tui {
                             workshopAfterBuild = after;
                         }
                         @Override public void buildNotStarted(List<String> templates) {
-                            statusMessage = "Saved, not built: the workshop dialog closed first. Run 'isx build "
-                                    + String.join(" ", templates) + "'";
+                            // The person asked for it, and is told what to run instead
+                            statusLine.show(ActionResult.error("Saved, not built: the workshop dialog closed first. Run 'isx build "
+                                    + String.join(" ", templates) + "'"));
                             needsRepaint.set(true);
                         }
                     });
@@ -5463,7 +5357,7 @@ public class Tui {
     private void refreshFailed(String why) {
         withdrawRefreshFailure();
         refreshFailure = ActionResult.error("Failed to refresh from Incus: " + why);
-        showStatus(refreshFailure);
+        statusLine.show(refreshFailure);
     }
 
     /** Incus answered, a reload or a live refresh alike: an earlier failure is over, and the next one is said again. */
@@ -5475,7 +5369,7 @@ public class Tui {
     /** An earlier refresh's failure is no longer true: no key shows it, and quitting does not print it. */
     private void withdrawRefreshFailure() {
         if (refreshFailure == null) return;
-        withdraw(refreshFailure.message()::equals);
+        statusLine.withdraw(refreshFailure.message()::equals);
         refreshFailure = null;
     }
 
@@ -5686,7 +5580,7 @@ public class Tui {
         if (target == null || liveInstanceNames.contains(target)) return;
         mode = Mode.BROWSE;
         // Renamed here: the edit says so when it ends
-        if (!renaming.contains(target)) statusMessage = target + " no longer exists";
+        if (!renaming.contains(target)) sayGone(target);
     }
 
     /**
@@ -5715,8 +5609,9 @@ public class Tui {
      */
     private void whenPresent(String name, Runnable act) {
         if (listIsCurrent()) {
-            // A key answered at once still drops an earlier key's answer, as one that reads does
+            // A key answered at once still drops an earlier key's answer, and its failed read, as one that reads does
             dialogOpenings++;
+            withdrawReadFailure();
             actIfPresent(name, liveInstanceNames.contains(name), act);
             return;
         }
@@ -5778,6 +5673,7 @@ public class Tui {
         }
         if (listIsCurrent()) {
             dialogOpenings++;
+            withdrawReadFailure();
             actIfAllPresent(names, liveInstanceNames, act);
             return;
         }
@@ -5800,8 +5696,13 @@ public class Tui {
     private void sayVanished(String name) {
         // A confirmed destroy's late check must not close the dialog that keeps a build from starting beside a clean
         if (mode != Mode.CLEANING) mode = Mode.BROWSE;
-        statusMessage = name + " no longer exists";
+        sayGone(name);
         needsRefresh.set(true);
+    }
+
+    /** Why a dialog closed by itself, or a key did nothing: said until the next key, whatever ends meanwhile. */
+    void sayGone(String name) {
+        statusLine.hold(name + " no longer exists");
     }
 
     // --- Data ---
@@ -6200,7 +6101,7 @@ public class Tui {
     /** The proxy serves: what a restart said of it, posted but not yet shown included, is no longer true. */
     private void endProxyRestartLines() {
         showPendingStatus();
-        withdraw(message -> beginsWithAny(message, PROXY_RESTART_LINES));
+        statusLine.withdraw(message -> beginsWithAny(message, PROXY_RESTART_LINES));
     }
 
     private void proxyRestartFailed(String why) {
@@ -6224,7 +6125,7 @@ public class Tui {
                 // Claimed while its repairs may start it, as a stop or destroy claims it, so none races them
                 var name = target.instanceName();
                 if (!backgroundTasks.tryClaim(name)) {
-                    statusMessage = busy(name);
+                    statusLine.answer(busy(name));
                     return;
                 }
                 actWhenRead(() -> {
@@ -6246,7 +6147,7 @@ public class Tui {
         var instance = (allEntries != null ? allEntries : entries).stream()
                 .filter(e -> e.name().equals(target.instanceName())).findFirst().orElse(null);
         if (instance != null && isBusy(instance)) {
-            statusMessage = busy(instance);
+            statusLine.answer(busy(instance));
             return false;
         }
         if (ready.gone()) {
