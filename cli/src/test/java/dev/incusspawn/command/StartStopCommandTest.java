@@ -237,6 +237,20 @@ class StartStopCommandTest {
                 recorded.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
     }
 
+    /** Ready is a running guest that said so over /dev/incus, so it shuts down (#3878). */
+    @Test
+    void aReadyInstanceIsStopped() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Ready", Map.of());
+        var command = new StopCommand();
+        command.name = "dev";
+        command.kept = () -> new KeptReads(dir);
+
+        RecordingOutput.during(() -> assertEquals(0,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+
+        assertEquals(List.of("dev stop"), daemon.stateActions());
+    }
+
     /** A frozen instance cannot shut down: an error that says so, never "already stopped". */
     @Test
     void aFrozenInstanceIsAnErrorNotTakenForStopped() {

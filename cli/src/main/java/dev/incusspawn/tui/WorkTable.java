@@ -185,7 +185,7 @@ final class WorkTable {
         var cell = work(reading.workOf(instance), false);
         var guest = reading.guestOf(instance);
         // A stopped instance's kept reading may miss work: a later run's, or what the guest did after a live read (#2752)
-        if (!"running".equalsIgnoreCase(instance.status())
+        if (!Tui.isRunning(instance)
                 && dev.incusspawn.command.KeptReads.mayHaveChanged(guest, instance) && !cell.text().endsWith("?")) {
             return new Work(cell.text() + "?", Tone.WARN);
         }

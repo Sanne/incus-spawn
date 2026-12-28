@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.CredentialProof;
 import dev.incusspawn.proxy.InstanceSecret;
@@ -56,7 +57,7 @@ public final class CredentialProofReset {
                 throw new IllegalStateException("New proof state was saved, but proxy acknowledgement failed; revocation is not confirmed. "
                         + "Check or upgrade isx-proxy and retry 'isx account reset-proofs " + name + "'.");
             }
-            if ("Running".equalsIgnoreCase(instance.pathText("status", ""))) {
+            if (InstanceStatus.isRunning(instance)) {
                 IncusClient.ExecResult result;
                 try {
                     result = GuestExec.in(incus, name).within(DELIVERY_LIMIT)

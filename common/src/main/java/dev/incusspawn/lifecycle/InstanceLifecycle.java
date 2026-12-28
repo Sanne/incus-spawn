@@ -21,6 +21,7 @@ import dev.incusspawn.incus.HostShare;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.ResourceLimits;
@@ -727,7 +728,7 @@ public final class InstanceLifecycle {
         try (var lock = secretLock(incus, name.value(), machineType, "starting " + name, reads, out)) {
             // Read under the lock, so a start another isx made while this one waited is seen
             var instance = lock.waited() ? readAfterWait(incus, name) : incus.instanceMetadata(name.value());
-            return isRunning(instance) ? alreadyRunning(lock, incus, name, instance, machineType, reads, out)
+            return InstanceStatus.isRunning(instance) ? alreadyRunning(lock, incus, name, instance, machineType, reads, out)
                     : startHeld(lock, incus, name, instance, machineType, reads, out);
         }
     }
@@ -740,7 +741,7 @@ public final class InstanceLifecycle {
             // would replace the secret it just delivered, then fail on a running instance
             if (lock.waited()) {
                 instance = readAfterWait(incus, name);
-                if (isRunning(instance)) return alreadyRunning(lock, incus, name, instance, machineType, reads, out);
+                if (InstanceStatus.isRunning(instance)) return alreadyRunning(lock, incus, name, instance, machineType, reads, out);
             }
             return startHeld(lock, incus, name, instance, machineType, reads, out);
         }
@@ -798,7 +799,7 @@ public final class InstanceLifecycle {
     /** {@link #giveSecretIfMissing(IncusClient, InstanceName, JqValue, Output)} from the command's {@code reads}. */
     private static BootSecret giveSecretIfMissing(IncusClient incus, InstanceName name, JqValue instance, HostReads reads,
                                                   Output out) {
-        if (!isRunning(instance)) return BootSecret.NOT_HELD;
+        if (!InstanceStatus.isRunning(instance)) return BootSecret.NOT_HELD;
         var machineType = IncusClient.machineType(instance);
         if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return BootSecret.HELD;
         // A VM's guest is asked before the lock, so one that holds its secret never waits on another isx
@@ -869,7 +870,7 @@ public final class InstanceLifecycle {
      */
     private static BootSecret giveSecretIfStillNeeded(SecretLock lock, IncusClient incus, InstanceName name, JqValue instance,
                                                       MachineType machineType, HostReads reads, Output out) {
-        if (!isRunning(instance)) return BootSecret.NOT_HELD;
+        if (!InstanceStatus.isRunning(instance)) return BootSecret.NOT_HELD;
         if (machineType == MachineType.VM) {
             var probe = probeAgent(incus, name, instance, out);
             if (probe.inconclusive()) return BootSecret.UNREAD;
@@ -879,10 +880,6 @@ public final class InstanceLifecycle {
         }
         return secretRecordedForBoot(instance)
                 ? BootSecret.HELD : deliver(lock, incus, name, instance, bootOf(instance), Metadata.isMcpCaller(instance), reads, out);
-    }
-
-    private static boolean isRunning(JqValue instance) {
-        return instance != null && "Running".equalsIgnoreCase(instance.pathText("status", ""));
     }
 
     /**
@@ -895,7 +892,7 @@ public final class InstanceLifecycle {
      */
     private static boolean runsAnyway(IncusClient incus, String name, RuntimeException startFailure) {
         try {
-            return isRunning(incus.instanceMetadata(name));
+            return InstanceStatus.isRunning(incus.instanceMetadata(name));
         } catch (RuntimeException readFailure) {
             startFailure.addSuppressed(readFailure);
             return false;

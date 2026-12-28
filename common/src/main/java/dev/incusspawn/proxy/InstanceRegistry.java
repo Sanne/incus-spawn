@@ -5,6 +5,7 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 
 import java.util.ArrayList;
@@ -795,7 +796,7 @@ public final class InstanceRegistry {
             if (name.isEmpty() || !(config instanceof JqObject)
                     || !Metadata.TYPE_CLONE.equals(config.pathText(Metadata.TYPE, ""))) continue;
             states.put(name, new AccountState(accountsOf(config), identitiesOf(config),
-                    "Running".equalsIgnoreCase(instance.pathText("status", ""))));
+                    InstanceStatus.isRunning(instance)));
         }
         return states;
     }
@@ -828,7 +829,7 @@ public final class InstanceRegistry {
 
                 claimants.computeIfAbsent(normalize(address), a -> new ArrayList<>()).add(new Claimant(normalize(address),
                         new InstanceAccounts(name, accountsOf(config), identitiesOf(config)),
-                        "Running".equalsIgnoreCase(instance.pathText("status", "")),
+                        InstanceStatus.isRunning(instance),
                         config.pathText(Metadata.INSTANCE_SECRET_SHA256, "").strip(),
                         Metadata.isMcpCallerGrant(config.pathText(Metadata.MCP_CALLER, null)),
                         workshopSessionOf(config),

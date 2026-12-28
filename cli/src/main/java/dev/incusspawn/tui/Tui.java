@@ -34,6 +34,7 @@ import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -4071,7 +4072,7 @@ public class Tui {
     // --- Helpers ---
 
     static boolean isRunning(InstanceInfo entry) {
-        return "RUNNING".equalsIgnoreCase(entry.status());
+        return InstanceStatus.isRunning(entry.status());
     }
 
     private static boolean hasPendingOp(InstanceInfo entry) {
@@ -4587,7 +4588,7 @@ public class Tui {
         // Every instance, not only those a search left: the search may find more once the log is in
         var listed = searchActive && allEntries != null ? allEntries : entries;
         var rows = listed == null ? List.<InstanceInfo>of() : List.copyOf(listed);
-        var running = rows.stream().filter(i -> "running".equalsIgnoreCase(i.status())).toList();
+        var running = rows.stream().filter(Tui::isRunning).toList();
         // A guest an earlier read had not finished is read by this one
         var unfinished = overviewPending;
         var guests = viewportFirst(running.stream()
@@ -4598,7 +4599,7 @@ public class Tui {
         var stopped = new java.util.HashMap<String, GuestRead>();
         var shown = overviewReading;
         for (var row : rows) {
-            if ("running".equalsIgnoreCase(row.status())) {
+            if (isRunning(row)) {
                 keptShown.remove(row.name());
                 continue;
             }

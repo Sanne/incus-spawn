@@ -1341,8 +1341,8 @@ public class IncusClient {
 
     /** An instance with its Incus type, its status and the pool its root disk is on. */
     public record InstanceRoot(String name, String type, String pool, String status) {
-        /** Running or frozen: Incus moves neither between pools without a stop. */
-        public boolean running() { return "Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status); }
+        /** Running or paused: Incus moves neither between pools without a stop. */
+        public boolean running() { return InstanceStatus.isRunning(status) || "Frozen".equalsIgnoreCase(status); }
     }
 
     /** Extracts instance roots from an already-fetched {@code recursion=1} instance listing. */

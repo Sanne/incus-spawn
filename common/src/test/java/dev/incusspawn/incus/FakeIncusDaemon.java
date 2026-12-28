@@ -1575,7 +1575,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             if (action.equals("start")) startHooks.forEach(Runnable::run);
             if (action.equals("stop") && !force && shutdownIgnored.contains(name)) return badRequest();
             // As Incus refuses it: a second start is how two isx processes collide on one box (#1065)
-            if (action.equals("start") && "Running".equals(instance.path("status").asText(""))) {
+            if (action.equals("start") && InstanceStatus.isRunning(instance)) {
                 return badRequest("The instance is already running");
             }
             if (action.equals("start") || action.equals("restart")) {

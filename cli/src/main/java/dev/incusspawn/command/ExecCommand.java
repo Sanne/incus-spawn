@@ -5,6 +5,7 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.ExecScript;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
@@ -104,7 +105,7 @@ public class ExecCommand extends BaseCommand {
                 BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
                 return CommandResult.valueOf(ISX_FAILED);
             }
-            if (!"Running".equals(instance.path("status").asText(""))) {
+            if (!InstanceStatus.isRunning(instance)) {
                 BuildOutput.error(format("%s is not running.", shown), format("Start it with 'isx start %s'.", shown));
                 return CommandResult.valueOf(ISX_FAILED);
             }

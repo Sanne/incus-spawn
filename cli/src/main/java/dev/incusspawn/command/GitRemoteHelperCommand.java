@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.incus.GuestExec;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.git.GitRemoteUtils;
@@ -78,7 +79,7 @@ public class GitRemoteHelperCommand extends BaseCommand {
                 return false;
             }
             var status = meta.path("status").asText("");
-            if (!"Running".equalsIgnoreCase(status)) {
+            if (!InstanceStatus.isRunning(status)) {
                 BuildOutput.error(format("'%s' is not running: its status is %s.", line(instance), line(status)),
                         format("Start it with 'isx start %s', then run git again.", line(instance)));
                 return false;

@@ -4,6 +4,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -77,7 +78,7 @@ public final class AirgapGuard {
             } catch (IncusClient.InstanceChangedException e) {
                 throw e; // read again
             } catch (IncusException e) {
-                if (!"Running".equalsIgnoreCase(read.metadata().pathText("status", ""))) throw e;
+                if (!InstanceStatus.isRunning(read.metadata())) throw e;
                 // Incus may refuse to take a device from a running instance, which then keeps it
                 throw new NotIsolatedException("'" + name + "' is airgapped, but isx could not mask the network"
                         + " devices it gained (" + String.join(", ", found) + ") while it runs: " + e.getMessage()

@@ -3,6 +3,7 @@ package dev.incusspawn.mcp;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceStatus;
 import dev.incusspawn.lifecycle.TemplateLock;
 
 import java.io.InputStream;
@@ -47,7 +48,7 @@ interface InstanceBackend {
 
     /** Whether Incus says it runs; true when the read carried no status, so nothing is refused on a guess. */
     static boolean running(Map<String, String> metadata) {
-        return metadata.getOrDefault(STATUS, "Running").equals("Running");
+        return InstanceStatus.isRunning(metadata.getOrDefault(STATUS, "Running"));
     }
 
     /**
