@@ -116,14 +116,10 @@ class WebSocketProxyTest {
         if (sent.get() < PUMP_LIMIT && !ws.isClosed()) Vertx.currentContext().runOnContext(v -> pump(ws, sent));
     }
 
-    /** Waits until {@code sent} stops growing, and gives where it stopped. */
-    private static long stalled(java.util.concurrent.atomic.AtomicLong sent) throws Exception {
-        return Eventually.poll("the writer stops", Duration.ofSeconds(WAIT_SECONDS), () -> {
-            long before = sent.get();
-            // pause is the test: a writer held back makes no progress over it
-            Thread.sleep(500);
-            return before > 0 && sent.get() == before ? before : null;
-        });
+    /** Waits until the proxy holds the writer of {@code sent} back for good, and gives how much it had sent. */
+    private static long heldBack(java.util.concurrent.atomic.AtomicLong sent, long holdsBefore) throws Exception {
+        EventLoops.awaitHeldBack(proxy.upstream.sourceHolds, holdsBefore, serverVertx, clientVertx);
+        return sent.get();
     }
 
     @BeforeAll
@@ -398,12 +394,13 @@ class WebSocketProxyTest {
     void anUpstreamThatReadsSlowlyHoldsTheClientBack() throws Exception {
         slowReader = new CompletableFuture<>();
         slowReaderReceived.set(0);
+        var holds = proxy.upstream.sourceHolds.get();
         var client = createClient();
         var sent = new java.util.concurrent.atomic.AtomicLong();
         connect(client, connectOptions("/v1/slow-reader"), ws -> pump(ws, sent));
         var upstreamWs = slowReader.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-        long held = stalled(sent);
+        long held = heldBack(sent, holds);
         assertTrue(held < PUMP_LIMIT, "The proxy stops reading the client while upstream's write queue is full, "
                 + "rather than queueing all " + PUMP_LIMIT + " bytes; the client sent " + held);
 
@@ -416,6 +413,7 @@ class WebSocketProxyTest {
     @Test
     void aClientThatReadsSlowlyHoldsUpstreamBack() throws Exception {
         firehoseSent.set(0);
+        var holds = proxy.upstream.sourceHolds.get();
         var client = createClient();
         var received = new java.util.concurrent.atomic.AtomicLong();
         var clientWs = connect(client, connectOptions("/v1/firehose"), ws -> {
@@ -423,7 +421,7 @@ class WebSocketProxyTest {
             ws.binaryMessageHandler(buf -> received.addAndGet(buf.length()));
         });
 
-        long held = stalled(firehoseSent);
+        long held = heldBack(firehoseSent, holds);
         assertTrue(held < PUMP_LIMIT, "The proxy stops reading upstream while the client's write queue is full, "
                 + "rather than queueing all " + PUMP_LIMIT + " bytes; upstream sent " + held);
 
