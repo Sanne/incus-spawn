@@ -11,7 +11,9 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.SequencedMap;
 
 /**
@@ -152,6 +154,26 @@ final class VerifiedArtifactStore {
         // On disk before it is named: a power loss must not leave a truncated
         // artifact beside an intact checksum
         force(download);
+        // So are the files beside it, before the lock: other artifacts share it, and
+        // would wait out these flushes too (#3827)
+        var pending = new ArrayList<Pending>();
+        try {
+            if (storeSidecar) pending.add(Pending.write(checksum.storedFile(artifact), expected, confirmedAt));
+            for (var file : alongside.entrySet()) {
+                if (file.getValue() == null) continue;
+                var target = sibling(artifact, file.getKey());
+                pending.add(Pending.write(target, file.getValue(), target.equals(vouching) ? confirmedAt : null));
+            }
+            return commitLocked(download, artifact, storeSidecar, alongside, vouching, lookedUp, pending);
+        } finally {
+            for (var file : pending) file.discard();
+        }
+    }
+
+    /** The part of a commit that needs the lock: whether it may replace the cached copy, and the renames. */
+    private static Committed commitLocked(Path download, Path artifact, boolean storeSidecar,
+                                          SequencedMap<String, byte[]> alongside, Path vouching,
+                                          Instant lookedUp, List<Pending> pending) throws IOException {
         synchronized (lockFor(artifact)) {
             // A vouching file left without its artifact vouches for nothing
             if (vouching != null && confirmedAfter(vouching, lookedUp) && Files.isRegularFile(artifact)) {
@@ -163,18 +185,17 @@ final class VerifiedArtifactStore {
             // and an artifact without a stored checksum is hashed before one is trusted
             if (storeSidecar) deleteSidecarsLocked(artifact);
             for (var suffix : alongside.keySet()) HostFile.delete(sibling(artifact, suffix)).madeHere().ifPresent();
+            var replaces = Files.exists(artifact);
             // Replaced in one step, so a concurrent reader never finds it missing
             Files.move(download, artifact,
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             // Read under the lock, so it is this commit's copy and not one committed after it
             var copy = FileState.of(artifact);
-            if (storeSidecar) writeAtomically(checksum.storedFile(artifact), expected, confirmedAt);
-            for (var file : alongside.entrySet()) {
-                var target = sibling(artifact, file.getKey());
-                if (file.getValue() != null) {
-                    writeAtomically(target, file.getValue(), target.equals(vouching) ? confirmedAt : null);
-                }
-            }
+            // A power loss must not keep the new checksum's name and lose the artifact's, leaving
+            // it beside the old bytes. With no copy here there are none to come back, since an
+            // eviction flushes its deletes (flushEviction), so a cold fill does not pay for this
+            if (replaces) HostFile.forceDirectory(artifact.getParent().toRealPath());
+            for (var file : pending) file.name();
             return new Committed(Commit.COMMITTED, copy);
         }
     }
@@ -321,7 +342,7 @@ final class VerifiedArtifactStore {
 
     /**
      * The cached copy of an artifact, or null when it is not cached. Read without the
-     * lock, which commits hold across an fsync: a commit drops the old sidecars before
+     * lock, which other artifacts share: a commit drops the old sidecars before
      * it replaces the artifact and writes the new checksum after, and an eviction
      * removes the artifact first, so while the artifact stays the same file across
      * the reads, the checksum read describes it. Otherwise it is read again under the
@@ -521,6 +542,19 @@ final class VerifiedArtifactStore {
     private static void evictLocked(Path artifact) throws IOException {
         HostFile.delete(artifact).madeHere().ifPresent();
         deleteSidecarsLocked(artifact);
+        flushEviction(artifact);
+    }
+
+    /**
+     * Puts an eviction's deletes on the disk, before the lock is released: a power loss must not
+     * bring the evicted bytes back beside the checksum of a copy committed after them.
+     */
+    static void flushEviction(Path artifact) throws IOException {
+        try {
+            HostFile.forceDirectory(artifact.getParent().toRealPath());
+        } catch (NoSuchFileException gone) {
+            // The directory was deleted meanwhile (isx clean cache)
+        }
     }
 
     private static void deleteSidecarsLocked(Path artifact) throws IOException {
@@ -556,15 +590,39 @@ final class VerifiedArtifactStore {
 
     /** With a {@code modified} time, the file is named with it already set. */
     private static void writeAtomically(Path target, byte[] content, FileTime modified) throws IOException {
-        Files.createDirectories(target.getParent());
-        var temp = CacheTemps.create(target.getParent(), CacheTemps.Kind.SIDECAR);
+        var file = Pending.write(target, content, modified);
         try {
-            Files.write(temp, content);
-            if (modified != null) Files.setLastModifiedTime(temp, modified);
-            force(temp);
+            file.name();
+        } finally {
+            file.discard();
+        }
+    }
+
+    /** A file written and flushed to disk under a temporary name, still to be named {@code target}. */
+    private record Pending(Path temp, Path target) {
+
+        static Pending write(Path target, byte[] content, FileTime modified) throws IOException {
+            Files.createDirectories(target.getParent());
+            var file = new Pending(CacheTemps.create(target.getParent(), CacheTemps.Kind.SIDECAR), target);
+            var written = false;
+            try {
+                Files.write(file.temp, content);
+                if (modified != null) Files.setLastModifiedTime(file.temp, modified);
+                force(file.temp);
+                written = true;
+                return file;
+            } finally {
+                if (!written) file.discard();
+            }
+        }
+
+        void name() throws IOException {
             Files.move(temp, target,
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
+        }
+
+        /** Deletes it if it was not named. */
+        void discard() throws IOException {
             HostFile.delete(temp).madeHere().ifPresent();
         }
     }
