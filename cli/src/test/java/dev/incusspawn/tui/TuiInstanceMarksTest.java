@@ -311,7 +311,7 @@ class TuiInstanceMarksTest {
         press(tui, DOWN);
         assertTrue(screen(tui).contains("B failed"), screen(tui));
         press(tui, DOWN);
-        assertNull(tui.statusMessage);
+        assertNull(tui.statusMessage());
     }
 
     /** A batch, the workshop and a rename word the same failure in their own way. */
@@ -329,7 +329,7 @@ class TuiInstanceMarksTest {
             else press(tui, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'));
             runQueued();
             screen(tui);
-            assertEquals(stop ? "Stopped alpha" : "Destroyed alpha", tui.statusMessage);
+            assertEquals(stop ? "Stopped alpha" : "Destroyed alpha", tui.statusMessage());
         }
     }
 
@@ -342,9 +342,9 @@ class TuiInstanceMarksTest {
                 DOWN, KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'));
         runQueued();
         screen(tui);
-        assertTrue(tui.statusMessage.startsWith("Destroying alpha failed: "), tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertTrue(tui.statusMessage.startsWith("Destroying beta failed: "), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("Destroying alpha failed: "), tui.statusMessage());
+        tui.statusLine.release();
+        assertTrue(tui.statusMessage().startsWith("Destroying beta failed: "), tui.statusMessage());
     }
 
     /**
@@ -404,7 +404,7 @@ class TuiInstanceMarksTest {
         var tui = tui();
         press(tui, TAB, DOWN, DOWN, SPACE);
         press(tui, KeyEvent.ofKey(KeyCode.F7));
-        assertEquals("The marked instance is not running", tui.statusMessage);
+        assertEquals("The marked instance is not running", tui.statusMessage());
         assertTrue(queued.isEmpty());
         assertEquals(List.of("gamma"), List.copyOf(tui.markedInstances()));
     }
@@ -416,7 +416,7 @@ class TuiInstanceMarksTest {
         startSession(tui);
         // A new session starts on the templates table.
         press(tui, TAB, KeyEvent.ofKey(KeyCode.F8));
-        assertEquals(Tui.busy("gamma", Metadata.OP_RESTARTING), tui.statusMessage);
+        assertEquals(Tui.busy("gamma", Metadata.OP_RESTARTING), tui.statusMessage());
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals(List.of("alpha", "gamma"), List.copyOf(tui.markedInstances()));
     }
@@ -438,7 +438,7 @@ class TuiInstanceMarksTest {
         press(tui, KeyEvent.ofKey(KeyCode.ESCAPE));
         assertTrue(tui.markedInstances().isEmpty());
         assertTrue(tui.markedTemplates().isEmpty());
-        assertEquals("Cleared 3 marks", tui.statusMessage);
+        assertEquals("Cleared 3 marks", tui.statusMessage());
     }
 
     /**

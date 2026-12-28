@@ -161,7 +161,7 @@ class TuiTemplateMarksTest {
                 Metadata.PENDING_OP, Metadata.OP_DELETING));
         startSession(tui, defs());
         press(tui, DOWN, DOWN, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('1'));
-        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage, "with parents rebuilds it");
+        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage(), "with parents rebuilds it");
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
         // Alone, the marked leaves leave their parent be.
         press(tui, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('2'));
@@ -176,7 +176,7 @@ class TuiTemplateMarksTest {
         startSession(tui, defs());
         // On tpl-a, nothing marked: rebuild it, then with parents.
         press(tui, DOWN, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('2'));
-        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage);
+        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
     }
 
@@ -201,7 +201,7 @@ class TuiTemplateMarksTest {
         startSession(tui, defs());
         // After the marks' two options: "Rebuild tpl-minimal".
         press(tui, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('3'));
-        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage);
+        assertEquals(Tui.busy("tpl-minimal", Metadata.OP_DELETING), tui.statusMessage());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
     }
 
@@ -220,7 +220,7 @@ class TuiTemplateMarksTest {
                 Metadata.PENDING_OP, Metadata.OP_DELETING));
         startSession(tui, defs());
         press(tui, DOWN, DOWN, KeyEvent.ofKey(KeyCode.F5), KeyEvent.ofChar('1'));
-        assertEquals(Tui.busy("tpl-a", Metadata.OP_DELETING), tui.statusMessage);
+        assertEquals(Tui.busy("tpl-a", Metadata.OP_DELETING), tui.statusMessage());
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
         assertEquals(List.of("tpl-a", "tpl-b"), List.copyOf(tui.markedTemplates()));
     }
@@ -256,7 +256,7 @@ class TuiTemplateMarksTest {
         press(tui, KeyEvent.ofChar('y'));
         while (!queued.isEmpty()) queued.remove().run();
         TuiSnapshot.render(80, 24, tui::render);
-        assertEquals("Destroyed 2 templates", tui.statusMessage);
+        assertEquals("Destroyed 2 templates", tui.statusMessage());
     }
 
     @Test
@@ -264,7 +264,7 @@ class TuiTemplateMarksTest {
         var tui = tui();
         press(tui, DOWN, DOWN, SPACE, UP);
         press(tui, KeyEvent.ofKey(KeyCode.F8));
-        assertEquals("The marked template is not built", tui.statusMessage);
+        assertEquals("The marked template is not built", tui.statusMessage());
         assertEquals(Tui.Mode.BROWSE, tui.mode());
     }
 
@@ -274,7 +274,7 @@ class TuiTemplateMarksTest {
         press(tui, KeyEvent.ofKey(KeyCode.ESCAPE));
         assertTrue(tui.markedTemplates().isEmpty());
         assertEquals(Tui.Mode.BROWSE, tui.mode());
-        assertEquals("Cleared 2 marks", tui.statusMessage);
+        assertEquals("Cleared 2 marks", tui.statusMessage());
     }
 
     @Test

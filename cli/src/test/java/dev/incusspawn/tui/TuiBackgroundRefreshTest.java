@@ -188,9 +188,9 @@ class TuiBackgroundRefreshTest {
         fetches.removeFirst().run();
         tui.handleEvent(TickEvent.of(2), runner);
         tui.handleEvent(dev.tamboui.tui.event.KeyEvent.ofChar('d'), runner);
-        assertEquals("A failed", tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage);
+        assertEquals("A failed", tui.statusMessage());
+        tui.statusLine.release();
+        assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage());
     }
 
     /** Incus answers again: a key must not then say that it does not. */
@@ -209,7 +209,7 @@ class TuiBackgroundRefreshTest {
             tui.handleEvent(TickEvent.of(1), runner);
             fetches.removeFirst().run();
             tui.handleEvent(TickEvent.of(2), runner);
-            assertEquals(behindAnother ? "A failed" : "Failed to refresh from Incus: no answer", tui.statusMessage);
+            assertEquals(behindAnother ? "A failed" : "Failed to refresh from Incus: no answer", tui.statusMessage());
 
             tui.incus = daemon.client();
             tui.lastLiveRefreshMs = 0;
@@ -218,10 +218,10 @@ class TuiBackgroundRefreshTest {
             fetches.removeFirst().run();
             tui.handleEvent(TickEvent.of(4), runner);
             if (behindAnother) {
-                assertEquals("A failed", tui.statusMessage);
-                tui.releaseHeldStatus();
+                assertEquals("A failed", tui.statusMessage());
+                tui.statusLine.release();
             }
-            assertNull(tui.statusMessage);
+            assertNull(tui.statusMessage());
             runner.close();
         }
     }
@@ -237,9 +237,9 @@ class TuiBackgroundRefreshTest {
 
         tui.handleEvent(TickEvent.of(1), runner);
         tui.showPendingStatus();
-        assertEquals("Proxy not restarted: run 'isx init' first.", tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertNull(tui.statusMessage);
+        assertEquals("Proxy not restarted: run 'isx init' first.", tui.statusMessage());
+        tui.statusLine.release();
+        assertNull(tui.statusMessage());
     }
 
     /** From the details, where no key ends the failure: the proxy came up meanwhile, and the line must say so. */
@@ -256,7 +256,7 @@ class TuiBackgroundRefreshTest {
         tui.handleEvent(KeyEvent.ofKey(KeyCode.F2), runner);
         tui.handleEvent(TickEvent.of(1), runner);
         TuiSnapshot.render(100, 24, tui::render);
-        assertEquals("Proxy running, waiting to set up DNS", tui.statusMessage);
+        assertEquals("Proxy running, waiting to set up DNS", tui.statusMessage());
     }
 
     /** The proxy serves by the time the shell is asked for: the failed restart must not show after the shell. */
@@ -273,7 +273,7 @@ class TuiBackgroundRefreshTest {
         tui.handleEvent(TickEvent.of(1), runner);
         TuiSnapshot.render(100, 24, tui::render);
         // This host's own advisories may be there instead
-        assertNotEquals("Failed to restart the proxy: 'isx proxy status' says why", tui.statusMessage);
+        assertNotEquals("Failed to restart the proxy: 'isx proxy status' says why", tui.statusMessage());
     }
 
     /** The restart stopped waiting too early: the build goes ahead, and its failure must not show after it. */
@@ -287,7 +287,7 @@ class TuiBackgroundRefreshTest {
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(Tui.PendingAction.BUILD_THEN_BRANCH, tui.pendingAction());
         TuiSnapshot.render(100, 24, tui::render);
-        assertNull(tui.statusMessage);
+        assertNull(tui.statusMessage());
     }
 
     /** Live refreshes say only the first failure of an outage, and a reload that worked ended that outage. */
@@ -306,7 +306,7 @@ class TuiBackgroundRefreshTest {
             tui.handleEvent(TickEvent.of(1), runner);
             fetches.removeFirst().run();
             tui.handleEvent(TickEvent.of(2), runner);
-            assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage, "outage " + outage);
+            assertEquals("Failed to refresh from Incus: no answer", tui.statusMessage(), "outage " + outage);
 
             tui.incus = daemon.client();
             tui.handleEvent(KeyEvent.ofChar('r'), runner);
@@ -340,12 +340,12 @@ class TuiBackgroundRefreshTest {
 
         daemon.refuseNextWrite();
         pinTheSecondAccount(tui);
-        assertTrue(tui.statusMessage.startsWith("Failed to change the accounts of ws (claude="), tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("Failed to change the accounts of ws (claude="), tui.statusMessage());
 
         pinTheSecondAccount(tui);
-        assertTrue(tui.statusMessage.startsWith("ws: claude="), tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertNull(tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("ws: claude="), tui.statusMessage());
+        tui.statusLine.release();
+        assertNull(tui.statusMessage());
     }
 
     private void pinTheSecondAccount(Tui tui) {
@@ -418,6 +418,33 @@ class TuiBackgroundRefreshTest {
         }
     }
 
+    /** A second try the listing answers at once ends the first one's failure too, as no key in a dialog does (#3776). */
+    @Test
+    void aSecondTryTheListingAnswersEndsItsFailedRead() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.dialogReader = Runnable::run;
+        tui.focus(Tui.Panel.INSTANCES);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        var incus = tui.incus;
+        tui.incus = new IncusClient() {
+            @Override public boolean exists(String name) { throw new StackOverflowError("test"); }
+        };
+        tui.handleEvent(KeyEvent.ofChar('p'), runner);
+        assertTrue(tui.statusMessage().startsWith("Failed to act: "), tui.statusMessage());
+
+        tui.incus = incus;
+        try (var watcher = connectedFeed()) {
+            tui.eventWatcher = watcher;
+            assertTrue(tui.listIsCurrent());
+            tui.handleEvent(KeyEvent.ofChar('p'), runner);
+        }
+        assertEquals(Tui.Mode.EDIT, tui.mode());
+        assertNull(tui.statusMessage());
+    }
+
     /** The DNS repair runs once a session: one that ended in an Error says so and is tried again (#3663). */
     @Test
     void aDnsRepairThatEndsInAnErrorIsSaidAndTriedAgain() throws Exception {
@@ -446,10 +473,10 @@ class TuiBackgroundRefreshTest {
         tui.tryFixStaleDns(new dev.incusspawn.config.SpawnConfig());
         Eventually.await("the repair is said", () -> {
             tui.showPendingStatus();
-            return "Bridge DNS overrides updated".equals(tui.statusMessage);
+            return "Bridge DNS overrides updated".equals(tui.statusMessage());
         });
-        tui.releaseHeldStatus();
-        assertNull(tui.statusMessage);
+        tui.statusLine.release();
+        assertNull(tui.statusMessage());
     }
 
     /** A refresh Incus failed leaves the rows as they were, so the listing cannot answer for what it missed. */
@@ -752,7 +779,7 @@ class TuiBackgroundRefreshTest {
         tasks.removeFirst().run();
         assertTrue(daemon.client().exists("ws2"));
         tui.handleEvent(TickEvent.of(1), runner);
-        assertEquals("Renamed ws to ws2", tui.statusMessage);
+        assertEquals("Renamed ws to ws2", tui.statusMessage());
     }
 
     /**

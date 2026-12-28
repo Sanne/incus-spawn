@@ -483,9 +483,9 @@ class TuiWorkshopTest {
             screen(tui);
         }
 
-        assertTrue(tui.statusMessage.startsWith("workshop-0123abcd was not destroyed: "), tui.statusMessage);
-        tui.releaseHeldStatus();
-        assertNull(tui.statusMessage);
+        assertTrue(tui.statusMessage().startsWith("workshop-0123abcd was not destroyed: "), tui.statusMessage());
+        tui.statusLine.release();
+        assertNull(tui.statusMessage());
     }
 
     /** Another terminal may end the workshop first: an instance that took its name stays, and the session goes. */
@@ -744,7 +744,7 @@ class TuiWorkshopTest {
 
         assertTrue(Files.exists(ImageDef.userImagesDir().resolve("tpl-web.yaml")));
         assertEquals(Tui.PendingAction.NONE, tui.pendingAction());
-        assertTrue(tui.statusMessage != null && tui.statusMessage.contains("isx build tpl-web"), tui.statusMessage);
+        assertTrue(tui.statusMessage() != null && tui.statusMessage().contains("isx build tpl-web"), tui.statusMessage());
     }
 
     @Test

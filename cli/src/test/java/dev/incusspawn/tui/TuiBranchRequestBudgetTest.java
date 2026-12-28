@@ -114,7 +114,7 @@ class TuiBranchRequestBudgetTest {
     private String confirmAndBranch(Tui tui, IncusClient incus) {
         tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
         tui.handleEvent(TickEvent.of(2), runner);
-        assertEquals(Tui.PendingAction.BRANCH, tui.pendingAction(), tui.statusMessage);
+        assertEquals(Tui.PendingAction.BRANCH, tui.pendingAction(), tui.statusMessage());
         var name = tui.pendingActionTarget().name();
         doReturn(null).when(incus).interactiveShell(eq(name), eq("agentuser"), any(IncusClient.ShellPrep.class), any(ShellMenu.class));
         new ShellLaunch(tui).createBranchFromModal(InstanceName.of(name));
