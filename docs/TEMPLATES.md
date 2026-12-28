@@ -182,6 +182,10 @@ isx fixes the kernel's version: image rebuilds bring Fedora's userspace updates,
 By default dnf in the VM excludes Fedora's kernel packages (`/etc/dnf/libdnf5.conf.d/isx-kernel.conf`).
 To work on a kernel, use a nested VM inside a branch made with `--kvm`.
 
+Branches of a project-local `kvm` template, one a cloned repository ships in `.incus-spawn/`, get KVM only with `--kvm`.
+The same holds for templates made with `isx project create`.
+With KVM, a VM inside the instance can connect to services the host offers to its own VMs.
+
 `vm` and `kvm` need Linux: macOS runs containers only, and on macOS a `kvm` template's branches do not get KVM.
 
 ### GUI support

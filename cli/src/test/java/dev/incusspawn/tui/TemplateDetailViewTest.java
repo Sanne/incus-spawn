@@ -215,6 +215,18 @@ class TemplateDetailViewTest {
         assertTrue(screen.contains("from https://example.com/f44-20260915/fedora-44.tar.xz"), screen);
     }
 
+    /** Its branches do not get what its type names unless a person asks (#3859). On a Mac none can. */
+    @Test
+    @org.junit.jupiter.api.condition.DisabledOnOs(org.junit.jupiter.api.condition.OS.MAC)
+    void aProjectLocalKvmTemplateSaysItsBranchesNeedTheFlag() throws Exception {
+        assertFalse(text(view(Set.of()), NOT_BUILT, 80, 24).contains("KVM: "));
+
+        var defs = defs();
+        defs.get("tpl-kvm").setProjectRoot(Path.of("/home/me/cloned"));
+        var screen = text(view(defs, Set.of(), Map.of(), Map.of()), NOT_BUILT, 80, 24);
+        assertTrue(screen.contains("KVM:            off by default: project-local (--kvm or the branch dialog)"), screen);
+    }
+
     /** A template on its way out says so, and why, before anyone builds it or on it (#1195). */
     @Test
     void aDeprecatedParentIsShownWithItsNote() throws Exception {

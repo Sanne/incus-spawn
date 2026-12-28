@@ -315,6 +315,13 @@ Trusted layers (user, search paths, built-in) are unaffected, and so are a proje
   A branch's GUI passthrough mounts the host's Wayland and audio sockets and hands over its GPU.
   So a project-local `gui: true` (the definition's own, any ancestor in its chain, or any the source was built from via `BuildSource.usedProjectLocal()`) or an untrusted lineage does not turn it on by default.
   `BranchFlow.defaultsFor()` leaves it off with a note, and `--gui` still turns it on (#869).
+- **No KVM by default.**
+  KVM passthrough hands over `/dev/vhost-vsock` beside `/dev/kvm`, and vsock addresses (CIDs) are shared by the whole host.
+  A VM started inside the branch could connect to services the host listens for on vsock, or take a CID another VM would use.
+  So `type: kvm` follows the same rule as `gui: true`, and only `--kvm` or the branch dialog's box turns it on (#3859).
+  Both nodes are withheld, not the vsock one alone, since KVM without it runs plain QEMU but no nested Incus VM.
+  What this gives up: every branch of a project's KVM template, or of an `isx project` template made from one, needs `--kvm` to run VMs.
+  A branch made with KVM keeps it, but a branch of that branch asks again.
 - **Survives being shown and branched from metadata.**
   `BuildSource` records `projectRoots` alongside `sources`, so a template whose definition is out of scope stays confined when it is shown or branched from its `build-source` stamp.
   It is never rebuilt from that stamp (design/templates.md "A template with no definition here is never rebuilt").

@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.Platform;
 import dev.incusspawn.command.InstanceListing;
 import dev.incusspawn.command.TemplateDetails;
 import dev.incusspawn.command.TemplateChanges;
@@ -263,6 +264,9 @@ final class TemplateDetailView {
                 lines.add(row("", "built as " + TemplateDetails.typeLabel(built) + " — rebuild to apply",
                         warnStyle()));
             }
+        }
+        if ("kvm".equals(details.type()) && !Platform.isMacOS() && ImageDef.anyProjectLocal(current, source.imageDefs())) {
+            lines.add(row("KVM:", "off by default: project-local (--kvm or the branch dialog)", lineStyle));
         }
         lines.add(row("GUI:", details.gui() ? guiLabel(current, details.type(), source.imageDefs()) : "off", lineStyle));
         lines.add(row("Workdir:", orDefault(details.workdir(), "(home directory)"),

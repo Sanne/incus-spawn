@@ -1192,7 +1192,8 @@ public class TemplatesCommand extends BaseCommand {
             # parent: tpl-minimal
 
             # Instance type: container (default), vm, or kvm (a container that branches get
-            # /dev/kvm passed into). A template without it inherits its parent's.
+            # /dev/kvm passed into; those of a project-local template only with
+            # 'isx branch --kvm'). A template without it inherits its parent's.
             # type: container
 
             # Base image, for a root template only (one without a parent). The default is

@@ -991,6 +991,7 @@ Additional differences:
 
 None of this applies to `type: kvm`, which builds a **container**: `effectiveMachineType()` returns `MachineType.CONTAINER` for `kvm`, since `BuildCommand.InstanceType` maps both `container` and `kvm` to `MachineType.CONTAINER`.
 The type is stamped as the template's `instance-mode`, and `isx branch` then passes the host's `/dev/kvm` (and `/dev/vhost-vsock`) in as `unix-char` devices (`KvmPassthrough`) so the branch can run VMs itself; `--no-kvm` opts a branch out.
+A project-local template's branches get them only with `--kvm` ([host-resources.md](host-resources.md) "Project-local templates are confined to their project").
 A device node can only be handed to a container, which is why `kvm` is a container type.
 
 **`buildFromParent` (derived image):**

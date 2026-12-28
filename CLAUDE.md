@@ -433,6 +433,7 @@ Their `image_url` may only replace an image their own project imported (the `inc
 Their repos never get host checkout mounts or host-side clones.
 Their builds and updates never mount the shared DNF cache, nor do those of a template their code ran in (design/templates.md "DNF cache sharing").
 Their `gui: true` is never a branch default (GUI hands over the host's GPU and its Wayland and audio sockets; `--gui` still can).
+Nor is their `type: kvm`, since KVM comes with the host's `/dev/vhost-vsock` (`--kvm` still can, #3859).
 For every definition, `DownloadCache.download()` is `http(s)`-only and refuses loopback and link-local hosts on every redirect hop, and no `prime` runs while any host checkout is mounted.
 A new capability that reaches host state outside the project needs the same gate.
 See design/host-resources.md "Project-local templates are confined to their project" and `.claude/rules/config.md`.

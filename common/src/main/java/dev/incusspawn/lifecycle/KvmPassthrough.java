@@ -17,8 +17,9 @@ public final class KvmPassthrough {
     private static final HostShare KVM = HostShare.withAny("a node to run VMs with, which holds nothing of the host's or another instance's");
 
     /** Apart from {@link #KVM}: vsock addresses (CIDs) are the whole host's, so this node does reach past the instance. */
-    private static final HostShare VHOST_VSOCK = HostShare.withAny("a known gap, not a safe share: a VM run with it"
-            + " can connect to the host's vsock listeners and take a CID another VM would use");
+    private static final HostShare VHOST_VSOCK = HostShare.withAny("not a safe share: a VM run with it can"
+            + " connect to the host's vsock listeners and take a CID another VM would use, so BranchFlow.defaultsFor gives an"
+            + " untrusted source's branch KVM only when a person asks for it (#3859)");
 
     /**
      * Add the host's KVM to {@code update}, the branch's one write (#3375).
