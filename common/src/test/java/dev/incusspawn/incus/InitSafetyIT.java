@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * against a real Incus daemon.
  *
  * Run with:
- *   mvn verify -DskipITs=false -Dit.test=InitSafetyIT
+ *   sg incus-admin -c "mvn -pl common test -Dtest=InitSafetyIT"
  *
  * Skips gracefully if Incus is not reachable.
  */
