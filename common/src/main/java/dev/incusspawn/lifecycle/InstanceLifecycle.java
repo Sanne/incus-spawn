@@ -114,7 +114,7 @@ public final class InstanceLifecycle {
      * nine writes. Each costs Incus a rewrite of the instance's backup file, which is what made
      * them add up to ~110 ms of the time before start (#804). They are collected into one
      * {@link InstanceUpdate} against a single read of the instance instead: one PATCH, or one PUT
-     * when an inherited KVM device has to go.
+     * when an inherited KVM or inbox device has to go.
      *
      * <p>Airgap masks every NIC with {@code type: none} in that same write, which is the only way
      * to take a profile's NIC away from one instance (#813). Branching with network from an

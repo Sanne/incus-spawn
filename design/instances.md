@@ -187,6 +187,9 @@ Airgap rides in the same write: it masks each network device with `type: none` (
 Branching with network from an airgapped instance reads the profiles and writes their network devices over the masks airgap stamped, in that same write.
 The devices a branch takes from its template and its request ride in the same write too (`BranchDevices`, #3375): the host resources and the zmx device, planned from that read, KVM passthrough and the `--inbox` directory.
 Each was a settings write of its own after the branch's one, about 10 ms each before the start.
+A copy carries its source's inbox, which that write removes, with the remembered source of a missing one (#3858).
+A person named that directory for the source alone, and a branch that read it too would share a private directory with nobody told.
+The branch warns that it left the inbox out, and somebody who wants it there repeats `--inbox`.
 A project-local template's host resource is still checked against its project (`verifyConfined`) before its device is planned, and a refused mount target fails the branch before the write.
 What each reports, and the zmx directory's links on the host, follow the write, once, since a write retried after a conflict plans again from its new read.
 Only GUI passthrough still adds its devices in a write of its own, before this one, since it may push files.

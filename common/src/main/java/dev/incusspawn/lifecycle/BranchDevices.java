@@ -26,7 +26,7 @@ import static dev.incusspawn.util.TerminalText.line;
  *
  * @param fromBuild      whether the template's host resources and zmx device are attached, as
  *                       its build and the copy's read record them
- * @param inbox          the {@code --inbox} directory, or null
+ * @param inbox          the {@code --inbox} directory, or null for none, its source's included
  * @param hostPathExists which host paths exist, for KVM passthrough
  * @param zmxDirs        where the zmx device's directory and links go; null for the host's own
  */
@@ -70,8 +70,32 @@ public record BranchDevices(boolean fromBuild, Path inbox, Predicate<String> hos
                     ? () -> BuildOutput.step("Enabling KVM passthrough.")
                     : () -> whyNot.warn(BuildOutput.bound(), "Continuing without KVM, so VMs inside this instance will not start."));
         }
+        var dropped = dropSourcesInbox(name, instance, update);
         if (inbox != null) after.add(planInbox(update));
+        else if (dropped != null) after.add(dropped);
         return after;
+    }
+
+    /**
+     * Take off the copy the inbox its source was given, and the remembered source of one that was
+     * missing ({@link Metadata#INBOX_SOURCE}), which a later start would mount (#3858): a person
+     * named that directory for the source alone. Contributes nothing when there is neither, so
+     * such a branch costs no device rewrite.
+     *
+     * @return what says so, for a branch that is given no inbox of its own; null when there was none
+     */
+    private static Runnable dropSourcesInbox(InstanceName name, JqValue instance, InstanceUpdate update) {
+        var remembered = instance.path("config").path(Metadata.INBOX_SOURCE).asText("");
+        if (!remembered.isEmpty()) update.unset(Metadata.INBOX_SOURCE);
+        var mounted = IncusClient.deviceSource(instance, InstanceLifecycle.INBOX_DEVICE);
+        if (!mounted.isEmpty()) update.removeDevice(InstanceLifecycle.INBOX_DEVICE);
+        var source = mounted.isEmpty() ? remembered : mounted;
+        if (source.isEmpty()) return null;
+        var hostPath = HostResourceSetup.hostPathOfDeviceSource(source);
+        var shown = hostPath == null ? line(source) : line(hostPath);
+        // A warning, not a note: the TUI's log keeps it once the shell has drawn over the terminal
+        return () -> BuildOutput.warn(format("The inbox %s of the source instance is not mounted in %s.", shown, name),
+                "A branch gets an inbox only when you choose one (--inbox, or the branch dialog's Inbox box).");
     }
 
     /**

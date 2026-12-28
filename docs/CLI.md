@@ -298,7 +298,7 @@ isx branch <name> [options]
 | `--no-kvm` | Disable nested virtualization, even if the template was built with `type: kvm` |
 | `--airgap` | Run the instance without any network: every NIC, InfiniBand device and outbound `proxy` device is masked, and `pci`/`usb` passthrough is refused |
 | `--proxy-only` | Restrict the instance's network to the isx proxy and DNS on the host's bridge. A ping reaches only the bridge address and times out for any other, while HTTPS still works to the domains the proxy serves |
-| `--inbox <dir>` | Host directory to mount read-only at `~/inbox` inside the instance |
+| `--inbox <dir>` | Host directory to mount read-only at `~/inbox` inside the instance. A branch of an instance that has an inbox does not get that inbox: repeat `--inbox` to mount it there too |
 | `--cpu <N>` | CPU core limit; any count from 1 up to the host's CPUs, so `--cpu 16` gives a VM 16 on a host with at least 16. Default: unlimited for a container; for a VM the host's CPUs minus 2, at most 8, and on a hybrid host at most its top tier's physical cores |
 | `--memory <size>` | Memory limit, such as `8GB` or `50%`. A percentage is of the host's RAM, or on macOS of the RAM of the VM that runs the instances. Default: 80% for a container, which may also swap, on Linux up to the host's RAM; for a VM a quarter of the host's RAM, between 4 GiB and 16 GiB, raised to what a trusted template's tools need, at most 60% of the host's RAM |
 | `--disk <size>` | Disk size limit (default: `100GB`, a ceiling on a copy-on-write pool, not an allocation) |
