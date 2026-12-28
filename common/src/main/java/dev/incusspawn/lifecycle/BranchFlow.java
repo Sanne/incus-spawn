@@ -406,11 +406,10 @@ public final class BranchFlow {
         return projectLocal(def, config) || (def != null && ImageDef.anyProjectLocal(def, defs));
     }
 
-    /** Whether {@code def}, or any definition the source was built from, is project-local. */
+    /** Whether {@code def}, or any definition the source was built from, is project-local; a build stamp that cannot be read counts as one. */
     private static boolean projectLocal(ImageDef def, JqValue config) {
         if (def != null && def.getProjectRoot() != null) return true;
-        var built = BuildSource.fromJson(config.path(Metadata.BUILD_SOURCE).asText(""));
-        return built != null && built.usedProjectLocal();
+        return BuildSource.usedProjectLocal(config.path(Metadata.BUILD_SOURCE).asText(""));
     }
 
     /**
