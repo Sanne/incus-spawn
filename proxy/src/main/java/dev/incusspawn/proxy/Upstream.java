@@ -236,6 +236,9 @@ class Upstream {
         return namedByClient.test(host) && answered.get(host) == null;
     }
 
+    /** How many times a relay stopped reading its source because the other side read too slowly; only tests read it. */
+    final java.util.concurrent.atomic.AtomicLong sourceHolds = new java.util.concurrent.atomic.AtomicLong();
+
     /** Closes {@code clientReq}'s connection once the rest of its body is read and dropped ({@link LingeringClose}). */
     void lingeringClose(HttpServerRequest clientReq, boolean bodyComing, Runnable close) {
         LingeringClose.after(vertx, clientReq, bodyComing, close, lingerMillis, lingerCapMillis);
@@ -1448,6 +1451,7 @@ class Upstream {
             if (watchdog != null) watchdog.touch();
             if (clientResp.writeQueueFull()) {
                 clientHold.hold();
+                sourceHolds.incrementAndGet();
                 if (watchdog != null) watchdog.holdingResponse(true);
                 clientResp.drainHandler(v -> {
                     if (watchdog != null) watchdog.holdingResponse(false);

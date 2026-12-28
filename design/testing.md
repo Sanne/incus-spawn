@@ -369,6 +369,11 @@ For a second holder of a lock, that event is its thread having found the lock he
 For work that runs on by itself, it is the end of the thread or process that would do it, or the map of the work under way becoming empty.
 An empty map settles it only when the entry is made before the test can look, since otherwise it can also mean that the work has not begun (`ArtifactCacheProxyTest.awaitDownloadsSettled`).
 For an event loop, it is a task queued behind what must not have run.
+For a peer that reads too slowly, it is the relay having stopped reading its source and not started again (`EventLoops.awaitHeldBack`), since a count of bytes only guesses when the sockets between are full.
+A stand-in that is slow or hangs waits for the test or for its peer to leave, never for a time.
+A stand-in process runs until its input ends, so it does not outlive a test that is killed.
+Work that must overlap is held until as much of it runs at once as may, with the rest queued, so that one too many would show.
+A file that must not be written again is first given an old time.
 The price is a few package-private accessors in the code under test that only tests read, and a test that knows what the code waits on.
 Such a test is run once against code broken on purpose, since one that waits for the wrong event passes just as well.
 In a loop, a pause stays only where the pause is the test: it paces a producer or spaces the retries of an action run again.

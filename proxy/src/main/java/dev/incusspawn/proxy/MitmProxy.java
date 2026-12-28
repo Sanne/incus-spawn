@@ -2396,8 +2396,8 @@ public class MitmProxy {
      * reads slowly holds the other back, and the proxy never queues more than a write queue of
      * frames for it. Pings, pongs and closes are each side's own and are not relayed.
      */
-    static void relayFrames(io.vertx.core.http.WebSocketBase from, io.vertx.core.http.WebSocketBase to,
-                            java.util.function.LongConsumer counted) {
+    private void relayFrames(io.vertx.core.http.WebSocketBase from, io.vertx.core.http.WebSocketBase to,
+                             java.util.function.LongConsumer counted) {
         from.frameHandler(frame -> {
             if ((frame.isText() || frame.isBinary() || frame.isContinuation()) && !to.isClosed()) {
                 counted.accept(frame.binaryData().length());
@@ -2405,6 +2405,7 @@ public class MitmProxy {
                 // Both throw once the socket is closed, and its close handler closes the other
                 if (!to.isClosed() && to.writeQueueFull()) {
                     from.pause();
+                    upstream.sourceHolds.incrementAndGet();
                     to.drainHandler(v -> {
                         if (!from.isClosed()) from.resume();
                     });

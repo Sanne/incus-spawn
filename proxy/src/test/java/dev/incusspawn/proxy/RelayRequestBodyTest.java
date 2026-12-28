@@ -415,7 +415,7 @@ class RelayRequestBodyTest {
                 var writes = new java.util.ArrayList<io.vertx.core.Future<Void>>();
                 for (int at = split; at < body.length(); at += slice) {
                     writes.add(socket.write(body.substring(at, Math.min(body.length(), at + slice))));
-                    Thread.sleep(25); // pause is the test: paces the rest of the upload
+                    EventLoops.turn(vertx); // each slice is read, or refused, by itself
                 }
                 closed.get(10, TimeUnit.SECONDS);
                 for (var write : writes) {
@@ -440,6 +440,7 @@ class RelayRequestBodyTest {
     void uploadIsNotCutWhileTheClientSendsAfterAnEarlyAnswer() throws Exception {
         var host = "ghcr.io";
         CLOCK.forget();
+        var holds = proxy.upstream.sourceHolds.get();
         var socket = connect(host);
         socket.pause();
         var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
@@ -448,7 +449,7 @@ class RelayRequestBodyTest {
                 + "Connection: close\r\n\r\n"
                 + "a"));
         awaitUploaded(1);
-        letTheAnswerFillUp();
+        EventLoops.awaitHeldBack(proxy.upstream.sourceHolds, holds, vertx);
         // Takes the early answer: the proxy's write queue to it drains
         socket.resume();
         // Four times the budget, a byte at a time, each within it
@@ -469,6 +470,7 @@ class RelayRequestBodyTest {
         var host = "ghcr.io";
         CLOCK.forget();
         var budget = Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis);
+        var holds = proxy.upstream.sourceHolds.get();
         var socket = connect(host);
         socket.pause();
         var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
@@ -477,7 +479,7 @@ class RelayRequestBodyTest {
                 + "Connection: close\r\n\r\n"
                 + "ab"));
         awaitUploaded(2);
-        letTheAnswerFillUp();
+        EventLoops.awaitHeldBack(proxy.upstream.sourceHolds, holds, vertx);
         socket.write(Buffer.buffer("cd"));
         awaitUploaded(4);
         // Three times the budget holding the answer back after the upload has ended: each time the
@@ -506,11 +508,6 @@ class RelayRequestBodyTest {
         awaitUploaded(4);
         passTheBudget(CLOCK, proxy.upstream, answer);
         assertTrue(answer.get().contains("started"), answer.get());
-    }
-
-    /** Long enough for the early answer to fill what a client that does not read can take, which nothing here can see. */
-    static void letTheAnswerFillUp() throws InterruptedException {
-        Thread.sleep(250);
     }
 
     /**
