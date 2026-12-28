@@ -107,14 +107,16 @@ class BranchDefaultsTest {
     }
 
     @Test
-    void aProjectTemplateFallsBackToTheInstanceModeItWasCopiedWith() {
-        // isx project create copies a template: instance-mode comes along, kvm-enabled never existed.
-        // One it makes now is stamped as untrusted too, which leaves KVM off
-        var daemon = new FakeIncusDaemon().container("proj-x",
-                Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT, Metadata.INSTANCE_MODE, "kvm"));
-        assertTrue(BranchFlow.defaultsFor("proj-x", daemon.client().instanceMetadata("proj-x"), Map.of()).kvm());
+    void anIsxProjectTemplateDoesNotTurnKvmOn() {
+        // isx project create copies a template, its instance-mode included, and runs the project's code
+        // in the copy. One made before untrusted-lineage was stamped says so by its type alone, and a
+        // branch of it by the project stamp it inherits
         assertKvmOffWithNote(new FakeIncusDaemon().container("proj-x", Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT,
                 Metadata.INSTANCE_MODE, "kvm", Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT)), "proj-x", Map.of());
+        assertKvmOffWithNote(new FakeIncusDaemon().container("proj-x", Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT,
+                Metadata.INSTANCE_MODE, "kvm")), "proj-x", Map.of());
+        assertKvmOffWithNote(new FakeIncusDaemon().container("dev-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.KVM_ENABLED, "true", Metadata.PROJECT, "proj-x")), "dev-1", Map.of());
     }
 
     @Test

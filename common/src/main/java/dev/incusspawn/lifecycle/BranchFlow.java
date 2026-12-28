@@ -238,9 +238,12 @@ public final class BranchFlow {
         var config = instance.path("config");
         var machineType = IncusClient.machineType(instance);
         // Never trust a failed or unfinished build (or an instance descended from one) for host
-        // passthrough, coordinator grants, or elevated VM memory defaults
+        // passthrough, coordinator grants, or elevated VM memory defaults. Nor an isx project template
+        // or its branches, one made before untrusted-lineage was stamped included, as InstanceRegistry.lineageOf
         var trustedLineage = Metadata.untrustedReason(key -> config.path(key).asText("")).isEmpty()
-                && Metadata.untrustedByName(key -> config.path(key).asText("")).isEmpty();
+                && Metadata.untrustedByName(key -> config.path(key).asText("")).isEmpty()
+                && !Metadata.TYPE_PROJECT.equals(config.path(Metadata.TYPE).asText(""))
+                && config.path(Metadata.PROJECT).asText("").isBlank();
         var wantsGui = machineType == MachineType.CONTAINER && ((def != null && def.isGui())
                 || "true".equals(config.path(Metadata.GUI_ENABLED).asText("")));
         var guiNote = wantsGui ? untrustedPassthrough(source, "GUI", "--gui", trustedLineage, def, config, defs) : null;
