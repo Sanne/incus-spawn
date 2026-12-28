@@ -1296,11 +1296,26 @@ jobs:
           scripts/macos-role-build.sh uber-jars/cli/target/incus-spawn-*-runner.jar \
             uber-jars/proxy/target/incus-spawn-proxy-*-runner.jar "$RUNNER_TEMP/macos-role"
 
+      # isx-integration-tests-native saves the entry on main
+      - name: Read the pinned base image
+        id: base_image
+        run: |
+          image=$(.github/scripts/base-image.sh container)
+          echo "$image" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the base image
+        id: base_image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.file }}
+          key: ${{ steps.base_image.outputs.key }}
+
       - name: isx and isx-proxy in their macOS roles
         run: |
           chmod +x "$RUNNER_TEMP/bridge/isx-vsock-bridge"
           sudo env RUN_AS="$USER" KEEP_LOGS="$PWD/macos-role-logs" PATH="$PATH" \
             VSOCK_BRIDGE="$RUNNER_TEMP/bridge/isx-vsock-bridge" \
+            BASE_IMAGE="${{ steps.base_image_cache.outputs.cache-hit == 'true' && steps.base_image.outputs.file || '' }}" \
             appliance/test-macos-role.sh appliance/build \
             "$RUNNER_TEMP/macos-role/isx-macos-role-test.jar" "$RUNNER_TEMP/macos-role/isx-proxy-macos-role-test.jar"
 
@@ -1362,6 +1377,30 @@ jobs:
           # A native isx init does not install the helper, and test-exec-stdin.sh pushes through it.
           install -m 755 common/src/main/resources/git-remote-isx "$HOME/.local/bin/git-remote-isx"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # In isx's own download cache, where a build checks them against their pins before using them,
+      # so an outage of GitHub's release downloads does not fail the build (#3795)
+      - name: Read the pinned base images
+        id: base_image
+        run: |
+          for kind in container vm; do
+            image=$(.github/scripts/base-image.sh "$kind")
+            sed "s/^/${kind}_/" <<<"$image" | tee -a "$GITHUB_OUTPUT"
+          done
+
+      - name: Restore the base image
+        id: container_image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.container_file }}
+          key: ${{ steps.base_image.outputs.container_key }}
+
+      - name: Restore the VM base image
+        id: vm_image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.vm_file }}
+          key: ${{ steps.base_image.outputs.vm_key }}
 
       - name: Initialize isx
         run: |
@@ -1570,6 +1609,21 @@ jobs:
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-codex --yes"
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-mcp --yes"
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-ssh --yes"
+
+      # The images as isx downloaded and checked them. Only main saves: every branch reads its entries.
+      - name: Cache the base image
+        if: github.ref == 'refs/heads/main' && steps.container_image_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.container_file }}
+          key: ${{ steps.base_image.outputs.container_key }}
+
+      - name: Cache the VM base image
+        if: github.ref == 'refs/heads/main' && steps.vm_image_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.vm_file }}
+          key: ${{ steps.base_image.outputs.vm_key }}
 
       - name: Verify the native CLI installed a local skill
         run: |
@@ -1945,6 +1999,20 @@ jobs:
           path: ~/.cache/distro-vm
           key: distro-image-${{ env.IMAGE_SHA256 }}
 
+      # The base image too, for the guest's isx build; isx-integration-tests-native saves the entry on main
+      - name: Read the pinned base image
+        id: base_image
+        run: |
+          image=$(.github/scripts/base-image.sh container)
+          echo "$image" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the base image
+        id: base_image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.base_image.outputs.file }}
+          key: ${{ steps.base_image.outputs.key }}
+
       - name: Download CLI native binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1995,6 +2063,11 @@ jobs:
 
       - name: Install the proxy service
         run: scripts/distro-vm.sh ssh "$VM" bash isx-test/test-host-distro.sh proxy </dev/null
+
+      # Into the download cache of the guest's isx, which checks it against its pin before using it
+      - name: Give the host the cached base image
+        if: steps.base_image_cache.outputs.cache-hit == 'true'
+        run: scripts/distro-vm.sh push "$VM" "${{ steps.base_image.outputs.file }}" .cache/incus-spawn/downloads
 
       - name: Build tpl-minimal
         run: scripts/distro-vm.sh ssh "$VM" bash isx-test/test-host-distro.sh build </dev/null

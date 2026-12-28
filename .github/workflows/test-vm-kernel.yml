@@ -75,27 +75,45 @@ jobs:
       - name: Build the vm kernel
         run: KERNEL_CACHE_DIR=/tmp/kernel-cache appliance/kernel/build-kernel.sh vm build/vm-kernel ${{ matrix.arch }}
 
+      # Only main saves: every branch reads main's entry
       - name: Cache kernel source
-        if: steps.kernel_cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.kernel_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/kernel-cache/
           key: ${{ steps.kernel_cache.outputs.cache-primary-key }}
 
-      # The image minimal.yaml pins, checked against the sum pinned beside it.
-      - name: Download the pinned VM image
+      - name: Read the pinned VM image
+        id: image
         run: |
-          yaml=common/src/main/resources/images/minimal.yaml
-          tag=$(sed -n 's/^image_tag: *//p' "$yaml")
-          url=$(sed -n 's/^vm_image_url: *//p' "$yaml" | sed "s/{tag}/$tag/; s/{arch}/${{ matrix.arch }}/")
-          sha=$(awk -v arch="${{ matrix.arch }}:" '/^vm_image_sha256:/ { f = 1; next } /^[^ ]/ { f = 0 } f && $1 == arch { print $2 }' "$yaml")
-          [ -n "$tag" ] && [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::image_tag, vm_image_url or vm_image_sha256 not found in $yaml"; exit 1; }
-          echo "Image: $url"
-          curl -fsSL --retry 3 -o vm.tar.xz "$url"
-          echo "$sha  vm.tar.xz" | sha256sum -c -
+          image=$(.github/scripts/base-image.sh vm)
+          echo "$image" | tee -a "$GITHUB_OUTPUT"
+
+      # The entry isx-integration-tests-native's build of a VM template reads too (x86_64)
+      - name: Restore the VM image
+        id: image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.image.outputs.file }}
+          key: ${{ steps.image.outputs.key }}
+
+      # Checked against the sum pinned beside it, cached or downloaded.
+      - name: Unpack the pinned VM image
+        env:
+          URL: ${{ steps.image.outputs.url }}
+          SHA256: ${{ steps.image.outputs.sha256 }}
+          FILE: ${{ steps.image.outputs.file }}
+        run: |
+          .github/scripts/net-retry.sh fetch_pinned "$URL" "$SHA256" "$FILE"
           mkdir -p build/vm-image
-          tar xJf vm.tar.xz -C build/vm-image rootfs.img
-          rm vm.tar.xz
+          tar xJf "$FILE" -C build/vm-image rootfs.img
+
+      - name: Cache the VM image
+        if: github.ref == 'refs/heads/main' && steps.image_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.image.outputs.file }}
+          key: ${{ steps.image.outputs.key }}
 
       - name: Enable KVM
         run: |

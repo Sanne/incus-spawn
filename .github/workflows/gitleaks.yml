@@ -115,14 +115,29 @@ jobs:
         with:
           persist-credentials: false
 
+      # The archive as published, so its checksum is checked on a hit too
+      - name: Restore the gitleaks archive
+        id: gitleaks_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gitleaks/gitleaks.tar.gz
+          key: gitleaks-archive-${{ env.GITLEAKS_SHA256 }}
+
+      # GitHub has answered this download with 503s, 504s and resets for most of an hour (#2042):
+      # the cached archive needs no request, and a download is retried with backoff
       - name: Install gitleaks ${{ env.GITLEAKS_VERSION }}
         run: |
-          # GitHub has answered this download with 503s, 504s and resets for most of an hour
-          # (#2042): curl retries any error with backoff, about four minutes of pauses and no
-          # new attempt after ten, and the checksum below still decides
-          curl -sSfL --retry 8 --retry-all-errors --retry-max-time 600 --connect-timeout 30 --max-time 300 -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          .github/scripts/net-retry.sh fetch_pinned "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "$GITLEAKS_SHA256" "$HOME/.cache/gitleaks/gitleaks.tar.gz"
+          tar -xzf "$HOME/.cache/gitleaks/gitleaks.tar.gz" -C /tmp gitleaks
+
+      # Only main saves: every branch reads main's entry
+      - name: Cache the gitleaks archive
+        if: github.ref == 'refs/heads/main' && steps.gitleaks_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gitleaks/gitleaks.tar.gz
+          key: ${{ steps.gitleaks_cache.outputs.cache-primary-key }}
 
       - name: Check the allowlists against planted keys
         run: bash .github/scripts/test-gitleaks-allowlist.sh /tmp/gitleaks

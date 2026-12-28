@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -171,13 +173,44 @@ class NetRetryScriptTest {
     }
 
     @Test
+    void aCachedFileThatMatchesItsPinNeedsNoRequest() throws Exception {
+        Files.writeString(dir.resolve("file"), "published");
+        var result = fetchPinned("unreachable", 28);
+        assertEquals(0, result.exitCode, result.output);
+        assertFalse(Files.exists(dir.resolve("asked")), "it was downloaded again:\n" + result.output);
+        assertEquals("published", Files.readString(dir.resolve("file")));
+    }
+
+    @Test
+    void aCachedFileThatDoesNotMatchItsPinIsDownloadedAgain() throws Exception {
+        Files.writeString(dir.resolve("file"), "damaged");
+        var result = fetchPinned("published", 0);
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals("published", Files.readString(dir.resolve("file")));
+    }
+
+    @Test
+    void aDownloadThatDoesNotMatchItsPinIsNeverKept() throws Exception {
+        var result = fetchPinned("tampered", 0);
+        assertEquals(1, result.exitCode, result.output);
+        // CI caches the file by this name, so nothing unchecked may be left under it
+        assertFalse(Files.exists(dir.resolve("file")), result.output);
+    }
+
+    @Test
+    void aFailedDownloadFailsTheStep() throws Exception {
+        var result = fetchPinned("partial", 22);
+        assertEquals(22, result.exitCode, result.output);
+        assertFalse(Files.exists(dir.resolve("file")), result.output);
+    }
+
+    @Test
     void ciDownloadsGoThroughTheRetries() throws IOException {
         var gitleaks = JqYaml.parse(Files.readString(WORKFLOWS.resolve("gitleaks.yml")));
         var install = gitleaks.path("jobs").path("allowlist-test").path("steps").asList().stream()
                 .filter(s -> s.pathText("name", "").startsWith("Install gitleaks")).findFirst().orElseThrow()
                 .pathText("run", "");
-        assertTrue(install.contains("--retry 8 --retry-all-errors"), install);
-        assertTrue(install.contains("sha256sum -c"), "the checksum must still decide:\n" + install);
+        assertTrue(install.contains(".github/scripts/net-retry.sh fetch_pinned "), install);
 
         var integration = Files.readString(WORKFLOWS.resolve("test-integration.yml"));
         assertFalse(RAW_BUILD.matcher(integration).find(), "a template build in test-integration.yml bypasses the retry");
@@ -227,6 +260,21 @@ class NetRetryScriptTest {
                 """.formatted(dir, cases));
         bin.resolve("curl").toFile().setExecutable(true);
         return shell("PATH=\"" + bin + ":$PATH\" https_reply_from_any https://github.com/ https://other.example/");
+    }
+
+    /** {@code fetch_pinned} of a file whose pin is of "published", with a curl that writes {@code body} and exits with {@code status}. */
+    private Result fetchPinned(String body, int status) throws Exception {
+        var bin = Files.createDirectories(dir.resolve("bin"));
+        Files.writeString(bin.resolve("curl"), """
+                #!/bin/bash
+                echo "$*" >> "%s/asked"
+                while [ $# -gt 0 ]; do [ "$1" = -o ] && file=$2; shift; done
+                printf '%%s' '%s' > "$file"
+                exit %d
+                """.formatted(dir, body, status));
+        bin.resolve("curl").toFile().setExecutable(true);
+        var pin = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("published".getBytes(StandardCharsets.UTF_8)));
+        return shell("PATH=\"" + bin + ":$PATH\"; fetch_pinned https://github.com/x/y.tar.gz " + pin + " " + dir.resolve("file"));
     }
 
     /** The pauses the script asked for, in seconds; it is given a {@code sleep} that only records them. */
