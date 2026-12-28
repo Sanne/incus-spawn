@@ -255,6 +255,15 @@ class BranchDefaultsTest {
                 Metadata.KVM_ENABLED, "true", Metadata.PARENT, "tpl-dev-failed-build")), "dev-1", Map.of());
     }
 
+    @Test
+    void anUnreadableBuildStampTurnsNoPassthroughOn() {
+        // It cannot show that no project took part, as BuildSource.usedProjectLocal(String) says
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.KVM_ENABLED, "true", Metadata.GUI_ENABLED, "true", Metadata.BUILD_SOURCE, "{not json"));
+        assertKvmOffWithNote(daemon, "dev-1", Map.of());
+        assertFalse(BranchFlow.defaultsFor("dev-1", daemon.client().instanceMetadata("dev-1"), Map.of()).gui());
+    }
+
     private static void assertKvmOffWithNote(FakeIncusDaemon daemon, String source, Map<String, ImageDef> defs) {
         var defaults = BranchFlow.defaultsFor(source, daemon.client().instanceMetadata(source), defs);
         assertFalse(defaults.kvm());
