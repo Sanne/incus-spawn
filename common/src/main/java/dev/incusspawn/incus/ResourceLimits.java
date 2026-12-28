@@ -200,14 +200,16 @@ public final class ResourceLimits {
         return "100GB";
     }
 
-    private static volatile long cachedTotalMemoryBytes = Long.MIN_VALUE;
+    /** This computer's RAM once read; 0 until then. */
+    private static volatile long cachedTotalMemoryBytes;
 
+    /** This computer's RAM, or -1 when it cannot be read, which is not kept: the next call reads again. */
     public static long totalMemoryBytes() {
         dev.incusspawn.graal.RuntimeOnly.requireRuntime("ResourceLimits.totalMemoryBytes()");
         var cached = cachedTotalMemoryBytes;
-        if (cached != Long.MIN_VALUE) return cached;
+        if (cached > 0) return cached;
         long total = readTotalMemoryBytes();
-        cachedTotalMemoryBytes = total;
+        if (total > 0) cachedTotalMemoryBytes = total;
         return total;
     }
 
