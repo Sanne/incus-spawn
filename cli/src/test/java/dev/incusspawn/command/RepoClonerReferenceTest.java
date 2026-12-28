@@ -41,6 +41,8 @@ class RepoClonerReferenceTest {
 
     /** The host's {@code ls-remote}, which no test here sends to the network. */
     private org.mockito.stubbing.Answer<?> readRemote = inv -> mock(dev.incusspawn.git.GitPreparation.RemoteRefs.class);
+    /** No clone goes on before this opens. */
+    private java.util.concurrent.CountDownLatch clonesMayGoOn = new java.util.concurrent.CountDownLatch(0);
     /** Run as soon as {@code cloneRepos} returns. */
     private Runnable cloned = () -> {};
 
@@ -107,6 +109,9 @@ class RepoClonerReferenceTest {
                 if (!together.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
                     throw new AssertionError(together.getCount() + " more clones were to run beside this one");
                 }
+                if (!clonesMayGoOn.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new AssertionError("what the clones were held for never happened");
+                }
                 if (script.contains("--no-hardlinks")) {
                     // Straight after the attach the mount point is still an empty directory.
                     if (!script.contains("mountpoint -q")) return NOT_A_REPOSITORY;
@@ -156,8 +161,11 @@ class RepoClonerReferenceTest {
         var returned = new java.util.concurrent.CountDownLatch(1);
         var outlived = new java.util.concurrent.atomic.AtomicInteger();
         var reads = new java.util.concurrent.ConcurrentLinkedQueue<Thread>();
+        // A finished clone cuts its read, which may not have begun yet (#3887): hold them for one that has.
+        clonesMayGoOn = new java.util.concurrent.CountDownLatch(1);
         readRemote = inv -> {
             reads.add(Thread.currentThread());
+            clonesMayGoOn.countDown();
             try {
                 new java.util.concurrent.CountDownLatch(1).await();
             } catch (InterruptedException cut) {
