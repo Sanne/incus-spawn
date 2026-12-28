@@ -9,10 +9,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Integration tests for container branching (copy) and exec/shell operations.
  * Exercises the full lifecycle: launch → exec → copy → start → exec → cleanup.
- * Works on both Linux (Unix socket) and macOS (HTTPS via VM) transports.
  *
  * Run with:
- *   mvn verify -DskipITs=false -Dit.test=BranchAndShellIT
+ *   sg incus-admin -c "mvn -pl common test -Dtest=BranchAndShellIT"
  *
  * On macOS, with the VM running (isx vm start), name its socket:
  *   mvn -pl common test -Dtest=BranchAndShellIT \
