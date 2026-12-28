@@ -59,6 +59,36 @@ class OwnDirectoryTest {
         assertTrue(refused.getMessage().contains("chmod go-w"), refused.getMessage());
     }
 
+    /** Each thing {@code require} refuses, and the one group write it accepts: the user's private group's. */
+    @Test
+    void onlyARealDirectoryOfTheUsersThatNobodyElseCanWriteIsAccepted() throws IOException {
+        var dir = Files.createDirectory(tmp.resolve("own"));
+        var uid = OwnDirectory.uidOf(dir);
+        int gid = (Integer) Files.getAttribute(dir, "unix:gid");
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+        OwnDirectory.require(dir, uid, null, "isx");
+        assertRefused(dir, uid + 1, null, "belongs to uid " + uid);
+
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxr-x"));
+        OwnDirectory.require(dir, uid, gid, "isx");
+        assertRefused(dir, uid, gid + 1, "chmod go-w");
+        assertRefused(dir, uid, null, "chmod go-w");
+
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xrwx"));
+        assertRefused(dir, uid, gid, "chmod go-w");
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        assertRefused(Files.createSymbolicLink(tmp.resolve("link"), dir), uid, null, "which is a link");
+        assertRefused(Files.createSymbolicLink(tmp.resolve("dangling"), tmp.resolve("gone")), uid, null, "which is a link");
+        assertRefused(Files.writeString(tmp.resolve("file"), ""), uid, null, "is something else");
+        assertRefused(tmp.resolve("missing"), uid, null, "is something else");
+    }
+
+    private static void assertRefused(Path path, Integer uid, Integer privateGroup, String why) {
+        var refused = assertThrows(OwnDirectory.NotOwn.class, () -> OwnDirectory.require(path, uid, privateGroup, "isx"));
+        assertTrue(refused.getMessage().contains(why), refused.getMessage());
+    }
+
     /** Something other than a directory in its place fails at once, as Files.createDirectories does. */
     @Test
     void aFileInItsPlaceFails() throws IOException {

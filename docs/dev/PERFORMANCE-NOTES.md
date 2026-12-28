@@ -1903,6 +1903,25 @@ The proxy reads the session once per Codex or Antigravity CLI model call, which 
 A miss costs what `main` does within the measured spread, though it looks at the file once more after decoding it, to keep the copy only when the file did not change meanwhile.
 A file changed within `SessionStore.SETTLED` is always a miss, so a session is decoded again for a moment after each refresh.
 
+### The checks and the worker hop under a burst (issue #3828)
+
+Measured 2026-12-28 on a Linux x86_64 instance with 6 processors, JVM 25, Vert.x's default worker pool of 20 threads, every read a hit.
+The serial figures are the means of rounds three to five of five, 200,000 reads each; the burst figures are the medians of at least 20,000 jobs, started from one event loop with `executeBlocking` and timed to their completion there.
+Both builds ran twice, alternating, and the `statx` calls were counted with `strace`.
+"One look" is `OwnDirectory.require` judging a directory on one `statx`, where `main` made four.
+
+| | `main` | One look per directory check | An empty job |
+| --- | --- | --- | --- |
+| `statx` calls per read | 14 | 8 | 0 |
+| Read, serial | 7.6 µs | 4.9 µs | |
+| Burst of 20 | 100-106 µs | 81 µs | 17-25 µs |
+| Burst of 100 | 337-348 µs | 232-273 µs | 26-28 µs |
+| Burst of 500 | 1.55-1.60 ms | 1.16-1.20 ms | 42-67 µs |
+
+A single read, hop included, takes about 40 µs.
+Even a burst of 500 adds little more than a millisecond at the median to calls that take seconds upstream, which is why the proxy still checks the file on every request (design/proxy.md "The session").
+Not measured: the native image, macOS, and a real proxy under load.
+
 ## The appliance's data disk when it fills, on Linux (issue #2555)
 
 Measured 2026-11-24 on a Linux box (Fedora 45, x86_64), booting this branch's appliance in QEMU/KVM with a fresh 8 GiB sparse raw `data.img` as `/dev/vdc` and the plain `incus` client over the vsock tunnel.

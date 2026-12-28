@@ -1260,6 +1260,11 @@ What this gives up is that the decoded tokens, refresh token included, stay in t
 An account another process removes keeps its decoded copy until the proxy next reads that account, which then finds no file and serves nothing.
 A change that keeps all four after that goes unseen until the next write.
 It takes setting the system clock back, or a remote file system whose clock runs behind the proxy's, since the settle window compares the file's change time with the proxy's clock.
+Every request still pays for a worker and these checks.
+Serving the decoded copy from memory for a short time, or until `ConfigWatcher` reports a change, would save both, and was not done.
+Until the time ran out or the event arrived, a session the user had signed out of would still be served, as would one whose file others can read.
+The saving is too small to buy that: tens of microseconds on a model call that takes seconds (docs/dev/PERFORMANCE-NOTES.md "The checks and the worker hop under a burst").
+Running the checks on the event loop would save the worker alone, and one slow disk would then stop every connection.
 Every write takes the account's lock and reads the file itself, and a refresh commits only while the file holds the session id and generation of the copy it started from.
 `config.yaml` only names the account and its type.
 OpenAI rotates the refresh token on every use and refuses a reused one, so exactly one party may refresh: the proxy, relaying the guest Codex's own refresh request.
