@@ -53,17 +53,28 @@ class TerminalProgressTest {
 
     @Test
     void runRespectsConcurrencyBound() {
+        int tasks = 20;
         int maxConcurrency = 2;
         var inFlight = new AtomicInteger(0);
         var peak = new AtomicInteger(0);
-        TerminalProgress.run(20, maxConcurrency, i -> {
+        // Seen once, since the queue shrinks as soon as a task ends
+        var full = new java.util.concurrent.atomic.AtomicBoolean();
+        TerminalProgress.run(tasks, maxConcurrency, i -> {
             int now = inFlight.incrementAndGet();
             peak.accumulateAndGet(now, Math::max);
-            try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try {
+                // No task ends before every other one is queued, or one too many runs
+                Eventually.await("the tasks to fill the slots and queue", () -> {
+                    if (peak.get() > maxConcurrency
+                            || TerminalProgress.latestLimiter.getQueueLength() == tasks - maxConcurrency) full.set(true);
+                    return full.get();
+                });
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
             inFlight.decrementAndGet();
         }, (i, f) -> "", i -> {});
-        assertTrue(peak.get() <= maxConcurrency,
-                "concurrency peaked at " + peak.get() + ", expected <= " + maxConcurrency);
+        assertEquals(maxConcurrency, peak.get(), "how many tasks ran at once");
     }
 
     @Test

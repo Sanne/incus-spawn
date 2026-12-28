@@ -79,14 +79,14 @@ class DoctorSharedReadsTest {
 
     @Test
     void aSlowProxyIsAskedAgainSoItsLoginProblemIsReported() throws Exception {
-        // Longer than the health check waits (500 ms), well within the second request's 2 s
-        try (var health = HealthEndpoint.servingAfter(Duration.ofMillis(700), expiredTokenAnswer())) {
+        // On macOS the health check itself asks twice: at localhost, then at the bridge's gateway
+        int checkAsks = Platform.isMacOS() ? 2 : 1;
+        try (var health = HealthEndpoint.servingFromRequest(checkAsks + 1, expiredTokenAnswer())) {
             var findings = sharedChecksOn(daemon());
 
             assertEquals("OAuth token expired", only(findings, "Proxy auth").detail());
             assertEquals("matches CLI", only(findings, "Proxy version").detail());
-            // On macOS the health check itself asks twice: at localhost, then at the bridge's gateway
-            assertEquals(Platform.isMacOS() ? 3 : 2, health.asked());
+            assertEquals(checkAsks + 1, health.asked());
         }
     }
 

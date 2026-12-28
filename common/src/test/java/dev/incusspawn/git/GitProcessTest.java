@@ -271,7 +271,8 @@ class GitProcessTest {
         });
         started.await();
         caller.interrupt();
-        Thread.sleep(500); // inside the two-second wait after SIGTERM
+        dev.incusspawn.util.Eventually.await("the wait after SIGTERM", () -> dev.incusspawn.util.ThreadStack.isIn(
+                caller, dev.incusspawn.util.OwnSession.class, "awaitExit"));
         caller.interrupt();
         caller.join(15_000);
         assertFalse(caller.isAlive(), "the wait was released");

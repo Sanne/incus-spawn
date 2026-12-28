@@ -95,13 +95,18 @@ class RepoClonerReferenceTest {
             return inv.callRealMethod();
         }).when(incus).deviceAdd(eq(VM), anyString(), eq("disk"), any(HostShare.class), any(String[].class));
         var clones = java.util.Collections.synchronizedList(new ArrayList<String>());
+        // No clone goes on before as many run together as there are slots for, or all of them with none to share
+        var together = new java.util.concurrent.CountDownLatch(hotplugSlots == 0 ? count : Math.min(count, hotplugSlots));
         var primes = new AtomicInteger();
         var primesWhileAttached = new AtomicInteger();
         doReturn(OK).when(incus).shellExec(eq(VM), any(String[].class));
         doAnswer(inv -> {
             String script = inv.getArgument(2);
             if (script.contains(" clone ")) {
-                Thread.sleep(20); // let the clones overlap
+                together.countDown();
+                if (!together.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new AssertionError(together.getCount() + " more clones were to run beside this one");
+                }
                 if (script.contains("--no-hardlinks")) {
                     // Straight after the attach the mount point is still an empty directory.
                     if (!script.contains("mountpoint -q")) return NOT_A_REPOSITORY;

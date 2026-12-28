@@ -9,7 +9,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,23 +22,14 @@ class StandInProcessTest {
     void aCopyStillOpenForWritingStartsOnceItIsClosed(@TempDir Path dir) throws Exception {
         var copy = dir.resolve("busy-sh");
         Files.copy(Path.of("/bin/sh").toRealPath(), copy);
-        var writer = FileChannel.open(copy, StandardOpenOption.WRITE);
-        var began = System.nanoTime();
-        var closer = Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(200);
+        var refused = new AtomicInteger();
+        try (var writer = FileChannel.open(copy, StandardOpenOption.WRITE)) {
+            var process = StandInProcess.start(new ProcessBuilder(copy.toString(), "-c", "exit 0"), () -> {
+                refused.incrementAndGet();
                 writer.close();
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        try {
-            var process = StandInProcess.start(new ProcessBuilder(copy.toString(), "-c", "exit 0"));
+            });
             assertEquals(0, process.waitFor());
-            assertTrue(Duration.ofNanos(System.nanoTime() - began).toMillis() >= 200,
-                    "the copy must have been busy when its start was first tried");
-        } finally {
-            closer.join();
         }
+        assertTrue(refused.get() > 0, "the copy must have been busy when its start was first tried");
     }
 }

@@ -331,7 +331,7 @@ class IncusApiLossyTunnelTest {
     void aTimedExecDoesNotWaitOutAStalledInstanceRead() {
         server.waitHttpStatus = 404;
         server.instanceStatus = null;
-        server.instanceStallMillis = 10_000; // past the grace, short of UnixSocketTransport.DEFAULT_TIMEOUT_SECONDS
+        server.instanceReadStalls = true;
         long start = System.nanoTime();
         var said = RecordingOutput.during(() -> assertEquals(-1, shortGraceApi().execStreamWithin("c1", List.of("true"),
                 null, null, null, null, null, null, Duration.ofSeconds(30))));
@@ -362,7 +362,7 @@ class IncusApiLossyTunnelTest {
     @Timeout(15)
     void aWaitThatOverrunsItsSlackStillKillsTheCommand() throws Exception {
         server.runsForever = true;
-        server.waitStallMillis = 4000; // past the bounded /wait's one-second poll plus its two of slack
+        server.waitsStall = true;
         long start = System.nanoTime();
         execPastItsLimit();
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
@@ -986,7 +986,7 @@ class IncusApiLossyTunnelTest {
     @Test
     @Timeout(10)
     void aBatchedExecWhoseSubscriptionDropsAsksWaitInstead() throws Exception {
-        server.runMillis = 300;
+        server.runsUntilWaitedFor = true;
         server.exitCode = 6;
         var api = api();
         try (var batch = api.openProbeBatch()) {

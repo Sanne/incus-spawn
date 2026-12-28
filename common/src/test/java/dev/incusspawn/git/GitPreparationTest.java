@@ -1448,7 +1448,7 @@ class GitPreparationTest {
                 var signal = Path.of(args[2]);
                 var partial = Files.writeString(signal.resolveSibling(signal.getFileName() + ".partial"), result.repository().toString());
                 Files.move(partial, signal, StandardCopyOption.ATOMIC_MOVE);
-                Thread.sleep(TimeUnit.MINUTES.toMillis(1));
+                System.in.transferTo(java.io.OutputStream.nullOutputStream()); // holds the lease until the test, which holds its input, is gone
             }
         }
     }

@@ -189,9 +189,13 @@ public final class TerminalProgress {
         out.flush();
     }
 
+    /** The limiter of the latest batch, on which its other tasks queue; only tests read it. */
+    static volatile Semaphore latestLimiter;
+
     /** Run every task and wait for all of them; what the first to throw threw, the others' suppressed, or null. */
     private static Throwable awaitAll(int taskCount, int maxConcurrency, IntConsumer task) {
         var limiter = new Semaphore(Math.max(1, maxConcurrency));
+        latestLimiter = limiter;
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var futures = new ArrayList<Future<?>>(taskCount);
             for (int i = 0; i < taskCount; i++) {

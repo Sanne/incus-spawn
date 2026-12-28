@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -39,6 +40,7 @@ class KeepAliveConnectionTest {
     private volatile boolean stallResponses = false;
     private volatile boolean answerAhead = false;
     private volatile boolean neverRead = false;
+    private final CountDownLatch stopped = new CountDownLatch(1);
 
     @BeforeEach
     void start() throws IOException {
@@ -51,6 +53,7 @@ class KeepAliveConnectionTest {
 
     @AfterEach
     void stop() throws IOException {
+        stopped.countDown();
         try { server.close(); } catch (IOException ignored) {}
         Files.deleteIfExists(sock);
         Files.deleteIfExists(dir);
@@ -72,7 +75,7 @@ class KeepAliveConnectionTest {
         try (conn) {
             if (neverRead) {
                 // A peer that stopped reading: the client's write blocks once the socket buffer is full.
-                while (server.isOpen()) Thread.sleep(50); // pause is the test: this peer must never read
+                stopped.await();
                 return;
             }
             var in = Channels.newInputStream(conn);

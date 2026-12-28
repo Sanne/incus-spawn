@@ -101,16 +101,18 @@ class ProxyStopTest {
             channel.close();
             assertFalse(isFree(port), "the JDK released a selector's channel before the selector ran");
 
+            // The selector runs only once the port was looked at and found bound
+            var looked = new CountDownLatch(1);
             var selecting = new Thread(() -> {
                 try {
-                    Thread.sleep(50);
+                    looked.await();
                     selector.selectNow();
                 } catch (Exception ignored) {
                 }
             });
             selecting.start();
 
-            assertTrue(becomesFree(port), "a port the selector released was reported bound");
+            assertTrue(becomesFree(port, looked::countDown), "a port the selector released was reported bound");
             selecting.join();
         }
     }
@@ -164,7 +166,15 @@ class ProxyStopTest {
     }
 
     private static boolean becomesFree(int port) throws Exception {
-        return dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofMillis(RELEASE_GRACE_MILLIS), () -> isFree(port));
+        return becomesFree(port, () -> {});
+    }
+
+    private static boolean becomesFree(int port, Runnable looked) throws Exception {
+        return dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofMillis(RELEASE_GRACE_MILLIS), () -> {
+            var free = isFree(port);
+            looked.run();
+            return free;
+        });
     }
 
     private static boolean isFree(int port) {

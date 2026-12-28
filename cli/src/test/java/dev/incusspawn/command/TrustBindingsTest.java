@@ -720,17 +720,26 @@ class TrustBindingsTest {
     void helperSettlingStopsAfterFiveRoundsEvenIfTheDirectoryKeepsChanging(@TempDir Path tmp) throws Exception {
         var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
         var opt = Files.createDirectories(tmp.resolve("opt"));
-        var pb = new ProcessBuilder(helper(tmp).toString(), "--settle", opt.toString()).redirectErrorStream(true);
+        // The pause between two passes is where the directory changes: a stub sleep adds an entry each time
+        var bin = Files.createDirectories(tmp.resolve("bin"));
+        var sleep = Files.writeString(bin.resolve("sleep"), "#!/bin/sh\nexec mktemp -d '" + opt + "/eXXXXXX' >/dev/null\n");
+        assertTrue(sleep.toFile().setExecutable(true));
+        var pb = new ProcessBuilder(helper(tmp).toString(), "--settle", opt.toString())
+                .redirectErrorStream(true).redirectOutput(tmp.resolve("out").toFile());
+        pb.environment().put("PATH", bin + ":" + pb.environment().get("PATH"));
         pb.environment().put("ISX_TRUST_JAVA_STORE", store.toString());
-        pb.environment().put("ISX_TRUST_SETTLE", "0.1");
+        pb.environment().put("ISX_TRUST_SETTLE", "1");
         var p = pb.start();
-        int n = 0;
-        while (p.isAlive() && n < 600) { // churn: a new entry every 50 ms
-            Files.createDirectories(opt.resolve("e" + n++));
-            Thread.sleep(50); // pause is the test: the churn the settle loop has to outlast
+        try {
+            assertTrue(p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS),
+                    "the settle loop must end although the directory keeps changing");
+        } finally {
+            p.destroyForcibly();
         }
-        assertFalse(p.isAlive(), "the settle loop must end although the directory keeps changing");
-        assertEquals(0, p.waitFor());
+        assertEquals(0, p.exitValue(), Files.readString(tmp.resolve("out")));
+        try (var entries = Files.list(opt)) {
+            assertEquals(5, entries.count(), "one new entry for each round's pause");
+        }
     }
 
     @Test

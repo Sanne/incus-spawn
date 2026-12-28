@@ -1456,18 +1456,29 @@ class RepoClonerTest {
         var incus = guest();
         var container = Container.forBuildSteps(incus, "test");
         var mounted = new java.util.concurrent.atomic.AtomicInteger();
-        var primesWhileMounted = new java.util.concurrent.atomic.AtomicInteger();
+        var primesTooEarly = new java.util.concurrent.atomic.AtomicInteger();
         var primes = new java.util.concurrent.atomic.AtomicInteger();
+        var detached = new java.util.concurrent.atomic.AtomicInteger();
+        var networkCloners = java.util.concurrent.ConcurrentHashMap.<Thread>newKeySet();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv -> {
             String cmdLine = inv.getArgument(2);
             if (cmdLine.contains("echo primed")) {
                 primes.incrementAndGet();
-                if (mounted.get() > 0) primesWhileMounted.incrementAndGet();
+                if (detached.get() < 6) primesTooEarly.incrementAndGet();
             }
-            if (cmdLine.contains("clone --no-hardlinks")) Thread.sleep(50); // slow local clones
+            if (cmdLine.contains(" clone ") && !cmdLine.contains("--no-local")) networkCloners.add(Thread.currentThread());
             return OK;
         });
-        doAnswer(inv -> { mounted.decrementAndGet(); return null; }).when(incus).deviceRemove(eq("test"), anyString());
+        doAnswer(inv -> {
+            // The last reference stays mounted until every network clone is done and its prime waits, or wrongly
+            // ran. Not an earlier one: a detach holds the lock the next attach needs, which holds the one slot.
+            if (detached.get() == 5) dev.incusspawn.util.Eventually.await("the network clones' primes to wait for the references", () -> primes.get() > 0
+                    || networkCloners.size() == 6 && networkCloners.stream().allMatch(t ->
+                            dev.incusspawn.util.ThreadStack.isIn(t, RepoCloner.class, "awaitUninterruptibly")));
+            mounted.decrementAndGet();
+            detached.incrementAndGet();
+            return null;
+        }).when(incus).deviceRemove(eq("test"), anyString());
 
         // More referenced repos than any worker limit, each with a prime: the waiting primes must
         // not starve the clones that detach the references.
@@ -1497,7 +1508,7 @@ class RepoClonerTest {
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
                 () -> cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER));
         assertEquals(12, primes.get());
-        assertEquals(0, primesWhileMounted.get());
+        assertEquals(0, primesTooEarly.get(), "a prime ran before every reference was detached");
         assertEquals(0, mounted.get());
     }
 
