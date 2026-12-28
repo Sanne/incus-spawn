@@ -448,9 +448,10 @@ class VmManagerTest {
     void ensureSwapIsIdempotent() throws Exception {
         VmManager.ensureSwap();
         var swapImage = Environment.vmSwapImage();
+        // Long ago, so any write would show
+        Files.setLastModifiedTime(swapImage, java.nio.file.attribute.FileTime.fromMillis(1_000_000_000_000L));
         var modifiedFirst = Files.getLastModifiedTime(swapImage);
 
-        Thread.sleep(50);
         VmManager.ensureSwap();
         var modifiedSecond = Files.getLastModifiedTime(swapImage);
 
