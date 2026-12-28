@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -9,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,11 +28,21 @@ class ExecAdmissionTest {
     // More than the slots on either platform.
     private static final int INSTANCES = 3 * UnixSocketTransport.CONCURRENT_EXECS;
 
-    /** Counts the execs posted and not yet seen finished, holding each {@code /wait} a while. */
+    /** Returns once every slot is taken and every other probe is queued for one, or once more run than there are slots. */
+    private static void awaitFull(AtomicInteger running) throws Exception {
+        Eventually.await("the probes to fill the slots and queue", Duration.ofSeconds(8),
+                () -> running.get() > UnixSocketTransport.CONCURRENT_EXECS
+                        || running.get() == UnixSocketTransport.CONCURRENT_EXECS
+                        && IncusApi.BOUNDED_EXECS.getQueueLength() == INSTANCES - UnixSocketTransport.CONCURRENT_EXECS,
+                () -> running.get() + " run, " + IncusApi.BOUNDED_EXECS.getQueueLength() + " queued");
+    }
+
+    /** Counts the execs posted and not yet seen finished, whose commands all run until {@link #end} opens. */
     private static final class Counting implements IncusTransport {
         private final FakeIncusDaemon daemon;
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger peak = new AtomicInteger();
+        final CountDownLatch end = new CountDownLatch(1);
 
         Counting(FakeIncusDaemon daemon) { this.daemon = daemon; }
 
@@ -39,7 +51,7 @@ class ExecAdmissionTest {
                                    Map<String, String> headers, byte[] body) throws IOException {
             if (path.contains("/wait")) {
                 try {
-                    Thread.sleep(100); // the command runs; outside the daemon's lock
+                    end.await(); // the command runs; outside the daemon's lock
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -135,8 +147,7 @@ class ExecAdmissionTest {
     }
 
     private static FakeIncusDaemon daemon() {
-        var daemon = new FakeIncusDaemon().execOutput("probe", "ok\n").execExit("probe", 3)
-                .execRunsFor(Duration.ofMillis(100));
+        var daemon = new FakeIncusDaemon().execOutput("probe", "ok\n").execExit("probe", 3);
         for (int i = 0; i < INSTANCES; i++) daemon.container("c" + i, Map.of());
         return daemon;
     }
@@ -145,16 +156,23 @@ class ExecAdmissionTest {
     @Test
     @Timeout(30)
     void aBatchOfProbesWaitsOnOneSubscriptionAndNoWaitOfItsOwn() throws Exception {
-        var daemon = daemon();
+        var end = new CountDownLatch(1);
+        var daemon = daemon().execRunsUntil(end);
         var transport = new Sockets(daemon);
-        probeAll(new IncusClient(new IncusApi(transport)), () -> {});
+        probeAll(new IncusClient(new IncusApi(transport)), () -> {
+            try {
+                awaitFull(transport.open);
+            } finally {
+                end.countDown();
+            }
+        });
 
         assertEquals(0, transport.waits.get(), "a batched probe asked /wait");
         assertEquals(1, daemon.requests().stream().filter(r -> r.startsWith("WS /1.0/events")).count(),
                 "one subscription for the batch");
         assertEquals(0, daemon.operationListeners(), "the subscription ends with the batch");
         int peak = transport.peak.get();
-        assertTrue(peak <= UnixSocketTransport.CONCURRENT_EXECS && peak > 1, peak + " probes ran at once");
+        assertEquals(UnixSocketTransport.CONCURRENT_EXECS, peak, "how many probes ran at once");
     }
 
     @Test
@@ -169,11 +187,16 @@ class ExecAdmissionTest {
     @Test
     @Timeout(30)
     void aSubscriptionLostMidBatchSendsItsProbesToWait() throws Exception {
-        var daemon = daemon().execRunsFor(Duration.ofMillis(300));
+        var end = new CountDownLatch(1);
+        var daemon = daemon().execRunsUntil(end);
         var transport = new Sockets(daemon);
         probeAll(new IncusClient(new IncusApi(transport)), () -> {
-            dev.incusspawn.util.Eventually.holdsWithin(Duration.ofSeconds(5), () -> transport.open.get() > 0);
-            daemon.dropOperationEvents();
+            try {
+                awaitFull(transport.open);
+                daemon.dropOperationEvents();
+            } finally {
+                end.countDown();
+            }
         });
         assertTrue(transport.waits.get() > 0, "the probes waiting when it dropped asked /wait");
     }
@@ -204,17 +227,29 @@ class ExecAdmissionTest {
         var exits = new ArrayList<Future<Integer>>();
         var outputs = new ArrayList<ByteArrayOutputStream>();
         var longestQueued = new java.util.concurrent.atomic.AtomicLong();
+        long firstQueued = 0, heldNanos;
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int i = 0; i < INSTANCES; i++) {
-                var out = new ByteArrayOutputStream();
-                outputs.add(out);
-                var name = "c" + i;
-                exits.add(pool.submit(() -> {
-                    long before = IncusClient.probeQueueNanos();
-                    int exit = incus.execProbe(name, 1000, "/home/agentuser", "probe", out, Duration.ofSeconds(10));
-                    longestQueued.accumulateAndGet(IncusClient.probeQueueNanos() - before, Math::max);
-                    return exit;
-                }));
+            try {
+                for (int i = 0; i < INSTANCES; i++) {
+                    var out = new ByteArrayOutputStream();
+                    outputs.add(out);
+                    var name = "c" + i;
+                    if (i == UnixSocketTransport.CONCURRENT_EXECS + 1) {
+                        // One probe is queued already: it waits for as long as the others take to queue behind it
+                        Eventually.await("the first probe to queue", IncusApi.BOUNDED_EXECS::hasQueuedThreads);
+                        firstQueued = System.nanoTime();
+                    }
+                    exits.add(pool.submit(() -> {
+                        long before = IncusClient.probeQueueNanos();
+                        int exit = incus.execProbe(name, 1000, "/home/agentuser", "probe", out, Duration.ofSeconds(10));
+                        longestQueued.accumulateAndGet(IncusClient.probeQueueNanos() - before, Math::max);
+                        return exit;
+                    }));
+                }
+                awaitFull(transport.inFlight);
+                heldNanos = System.nanoTime() - firstQueued;
+            } finally {
+                transport.end.countDown();
             }
         }
 
@@ -223,12 +258,11 @@ class ExecAdmissionTest {
             assertEquals("ok\n", outputs.get(i).toString(), "c" + i + " lost its output");
         }
         int peak = transport.peak.get();
-        assertTrue(peak <= UnixSocketTransport.CONCURRENT_EXECS,
-                peak + " execs ran at once, more than the " + UnixSocketTransport.CONCURRENT_EXECS
+        assertEquals(UnixSocketTransport.CONCURRENT_EXECS, peak,
+                peak + " execs ran at once, not the " + UnixSocketTransport.CONCURRENT_EXECS
                         + " whose connections fit in the cap of " + UnixSocketTransport.connectionCap());
-        assertTrue(peak > 1, "the probes ran one at a time: " + peak);
         // A probe that waited for its turn says so, so a caller timing the guest can leave it out.
-        assertTrue(longestQueued.get() >= Duration.ofMillis(50).toNanos(),
+        assertTrue(longestQueued.get() > heldNanos,
                 "no probe reported its wait behind the others: " + longestQueued.get() + " ns");
     }
 }

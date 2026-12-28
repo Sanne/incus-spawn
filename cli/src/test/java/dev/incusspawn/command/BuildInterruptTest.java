@@ -155,7 +155,7 @@ class BuildInterruptTest {
                 System.in.read(); // asked once the first Ctrl+C was answered
                 awaitSigintHandled();
                 System.out.println("still building");
-                Thread.sleep(60_000);
+                System.in.transferTo(java.io.OutputStream.nullOutputStream()); // builds on until the test, which holds its input, is gone
             }
         }
 

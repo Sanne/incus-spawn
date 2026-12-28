@@ -49,11 +49,20 @@ public final class StandInProcess {
      * before the kernel shows the new program's arguments (#3823).
      */
     static Process start(ProcessBuilder builder) throws IOException {
+        return start(builder, () -> {});
+    }
+
+    /** As above, running {@code busy} after each try the kernel refused with ETXTBSY. */
+    static Process start(ProcessBuilder builder, AutoCloseable busy) throws IOException {
         var command = builder.command();
         var arguments = command.subList(1, command.size());
         try {
             var process = Eventually.poll(command.getFirst() + " to start, no longer text file busy",
-                    () -> startUnlessBusy(builder));
+                    () -> {
+                        var started = startUnlessBusy(builder);
+                        if (started == null) busy.close();
+                        return started;
+                    });
             if (!Eventually.holdsWithin(Eventually.DEFAULT_TIMEOUT, () -> !process.isAlive()
                     || process.info().arguments().map(Arrays::asList).filter(arguments::equals).isPresent())) {
                 process.destroyForcibly();

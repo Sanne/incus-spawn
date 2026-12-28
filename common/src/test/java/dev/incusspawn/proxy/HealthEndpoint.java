@@ -6,8 +6,8 @@ import dev.incusspawn.BuildInfo;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntFunction;
 
@@ -20,21 +20,28 @@ public final class HealthEndpoint implements AutoCloseable {
 
     private final HttpServer server;
     private final AtomicInteger asked = new AtomicInteger();
+    private final CountDownLatch closed = new CountDownLatch(1);
 
-    private HealthEndpoint(IntFunction<byte[]> answer, Duration delay) throws IOException {
+    /** The first {@code unanswered} requests get no answer: they are held until the client leaves or this closes. */
+    private HealthEndpoint(IntFunction<byte[]> answer, int unanswered) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/health", exchange -> {
-            var body = answer.apply(asked.incrementAndGet());
-            try {
-                Thread.sleep(delay);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            int nth = asked.incrementAndGet();
+            if (nth <= unanswered) {
+                try {
+                    closed.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                exchange.close();
+                return;
             }
+            var body = answer.apply(nth);
             exchange.sendResponseHeaders(body == null ? 503 : 200, body == null ? -1 : body.length);
             if (body != null) exchange.getResponseBody().write(body);
             exchange.close();
         });
-        // A request does not wait for a slow answer to the one before it
+        // A request does not wait for the one before it, which may never be answered
         server.setExecutor(task -> Thread.ofVirtual().start(task));
         server.start();
         ProxyHealthCheck.healthPort = server.getAddress().getPort();
@@ -56,12 +63,12 @@ public final class HealthEndpoint implements AutoCloseable {
 
     /** As {@link #serve}, answering {@code body} with a 200. */
     public static HealthEndpoint serving(byte[] body) throws IOException {
-        return new HealthEndpoint(nth -> body, Duration.ZERO);
+        return new HealthEndpoint(nth -> body, 0);
     }
 
-    /** As {@link #serving}, each answer only after {@code delay}, as a proxy on a busy host gives it. */
-    public static HealthEndpoint servingAfter(Duration delay, byte[] body) throws IOException {
-        return new HealthEndpoint(nth -> body, delay);
+    /** As {@link #serving}, from the {@code nth} request on: those before it get no answer, as from a proxy on a busy host. */
+    public static HealthEndpoint servingFromRequest(int nth, byte[] body) throws IOException {
+        return new HealthEndpoint(any -> body, nth - 1);
     }
 
     /**
@@ -71,7 +78,7 @@ public final class HealthEndpoint implements AutoCloseable {
     static HealthEndpoint dnsConfiguredFromAnswer(int nth, Integer... failed) throws IOException {
         var failures = Set.of(failed);
         return new HealthEndpoint(n -> failures.contains(n) ? null : ("{\"status\":\"ok\",\"dnsConfigured\":" + (n >= nth) + "}")
-                .getBytes(StandardCharsets.UTF_8), Duration.ZERO);
+                .getBytes(StandardCharsets.UTF_8), 0);
     }
 
     /** How many times {@code /health} was asked. */
@@ -81,6 +88,7 @@ public final class HealthEndpoint implements AutoCloseable {
 
     @Override
     public void close() {
+        closed.countDown();
         server.stop(0);
         ProxyHealthCheck.healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
         ProxyHealthCheck.invalidateCache();

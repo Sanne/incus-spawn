@@ -128,10 +128,16 @@ class VmStopTest {
 
     @Test
     void aGuestAskedThroughItsAgentShutsDownByItself() throws Exception {
-        // Before #881 this guest was signalled at once. Its agent takes a
-        // moment to bring it down, as rcK does, and stop() waits for that.
+        // Before #881 this guest was signalled at once. It goes down only while stop() waits for
+        // it, as one does that rcK takes a moment to bring down.
+        var stopping = Thread.currentThread();
         agentAnswering("shutting down", () -> {
-            try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+            try {
+                dev.incusspawn.util.Eventually.await("stop() to wait for the guest",
+                        () -> dev.incusspawn.util.ThreadStack.isIn(stopping, VmManager.class, "awaitExit"));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
             vm.destroy();
         });
 

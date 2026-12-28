@@ -605,7 +605,7 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** The fds of each served exec connected so far, by its operation id. */
     private final Map<String, java.util.Set<String>> execConnected = new LinkedHashMap<>();
     /** How long a served exec's command runs once every fd is connected, before its end event. */
-    private long execRunMillis;
+    private java.util.concurrent.CountDownLatch execEnd = new java.util.concurrent.CountDownLatch(0);
 
     /** Refuse {@code /1.0/events?type=operation}, as a daemon whose event endpoint cannot be reached. */
     public synchronized FakeIncusDaemon refusesOperationEvents() {
@@ -613,9 +613,9 @@ public final class FakeIncusDaemon implements IncusTransport {
         return this;
     }
 
-    /** A served exec's command runs this long once its fds are connected, before its end is announced. */
-    public synchronized FakeIncusDaemon execRunsFor(java.time.Duration run) {
-        execRunMillis = run.toMillis();
+    /** A served exec's command, once its fds are connected, runs until {@code end} opens; only then is its end announced. */
+    public synchronized FakeIncusDaemon execRunsUntil(java.util.concurrent.CountDownLatch end) {
+        execEnd = end;
         return this;
     }
 
@@ -640,10 +640,10 @@ public final class FakeIncusDaemon implements IncusTransport {
         if (hangingExecs.contains(id)) return; // its end is the kill's, reported to /wait
         // wait-for-websocket: the command runs once every fd is connected, then its operation ends
         var exit = execReturns.getOrDefault(id, 0);
-        long run = execRunMillis;
+        var end = execEnd;
         Thread.ofVirtual().start(() -> {
             try {
-                if (run > 0) Thread.sleep(run);
+                end.await();
             } catch (InterruptedException e) {
                 return;
             }

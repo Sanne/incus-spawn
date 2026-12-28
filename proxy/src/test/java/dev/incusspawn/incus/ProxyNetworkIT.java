@@ -112,7 +112,7 @@ class ProxyNetworkIT {
     }
 
     @Test @Order(3)
-    void dnsResolvesInterceptedDomainToGateway() {
+    void dnsResolvesInterceptedDomainToGateway() throws Exception {
         Assumptions.assumeTrue(client.exists(CONTAINER));
         var gatewayIp = ProxyConfig.resolveGatewayIp(client);
         // Use getent ahostsv4 which works reliably on Alpine.
@@ -120,30 +120,22 @@ class ProxyNetworkIT {
         // container without its network yet or a dnsmasq reload still pending. So the resolver is
         // set again and the lookup retried until it answers, within a deadline. Each attempt is
         // capped, since musl waits several seconds per try when the nameserver does not answer.
-        var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
-        String answer = "";
-        String stderr = "";
-        int attempts = 0;
-        do {
-            attempts++;
+        var last = new java.util.concurrent.atomic.AtomicReference<dev.incusspawn.incus.IncusClient.ExecResult>();
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var resolved = dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(30), () -> {
+            attempts.incrementAndGet();
             client.shellExec(CONTAINER, "sh", "-c",
                     "echo nameserver " + gatewayIp + " > /etc/resolv.conf");
-            var result = client.shellExec(CONTAINER, "sh", "-c",
-                    "timeout 3 getent ahostsv4 api.anthropic.com | head -1 | awk '{print $1}'");
-            answer = result.stdout().forParsing().strip();
-            stderr = result.stderr().forParsing();
-            if (gatewayIp.equals(answer)) break;
-            try { Thread.sleep(1000); } catch (InterruptedException e) { // pause is the test: spaces the DNS retries
-                Thread.currentThread().interrupt();
-                break;
-            }
-        } while (System.nanoTime() < deadline);
-        if (!gatewayIp.equals(answer)) {
+            last.set(client.shellExec(CONTAINER, "sh", "-c",
+                    "timeout 3 getent ahostsv4 api.anthropic.com | head -1 | awk '{print $1}'"));
+            return gatewayIp.equals(last.get().stdout().forParsing().strip());
+        });
+        if (!resolved) {
             var resolv = client.shellExec(CONTAINER, "sh", "-c", "cat /etc/resolv.conf");
             var addr = client.shellExec(CONTAINER, "sh", "-c", "ip -4 addr");
             fail("api.anthropic.com should resolve to bridge gateway " + gatewayIp
-                    + " but was <" + answer + "> after " + attempts + " attempts"
-                    + "\nstderr: " + stderr
+                    + " but was <" + last.get().stdout().forParsing().strip() + "> after " + attempts + " attempts"
+                    + "\nstderr: " + last.get().stderr().forParsing()
                     + "\n/etc/resolv.conf:\n" + resolv.stdout()
                     + "\nip -4 addr:\n" + addr.stdout());
         }

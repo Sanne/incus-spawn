@@ -432,6 +432,7 @@ class ChatGptSignInTest {
         ChatGptSignIn.testReadTimeout = java.time.Duration.ofMillis(400);
         var trickling = new java.util.concurrent.atomic.AtomicBoolean(true);
         var trickleConnected = new java.util.concurrent.CountDownLatch(1);
+        var listener = Thread.currentThread();
         try {
             var finished = new java.util.concurrent.CompletableFuture<Long>();
             var trickle = new Thread(() -> {
@@ -457,7 +458,8 @@ class ChatGptSignInTest {
                     if (!trickleConnected.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
                         throw new IllegalStateException("the trickling client never connected");
                     }
-                    Thread.sleep(200);
+                    dev.incusspawn.util.Eventually.await("the listener to read the trickling client", () ->
+                            dev.incusspawn.util.ThreadStack.isIn(listener, ChatGptSignIn.class, "readRequest"));
                     var started = System.nanoTime();
                     var state = paramOf(lastAuthorizeUrl, "state");
                     if (browseTo(CALLBACK + "?code=browser-code-1&state=" + state) != 200) {

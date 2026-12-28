@@ -185,8 +185,8 @@ class InteractiveShellTest {
             }, millis -> {
                 try {
                     terminal.write(WAITING.getBytes(StandardCharsets.US_ASCII));
-                    Thread.sleep(60_000);
-                } catch (IOException | InterruptedException e) {
+                    System.in.transferTo(java.io.OutputStream.nullOutputStream()); // until the test, which holds its input, is gone
+                } catch (IOException e) {
                     throw new IllegalStateException(e);
                 }
                 return false;

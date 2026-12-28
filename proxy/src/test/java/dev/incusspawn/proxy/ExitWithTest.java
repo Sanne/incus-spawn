@@ -154,7 +154,7 @@ class ExitWithTest {
                     "-cp", System.getProperty("java.class.path"), Proxy.class.getName(),
                     ExitWith.ARG, String.valueOf(ProcessHandle.current().pid()))
                     .inheritIO().start();
-            Thread.sleep(Long.MAX_VALUE);
+            new CountDownLatch(1).await(); // until it is killed
         }
     }
 
@@ -163,7 +163,7 @@ class ExitWithTest {
         public static void main(String[] args) throws Exception {
             ExitWith.watchIfAsked(args);
             System.out.println(WATCHING);
-            Thread.sleep(Long.MAX_VALUE);
+            new CountDownLatch(1).await(); // until its watch ends it
         }
     }
 

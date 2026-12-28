@@ -102,11 +102,15 @@ final class LossyIncusServer implements AutoCloseable {
     volatile String attachErr = "Timed out attaching to the instance";
     // Whether the current operation is one of attachFailures
     private volatile boolean opAttachFails;
-    /** How long the "command" runs after all fds connect, before it writes output and exits. */
-    volatile long runMillis = 0;
+    /**
+     * The command, once all fds connect, runs until the client asks /wait for its end, before it writes
+     * output and exits. It gives up after {@link #PING_WAIT_MS}, so a client that never asks fails the
+     * test's own assertion.
+     */
+    volatile boolean runsUntilWaitedFor = false;
     /**
      * When set, the command runs until each named fd has drawn that many PINGs, after any
-     * {@link #runMillis}. A test counting pings is then paced by the client's pings themselves,
+     * {@link #runsUntilWaitedFor}. A test counting pings is then paced by the client's pings themselves,
      * never by how promptly a slow runner wakes the client's ping timer (#2012). The wait gives up
      * after {@link #PING_WAIT_MS}, so a client that stops pinging fails the test's own assertion
      * rather than its timeout, and the command's thread never outlives the test.
@@ -132,7 +136,7 @@ final class LossyIncusServer implements AutoCloseable {
     volatile boolean diesOnSignal = false;
     /**
      * An interactive exec, as {@code isx shell} starts: only fds "0" and "control", started once
-     * both connect. Its command ends after {@link #runMillis} or {@link #runsUntilPinged} by
+     * both connect. Its command ends after {@link #runsUntilWaitedFor} or {@link #runsUntilPinged} by
      * closing both, unless it {@link #runsForever}.
      */
     volatile boolean interactive = false;
@@ -160,8 +164,8 @@ final class LossyIncusServer implements AutoCloseable {
      * sets that number here, so the pings it counts came before the silence by construction.
      */
     volatile int answersPings = Integer.MAX_VALUE;
-    /** Each operation /wait is held this long before it is answered: a tunnel slower than its slack. */
-    volatile long waitStallMillis = 0;
+    /** No operation /wait is answered, however long the client waits: a tunnel slower than its slack. */
+    volatile boolean waitsStall = false;
     /** The HTTP status every operation /wait answers; 404 is an operation lost with its instance. */
     volatile int waitHttpStatus = 200;
     /**
@@ -169,8 +173,8 @@ final class LossyIncusServer implements AutoCloseable {
      * instance that is gone (404).
      */
     volatile String instanceStatus = "Running";
-    /** The instance read is held this long before it is answered: a stalled daemon. */
-    volatile long instanceStallMillis = 0;
+    /** The instance read is never answered, however long the client waits: a stalled daemon. */
+    volatile boolean instanceReadStalls = false;
     /** Data messages the client sent on the control fd, in order. */
     final List<String> controlMessages = new CopyOnWriteArrayList<>();
     /**
@@ -202,6 +206,8 @@ final class LossyIncusServer implements AutoCloseable {
     /** Counted down when the client hangs up the stdout fd (closes it, with or without a close frame). */
     final CountDownLatch stdoutHungUp = new CountDownLatch(1);
 
+    /** Counted down at the first operation /wait. */
+    private final CountDownLatch waitedFor = new CountDownLatch(1);
     /** Counted down when this server closes. */
     private final CountDownLatch closed = new CountDownLatch(1);
     /** Counted down when the client ends the stdin fd (closes it, with or without a close frame). */
@@ -311,6 +317,11 @@ final class LossyIncusServer implements AutoCloseable {
             throws IOException {
         if (req.path().contains("/wait")) {
             waits.incrementAndGet();
+            waitedFor.countDown();
+            if (waitsStall) {
+                parkUntilClosed(conn);
+                return false;
+            }
             if (waitHttpStatus != 200) {
                 respond(out, waitHttpStatus, ERROR_BODY.formatted(waitHttpStatus), Framing.LENGTH, req.close());
                 return !req.close();
@@ -329,12 +340,9 @@ final class LossyIncusServer implements AutoCloseable {
                 && requestCount("PUT " + req.path()) == 1) return false;
         if (req.method().equals("GET") && req.path().startsWith(INSTANCES)
                 && req.path().indexOf('/', INSTANCES.length()) < 0) {
-            if (instanceStallMillis > 0) {
-                try {
-                    Thread.sleep(instanceStallMillis);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+            if (instanceReadStalls) {
+                parkUntilClosed(conn);
+                return false;
             }
             var status = instanceStatus;
             if (status == null) {
@@ -456,13 +464,6 @@ final class LossyIncusServer implements AutoCloseable {
 
     private String waitBody(String path) {
         var running = "{\"type\":\"sync\",\"status_code\":200,\"metadata\":{\"id\":\"op1\",\"status\":\"Running\"}}";
-        if (waitStallMillis > 0) {
-            try {
-                Thread.sleep(waitStallMillis);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
         synchronized (this) {
             if (runningWaits > 0) {
                 runningWaits--;
@@ -587,7 +588,7 @@ final class LossyIncusServer implements AutoCloseable {
             return;
         }
         try {
-            if (runMillis > 0) Thread.sleep(runMillis);
+            if (runsUntilWaitedFor) waitedFor.await(PING_WAIT_MS, TimeUnit.MILLISECONDS);
             if (interactive) { // the shell exited: Incus closes control, and the client hangs up fd "0"
                 if (!stdout.isEmpty()) execFds.get("0").send(0x2, stdout.getBytes(StandardCharsets.UTF_8));
                 awaitPings(runsUntilPinged);

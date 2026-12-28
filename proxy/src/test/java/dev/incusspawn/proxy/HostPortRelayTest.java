@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -121,11 +122,18 @@ class HostPortRelayTest {
                 // the test fails on what it reads
             }
         });
+        // The thread that asks whether the caller is admitted is the one that then writes to the guest
+        var toGuest = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        admitted = source -> {
+            toGuest.set(Thread.currentThread());
+            return source.isLoopbackAddress();
+        };
         var port = exposed(server.getLocalPort());
         relay.listen(List.of(port));
         try (var guest = connect(port)) {
-            // Slow to start reading, so the relay has to stop its writer rather than buffer
-            Thread.sleep(500);
+            // Starts to read only once the relay had to stop: the sockets between them are full
+            Eventually.await("the relay to block writing to the guest",
+                    () -> toGuest.get() != null && blockedInSocketWrite(toGuest.get()));
             var in = guest.getInputStream();
             var digest = MessageDigest.getInstance("SHA-256");
             var buffer = new byte[4096];
@@ -138,6 +146,14 @@ class HostPortRelayTest {
             assertEquals(bytes, total);
             assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(payload), digest.digest());
         }
+    }
+
+    /** Whether {@code thread} waits, inside the JDK, for a full socket to take more. */
+    private static boolean blockedInSocketWrite(Thread thread) {
+        var inSocket = java.util.Arrays.stream(thread.getStackTrace())
+                .filter(frame -> frame.getClassName().equals("sun.nio.ch.NioSocketImpl"))
+                .map(StackTraceElement::getMethodName).toList();
+        return inSocket.contains("implWrite") && inSocket.contains("park");
     }
 
     @Test
