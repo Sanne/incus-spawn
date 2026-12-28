@@ -141,6 +141,18 @@ class ListCommandOutputTest {
     }
 
     @Test
+    void theRunningFilterKeepsAReadyInstance() {
+        var clone = Map.of(Metadata.TYPE, Metadata.TYPE_CLONE);
+        var daemon = new FakeIncusDaemon()
+                .instance("ready", "container", "Ready", clone)
+                .instance("paused", "container", "Frozen", clone)
+                .instance("off", "container", "Stopped", clone);
+        var cmd = quiet();
+        cmd.status = "running";
+        assertEquals("ready\n", list(cmd, daemon));
+    }
+
+    @Test
     void anUnknownStatusOrFormatIsAnError() {
         var badStatus = new ListCommand();
         badStatus.status = "frozen";

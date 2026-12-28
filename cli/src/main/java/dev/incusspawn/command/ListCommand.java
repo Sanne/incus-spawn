@@ -110,7 +110,7 @@ public class ListCommand extends BaseCommand {
         var all = collectEntries(incus.listJsonConfig());
         var instances = all.stream()
                 .filter(i -> !Metadata.TYPE_BASE.equals(i.type()))
-                .filter(i -> wanted == null || wanted.equalsIgnoreCase(i.status()))
+                .filter(i -> hasStatus(i, wanted))
                 .toList();
         if (quiet) {
             instances.forEach(i -> out.println(i.name()));
@@ -159,6 +159,12 @@ public class ListCommand extends BaseCommand {
             throw new IllegalArgumentException("unknown status '" + status + "': expected running or stopped");
         }
         return value;
+    }
+
+    /** Whether {@code --status} keeps the instance; a null {@code wanted} keeps every one. */
+    static boolean hasStatus(InstanceInfo instance, String wanted) {
+        return wanted == null || wanted.equalsIgnoreCase(instance.status())
+                || wanted.equals("running") && instance.running();
     }
 
     /** The fields of {@code isx list --format=plain|json}, in order: add to the end, never rename. */
@@ -214,7 +220,7 @@ public class ListCommand extends BaseCommand {
 
     /** A status in its tone: a running instance is the one the eye should find, a stopped one is quiet. */
     public static Report.Cell statusCell(String status) {
-        var tone = "running".equalsIgnoreCase(status) ? Report.Tone.GOOD
+        var tone = InstanceInfo.isRunning(status) ? Report.Tone.GOOD
                 : "stopped".equalsIgnoreCase(status) ? Report.Tone.QUIET : Report.Tone.CAUTION;
         return Report.cell(status, tone);
     }

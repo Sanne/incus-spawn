@@ -157,7 +157,7 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
      */
     static GuestRead read(IncusClient incus, InstanceInfo instance, KeptReads kept) {
         var incarnation = OverviewCommand.incarnation(instance);
-        if (!"running".equalsIgnoreCase(instance.status())) {
+        if (!instance.running()) {
             var last = kept.get(instance.name(), incarnation);
             return last == null ? NOT_READ : last;
         }
@@ -204,7 +204,7 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
                                 java.util.function.BiConsumer<String, GuestRead> read) {
         // One operation subscription tells every read when its command ended (#2626); none is
         // opened when no instance runs, since then no read execs anything
-        boolean anyRunning = instances.stream().anyMatch(i -> "running".equalsIgnoreCase(i.status()));
+        boolean anyRunning = instances.stream().anyMatch(InstanceInfo::running);
         try (var batch = anyRunning ? incus.probeBatch() : null;
              var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (var instance : instances) {

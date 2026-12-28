@@ -525,6 +525,7 @@ isx list [options]
 | `--status=<status>` | Only instances that are `running` or `stopped` |
 
 It does not list templates: `isx templates` lists those.
+`--status=running` also keeps an instance whose status is `ready`, which is a running one.
 On macOS it starts the VM if the VM is stopped, except with `-q`, which shell completion runs.
 See [Scripting isx](#scripting-isx) for the `plain` and `json` formats and the fields.
 
