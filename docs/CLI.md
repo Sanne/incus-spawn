@@ -294,7 +294,7 @@ isx branch <name> [options]
 | `--from <source>` | Template or instance to branch from, detected from the current directory if omitted |
 | `--gui` | Enable GUI passthrough: Wayland, GPU and audio. The default for a `gui: true` container template when isx runs in a Wayland session, except for a project-local template, one a cloned repository ships in `.incus-spawn/` |
 | `--no-gui` | Disable GUI passthrough even if the template has `gui: true` |
-| `--kvm` | Enable nested virtualization: the instance gets `/dev/kvm`. Linux only: refused on macOS |
+| `--kvm` | Enable nested virtualization: the instance gets `/dev/kvm`. The default for a `type: kvm` template, except for a project-local one or one made with `isx project create`. Linux only: refused on macOS |
 | `--no-kvm` | Disable nested virtualization, even if the template was built with `type: kvm` |
 | `--airgap` | Run the instance without any network: every NIC, InfiniBand device and outbound `proxy` device is masked, and `pci`/`usb` passthrough is refused |
 | `--proxy-only` | Restrict the instance's network to the isx proxy and DNS on the host's bridge. A ping reaches only the bridge address and times out for any other, while HTTPS still works to the domains the proxy serves |

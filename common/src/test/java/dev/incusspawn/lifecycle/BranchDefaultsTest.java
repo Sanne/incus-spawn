@@ -108,10 +108,13 @@ class BranchDefaultsTest {
 
     @Test
     void aProjectTemplateFallsBackToTheInstanceModeItWasCopiedWith() {
-        // isx project create copies a template: instance-mode comes along, kvm-enabled never existed
+        // isx project create copies a template: instance-mode comes along, kvm-enabled never existed.
+        // One it makes now is stamped as untrusted too, which leaves KVM off
         var daemon = new FakeIncusDaemon().container("proj-x",
                 Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT, Metadata.INSTANCE_MODE, "kvm"));
         assertTrue(BranchFlow.defaultsFor("proj-x", daemon.client().instanceMetadata("proj-x"), Map.of()).kvm());
+        assertKvmOffWithNote(new FakeIncusDaemon().container("proj-x", Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT,
+                Metadata.INSTANCE_MODE, "kvm", Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT)), "proj-x", Map.of());
     }
 
     @Test
@@ -190,6 +193,73 @@ class BranchDefaultsTest {
         var failedDefaults = BranchFlow.defaultsFor("tpl-dev", failedBuild.client().instanceMetadata("tpl-dev"), defs);
         assertFalse(failedDefaults.gui());
         assertNotNull(failedDefaults.guiNote());
+    }
+
+    @Test
+    void aProjectLocalDefinitionDoesNotTurnKvmOn() {
+        // KVM hands over /dev/vhost-vsock, whose addresses are the whole host's (#3859): a cloned
+        // repository's type: kvm still needs --kvm, and its branch gets neither node
+        var defs = template("kvm", false);
+        defs.get("tpl-dev").setProjectRoot(java.nio.file.Path.of("/home/user/cloned"));
+
+        var daemon = new FakeIncusDaemon().container("tpl-dev", Map.of());
+        var out = dev.incusspawn.util.RecordingOutput.during(() -> branch(daemon, null, defs));
+        var devices = daemon.instance("dev-1").path("devices");
+        assertFalse(devices.has("kvm"), devices.toString());
+        assertFalse(devices.has("vhost-vsock"), devices.toString());
+        assertTrue(out.events().stream().anyMatch(e -> e.msg() != null && e.msg().contains("--kvm")),
+                "the branch says how to turn it on: " + out.events());
+
+        var chosen = new FakeIncusDaemon().container("tpl-dev", Map.of());
+        branch(chosen, true, defs);
+        assertTrue(chosen.instance("dev-1").path("devices").has("kvm"), "a person's --kvm still decides");
+        assertTrue(chosen.instance("dev-1").path("devices").has("vhost-vsock"));
+    }
+
+    private static void branch(FakeIncusDaemon daemon, Boolean kvm, Map<String, ImageDef> defs) {
+        var request = new BranchFlow.Request("tpl-dev", "dev-1", false, kvm, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), false, Map.of());
+        BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, defs));
+    }
+
+    @Test
+    void aProjectLocalAncestorDoesNotTurnKvmOn() {
+        var parent = new ImageDef();
+        parent.setName("tpl-proj");
+        parent.setProjectRoot(java.nio.file.Path.of("/home/user/cloned"));
+        var child = new ImageDef();
+        child.setName("tpl-child");
+        child.setParent("tpl-proj");
+        child.setType("kvm");
+
+        var daemon = new FakeIncusDaemon().container("tpl-child", Map.of());
+        assertKvmOffWithNote(daemon, "tpl-child", Map.of("tpl-proj", parent, "tpl-child", child));
+    }
+
+    @Test
+    void aSourceBuiltFromAProjectLocalDefinitionDoesNotTurnKvmOn() {
+        // Branched with --kvm, then branched again from outside the project: only the stamps say so
+        var def = template("kvm", false).get("tpl-dev");
+        var source = new dev.incusspawn.config.BuildSource(Map.of("tpl-dev", def), Map.of(), Map.of(), Map.of());
+        source.setProjectRoots(Map.of("tpl-dev", "/home/user/cloned"));
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.KVM_ENABLED, "true", Metadata.BUILD_SOURCE, source.toJson()));
+        assertKvmOffWithNote(daemon, "dev-1", Map.of());
+    }
+
+    @Test
+    void anUntrustedLineageDoesNotTurnKvmOn() {
+        assertKvmOffWithNote(new FakeIncusDaemon().container("tpl-dev",
+                Map.of(Metadata.UNTRUSTED_LINEAGE, "built from a failed build")), "tpl-dev", template("kvm", false));
+        assertKvmOffWithNote(new FakeIncusDaemon().container("dev-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.KVM_ENABLED, "true", Metadata.PARENT, "tpl-dev-failed-build")), "dev-1", Map.of());
+    }
+
+    private static void assertKvmOffWithNote(FakeIncusDaemon daemon, String source, Map<String, ImageDef> defs) {
+        var defaults = BranchFlow.defaultsFor(source, daemon.client().instanceMetadata(source), defs);
+        assertFalse(defaults.kvm());
+        assertNotNull(defaults.kvmNote());
+        assertTrue(defaults.kvmNote().contains("--kvm"), defaults.kvmNote());
     }
 
     @Test

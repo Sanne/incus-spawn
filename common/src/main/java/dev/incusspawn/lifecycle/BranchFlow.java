@@ -219,6 +219,10 @@ public final class BranchFlow {
      * built with one: a cloned repository's {@code .incus-spawn/} gets only what stays inside its
      * project, so its {@code gui: true} still needs {@code --gui}.
      *
+     * <p>KVM is off by default for the same untrusted sources (#3859): with it comes
+     * {@code /dev/vhost-vsock}, whose addresses are the whole host's, so a VM started in the branch
+     * reaches past it. It is withheld whole, since KVM without that node could not run nested Incus VMs.
+     *
      * <p>KVM is off on macOS whatever the source asks for: there is no {@code /dev/kvm} to pass
      * through (#1254). A template's KVM is how it was built, not a request, so the branch goes
      * ahead without it; only an explicit {@code --kvm} is {@linkplain #kvmUnsupportedOnMacOs refused}.
@@ -239,14 +243,8 @@ public final class BranchFlow {
                 && Metadata.untrustedByName(key -> config.path(key).asText("")).isEmpty();
         var wantsGui = machineType == MachineType.CONTAINER && ((def != null && def.isGui())
                 || "true".equals(config.path(Metadata.GUI_ENABLED).asText("")));
-        String guiNote = null;
-        if (wantsGui && !trustedLineage) {
-            guiNote = "'" + source + "' has an untrusted lineage, "
-                    + "so GUI passthrough is off unless chosen (--gui, or the branch dialog's GUI box).";
-        } else if (wantsGui && projectLocalChain(def, config, defs)) {
-            guiNote = "'" + source + "' asks for GUI passthrough from a project-local definition, "
-                    + "so it is off unless chosen (--gui, or the branch dialog's GUI box).";
-        } else if (wantsGui && GuiPassthrough.waylandProblem(environment.get(), hostPathExists) != null) {
+        var guiNote = wantsGui ? untrustedPassthrough(source, "GUI", "--gui", trustedLineage, def, config, defs) : null;
+        if (wantsGui && guiNote == null && GuiPassthrough.waylandProblem(environment.get(), hostPathExists) != null) {
             guiNote = "'" + source + "' asks for GUI passthrough, but isx is not running in a "
                     + "Wayland session, so it is off.";
         }
@@ -260,9 +258,12 @@ public final class BranchFlow {
                 ? (def != null && def.isKvm()) || "kvm".equals(config.path(Metadata.INSTANCE_MODE).asText(""))
                 : "true".equals(config.path(Metadata.KVM_ENABLED).asText(""));
         String kvmNote = null;
-        if (kvm && macOS.getAsBoolean()) {
-            kvm = false;
-            kvmNote = "'" + source + "' asks for KVM passthrough, which is " + NOT_ON_MACOS + ", so it is off.";
+        if (kvm) {
+            // macOS first: there --kvm is refused, so its note must not suggest it
+            kvmNote = macOS.getAsBoolean()
+                    ? "'" + source + "' asks for KVM passthrough, which is " + NOT_ON_MACOS + ", so it is off."
+                    : untrustedPassthrough(source, "KVM", "--kvm", trustedLineage, def, config, defs);
+            kvm = kvmNote == null;
         }
         // Only a template's own definition, never one that merely shares an instance's name, and
         // never a template whose lineage is untrusted (a failed or unfinished build under its name)
@@ -280,6 +281,22 @@ public final class BranchFlow {
                 && trustedLineage && !projectLocalChain(def, config, defs);
         return new Defaults(machineType, gui, kvm, guiNote, kvmNote, wantsMcpClient && mcpClientNote == null, mcpClientNote,
                 memoryNeed, raisesVmMemory);
+    }
+
+    /**
+     * Why {@code source} does not turn on passthrough of the host's {@code what} by itself, naming
+     * the {@code flag} a person turns it on with, or null when its lineage and definitions are trusted.
+     */
+    private static String untrustedPassthrough(String source, String what, String flag, boolean trustedLineage,
+                                               ImageDef def, JqValue config, Map<String, ImageDef> defs) {
+        var unlessChosen = " off unless chosen (" + flag + ", or the branch dialog's " + what + " box).";
+        if (!trustedLineage) {
+            return "'" + source + "' has an untrusted lineage, so " + what + " passthrough is" + unlessChosen;
+        }
+        if (projectLocalChain(def, config, defs)) {
+            return "'" + source + "' asks for " + what + " passthrough from a project-local definition, so it is" + unlessChosen;
+        }
+        return null;
     }
 
     private static final String NOT_ON_MACOS = "not available on macOS, where isx runs containers only";
