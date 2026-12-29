@@ -412,6 +412,40 @@ If another isx process is starting or stopping it, `isx stop` waits for that fir
 Just before the stop, isx reads the instance's work for `isx overview` and the TUI's Work tab, which show it while the instance is stopped.
 That read is short, and an instance that does not answer is stopped all the same.
 
+## `isx gui`
+
+Connect to a desktop you already run inside an isx instance (experimental).
+
+```console
+isx gui my-box
+```
+
+First set up TigerVNC in the running instance with a separate VNC password.
+Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
+The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
+The instance needs `nc` or Python 3.
+
+On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
+Enter the desktop password in the viewer.
+
+To let isx set temporary passwords, run TigerVNC as user 1000 with `-PasswordFile /dev/shm/isx-gui-1000/passwd` and install `vncpasswd` in the instance.
+Create that directory with mode `700` and the initial password file with mode `600` as that user.
+Without that directory, isx leaves the desktop password alone.
+
+With that setup, each `isx gui my-box` in a terminal sets a new password.
+Press `c` in the terminal to copy it, then paste it in the viewer.
+Clipboard history may retain it.
+To choose your own instead, run `isx gui --set-password my-box` and enter eight ASCII letters or digits twice.
+Use a password you do not use elsewhere: the instance receives it.
+Without a terminal, isx only connects with the existing password and refuses `--set-password`.
+
+You can reconnect at the same address after you close the viewer.
+Press Ctrl+C in the terminal to close the connection and stop listening, leaving the desktop running.
+
+Other local users can reach the listener while it runs.
+Use a trusted viewer and desktop, and turn off shared clipboard access in the viewer.
+The command checks the authentication offer, but only the server checks the password.
+
 ## `isx exec`
 
 Run a command in a running instance and wait for it to finish.

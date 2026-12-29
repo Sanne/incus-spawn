@@ -421,6 +421,7 @@ To uninstall, run `uninstall.sh`:
 | [`isx start`](docs/CLI.md#isx-start) | Start an instance without opening a shell |
 | [`isx stop`](docs/CLI.md#isx-stop) | Stop a running instance |
 | [`isx exec`](docs/CLI.md#isx-exec) | Run a command in a running instance and wait for it |
+| [`isx gui`](docs/CLI.md#isx-gui) | Connect a VNC viewer to a running desktop (experimental) |
 | [`isx purpose`](docs/CLI.md#isx-purpose) | Show or change what an instance is for |
 | [`isx run`](docs/CLI.md#isx-run) | Run an action on an instance |
 | [`isx destroy`](docs/CLI.md#isx-destroy) | Destroy an instance |

@@ -961,6 +961,29 @@ What it gives up: a booting VM is asked more often, and each check it refuses op
 The guest announcing its readiness to the launcher would remove the pause altogether, but it needs a change in the launcher and in the appliance, with a fallback for an older one of either, to save what is left of a short pause.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
+## Attaching a desktop: `isx gui`
+
+This experiment makes no change to the instance network or the host display.
+A private password file under `/dev/shm/isx-gui-1000` opts the desktop into password changes without putting a password in the image.
+TigerVNC rereads the file for each connection, so a new interactive bridge replaces it atomically without ending the desktop.
+The bridge keeps the same password for viewer reconnects and generates a new one on the next invocation rather than storing it on the host.
+Classic VNC uses only eight bytes, so `--set-password` asks for exactly eight ASCII letters or digits without echo and never takes a value on the command line.
+Only the guest filter and, on `c`, the local clipboard command receive the password on stdin.
+The keyboard keeps signal handling so Ctrl+C can restore the terminal even while the viewer holds the relay open.
+The foreground command binds an ephemeral IPv4 loopback port and accepts one viewer at a time.
+Each connection checks for a running isx instance again and runs a fixed relay as uid and gid 1000 through the Incus exec streams.
+The destination is always the guest's own `127.0.0.1:5900`, never an address from either peer.
+The relay uses `nc` with a quit on EOF option where available, or Python for images without it.
+
+Loopback excludes remote clients, not other local users.
+The host checks the RFB version and password authentication on the connection it forwards, so a separate probe cannot approve a different server.
+A viewer that accepts the server's 3.8 banner must choose VncAuth from a list containing only that type.
+Screen Sharing can reply with 3.3 instead.
+In that framing the server selects VncAuth with a single four byte integer in network order, and the viewer sends no selection byte.
+A guest can still lie about authentication or send hostile viewer data.
+The viewer and server handle the password exchange, and no bytes from the relay go to the terminal.
+This does not grant the guest a host socket, but a viewer can itself share host data such as clipboard contents.
+
 ## Running one command: `isx exec`
 
 `isx exec <instance> -- <command> [args...]` (`ExecCommand`) runs one command in a running instance and waits for it.

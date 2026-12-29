@@ -1,0 +1,189 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.RecordingOutput;
+import io.hyperfoil.tools.jjq.value.JqObject;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+@Timeout(10)
+class GuiCommandTest {
+    private static final byte[] VERSION = "RFB 003.008\n".getBytes(StandardCharsets.US_ASCII);
+    private static final InstanceName BOX = InstanceName.of("box");
+
+    @Test
+    void generatedPasswordOnlyGoesToClipboardOnLowercaseC() {
+        var password = GuiPassword.choose(new ScriptedPrompts(), false);
+        assertEquals(8, password.length());
+        assertTrue(password.chars().allMatch(c -> c < 128 && Character.isLetterOrDigit(c)));
+        var copies = new java.util.ArrayList<String>();
+        var output = RecordingOutput.during(() -> {
+            GuiPassword.shortcut('x', password, copies::add);
+            GuiPassword.shortcut('c', password, copies::add);
+            GuiPassword.shortcut('c', password, ignored -> false);
+        });
+        assertEquals(1, copies.size());
+        assertTrue(password.equals(copies.getFirst()));
+        assertEquals(1, output.events(RecordingOutput.Kind.WARN).size());
+        assertFalse(output.lines().toString().contains(password));
+    }
+
+    @Test
+    void explicitPasswordIsHiddenValidatedAndConfirmedWithoutTruncation() {
+        var prompts = new ScriptedPrompts().secret("123456789").secret("1234567!")
+                .secret("Abcd1234").secret("Abcd5678").secret("New12345").secret("New12345");
+        var output = RecordingOutput.during(() -> {
+            assertEquals("New12345", GuiPassword.choose(prompts, true));
+            assertNull(GuiPassword.choose(new ScriptedPrompts(), true));
+        });
+        assertEquals(3, output.events(RecordingOutput.Kind.WARN).size());
+        assertFalse(output.lines().toString().contains("New12345"));
+    }
+
+    @Test
+    void onlyReadsStatusAndRefusesStoppedOrUnmanagedInstances() {
+        var incus = mock(IncusClient.class);
+        var config = JqObject.builder(1).put(Metadata.PARENT, "template").build();
+        when(incus.instanceMetadataOrThrow("box")).thenReturn(null,
+                JqObject.builder(2).put("status", "Stopped").put("config", config).build(),
+                JqObject.builder(1).put("status", "Running").build(),
+                JqObject.builder(2).put("status", "Running").put("config", config).build());
+        RecordingOutput.during(() -> {
+            assertFalse(GuiCommand.running(incus, BOX));
+            assertFalse(GuiCommand.running(incus, BOX));
+            assertFalse(GuiCommand.running(incus, BOX));
+            assertTrue(GuiCommand.running(incus, BOX));
+        });
+        verify(incus, times(4)).instanceMetadataOrThrow("box");
+        verifyNoMoreInteractions(incus);
+    }
+
+    @Test
+    void reconnectsOnLoopbackWithFreshUnprivilegedExecAndBinaryStreams() throws IOException {
+        var incus = mock(IncusClient.class);
+        when(incus.execBidirectional(eq("box"), eq(1000), eq(1000), eq("/home/agentuser"), any(), any(), any(), any()))
+                .thenAnswer(call -> {
+                    InputStream in = call.getArgument(5);
+                    OutputStream out = call.getArgument(6);
+                    OutputStream err = call.getArgument(7);
+                    err.write("\033[2Jprivate".getBytes(StandardCharsets.UTF_8));
+                    for (byte b : VERSION) out.write(b);
+                    assertArrayEquals(VERSION, in.readNBytes(12));
+                    out.write(new byte[]{1, 2, -1, 0});
+                    assertArrayEquals(new byte[]{2, 0, -1}, in.readNBytes(3));
+                    return 0;
+                });
+        try (var listener = GuiCommand.listen()) {
+            assertEquals("127.0.0.1", listener.getInetAddress().getHostAddress());
+            for (int i = 0; i < 2; i++) {
+                try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                     var peer = listener.accept()) {
+                    client.setSoTimeout(2000);
+                    client.getOutputStream().write(VERSION);
+                    client.getOutputStream().write(new byte[]{2, 0, -1});
+                    var events = RecordingOutput.during(() -> GuiCommand.relay(incus, BOX, peer));
+                    assertTrue(events.events().isEmpty());
+                    assertArrayEquals(VERSION, client.getInputStream().readNBytes(12));
+                    assertArrayEquals(new byte[]{1, 2, -1, 0}, client.getInputStream().readNBytes(4));
+                }
+            }
+        }
+    }
+
+    private static final byte[] SCREEN_SHARING = "RFB 003.003\n".getBytes(StandardCharsets.US_ASCII);
+
+    @Test
+    void screenSharingRepliesWith33AndSendsNoSelectionByte() throws IOException {
+        try (var listener = GuiCommand.listen();
+             var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+             var peer = listener.accept()) {
+            client.setSoTimeout(2000);
+            var gate = new VncHandshake(peer);
+            var input = gate.fromViewer();
+            gate.write(VERSION);
+            assertArrayEquals(VERSION, client.getInputStream().readNBytes(12));
+            client.getOutputStream().write(SCREEN_SHARING);
+            assertArrayEquals(SCREEN_SHARING, input.readNBytes(12));
+            gate.write(new byte[]{0, 0});
+            assertFalse(gate.ready());
+            gate.write(new byte[]{0, 2, 42});
+            assertArrayEquals(new byte[]{0, 0, 0, 2, 42}, client.getInputStream().readNBytes(5));
+            client.getOutputStream().write(99);
+            assertEquals(99, input.read());
+            assertTrue(gate.ready());
+        }
+    }
+
+    @Test
+    void screenSharingRejectsNoneAndEveryOtherFraming() throws IOException {
+        try (var listener = GuiCommand.listen()) {
+            for (var invalid : new byte[][]{{0, 0, 0, 1}, {0, 0, 0, 19}, {1, 2}, {0, 0, 1, 2}}) {
+                try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                     var peer = listener.accept()) {
+                    client.setSoTimeout(2000);
+                    var gate = new VncHandshake(peer);
+                    var input = gate.fromViewer();
+                    gate.write(VERSION);
+                    assertArrayEquals(VERSION, client.getInputStream().readNBytes(12));
+                    client.getOutputStream().write(SCREEN_SHARING);
+                    assertArrayEquals(SCREEN_SHARING, input.readNBytes(12));
+                    assertThrows(IOException.class, () -> gate.write(invalid));
+                    assertEquals(-1, client.getInputStream().read());
+                    assertFalse(gate.ready());
+                }
+            }
+        }
+    }
+
+    @Test
+    void viewerCannotChooseNoAuthentication() throws IOException {
+        try (var listener = GuiCommand.listen();
+             var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+             var peer = listener.accept()) {
+            var gate = new VncHandshake(peer);
+            var input = gate.fromViewer();
+            gate.write(VERSION);
+            client.getOutputStream().write(VERSION);
+            assertArrayEquals(VERSION, input.readNBytes(12));
+            gate.write(new byte[]{1, 2});
+            client.getOutputStream().write(1);
+            assertEquals(-1, input.read());
+            assertFalse(gate.ready());
+        }
+    }
+
+    @Test
+    void rejectsOtherProtocolsAndOffersIncludingNone() throws IOException {
+        try (var listener = GuiCommand.listen()) {
+            for (var invalid : new byte[][]{{'H'}, {1, 1}, {2, 2, 1}, {1, 19}}) {
+                try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                     var peer = listener.accept()) {
+                    client.setSoTimeout(2000);
+                    var gate = new VncHandshake(peer);
+                    if (invalid.length > 1) {
+                        gate.write(VERSION);
+                        assertArrayEquals(VERSION, client.getInputStream().readNBytes(12));
+                        client.getOutputStream().write(VERSION);
+                        assertArrayEquals(VERSION, gate.fromViewer().readNBytes(12));
+                    }
+                    assertThrows(IOException.class, () -> gate.write(invalid));
+                    assertEquals(-1, client.getInputStream().read());
+                    assertFalse(gate.ready());
+                }
+            }
+        }
+    }
+}

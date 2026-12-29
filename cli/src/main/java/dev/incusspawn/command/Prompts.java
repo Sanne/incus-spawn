@@ -199,6 +199,11 @@ public interface Prompts {
         return readPassword();
     }
 
+    /** Read one shortcut after the caller has put the terminal in single-key mode. */
+    static int shortcut() throws java.io.IOException {
+        return TerminalStreams.in().read();
+    }
+
     static Prompts of(Console console) {
         return new Prompts() {
             @Override
