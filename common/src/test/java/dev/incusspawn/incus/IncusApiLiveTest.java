@@ -509,11 +509,16 @@ class IncusApiLiveTest {
 
             var stdin = new java.io.ByteArrayInputStream("pack\n".repeat(1000).getBytes());
             var stdoutBuf = new java.io.ByteArrayOutputStream();
-            var exitCode = http.execBidirectional(name,
-                    List.of("sh", "-c", "wc -l; sleep 1; echo answered"),
-                    0, 0, null, java.util.Map.of(), stdin, stdoutBuf, java.io.OutputStream.nullOutputStream());
+            assertEquals(0, http.execCapture(name, List.of("mkfifo", "/tmp/go"), 0, 0, null, java.util.Map.of()).exitCode());
+            var exitCode = java.util.concurrent.CompletableFuture.supplyAsync(() -> http.execBidirectional(name,
+                    List.of("sh", "-c", "wc -l; read -r _ < /tmp/go; echo answered"),
+                    0, 0, null, java.util.Map.of(), stdin, stdoutBuf, java.io.OutputStream.nullOutputStream()));
+            // wc has answered, so Incus has seen the end of stdin; another command then lets this one go on
+            dev.incusspawn.util.Eventually.await("the command to read its stdin to the end, or end itself",
+                    () -> stdoutBuf.toString().contains("1000") || exitCode.isDone());
+            http.execCapture(name, List.of("timeout", "10", "sh", "-c", "echo > /tmp/go"), 0, 0, null, java.util.Map.of());
 
-            assertEquals(0, exitCode, IncusApi::lastExecFailure);
+            assertEquals(0, exitCode.get(15, java.util.concurrent.TimeUnit.SECONDS), IncusApi::lastExecFailure);
             assertTrue(stdoutBuf.toString().contains("answered"), "stdout: " + stdoutBuf);
         } finally {
             deleteContainer(name);

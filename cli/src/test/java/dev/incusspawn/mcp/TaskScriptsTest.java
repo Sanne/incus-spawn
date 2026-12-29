@@ -95,7 +95,9 @@ class TaskScriptsTest {
                       [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p" || echo 0; done;;
                   list-units) for f in "$HOME"/units/*; do [ -f "$f" ] || continue; u=${f##*/}
                       case $u in ${@: -1}) kill -0 "$(cat "$f")" 2>/dev/null && echo "$u.service loaded active running";; esac; done; true;;
-                  stop) [ -n "$p" ] && kill -TERM -- -"$p" 2>/dev/null; sleep 0.5;;
+                  # As systemd: back once the unit's processes have ended. One that ignores TERM is given up on, as after a stop timeout.
+                  stop) i=0; [ -n "$p" ] && kill -TERM -- -"$p" 2>/dev/null \\
+                      && while [ $i -lt 100 ] && kill -0 -- -"$p" 2>/dev/null; do sleep 0.01; i=$((i+1)); done; true;;
                 esac
                 """);
         stub("claude", CLAUDE_STUB.substring(CLAUDE_STUB.indexOf('\n') + 1));

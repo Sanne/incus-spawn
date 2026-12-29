@@ -4,6 +4,7 @@ import dev.incusspawn.util.Eventually;
 import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.util.SessionProbe;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.ShellGate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,16 +52,23 @@ class GitProcessTest {
     }
 
     @Test
-    void progressWrittenGraduallyIsReportedLiveAndKeepsTheTransferAlive() throws Exception {
-        var seen = new CopyOnWriteArrayList<GitProcess.Progress>();
-        // About a second in all, past the stall budget, but never silent for a quarter of it.
-        var result = sh("for p in 10 20 30 40 50 60 70 80 90; do printf 'Receiving objects: %s%%\\r' $p >&2; sleep 0.1; done;"
-                + " echo 'Receiving objects: 100%, done.' >&2", STALL_400MS, seen);
-        assertEquals(GitProcess.Status.OK, result.status());
-        var lines = seen.stream().map(GitProcess.Progress::line).filter(l -> l != null).distinct().toList();
-        assertTrue(lines.size() >= 3, "progress seen as it happened: " + lines);
-        assertTrue(lines.getFirst().startsWith("Receiving objects: "), lines.getFirst());
-        assertEquals("Receiving objects: 100%, done.", result.diagnostics());
+    void progressWrittenGraduallyIsReportedLiveAndKeepsTheTransferAlive(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var seen = new java.util.LinkedHashSet<String>();
+        var start = System.nanoTime();
+        try (var gate = new ShellGate(dir.resolve("gate"))) {
+            // Each line comes once the watch reported the one before. It looks four times in a stall
+            // budget, so nine lines take more than two of them, and none is silent for long.
+            var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c",
+                    "for p in 10 20 30 40 50 60 70 80 90; do printf 'Receiving objects: %s%%\\r' $p >&2; " + gate.await() + "; done;"
+                            + " echo 'Receiving objects: 100%, done.' >&2")), null, PreparationGit.SshScope.CHECKOUT, STALL_400MS, progress -> {
+                        if (progress.line() != null && progress.line().endsWith("0%") && seen.add(progress.line())) gate.open();
+                    });
+            assertEquals(GitProcess.Status.OK, result.status());
+            assertEquals("Receiving objects: 100%, done.", result.diagnostics());
+        }
+        assertEquals(List.of(10, 20, 30, 40, 50, 60, 70, 80, 90).stream().map(p -> "Receiving objects: " + p + "%").toList(),
+                List.copyOf(seen), "progress seen as it happened");
+        assertTrue(System.nanoTime() - start > Duration.ofMillis(400).toNanos(), "past the stall budget, or this tested nothing");
     }
 
     /**

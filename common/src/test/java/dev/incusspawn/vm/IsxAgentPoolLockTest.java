@@ -1,5 +1,6 @@
 package dev.incusspawn.vm;
 
+import dev.incusspawn.util.ShellGate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,7 +21,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * The appliance agent's {@code btrfs-settle} runs detached, and the next delete's
  * {@code btrfs-skip-drop-accounting} must wait for it until its rescan has started, since that
  * delete's drop would cancel it (#2436). Runs the agent itself, with a stand-in {@code btrfs} whose
- * cleaner wait takes 3 s, its pool mount and lock directory moved into a temporary directory, so
+ * cleaner wait ends when the test says, its pool mount and lock directory moved into a temporary directory, so
  * no real pool is written: it never runs as root. Needs util-linux's {@code flock}, which the appliance installs;
  * skipped where there is none, such as on a Mac.
  */
@@ -53,26 +54,29 @@ class IsxAgentPoolLockTest {
         Files.writeString(bin.resolve("btrfs"), """
                 #!/bin/sh
                 echo "$*" >> '%s'
-                case "$1 $2" in "subvolume sync") sleep 3 ;; esac
+                case "$1 $2" in "subvolume sync") read -r _ < '%s' ;; esac
                 exit 0
-                """.formatted(log));
+                """.formatted(log, dir.resolve("cleaner")));
         Files.setPosixFilePermissions(bin.resolve("btrfs"), PosixFilePermissions.fromString("rwxr-xr-x"));
 
-        assertEquals("started", ask(agent, bin, "btrfs-settle isx-test-pool 3"));
-        long start = System.nanoTime();
-        // The settle is in its cleaner wait: no rescan runs yet, and the lock says so
-        assertEquals("error: settle running", ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous"));
-        long waited = System.nanoTime() - start;
-        assertTrue(waited >= Duration.ofMillis(1500).toNanos() && waited < Duration.ofMillis(4500).toNanos(),
-                "waited within the host's 5 s reply timeout: " + Duration.ofNanos(waited));
-        // Once the settle is through its last step, the lock is free and the verb goes on to the pool,
-        // which has no qgroups (whether the settle rescans depends on the filesystem its directory is on)
-        dev.incusspawn.util.Eventually.await("the settle to finish",
-                () -> Files.exists(log) && Files.readString(log).split("filesystem sync", -1).length >= 3);
-        assertEquals("error: no qgroups", dev.incusspawn.util.Eventually.poll("the settle to let go of the lock", () -> {
-            var answer = ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous");
-            return answer.equals("error: settle running") ? null : answer;
-        }));
+        try (var cleaner = new ShellGate(dir.resolve("cleaner"))) {
+            assertEquals("started", ask(agent, bin, "btrfs-settle isx-test-pool 3"));
+            long start = System.nanoTime();
+            // The settle is in its cleaner wait: no rescan runs yet, and the lock says so
+            assertEquals("error: settle running", ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous"));
+            long waited = System.nanoTime() - start;
+            assertTrue(waited >= Duration.ofMillis(1500).toNanos() && waited < Duration.ofMillis(4500).toNanos(),
+                    "waited within the host's 5 s reply timeout: " + Duration.ofNanos(waited));
+            cleaner.open();
+            // Once the settle is through its last step, the lock is free and the verb goes on to the pool,
+            // which has no qgroups (whether the settle rescans depends on the filesystem its directory is on)
+            dev.incusspawn.util.Eventually.await("the settle to finish",
+                    () -> Files.exists(log) && Files.readString(log).split("filesystem sync", -1).length >= 3);
+            assertEquals("error: no qgroups", dev.incusspawn.util.Eventually.poll("the settle to let go of the lock", () -> {
+                var answer = ask(agent, bin, "btrfs-skip-drop-accounting isx-test-pool previous");
+                return answer.equals("error: settle running") ? null : answer;
+            }));
+        }
     }
 
     @Test

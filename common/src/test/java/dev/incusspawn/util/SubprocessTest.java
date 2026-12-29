@@ -186,18 +186,24 @@ class SubprocessTest {
 
     /**
      * A descendant still holding stdout once the process exited leaves its output whole and does not set
-     * {@code cutShort}, whether the process exits before its reader blocks (the JDK hands the reader what the
-     * pipe holds) or after (the reader took it, and is given up after the drain wait).
+     * {@code cutShort}, whether the process may exit before its reader blocks (the JDK hands the reader what the
+     * pipe holds) or exits after it read (the reader is given up after the drain wait).
      */
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "sleep 0.3; "})
-    void aDescendantHoldingStdoutLeavesItWhole(String beforeOutput, @TempDir Path dir) throws Exception {
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void aDescendantHoldingStdoutLeavesItWhole(boolean exitsOnceRead, @TempDir Path dir) throws Exception {
         var pidFile = dir.resolve("pid");
-        var stdout = new java.io.ByteArrayOutputStream();
-        var exited = Subprocess.command(sh("sleep 30 & echo $! > " + pidFile + "; " + beforeOutput + "echo started"))
-                .timeout(Duration.ofSeconds(30)).noInput().stream(stdout, java.io.OutputStream.nullOutputStream())
-                .run().orThrow(IllegalStateException::new);
-        try {
+        try (var gate = new ShellGate(dir.resolve("gate"))) {
+            var stdout = new java.io.ByteArrayOutputStream() {
+                @Override
+                public synchronized void write(byte[] bytes, int offset, int length) {
+                    super.write(bytes, offset, length);
+                    gate.open();
+                }
+            };
+            var exited = Subprocess.command(sh("sleep 30 & echo $! > " + pidFile + "; echo started" + (exitsOnceRead ? "; " + gate.await() : "")))
+                    .timeout(Duration.ofSeconds(30)).noInput().stream(stdout, java.io.OutputStream.nullOutputStream())
+                    .run().orThrow(IllegalStateException::new);
             assertFalse(exited.out().cutShort());
             assertEquals("started\n", stdout.toString(java.nio.charset.StandardCharsets.UTF_8));
         } finally {
@@ -334,10 +340,16 @@ class SubprocessTest {
     }
 
     @Test
-    void aWatchThatLetsItRunLeavesItsExit() {
-        var outcome = Subprocess.command(sh("sleep 0.3; exit 4")).timeout(Duration.ofSeconds(30)).noInput().discard()
-                .watch(Duration.ofMillis(50), process -> true).run();
-        assertEquals(4, assertInstanceOf(Subprocess.Outcome.Exited.class, outcome).code());
+    void aWatchThatLetsItRunLeavesItsExit(@TempDir Path dir) throws Exception {
+        var looks = new AtomicInteger();
+        try (var gate = new ShellGate(dir.resolve("gate"))) {
+            var outcome = Subprocess.command(sh(gate.await() + "; exit 4")).timeout(Duration.ofSeconds(30)).noInput().discard()
+                    .watch(Duration.ofMillis(50), process -> {
+                        if (looks.incrementAndGet() == 3) gate.open();
+                        return true;
+                    }).run();
+            assertEquals(4, assertInstanceOf(Subprocess.Outcome.Exited.class, outcome).code());
+        }
     }
 
     /** On macOS sh reports its killed job ({@code Terminated: 15}): what the stop makes it print is not what it said (#2114). */

@@ -2,6 +2,8 @@ package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.ShellGate;
+import dev.incusspawn.util.ThreadStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -83,13 +87,27 @@ class HostToolRunnerTest {
     @Test
     void concurrencyBlocksWhenNotRateLimited(@TempDir Path dir) throws Exception {
         var log = dir.resolve("log");
-        var fast = new McpConfig.HostTool("fast", "echo start >> '" + log + "'; sleep 0.3; echo end >> '" + log + "'", "Fast",
-                60, 0);
-        Thread.startVirtualThread(() -> runner.run(fast, new ToolContext(null)));
-        Eventually.await("the first call runs its command", () -> Files.exists(log));
-        var result = runner.run(fast, new ToolContext(null));
-        assertEquals(List.of("start", "end", "start", "end"), Files.readAllLines(log), "one call at a time");
-        assertEquals(0, result.exitCode(), "second call should succeed after first finishes");
+        try (var gate = new ShellGate(dir.resolve("gate"))) {
+            var held = new McpConfig.HostTool("held", "echo start >> '" + log + "'; " + gate.await()
+                    + "; echo end >> '" + log + "'", "Held", 60, 0);
+            Thread.startVirtualThread(() -> runner.run(held, new ToolContext(null)));
+            Eventually.await("the first call runs its command", () -> Files.exists(log) && Files.size(log) > 0);
+            var result = new CompletableFuture<HostToolRunner.Result>();
+            var second = Thread.startVirtualThread(() -> {
+                try {
+                    result.complete(runner.run(held, new ToolContext(null)));
+                } catch (Throwable e) {
+                    result.completeExceptionally(e);
+                }
+            });
+            Eventually.await("the second call to wait its turn, or run beside the first", () -> Files.readAllLines(log).size() > 1
+                    || second.getState() == Thread.State.WAITING && ThreadStack.isIn(second, HostToolRunner.class, "acquireSlot"));
+            assertEquals(List.of("start"), Files.readAllLines(log), "one call at a time");
+            gate.open();
+            gate.open();
+            assertEquals(0, result.get(10, TimeUnit.SECONDS).exitCode(), "second call should succeed after first finishes");
+            assertEquals(List.of("start", "end", "start", "end"), Files.readAllLines(log), "one call at a time");
+        }
     }
 
     @Test

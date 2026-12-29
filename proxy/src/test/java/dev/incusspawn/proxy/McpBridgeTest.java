@@ -19,6 +19,7 @@ import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.SocketAddress;
 import dev.incusspawn.util.Eventually;
+import dev.incusspawn.util.ShellGate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -77,10 +78,9 @@ class McpBridgeTest {
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
      * "echo" is answered with the request itself, as the process read it.
-     * "slow" creates {@code <pids>.slow}, then takes half a second to answer.
      * "lines" writes how many lines it has read to {@code <pids>.lines}.
      * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
-     * a SIGTERM then takes half a second, after which its pid is appended to {@code <pids>.released}.
+     * a SIGTERM then waits for the {@link ShellGate} at {@code <pids>.release}, and its pid is appended to {@code <pids>.released}.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
@@ -98,8 +98,7 @@ class McpBridgeTest {
               fi
               if [ "$method" = echo ]; then printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$line"; continue; fi
               if [ "$method" = lines ]; then echo "$lines" > "$2.lines"; fi
-              if [ "$method" = slow ]; then touch "$2.slow"; sleep 0.5; fi
-              if [ "$method" = linger ]; then trap 'sleep 0.5; echo $$ >> "$2.released"; exit 0' TERM; fi
+              if [ "$method" = linger ]; then trap 'read -r _ < "$2.release"; echo $$ >> "$2.released"; exit 0' TERM; fi
               if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
               if [ "$method" = ask ]; then
                 printf '{"jsonrpc":"2.0","id":"s1","method":"elicitation/create","params":{}}\\n'
@@ -518,17 +517,21 @@ class McpBridgeTest {
     @Test
     void concurrentRequestsEachGetTheirOwnAnswer() throws Exception {
         var session = initialize();
-        var slow = CompletableFuture.supplyAsync(() -> {
+        var held = CompletableFuture.supplyAsync(() -> {
             try {
-                return post(session, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"slow\"}");
+                return post(session, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"hold\"}");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         });
-        Eventually.await("the slow request is being answered", () -> Files.exists(home.resolve("pids.slow")));
-        var fast = post(session, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}");
-        assertEquals(8, fast.messages().getFirst().path("id").asInt(0));
-        assertEquals(7, slow.get(10, TimeUnit.SECONDS).messages().getFirst().path("id").asInt(0));
+        Eventually.await("isx mcp has read the request", () -> ignoredCount() == 1);
+        // The first is answered only once isx mcp has read this one too
+        var later = post(session, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"late\"}").messages().getFirst();
+        var first = held.get(10, TimeUnit.SECONDS).messages().getFirst();
+        assertEquals(8, later.path("id").asInt(0));
+        assertEquals("late", later.path("result").pathText("method", ""));
+        assertEquals(7, first.path("id").asInt(0));
+        assertEquals("hold", first.path("result").pathText("method", ""));
     }
 
     /**
@@ -750,14 +753,34 @@ class McpBridgeTest {
     @Test
     void aNewSessionWaitsForTheIsxMcpOfOneItsClientEnded() throws Exception {
         var session = initialize();
-        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"linger\"}").status());
-        var first = startedProcesses().getFirst();
-        assertEquals(200, send(HttpMethod.DELETE, McpBridge.PATH, SECRET, session, null).status());
-        initialize();
-        var started = startedProcesses();
-        assertEquals(2, started.size(), "a second isx mcp started: " + started);
-        var releasedBefore = Files.exists(released()) ? Files.readAllLines(released()) : List.<String>of();
-        assertEquals(List.of(first), releasedBefore, "the first isx mcp had released before the second started");
+        try (var release = new ShellGate(home.resolve("pids.release"))) {
+            assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"linger\"}").status());
+            var first = startedProcesses().getFirst();
+            assertEquals(200, send(HttpMethod.DELETE, McpBridge.PATH, SECRET, session, null).status());
+            var again = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return initialize();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            Eventually.await("the new session to wait for the first isx mcp, or start beside it",
+                    () -> startedProcesses().size() > 1 || waitsForAnEndedSession());
+            assertEquals(List.of(first), startedProcesses(), "no second isx mcp while the first still releases");
+            release.open();
+            again.get(15, TimeUnit.SECONDS);
+            assertEquals(2, startedProcesses().size(), "a second isx mcp started");
+            assertEquals(List.of(first), Files.readAllLines(released()), "the first isx mcp had released before the second started");
+        } finally {
+            Files.deleteIfExists(home.resolve("pids.release"));
+        }
+    }
+
+    /** Whether a thread of the bridge is starting a session and waits for the process of the one before it. */
+    private static boolean waitsForAnEndedSession() {
+        return Thread.getAllStackTraces().values().stream().anyMatch(stack ->
+                java.util.Arrays.stream(stack).anyMatch(f -> f.getClassName().equals(McpBridge.class.getName()) && f.getMethodName().equals("startSession"))
+                        && java.util.Arrays.stream(stack).anyMatch(f -> f.getMethodName().equals("exitWithin")));
     }
 
     @Test
