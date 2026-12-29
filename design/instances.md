@@ -973,7 +973,8 @@ The keyboard keeps signal handling so Ctrl+C can restore the terminal even while
 The foreground command binds an ephemeral IPv4 loopback port and accepts one viewer at a time.
 Each connection checks for a running isx instance again and runs a fixed relay as uid and gid 1000 through the Incus exec streams.
 The destination is always the guest's own `127.0.0.1:5900`, never an address from either peer.
-The relay uses `nc` with a quit on EOF option where available, or Python for images without it.
+The relay runs `nc` directly, as the SSH proxy does when it connects to the running server.
+On Fedora, Ncat closes its write side when the viewer disconnects, so TigerVNC ends the connection and the relay exits without a shell or interpreter.
 
 Loopback excludes remote clients, not other local users.
 The host checks the RFB version and password authentication on the connection it forwards, so a separate probe cannot approve a different server.

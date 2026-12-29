@@ -74,7 +74,8 @@ class GuiCommandTest {
     @Test
     void reconnectsOnLoopbackWithFreshUnprivilegedExecAndBinaryStreams() throws IOException {
         var incus = mock(IncusClient.class);
-        when(incus.execBidirectional(eq("box"), eq(1000), eq(1000), eq("/home/agentuser"), any(), any(), any(), any()))
+        when(incus.execBidirectional(eq("box"), eq(1000), eq(1000), eq("/home/agentuser"),
+                eq(new String[]{"nc", "127.0.0.1", "5900"}), any(), any(), any()))
                 .thenAnswer(call -> {
                     InputStream in = call.getArgument(5);
                     OutputStream out = call.getArgument(6);

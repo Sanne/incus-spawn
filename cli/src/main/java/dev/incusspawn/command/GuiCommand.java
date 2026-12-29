@@ -65,32 +65,12 @@ public class GuiCommand extends BaseCommand {
         try {
             var vnc = new VncHandshake(viewer);
             GuestExec.in(incus, name.value()).unbounded("a VNC session held open by its viewer")
-                    .as(1000, 1000, WorkState.AGENT_HOME, "sh", "-c", RELAY)
+                    .as(1000, 1000, WorkState.AGENT_HOME, "nc", "127.0.0.1", "5900")
                     .piped(vnc.fromViewer(), vnc, OutputStream.nullOutputStream()).orThrow();
             if (vnc.ready()) return;
         } catch (IOException | RuntimeException ignored) {
             // Neither guest diagnostics nor the failed connection's data belong on the terminal.
         }
-        BuildOutput.warn("Could not connect the viewer. Check that TigerVNC uses VncAuth on 127.0.0.1:5900 in the instance.");
+        BuildOutput.warn("Could not connect the viewer. Check that the instance has nc and TigerVNC uses VncAuth on 127.0.0.1:5900.");
     }
-
-    // Quit on stdin EOF even when the desktop has nothing more to send.
-    static final String RELAY = """
-            if nc -h 2>&1 | grep -q -- '-q '; then exec nc -q 0 127.0.0.1 5900; fi
-            if ! command -v python3 >/dev/null; then exec nc 127.0.0.1 5900; fi
-            exec python3 -I -c '
-            import os, select, socket, sys
-            with socket.create_connection(("127.0.0.1", 5900), 5) as s:
-                s.settimeout(None)
-                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                while True:
-                    for src in select.select([0, s], [], [])[0]:
-                        data = os.read(0, 65536) if src == 0 else s.recv(65536)
-                        if not data: sys.exit()
-                        if src == 0: s.sendall(data)
-                        else:
-                            sys.stdout.buffer.write(data)
-                            sys.stdout.buffer.flush()
-            '
-            """;
 }

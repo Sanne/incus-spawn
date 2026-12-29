@@ -423,7 +423,7 @@ isx gui my-box
 First set up TigerVNC in the running instance with a separate VNC password.
 Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
 The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
-The instance needs `nc` or Python 3.
+The instance needs `nc` (the `nmap-ncat` package on Fedora).
 
 On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
 Enter the desktop password in the viewer.
