@@ -525,7 +525,7 @@ final class TemplateDetailView {
     static String guiLabel(ImageDef def, String type, Map<String, ImageDef> defs) {
         if ("vm".equals(type)) return "off by default: VM branches get it only with --gui";
         if (ImageDef.chain(def, defs).stream().anyMatch(layer -> layer.getProjectRoot() != null)) {
-            return "off by default: project-local (--gui or the branch dialog turns it on)";
+            return "off by default: project-local (--gui or the branch dialog)";
         }
         return "on by default for branches made from a Wayland session";
     }
