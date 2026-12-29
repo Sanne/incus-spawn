@@ -159,13 +159,15 @@ final class Tasks {
     Duration elsewhereTimeout = Duration.ofSeconds(10);
     /** How long an instance that did not answer in time is not asked again (counting as none). */
     Duration elsewhereCooldown = Duration.ofMinutes(10);
+    /** What the two above are measured on: a test moves it instead of waiting (#3788). */
+    java.util.function.LongSupplier elsewhereClock = System::nanoTime;
     /**
      * Probes of other sessions' instances not yet over, by instance: never more than one each, so
      * the reservations that arrive while a silent instance is first waited for share its probe
      * rather than each starting another {@code su -} in it. Package-private for tests.
      */
     final Map<String, CompletableFuture<Long>> probing = new ConcurrentHashMap<>();
-    /** Instances that did not answer in time, with when ({@link System#nanoTime}) to ask again. */
+    /** Instances that did not answer in time, with when ({@link #elsewhereClock}) to ask again. */
     private final Map<String, Long> quietUntil = new ConcurrentHashMap<>();
 
     private final TaskWatcher watcher = new TaskWatcher(this::watchRound, this::untilWatchedEnds);
@@ -928,7 +930,7 @@ final class Tasks {
      * a stale count must not block the user's starts for nothing.
      */
     private Map<String, Long> busyElsewhere() {
-        var now = System.nanoTime();
+        var now = elsewhereClock.getAsLong();
         // A cooldown over is forgotten, so the map holds only instances quiet now.
         quietUntil.values().removeIf(until -> until - now <= 0);
         var listed = session.taskInstancesElsewhere();
@@ -939,11 +941,11 @@ final class Tasks {
             if (!quietUntil.containsKey(name)) probes.put(name, probeElsewhere(name));
         }
         // From now, not from before the listing: each probe gets all of its time.
-        var deadline = System.nanoTime() + elsewhereTimeout.toNanos();
+        var deadline = elsewhereClock.getAsLong() + elsewhereTimeout.toNanos();
         var counts = new LinkedHashMap<String, Long>();
         for (var probe : probes.entrySet()) {
             try {
-                var count = probe.getValue().get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                var count = probe.getValue().get(Math.max(0, deadline - elsewhereClock.getAsLong()), TimeUnit.NANOSECONDS);
                 if (count > 0) counts.put(probe.getKey(), count);
             } catch (TimeoutException e) {
                 var answer = probe.getValue().isDone() && !probe.getValue().isCompletedExceptionally()
@@ -952,7 +954,7 @@ final class Tasks {
                     // It answered just as the wait ran out: use the answer (the probe has marked it quiet).
                     if (answer > 0) counts.put(probe.getKey(), answer);
                 } else {
-                    quietUntil.put(probe.getKey(), System.nanoTime() + elsewhereCooldown.toNanos());
+                    quietUntil.put(probe.getKey(), elsewhereClock.getAsLong() + elsewhereCooldown.toNanos());
                 }
             } catch (ExecutionException e) {
                 // Could not be asked: counts as none.
@@ -974,7 +976,7 @@ final class Tasks {
             Throwable failure = null;
             try {
                 var out = new ByteArrayOutputStream();
-                var began = System.nanoTime();
+                var began = elsewhereClock.getAsLong();
                 var queuedBefore = IncusClient.probeQueueNanos();
                 var exit = backend.probe(name, TaskScripts.busy(), out, elsewhereTimeout);
                 // The time this probe waited for its turn behind other instances' probes (#2527)
@@ -985,8 +987,8 @@ final class Tasks {
                 // An instance that answers, but slowly -- after the caller gave up, or close to it --
                 // would cost every task start nearly the whole wait: it is treated as one that did
                 // not answer, and not asked while it cools down.
-                if (System.nanoTime() - began - queued > elsewhereTimeout.toNanos() / 2) {
-                    quietUntil.put(name, System.nanoTime() + elsewhereCooldown.toNanos());
+                if (elsewhereClock.getAsLong() - began - queued > elsewhereTimeout.toNanos() / 2) {
+                    quietUntil.put(name, elsewhereClock.getAsLong() + elsewhereCooldown.toNanos());
                 }
             } catch (RuntimeException | Error e) {
                 failure = e;

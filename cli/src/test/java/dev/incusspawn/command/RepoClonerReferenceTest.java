@@ -45,6 +45,8 @@ class RepoClonerReferenceTest {
     private java.util.concurrent.CountDownLatch clonesMayGoOn = new java.util.concurrent.CountDownLatch(0);
     /** Run as soon as {@code cloneRepos} returns. */
     private Runnable cloned = () -> {};
+    /** Told the thread {@code cloneRepos} is about to run on. */
+    private java.util.function.Consumer<Thread> cloning = thread -> {};
 
     /** {@code clones} holds the clones that succeeded. */
     private record Build(FakeIncusDaemon daemon, List<String> clones, AtomicInteger primes,
@@ -140,6 +142,7 @@ class RepoClonerReferenceTest {
         doReturn(count).when(cmd).repoConcurrency(anyInt()); // every clone at once: the most slot pressure
         var shown = RepoClonerTest.shown(() -> assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
                 () -> {
+                    cloning.accept(Thread.currentThread());
                     cmd.cloneRepos(Container.forBuildSteps(incus, VM), imageDef, java.util.Map.of(), MachineType.VM);
                     cloned.run();
                 }));
@@ -163,22 +166,18 @@ class RepoClonerReferenceTest {
         var reads = new java.util.concurrent.ConcurrentLinkedQueue<Thread>();
         // A finished clone cuts its read, which may not have begun yet (#3887): hold them for one that has.
         clonesMayGoOn = new java.util.concurrent.CountDownLatch(1);
+        var cloner = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        cloning = cloner::set;
         readRemote = inv -> {
             reads.add(Thread.currentThread());
             clonesMayGoOn.countDown();
             try {
                 new java.util.concurrent.CountDownLatch(1).await();
             } catch (InterruptedException cut) {
-                // Still releasing when cloneRepos returns, unless cloneRepos waits for it.
-                boolean done = false;
-                while (!done) {
-                    try {
-                        if (returned.await(1, java.util.concurrent.TimeUnit.SECONDS)) outlived.incrementAndGet();
-                        done = true;
-                    } catch (InterruptedException again) {
-                        // Keep releasing.
-                    }
-                }
+                // Still releasing until cloneRepos waits for it, or has returned without
+                dev.incusspawn.util.Eventually.await("cloneRepos to wait for the read or return", () -> returned.getCount() == 0
+                        || dev.incusspawn.util.ThreadStack.isIn(cloner.get(), RepoCloner.class, "awaitRemoteReads"));
+                if (returned.getCount() == 0) outlived.incrementAndGet();
                 throw new java.io.InterruptedIOException("cut");
             }
             throw new AssertionError("unreachable");

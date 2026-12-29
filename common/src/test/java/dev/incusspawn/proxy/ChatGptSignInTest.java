@@ -427,63 +427,58 @@ class ChatGptSignInTest {
         assertTrue(refused.getMessage().contains("access_denied"), refused.getMessage());
     }
 
+    /** Reads {@code socket} to its end, which the listener makes when it gives up on the connection. */
+    private static void assertHungUpOn(java.net.Socket socket) throws IOException {
+        socket.setSoTimeout(5_000);
+        try {
+            assertEquals(-1, socket.getInputStream().read(), "the listener answered a request it never got");
+        } catch (java.net.SocketTimeoutException held) {
+            throw new AssertionError("the listener still holds the connection", held);
+        }
+    }
+
     @Test
     void aClientTricklingItsRequestDoesNotHoldTheListener() throws Exception {
-        ChatGptSignIn.testReadTimeout = java.time.Duration.ofMillis(400);
-        var trickling = new java.util.concurrent.atomic.AtomicBoolean(true);
-        var trickleConnected = new java.util.concurrent.CountDownLatch(1);
-        var listener = Thread.currentThread();
-        try {
-            var finished = new java.util.concurrent.CompletableFuture<Long>();
-            var trickle = new Thread(() -> {
-                // One byte every 100 ms: each read is well within the read timeout, the whole
-                // request never is
-                try (var socket = new java.net.Socket("127.0.0.1", callbackPort())) {
-                    // Connected first, so its connection is the first the listener accepts
-                    trickleConnected.countDown();
-                    var out = socket.getOutputStream();
-                    for (var b : "GET /auth/callback?state=x HTTP/1.1\r\n".getBytes(StandardCharsets.US_ASCII)) {
-                        if (!trickling.get()) break;
-                        out.write(b);
-                        out.flush();
-                        Thread.sleep(100); // pause is the test: a trickle the whole-request timeout has to cut
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        // How often the listener looked at the time for one request: once for its deadline, then before each byte
+        var looks = new java.util.concurrent.atomic.AtomicInteger();
+        signIn.nanoTime = () -> {
+            if (dev.incusspawn.util.ThreadStack.isIn(Thread.currentThread(), ChatGptSignIn.class, "readRequest")) {
+                looks.incrementAndGet();
+            }
+            return now.get();
+        };
+        var finished = new java.util.concurrent.CompletableFuture<Void>();
+        var browser = new Thread(() -> {
+            try {
+                // A byte every 3.5 s: each read is well within the 10 s a request may take, the request never is.
+                // The listener's socket waits in real time for what is left, 3 s at the last byte, so a loaded host has room
+                try (var trickle = new java.net.Socket("127.0.0.1", callbackPort())) {
+                    for (int sent = 0; sent < 3; sent++) {
+                        var waitsForByte = 2 + sent;
+                        dev.incusspawn.util.Eventually.await("the listener to wait for byte " + sent,
+                                () -> looks.get() >= waitsForByte);
+                        now.addAndGet(java.time.Duration.ofMillis(3_500).toNanos());
+                        trickle.getOutputStream().write('G');
                     }
-                } catch (Exception ignored) {
-                    // the listener dropping it is the point
+                    assertHungUpOn(trickle);
                 }
-            });
-            var browser = new Thread(() -> {
-                try {
-                    trickle.start();
-                    if (!trickleConnected.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("the trickling client never connected");
-                    }
-                    dev.incusspawn.util.Eventually.await("the listener to read the trickling client", () ->
-                            dev.incusspawn.util.ThreadStack.isIn(listener, ChatGptSignIn.class, "readRequest"));
-                    var started = System.nanoTime();
-                    var state = paramOf(lastAuthorizeUrl, "state");
-                    if (browseTo(CALLBACK + "?code=browser-code-1&state=" + state) != 200) {
-                        finished.completeExceptionally(new IllegalStateException("the real callback was refused"));
-                    }
-                    finished.complete(java.time.Duration.ofNanos(System.nanoTime() - started).toMillis());
-                } catch (Exception e) {
-                    finished.completeExceptionally(e);
+                if (browseTo(CALLBACK + "?code=browser-code-1&state=" + paramOf(lastAuthorizeUrl, "state")) != 200) {
+                    throw new IllegalStateException("the real callback was refused");
                 }
-            });
+                finished.complete(null);
+            } catch (Throwable e) {
+                finished.completeExceptionally(e);
+            }
+        });
 
-            var tokens = signIn.signInWithBrowser(url -> {
-                lastAuthorizeUrl = url;
-                browser.start();
-            });
+        var tokens = signIn.signInWithBrowser(url -> {
+            lastAuthorizeUrl = url;
+            browser.start();
+        });
 
-            browser.join(10_000);
-            var waited = finished.get(1, java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals("at-real", tokens.accessToken());
-            assertTrue(waited < 2_000, "the trickle held the listener for " + waited + " ms; its request alone takes 3.8 s");
-        } finally {
-            trickling.set(false);
-            ChatGptSignIn.testReadTimeout = null;
-        }
+        finished.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("at-real", tokens.accessToken());
     }
 
     @Test
@@ -565,9 +560,9 @@ class ChatGptSignInTest {
                 try {
                     // A browser preconnect: closed without a request
                     new java.net.Socket("127.0.0.1", callbackPort()).close();
-                    // And one that stays idle past the read timeout
+                    // And one that stays idle until the read timeout ends it
                     try (var idle = new java.net.Socket("127.0.0.1", callbackPort())) {
-                        Thread.sleep(900);
+                        assertHungUpOn(idle);
                     }
                     var state = paramOf(lastAuthorizeUrl, "state");
                     if (browseTo(CALLBACK + "?code=browser-code-1&state=" + state) != 200) {

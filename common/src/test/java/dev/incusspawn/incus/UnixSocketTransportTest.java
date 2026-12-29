@@ -180,15 +180,22 @@ class UnixSocketTransportTest {
     @Test
     @Timeout(30)
     void anUploadThatKeepsMovingOutlivesTheTimeout(@TempDir java.nio.file.Path dir) throws IOException {
-        // 3 s in all against a 2 s timeout, with 250 ms between pieces.
-        server.bodyPauseMillis = 250;
-        var file = bodyFile(dir, 12);
-        var slow = new UnixSocketTransport(server.socketPath(), 2);
-        long start = System.nanoTime();
-        var resp = slow.request("POST", "/upload", "application/octet-stream", Map.of(), file);
-        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-        assertEquals(200, resp.statusCode());
-        assertTrue(elapsedMs > 2000, "the upload must outlast the timeout to prove anything: " + elapsedMs + "ms");
+        // A piece every 20 s against a 30 s timeout, each once the client has sent more since the last
+        try (var timer = new MovedTimer()) {
+            var renewals = new java.util.concurrent.atomic.AtomicInteger();
+            server.beforeBodyPiece = left -> {
+                // The last pieces may be in the socket's buffers already, with nothing more to send
+                if (left <= 3 * LossyIncusServer.BODY_PIECE) return;
+                // Not renewed is the failure: the time then runs out on the client
+                timer.awaitSetSince(renewals.get());
+                renewals.set(timer.advance(java.time.Duration.ofSeconds(20)));
+            };
+            var file = bodyFile(dir, 12);
+            var slow = new UnixSocketTransport(server.socketPath(), 30, timer);
+            var resp = slow.request("POST", "/upload", "application/octet-stream", Map.of(), file);
+            assertEquals(200, resp.statusCode());
+            assertTrue(renewals.get() > 3, "the upload must outlast the timeout to prove anything");
+        }
     }
 
     @ParameterizedTest

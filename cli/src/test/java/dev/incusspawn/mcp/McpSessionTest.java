@@ -669,24 +669,17 @@ class McpSessionTest {
     @Test
     void anInstanceThatAnswersSlowlyIsCountedOnceThenCoolsDown() {
         var asked = new java.util.concurrent.atomic.AtomicInteger();
-        var held = withASlowInstance("mcp-slow", java.time.Duration.ofMillis(3000), asked, () -> {
-            try {
-                // In time, but past half of it: a FIFO a loop feeds just in time.
-                // The margin to the timeout is wide: a loaded runner that oversleeps would otherwise
-                // push the answer past it, where it counts nothing and the test sees no refusal (#2502).
-                Thread.sleep(1700);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        // In time, but past half of it: a FIFO a loop feeds just in time
+        var held = withASlowInstance("mcp-slow", java.time.Duration.ofSeconds(60), asked,
+                () -> now.addAndGet(java.time.Duration.ofSeconds(35).toNanos()));
         var tasks = held.tasks();
+        tasks.elsewhereClock = now::get;
         var instance = held.instance();
         config.setMaxConcurrentTasks(1); // its one task fills the cap, if its answer is counted
         var e = assertThrows(ToolError.class, () -> tasks.startCommand(instance, "/", Map.of(), "make serve", null));
         assertTrue(e.getMessage().contains("mcp-slow 1"), "its slow answer still counts: " + e.getMessage());
-        var started = System.nanoTime();
         tasks.startCommand(instance, "/", Map.of(), "make test", null); // cap still 1: it counts nothing now
-        assertTrue(System.nanoTime() - started < 200_000_000L, "not waited for again");
         assertEquals(1, asked.get(), "slow to answer, it cools down like one that did not");
     }
 

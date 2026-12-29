@@ -6,6 +6,7 @@ import dev.incusspawn.incus.IncusEventStream;
 
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -73,7 +74,7 @@ public final class InstanceEventWatcher implements AutoCloseable {
     private final Runnable onResync;
     private final Runnable onGiveUp;
     private final long initialBackoffMs;
-    private final long healthySessionMs;
+    private final LongSupplier nanoTime;
     private final Thread thread;
     private final Object lock = new Object();
     private IncusEventStream current;       // guarded by lock
@@ -89,14 +90,15 @@ public final class InstanceEventWatcher implements AutoCloseable {
      */
     public InstanceEventWatcher(Supplier<IncusEventStream> opener, Consumer<Change> onChange,
                                 Runnable onResync, Runnable onGiveUp) {
-        this(opener, onChange, onResync, onGiveUp, INITIAL_BACKOFF_MS, HEALTHY_SESSION_MS);
+        this(opener, onChange, onResync, onGiveUp, INITIAL_BACKOFF_MS, System::nanoTime);
     }
 
-    // Package-private for testing: the real thresholds would make give-up tests take minutes.
+    // Package-private for testing: the real backoff would make give-up tests take seconds, and a test moves the
+    // clock a session's length is measured on past HEALTHY_SESSION_MS rather than wait a minute.
     InstanceEventWatcher(Supplier<IncusEventStream> opener, Consumer<Change> onChange,
-                         Runnable onResync, Runnable onGiveUp, long initialBackoffMs, long healthySessionMs) {
+                         Runnable onResync, Runnable onGiveUp, long initialBackoffMs, LongSupplier nanoTime) {
         this.initialBackoffMs = initialBackoffMs;
-        this.healthySessionMs = healthySessionMs;
+        this.nanoTime = nanoTime;
         this.opener = opener;
         this.onChange = onChange;
         this.onResync = onResync;
@@ -140,7 +142,7 @@ public final class InstanceEventWatcher implements AutoCloseable {
                 // Before it reads as connected, so nobody sees the feed up and its missed events unasked for
                 onResync.run();
                 connected = true;
-                connectedAt = System.nanoTime();
+                connectedAt = nanoTime.getAsLong();
                 String message;
                 while ((message = stream.next()) != null) {
                     var change = parse(message);
@@ -158,7 +160,7 @@ public final class InstanceEventWatcher implements AutoCloseable {
             }
             if (closed) break;
             boolean healthy = connectedAt >= 0
-                    && (System.nanoTime() - connectedAt) / 1_000_000 >= healthySessionMs;
+                    && (nanoTime.getAsLong() - connectedAt) / 1_000_000 >= HEALTHY_SESSION_MS;
             if (healthy) {
                 // A long-lived subscription that finally dropped (daemon restart, sleep/resume)
                 // starts a fresh budget.

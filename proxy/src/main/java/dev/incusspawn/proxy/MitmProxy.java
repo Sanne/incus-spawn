@@ -1362,6 +1362,15 @@ public class MitmProxy {
     volatile long stopBudgetMillis = TimeUnit.SECONDS.toMillis(STOP_BUDGET_SECONDS);
     volatile long healthCloseFloorMillis = TimeUnit.SECONDS.toMillis(HEALTH_CLOSE_FLOOR_SECONDS);
 
+    /** How {@link #stop()} waits for one close, for at most that long. */
+    interface CloseWait {
+        void await(java.util.concurrent.CompletableFuture<?> closing, long nanos)
+                throws InterruptedException, java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException;
+    }
+
+    /** Replaced by a test of a slow close, which takes the time it is given into account rather than passing it (#3788). */
+    volatile CloseWait closeWait = (closing, nanos) -> closing.get(nanos, TimeUnit.NANOSECONDS);
+
     private long stopDeadline() {
         return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(stopBudgetMillis);
     }
@@ -1370,7 +1379,7 @@ public class MitmProxy {
         return Math.max(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(healthCloseFloorMillis));
     }
 
-    private static void awaitClose(String what, HttpServer server, long deadline) {
+    private void awaitClose(String what, HttpServer server, long deadline) {
         if (server != null) awaitClose(what, closing(server), deadline);
     }
 
@@ -1399,10 +1408,9 @@ public class MitmProxy {
      * it does not complete: a listener still closing once the wait is over is a port a restart may
      * find bound (#1219). A close Vert.x can no longer schedule, once it is closed, is passed over.
      */
-    static void awaitClose(String what, Future<?> closing, long deadline) {
+    private void awaitClose(String what, Future<?> closing, long deadline) {
         try {
-            closing.toCompletionStage().toCompletableFuture()
-                    .get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            closeWait.await(closing.toCompletionStage().toCompletableFuture(), Math.max(0, deadline - System.nanoTime()));
         } catch (java.util.concurrent.TimeoutException e) {
             ProxyLog.warn(what + " did not close in the time the stop allows: its port or connections may still be bound");
         } catch (InterruptedException e) {

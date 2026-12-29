@@ -68,9 +68,10 @@ class ReadinessProbeLimitTest {
     @Test
     void aGuestScriptThatAnswersAfterTheTimeoutStillFinishes() {
         // The guest takes the probe just before the wait ends: its script, which delivers the
-        // boot's secret, is not cut off for that, as it was not before the probe had a limit
-        daemon.instance("c1", "container", "Running", Map.of())
-                .execEndsAfter("echo ready", Duration.ofMillis(1_500)).execOutput("echo ready", "isx-host-key a b\nready\n");
+        // boot's secret, is not cut off for that, as it was not before the probe had a limit.
+        // It ends once isx still waits for it after the 200 ms: at its second /wait, 300 ms in
+        daemon.longPollsAtMost(Duration.ofMillis(300)).instance("c1", "container", "Running", Map.of())
+                .execEndsAtWait("echo ready", 2).execOutput("echo ready", "isx-host-key a b\nready\n");
         var incus = client(200, 5_000, 100);
 
         var answer = assertTimeoutPreemptively(HELD,

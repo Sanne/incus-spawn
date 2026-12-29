@@ -29,7 +29,7 @@ class ClockGateTest {
 
     /** The classes that read the time through {@link ProxyClock}. */
     static final List<String> MIGRATED = List.of(
-            "ArtifactCacheHandler.java", "CallerCheck.java", "ListingWait.java", "Upstream.java");
+            "ArtifactCacheHandler.java", "CallerCheck.java", "LingeringClose.java", "ListingWait.java", "Upstream.java");
 
     /**
      * A reading of the system clock, or a timer set or cancelled on Vert.x itself rather than through

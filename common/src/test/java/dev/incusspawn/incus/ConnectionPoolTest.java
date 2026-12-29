@@ -7,13 +7,14 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * {@link ConnectionPool} expiry and health checks. The TTL exists so a parked connection is
- * always retired well before the in-VM forwarder's {@code socat -T} reaps it; a short TTL
- * stands in for the real 5s so the tests don't wait it out. Retention caps and reuse are in
+ * always retired well before the in-VM forwarder's {@code socat -T} reaps it. A test moves the
+ * pool's clock past the TTL, or gives a short one where the pool's own timer has to end it. Retention caps and reuse are in
  * {@link KeepAliveConnectionTest}.
  */
 class ConnectionPoolTest {
@@ -45,10 +46,11 @@ class ConnectionPoolTest {
     @Test
     @Timeout(10)
     void expiredConnectionIsClosedOnBorrowRatherThanReused() throws Exception {
-        var pool = new ConnectionPool(SHORT_TTL_NANOS);
+        var now = new AtomicLong();
+        var pool = new ConnectionPool(now::get);
         var c = used();
         pool.release(c);
-        Thread.sleep(150);
+        now.addAndGet(ConnectionPool.IDLE_TTL_NANOS);
         assertNull(pool.borrow(server.socketPath()), "a connection idle past its TTL must not be handed out");
         assertEquals(KeepAliveConnection.State.DEAD, c.state());
     }
@@ -68,10 +70,11 @@ class ConnectionPoolTest {
     @Test
     @Timeout(10)
     void expiredConnectionsArePrunedOnRelease() throws Exception {
-        var pool = new ConnectionPool(SHORT_TTL_NANOS);
+        var now = new AtomicLong();
+        var pool = new ConnectionPool(now::get);
         var old = used();
         pool.release(old);
-        Thread.sleep(150);
+        now.addAndGet(ConnectionPool.IDLE_TTL_NANOS);
         var fresh = used();
         pool.release(fresh);
         assertEquals(1, pool.idleCount(server.socketPath()));

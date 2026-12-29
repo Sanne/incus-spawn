@@ -121,9 +121,10 @@ final class KeepAliveConnection {
         }
     }
 
-    void markIdle() {
+    /** @param now the pool's clock, which it measures the idle time on */
+    void markIdle(long now) {
         state = State.IDLE;
-        idleSinceNanos = System.nanoTime();
+        idleSinceNanos = now;
     }
 
     /**

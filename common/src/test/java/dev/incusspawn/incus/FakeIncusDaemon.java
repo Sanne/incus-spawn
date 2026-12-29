@@ -161,8 +161,9 @@ public final class FakeIncusDaemon implements IncusTransport {
     private java.time.Duration longPollCap;
     /** Needles of {@link #execHangsOnce}, each dropped once an exec has matched it. */
     private final List<String> execHangsOnce = new ArrayList<>();
-    /** How long an exec matching each needle of {@link #execEndsAfter} runs, and the ids of those that ended. */
-    private final Map<String, java.time.Duration> execEndsAfter = new LinkedHashMap<>();
+    /** At which {@code /wait} an exec matching each needle of {@link #execEndsAtWait} ends, those left per exec, and the ids of those that ended. */
+    private final Map<String, Integer> execEndsAtWait = new LinkedHashMap<>();
+    private final Map<String, Integer> waitsLeft = new java.util.HashMap<>();
     private final java.util.Set<String> selfEndedExecs = new java.util.HashSet<>();
     private final java.util.Set<String> survivingExecs = new java.util.HashSet<>();
     private int nextExec = 1;
@@ -754,13 +755,13 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     /**
-     * A served exec whose command line contains {@code needle} runs for {@code run} and then ends
-     * by itself, exit 0, reported to {@code /wait} as a {@link #execHangs} command's kill is: a
-     * slow command, killed only if its caller's limit comes first.
+     * A served exec whose command line contains {@code needle} ends by itself, exit 0, when its
+     * {@code wait}th {@code /wait} arrives; those before it run out, after {@link #longPollsAtMost}
+     * when that is set. A slow command, killed only if its caller gives up on it first.
      */
-    public synchronized FakeIncusDaemon execEndsAfter(String needle, java.time.Duration run) {
+    public synchronized FakeIncusDaemon execEndsAtWait(String needle, int wait) {
         servesExecs = true;
-        execEndsAfter.put(needle, run);
+        execEndsAtWait.put(needle, wait);
         return this;
     }
 
@@ -1150,17 +1151,9 @@ public final class FakeIncusDaemon implements IncusTransport {
             execHangsOnce.remove(once.get());
             hangingExecs.add(id);
         }
-        execEndsAfter.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst().ifPresent(e -> {
+        execEndsAtWait.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst().ifPresent(e -> {
             hangingExecs.add(id);
-            long run = e.getValue().toMillis();
-            Thread.ofVirtual().start(() -> {
-                try {
-                    Thread.sleep(run);
-                } catch (InterruptedException interrupted) {
-                    return;
-                }
-                execRanOut(id);
-            });
+            waitsLeft.put(id, e.getValue());
         });
         if (execOutlivesKill.stream().anyMatch(commandLine::contains)) survivingExecs.add(id);
         return async(id, JqObject.ofEntries("id", id, "metadata", JqObject.of("fds", fds)));
@@ -1271,6 +1264,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             var failure = failedOperations.get(id);
             if (failure != null) return sync(JqObject.ofEntries("status", "Failure", "err", failure));
             if (hangingExecs.contains(id) && !execEnded(id)) {
+                if (waitsLeft.computeIfPresent(id, (exec, left) -> left - 1) instanceof Integer left && left == 0) execRanOut(id);
                 // A long-poll: until the timeout it names, or until the command is killed
                 var at = path.indexOf("timeout=");
                 var timeout = at < 0 ? 0 : Long.parseLong(path.substring(at + "timeout=".length()).split("&", 2)[0]);

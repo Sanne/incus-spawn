@@ -12,6 +12,11 @@ public final class HostLockWaiter {
         Eventually.await("a thread to wait for " + lockFile, () -> isWaiting(lockFile));
     }
 
+    /** Returns once such a thread has waited long enough to say that it waits, and did. */
+    public static void awaitSaid(Path lockFile) throws Exception {
+        Eventually.await("a thread to say that it waits for " + lockFile, () -> HostLock.hasSaidItWaits(lockFile));
+    }
+
     public static boolean isWaiting(Path lockFile) {
         return HostLock.hasWaiter(lockFile);
     }

@@ -70,14 +70,14 @@ class TaskRunLogTest {
 
     @Test
     void theStartLineCarriesTheMomentTheLaunchExecWasSent() throws Exception {
-        var log = new TaskRunLog();
-        var before = java.time.Instant.now();
+        var sent = java.time.Instant.parse("2026-11-20T08:00:00Z");
+        var now = new java.util.concurrent.atomic.AtomicReference<>(sent);
+        var log = new TaskRunLog(now::get);
         log.launching(TASK);
-        var sent = java.time.Instant.now();
-        Thread.sleep(20); // the launch round trip
+        now.set(sent.plusSeconds(2)); // the launch round trip
         log.started(TASK, "implement", null);
-        var at = java.time.Instant.parse(lines().getFirst().pathText("t", ""));
-        assertTrue(!at.isBefore(before) && !at.isAfter(sent), "stamped when the exec went out, not when it returned: " + at);
+        assertEquals(sent.toString(), lines().getFirst().pathText("t", ""),
+                "stamped when the exec went out, not when it returned");
     }
 
     @Test

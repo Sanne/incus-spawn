@@ -179,8 +179,9 @@ class ResponseHoldTest {
         var vertx = Vertx.vertx();
         try {
             var body = "a".repeat(32 * 1024) + "b".repeat(32 * 1024);
+            var sent = new CompletableFuture<Void>();
             var server = vertx.createHttpServer().requestHandler(req ->
-                    req.response().putHeader("Connection", "close").end(body));
+                    req.response().putHeader("Connection", "close").end(body).onSuccess(sent::complete));
             var port = server.listen(0, "127.0.0.1").toCompletionStage().toCompletableFuture()
                     .get(10, TimeUnit.SECONDS).actualPort();
             var client = vertx.createHttpClient();
@@ -190,7 +191,7 @@ class ResponseHoldTest {
             var holdRef = new AtomicReference<ResponseHold>();
             var clientLeaseRef = new AtomicReference<ResponseHold.Lease>();
             var diskLeaseRef = new AtomicReference<ResponseHold.Lease>();
-            var sawFirstChunk = new CompletableFuture<Void>();
+            var context = new CompletableFuture<io.vertx.core.Context>();
 
             // Wired on the event loop, so the response's handlers are set as it arrives (#2824).
             // From this thread, a response that came first would reach onSuccess only as a later
@@ -212,7 +213,6 @@ class ResponseHoldTest {
                                 deliveredWhileHeld.set(true);
                             }
                             received.append(chunk.toString(StandardCharsets.UTF_8));
-                            sawFirstChunk.complete(null);
                         });
                         hold.endHandler(v -> done.complete(null));
                         hold.exceptionHandler(done::completeExceptionally);
@@ -220,21 +220,31 @@ class ResponseHoldTest {
                         // Releasing only the client lease must keep the response held while diskLease is active.
                         clientLease.release();
                         if (!hold.isHeld()) {
-                            done.completeExceptionally(new AssertionError("released client lease resumed the response"));
+                            var resumed = new AssertionError("released client lease resumed the response");
+                            context.completeExceptionally(resumed);
+                            done.completeExceptionally(resumed);
                             return;
                         }
-                        vertx.setTimer(50, id -> {
-                            try {
-                                assertTrue(hold.isHeld());
-                                assertEquals(0, received.length(), "nothing delivered while disk lease is held");
-                            } catch (AssertionError e) {
-                                done.completeExceptionally(e);
-                            }
-                            diskLease.release();
-                        });
+                        context.complete(vertx.getOrCreateContext());
                     })
-                    .onFailure(done::completeExceptionally));
+                    .onFailure(err -> {
+                        context.completeExceptionally(err);
+                        done.completeExceptionally(err);
+                    }));
 
+            // The whole body is sent, and every loop has handed on what it would have
+            var onLoop = context.get(10, TimeUnit.SECONDS);
+            sent.get(10, TimeUnit.SECONDS);
+            for (int i = 0; i < 3; i++) EventLoops.turn(vertx);
+            onLoop.runOnContext(v -> {
+                try {
+                    assertTrue(holdRef.get().isHeld());
+                    assertEquals(0, received.length(), "nothing delivered while disk lease is held");
+                } catch (AssertionError e) {
+                    done.completeExceptionally(e);
+                }
+                diskLeaseRef.get().release();
+            });
             done.get(10, TimeUnit.SECONDS);
             assertFalse(deliveredWhileHeld.get(), "chunks must not be delivered while any lease is held");
             assertEquals(body, received.toString());
