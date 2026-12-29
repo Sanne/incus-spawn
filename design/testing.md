@@ -398,15 +398,25 @@ For work that runs on by itself, it is the end of the thread or process that wou
 An empty map settles it only when the entry is made before the test can look, since otherwise it can also mean that the work has not begun (`ArtifactCacheProxyTest.awaitDownloadsSettled`).
 For an event loop, it is a task queued behind what must not have run.
 For a peer that reads too slowly, it is the relay having stopped reading its source and not started again (`EventLoops.awaitHeldBack`), since a count of bytes only guesses when the sockets between are full.
+Such a peer caps its receive buffer, since Linux may otherwise grow it until it takes the whole body and nothing is held back.
 A stand-in that is slow or hangs waits for the test or for its peer to leave, never for a time.
 A stand-in process runs until its input ends, so it does not outlive a test that is killed.
+A time limit that has to pass is on a clock the test moves ("A test moves the clock instead of waiting it out").
 Work that must overlap is held until as much of it runs at once as may, with the rest queued, so that one too many would show.
 A file that must not be written again is first given an old time.
 The price is a few package-private accessors in the code under test that only tests read, and a test that knows what the code waits on.
 Such a test is run once against code broken on purpose, since one that waits for the wrong event passes just as well.
-In a loop, a pause stays only where the pause is the test: it paces a producer or spaces the retries of an action run again.
-Such a pause says so on its line with a `// pause is the test:` comment.
-`PollingLoopGateTest` fails any other sleep, park or spin inside a loop in the test sources of every module, since loops written after #2504 went in unnoticed (#2686).
+`TestSleepGateTest` fails any sleep, park or spin in the test sources of every module, since new ones went in unnoticed while only the rule was written down (#2686).
+It also fails the same pause under another name:
+- a timer set on anything but a clock;
+- an assertion that a bounded wait timed out, such as `assertFalse(latch.await(...))`;
+- a bounded wait on a latch made in the same expression, which nobody can open.
+
+No comment excuses any of these: a reason written beside a pause left it in place, and most pauses had one (#3788).
+The gate leaves out `Eventually` itself with its test, `AdvancingClock`, which sets the timers it fires early, and `TuiDemo`, a scripted demonstration that asserts nothing.
+It reads one call at a time, so it misses a wait whose result is kept in a variable or dropped, such as a bare `latch.await(200, MILLISECONDS)`, and a `sleep` in a shell script.
+It cannot fail every dropped result, since many tests bound a wait for a real event that way.
+A test may still run into a real time limit of isx's, of a socket or of a process: it waits for the limit's effect and does not guess when that comes.
 
 A test that needs a real process named like another program, such as the VM's launcher, starts it with `StandInProcess` (`common` test-jar, `dev.incusspawn.util`).
 It returns the process once its name and arguments can be read, so the test may ask isx about it at once.
@@ -429,6 +439,8 @@ It reads the source as text, so it does not see a response future kept in a vari
 Most of `mvn test`'s time once went to tests waiting for real time to pass: a backoff, a `Retry-After`, a stall budget (#3425).
 The tests run one class at a time, and stay that way, since parallel test JVMs could collide on ports, `/tmp` or Git daemons.
 So the time-dependent code reads the time from a clock it is given, and a test moves that clock on instead of sleeping.
+Outside the proxy that clock is a `LongSupplier` or `InstantSource` the class is given, and the system's unless a test gives another.
+An upload's timeout is a timer rather than a reading, so there the test gives the timer (`MovedTimer`).
 In the proxy that clock is `ProxyClock`, held by `Upstream.clock` and read by the caches built on it, the time each request started included.
 It gives a monotonic reading, the wall clock and the timers, since a backoff on the event loop is a timer.
 A test gives the proxy an `AdvancingClock` (proxy tests), which runs with the system clock until the test calls `advance`.
@@ -451,7 +463,9 @@ A test of the wait itself, such as one that a burst of refused proofs shares one
 A relay's cut after its client's silence is on the clock too, over real sockets (`RelayRequestBodyTest`).
 Such a test first waits until the other end has the bytes sent so far, and only then moves the clock, or it would cut an exchange still under way.
 A lookup's connection counts as dead after `Upstream.probeReadIdleSeconds` on the same clock, so a test of a slow lookup lowers the client's budget (`Upstream.clientSilenceBudgetMillis`) and moves the clock within it.
-A test of a wait the clock does not reach, such as a close that outlasts the proxy's stop or a refused body that trickles in, lowers the budget instead, so it keeps exercising real sockets without production's wait (`MitmProxy.stopBudgetMillis`, `Upstream.lingerCapMillis`, `ConfigWatcher.pollMillis`).
+A test of a wait the clock does not reach, such as a close that outlasts the proxy's stop, lowers the budget instead, so it keeps exercising real sockets without production's wait (`MitmProxy.stopBudgetMillis`, `ConfigWatcher.pollMillis`).
+A close that is slow but within the stop's budget compares the time it is given with the time it would take (`MitmProxy.closeWait`).
+The rest of a refused body is on the clock, and the test moves it only once the proxy has read what was sent (`Upstream.lingerReadAt`).
 Incus's exec bounds stay in whole seconds, since Incus's `/wait` and the socket transport take seconds, so a test lowers the kill's grace and the probe's timeout no further than a whole second (`IncusApi.killGraceSeconds`).
 `FakeIncusDaemon` may answer such a `/wait` sooner than it was asked to (`longPollsAtMost`), and the client asks again until its own limit, so a test of a command that never ends takes that limit and not a second.
 A lowered budget must still leave a loaded runner room: a test that the budget must not cut paces its bytes well inside it.

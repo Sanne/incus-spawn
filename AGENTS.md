@@ -43,7 +43,7 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - isx writes its own host files through `HostFile` (`HostFileGateTest`), and deletes them through `HostFile.delete`, which says why the path is isx's (`HostFileDeleteGateTest`).
   Code that makes again a file others rely on must first prove it gone with `HostFile.isAbsent` or `readIfPresent`, never `Files.exists`.
   A root-owned file goes through `RootFile`, never `sudo cp`, `sudo install` or `sudo tee` onto the target.
-- A test waits through `Eventually`, never a loop of its own that sleeps (`PollingLoopGateTest`).
+- A test waits for an event through `Eventually` or moves a clock, and never sleeps (`TestSleepGateTest`).
 - Never write a model ID in source; it is declared in `common/src/main/resources/models.yaml`.
 - Base-image and tool checksums are taken from the publisher, never from a build log or another PR.
 - Latency on the path from `isx branch` to typing in the agent is never noise.
