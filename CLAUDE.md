@@ -516,9 +516,9 @@ A file that cannot move yet is in its `EXEMPT` with why (design/host-files.md).
 A delete goes through `HostFile.delete(path)`, whose first stage says why the path is isx's: `insideOwnDirectory()`, `under(root)`, `madeHere()` or `because(why, seen)` (#3194).
 `HostFileDeleteGateTest` fails a `Files.delete*` or `FileTrees` delete anywhere else, and exempts no file (design/host-files.md "A delete says why the path is isx's").
 
-**A test waits through `Eventually`, never a loop of its own that sleeps** (#2686).
-A loop whose pause is the test says so with a `// pause is the test:` comment on the pause's line.
-`PollingLoopGateTest` enforces it in the test sources of every module (design/testing.md "Waiting for another thread or process").
+**A test waits for an event through `Eventually` or moves a clock, and never sleeps** (#2686, #3788).
+Nor does it assert that a bounded wait timed out, and no comment excuses either.
+`TestSleepGateTest` enforces it in the test sources of every module (design/testing.md "Waiting for another thread or process").
 
 **Virtual threads are woken by platform pollers** (#2129).
 `IncusSpawn.main` and `ProxyMain.main` first call `VirtualThreadPollers.usePlatformThreads()`, which sets `jdk.pollerMode=1` before any virtual thread waits on a socket.
