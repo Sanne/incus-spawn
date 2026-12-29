@@ -904,6 +904,19 @@ public class ImageDef extends DefinitionOrigin {
         return null;
     }
 
+    /**
+     * Whether {@code start}'s branches get KVM over {@code defs}, by its own {@code type} or the
+     * nearest ancestor's. Skips a type loading filled in, which is stale once {@code defs} holds an
+     * edit of the ancestor it came from.
+     */
+    static boolean resolveKvm(ImageDef start, Map<String, ImageDef> defs) {
+        var chain = new ArrayList<ImageDef>();
+        chain.add(start);
+        walkParents(start, defs, chain);
+        return chain.stream().filter(d -> d.getType() != null && !d.isTypeInherited())
+                .findFirst().map(ImageDef::isKvm).orElse(false);
+    }
+
     public static boolean resolveVm(ImageDef start, Map<String, ImageDef> defs) {
         return "vm".equals(resolveType(start, defs));
     }
@@ -1292,6 +1305,7 @@ public class ImageDef extends DefinitionOrigin {
                 var resolved = resolveType(def, defs);
                 if (resolved != null) {
                     def.type = resolved;
+                    def.setTypeInherited();
                 }
             }
         }
@@ -1459,6 +1473,7 @@ public class ImageDef extends DefinitionOrigin {
         c.gui = gui;
         c.pinned = pinned;
         c.type = type;
+        if (isTypeInherited()) c.setTypeInherited();
         c.workdir = workdir;
         c.shellCommand = shellCommand;
         c.env = env;

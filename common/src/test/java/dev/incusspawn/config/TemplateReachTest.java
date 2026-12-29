@@ -40,6 +40,18 @@ class TemplateReachTest {
     }
 
     @Test
+    void aKvmTemplatesHostDevicesAreADefaultExceptInAProject() throws Exception {
+        var kvm = "name: tpl-k\nparent: tpl-minimal\ntype: kvm\n";
+        assertEquals(List.of("type: branches get the host's /dev/kvm and /dev/vhost-vsock by default on Linux:"
+                + " a VM run in one can connect to services the host offers its VMs"), reach(kvm, false));
+        assertEquals(List.of("type: branches get the host's /dev/kvm and /dev/vhost-vsock only with --kvm"
+                + " (never by default in a project): a VM run in one can then connect to services the host offers its VMs"),
+                reach(kvm, true));
+        assertEquals(List.of(), reach("name: tpl-v\nparent: tpl-minimal\ntype: vm\n", false),
+                "a VM template is given no host device");
+    }
+
+    @Test
     void aFileBaseImageIsAHostFileAndANetworkOneIsNot() throws Exception {
         assertEquals(List.of("vm_image_url: imports host file FILE:///srv/vm.tar.xz as the base image"), reach("""
                 name: tpl-r

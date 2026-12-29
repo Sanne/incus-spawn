@@ -1688,7 +1688,7 @@ Everything from `built` on is `null` when Incus could not be asked, with the rea
 
 A finding's `field` is the key at fault, such as `parent`, `repos[1].depth` or `coordinator.control-over`.
 It is `null` when the file does not parse at all.
-A `reach` entry's `kind` is `host-image` (a `file://` base image), `host-resource`, `host-source`, `gui`, `account` or `coordinator`.
+A `reach` entry's `kind` is `host-image` (a `file://` base image), `kvm` (`type: kvm`), `host-resource`, `host-source`, `gui`, `account` or `coordinator`.
 Only the definition's own fields count, not its parent's.
 
 `plain` prints one line per finding, `<severity> <field> <message>`, then one per reach, `reach <field> <detail>`, tab-separated.

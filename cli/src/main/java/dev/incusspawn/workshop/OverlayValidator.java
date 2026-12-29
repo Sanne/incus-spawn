@@ -762,11 +762,11 @@ public final class OverlayValidator {
         }
         // Its reach as the check sees it: the file's content only where the view shows it
         var seen = liveDefs.get(name);
-        var beforeReach = seen != null ? TemplateReach.of(seen, false) : List.<TemplateReach>of();
+        var beforeReach = seen != null ? TemplateReach.over(seen, liveDefs) : List.<TemplateReach>of();
         // What the host reads after the delete: a lower layer's definition of the name, whose
         // reach review must see as added where the deleted file did not have it.
         var exposed = overlay.get(name);
-        var afterReach = exposed != null ? TemplateReach.of(exposed, false) : List.<TemplateReach>of();
+        var afterReach = exposed != null ? TemplateReach.over(exposed, overlay) : List.<TemplateReach>of();
         var delta = ReachDelta.between(beforeReach, afterReach);
         return new EntryValidation(entry, findings, afterReach, delta, List.of());
     }
@@ -845,10 +845,10 @@ public final class OverlayValidator {
 
         // As the workshop loads the file, trusted: told as project-local, a wider coordinator grant
         // would read as the same ignored block. baseResult keeps its stricter findings.
-        var afterReach = parsed != null ? TemplateReach.of(parsed, false) : baseResult.reach();
+        var afterReach = parsed != null ? TemplateReach.over(parsed, overlay) : baseResult.reach();
         var existing = liveDefs.get(entry.name());
         var beforeReach = entry.operation() == Operation.EDIT && existing != null
-                ? TemplateReach.of(existing, false)
+                ? TemplateReach.over(existing, liveDefs)
                 : List.<TemplateReach>of();
         var delta = ReachDelta.between(beforeReach, afterReach);
 
