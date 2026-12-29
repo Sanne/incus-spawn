@@ -275,6 +275,57 @@ class OverlayValidatorTest {
                 .forEntry(entry.id()).orElseThrow().reachDelta();
     }
 
+    /** A child's {@code type} may come from its parent, so the review compares what its branches get, not its own line. */
+    @Test
+    void kvmIsComparedWithTheTypeAParentGives() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        Files.writeString(userImages.resolve("tpl-k.yaml"), "name: tpl-k\nparent: tpl-minimal\ntype: kvm\n");
+        var inheriting = "name: tpl-child\nparent: tpl-k\n";
+        var declaring = inheriting + "type: kvm\n";
+        var plain = "name: tpl-child\nparent: tpl-minimal\n";
+        var container = inheriting + "type: container\n";
+
+        assertKvm("unchanged", inheriting, inheriting + "description: v2\n");
+        assertKvm("unchanged", declaring, inheriting);
+        assertKvm("unchanged", inheriting, declaring);
+        assertKvm("added", container, inheriting);
+        assertKvm("added", plain, inheriting);
+        assertKvm("removed", inheriting, plain);
+        assertKvm("removed", declaring, container);
+    }
+
+    /** Loading filled the middle template's type in from the parent the same batch edits. */
+    @Test
+    void aTypeFilledInFromAnEditedParentIsNotReadAsTheChilds() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var top = userImages.resolve("tpl-top.yaml");
+        Files.writeString(top, "name: tpl-top\nparent: tpl-minimal\ntype: kvm\n");
+        Files.writeString(userImages.resolve("tpl-mid.yaml"), "name: tpl-mid\nparent: tpl-top\n");
+        var leaf = userImages.resolve("tpl-leaf.yaml");
+        Files.writeString(leaf, "name: tpl-leaf\nparent: tpl-mid\n");
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+
+        var edits = List.of(stagedEdit("tpl-top", top, "name: tpl-top\nparent: tpl-minimal\ntype: container\n"),
+                stagedEdit("tpl-leaf", leaf, "name: tpl-leaf\nparent: tpl-mid\ndescription: v2\n"));
+        var delta = OverlayValidator.validate(edits, live, new SpawnConfig(), tools, ToolDefLoader.CDI_TOOLS)
+                .forEntry("template:tpl-leaf").orElseThrow().reachDelta();
+        assertEquals(List.of("kvm"), delta.removed().stream().map(TemplateReach::kind).toList(), delta::toString);
+    }
+
+    private static void assertKvm(String expected, String before, String after) throws IOException {
+        var file = ImageDef.userImagesDir().resolve("tpl-child.yaml");
+        Files.writeString(file, before);
+        var delta = reachDelta(stagedEdit("tpl-child", file, after),
+                ImageDef.loadTrusted(List.of(), ignored -> {}), new SpawnConfig());
+        var lists = Map.of("added", delta.added(), "removed", delta.removed(), "unchanged", delta.unchanged());
+        lists.forEach((name, reach) -> assertEquals(name.equals(expected) ? List.of("kvm") : List.of(),
+                reach.stream().map(TemplateReach::kind).toList(),
+                () -> name + ", from:\n" + before + "to:\n" + after));
+    }
+
     @Test
     void deletingAShadowingFileExposesTheNextLowerLayer(@TempDir Path tmp) throws IOException {
         var userImages = ImageDef.userImagesDir();

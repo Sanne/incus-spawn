@@ -23,10 +23,15 @@ abstract class DefinitionOrigin extends MappedDefinition {
      */
     private transient Path projectRoot;
 
+    /** Whether loading filled {@code type} in from the parent, so the definition does not say it itself. */
+    private transient boolean typeInherited;
+
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
     public Path getProjectRoot() { return projectRoot; }
     public void setProjectRoot(Path projectRoot) { this.projectRoot = projectRoot; }
+    boolean isTypeInherited() { return typeInherited; }
+    void setTypeInherited() { typeInherited = true; }
 
     /** A template that sets either key itself is told why its value is not used. */
     @Override
