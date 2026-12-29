@@ -777,26 +777,40 @@ class ApiRequestBodyTest {
      * A client still sending its body when the 507 comes may send the rest and then read (#1617): the
      * proxy reads it and closes once the body has ended, since closing with some of it unread resets
      * the connection, and a reset can take the 507 with it. A body still coming is read for as long
-     * as it keeps coming, here twice as long as it may pause.
+     * as it keeps coming, here more than twice as long as it may pause.
      */
     @Test
     void lowDiskRefusalReadsTheRestBeforeClosing() throws Exception {
-        withLinger(1000, 60_000, () -> withNoRoomToSpill((socket, refusal) -> {
+        CLOCK.forget();
+        vertexProxy.upstream.clock = CLOCK;
+        withLinger(40_000, 600_000, () -> withNoRoomToSpill((socket, refusal) -> {
             var body = largeMessages(256 * 1024);
             var split = 128 * 1024;
             socket.write(head("POST", "api.anthropic.com", "/v1/messages", "Content-Length: " + body.length())
                     + body.substring(0, split));
             refusal.refused().get(5, TimeUnit.SECONDS);
             assertFalse(refusal.closed().isDone(), "closed before the body had ended");
-            var slices = 20;
+            var slices = 4;
             var slice = (body.length() - split + slices - 1) / slices;
             var writes = new java.util.ArrayList<io.vertx.core.Future<Void>>();
             for (int at = split; at < body.length(); at += slice) {
-                writes.add(socket.write(body.substring(at, Math.min(body.length(), at + slice))));
-                Thread.sleep(100); // pause is the test: paces the rest of the body
+                var end = Math.min(body.length(), at + slice);
+                var next = body.substring(at, end);
+                if (end == body.length()) writes.add(socket.write(next));
+                else writes.add(readThenPause(socket, next, Duration.ofSeconds(30)));
             }
             refusal.assertReadWhole(writes);
         }));
+    }
+
+    /** Sends {@code part} of a refused body and, once the proxy has read some of the body since, moves its clock on. */
+    private static io.vertx.core.Future<Void> readThenPause(NetSocket socket, String part, Duration pause) throws Exception {
+        var before = CLOCK.nanoTime();
+        var written = socket.write(part);
+        Eventually.await("the proxy to read more of the refused body",
+                () -> vertexProxy.upstream.lingerReadAt.get() - before >= 0);
+        CLOCK.advance(pause);
+        return written;
     }
 
     /**
@@ -827,20 +841,16 @@ class ApiRequestBodyTest {
      */
     @Test
     void aTricklingRefusedBodyIsClosedAtTheCap() throws Exception {
-        withLinger(2000, 1000, () -> withNoRoomToSpill((socket, refusal) -> {
+        CLOCK.forget();
+        vertexProxy.upstream.clock = CLOCK;
+        withLinger(40_000, 100_000, () -> withNoRoomToSpill((socket, refusal) -> {
             var body = largeMessages(256 * 1024);
             socket.write(head("POST", "api.anthropic.com", "/v1/messages",
                     "Content-Length: " + (body.length() + 1000)) + body);
             refusal.refused().get(5, TimeUnit.SECONDS);
-            var refusedAt = System.nanoTime();
-            for (int i = 0; i < 100 && !refusal.closed().isDone(); i++) {
-                socket.write("x");
-                Thread.sleep(100); // pause is the test: a trickle the cap has to cut
-            }
-            assertTrue(refusal.closed().isDone(), "a body trickling in held its refused connection for 10 s");
-            // Counted from after the refusal, so it may be short of the cap, but not by half
-            var held = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - refusedAt);
-            assertTrue(held >= 500, "closed after " + held + " ms, before the 1000 ms cap");
+            // Each is read, the fourth 90 s after the refusal, so the connection is not closed before the cap
+            for (int i = 0; i < 4; i++) readThenPause(socket, "x", Duration.ofSeconds(30));
+            refusal.closed().get(10, TimeUnit.SECONDS);
             refusal.assertRefused();
         }));
     }

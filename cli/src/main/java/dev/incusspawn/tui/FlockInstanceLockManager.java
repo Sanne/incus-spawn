@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 
 /**
  * File-lock-based implementation of {@link InstanceLockManager}.
@@ -68,6 +69,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
     private final Map<String, WaitGate> waitGates = new ConcurrentHashMap<>();
     private final Object[] lockStripes;
     private final Path lockDir;
+    private final LongSupplier nanoTime;
 
     // Global lock: serializes per-instance lock file creation/deletion.
     // The channel is kept open for the process lifetime to avoid the
@@ -81,7 +83,13 @@ public class FlockInstanceLockManager implements InstanceLockManager {
     }
 
     FlockInstanceLockManager(Path lockDir) {
+        this(lockDir, System::nanoTime);
+    }
+
+    /** With the clock {@link #acquire}'s deadline is read from, for a test that moves it. */
+    FlockInstanceLockManager(Path lockDir, LongSupplier nanoTime) {
         this.lockDir = lockDir;
+        this.nanoTime = nanoTime;
         this.lockStripes = new Object[STRIPE_COUNT];
         for (int i = 0; i < STRIPE_COUNT; i++) {
             lockStripes[i] = new Object();
@@ -245,7 +253,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
     @Override
     public Optional<LockHandle> acquire(String instanceName, String operation, Duration timeout,
                                         Runnable onContended) throws InterruptedException {
-        var deadline = System.nanoTime() + timeout.toNanos();
+        var deadline = nanoTime.getAsLong() + timeout.toNanos();
         var fast = tryAcquire(instanceName, operation);
         if (fast.isPresent() || remaining(deadline) == 0) return fast;
         onContended.run();
@@ -269,8 +277,8 @@ public class FlockInstanceLockManager implements InstanceLockManager {
         }
     }
 
-    private static long remaining(long deadline) {
-        return Math.max(0, deadline - System.nanoTime());
+    private long remaining(long deadline) {
+        return Math.max(0, deadline - nanoTime.getAsLong());
     }
 
     /**
@@ -355,7 +363,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
      *
      * @return the lock, or empty with the channel closed when the wait ended without one
      */
-    private static Optional<FileLock> blockUntilGranted(FileChannel channel, long deadline) throws InterruptedException {
+    private Optional<FileLock> blockUntilGranted(FileChannel channel, long deadline) throws InterruptedException {
         var taken = new CompletableFuture<FileLock>();
         var waiter = Thread.ofPlatform().daemon().name("instance-lock-wait").start(() -> {
             try {

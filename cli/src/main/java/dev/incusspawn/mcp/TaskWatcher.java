@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * Tells a client that opted in ({@link #CAPABILITY}) whenever one of the session's tasks changes
@@ -59,6 +60,8 @@ final class TaskWatcher {
     private Thread poller;
     /** False in tests, which run each round themselves. */
     volatile boolean autoPoll = true;
+    /** What the rounds are timed by, in nanoseconds. Moved in tests, which set it before {@link #start}. */
+    LongSupplier clock = System::nanoTime;
 
     /** Waits until there may be something to report, true, or for {@code millis}, false. */
     interface Waiter {
@@ -99,8 +102,8 @@ final class TaskWatcher {
      */
     private void loop() {
         var interval = Duration.ofMillis(INTERVAL_MS).toNanos();
-        var nextSlow = System.nanoTime() + interval;
-        var lastEarly = System.nanoTime();
+        var nextSlow = clock.getAsLong() + interval;
+        var lastEarly = clock.getAsLong();
         // Whether the last early round changed nothing: a task that reads as ended and cannot be
         // reported (its round's exec failed, say) would end every wait at once, and must not spin.
         var stuck = false;
@@ -108,26 +111,26 @@ final class TaskWatcher {
             try {
                 // Before the wait: a task_status may report the end first, and the round then has nothing left to say.
                 var before = changes();
-                var early = waiter.untilOneEnds(Math.max(0, (nextSlow - System.nanoTime()) / 1_000_000L));
+                var early = waiter.untilOneEnds(Math.max(0, (nextSlow - clock.getAsLong()) / 1_000_000L));
                 if (early) {
-                    if (stuck) Thread.sleep(Duration.ofNanos(Math.max(0, lastEarly + interval - System.nanoTime())));
-                    lastEarly = System.nanoTime();
+                    if (stuck) Thread.sleep(Duration.ofNanos(Math.max(0, lastEarly + interval - clock.getAsLong())));
+                    lastEarly = clock.getAsLong();
                 }
                 if (!enabled) return;
-                var slow = System.nanoTime() - nextSlow >= 0;
+                var slow = clock.getAsLong() - nextSlow >= 0;
                 try {
                     poll.accept(slow);
                 } finally {
                     // From its end: one that waits out a silent instance may take longer than the intervals,
                     // and counted from its start the next would be due at once, for good.
-                    if (slow) nextSlow = System.nanoTime() + SLOW_EVERY * interval;
+                    if (slow) nextSlow = clock.getAsLong() + SLOW_EVERY * interval;
                 }
                 if (early) stuck = changes() == before;
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {
                 McpLog.log("watching tasks: " + e.getMessage());
-                lastEarly = System.nanoTime();
+                lastEarly = clock.getAsLong();
                 stuck = true;
             }
         }

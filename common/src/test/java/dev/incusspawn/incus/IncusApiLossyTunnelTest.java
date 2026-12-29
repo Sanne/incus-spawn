@@ -26,6 +26,8 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -448,40 +450,58 @@ class IncusApiLossyTunnelTest {
      * The drain's time, advanced only by its own pauses; every {@code gapMillis} of it, the pause
      * that reaches it sends the next chunk. However late any thread wakes, the chunks go out at
      * the drain times they were given, and what was sent is either read or still in the socket by
-     * its next poll. With {@code realPauses}, every pause also sleeps for real so a reader can
-     * take what was sent, and when the drain ends still depends on when a reader takes the last
-     * chunk. Without them the drain takes no wall time to speak of, but a reader may never catch up.
+     * its next poll. With {@code readersKeepUp}, the pause that sends a chunk ends only once a
+     * reader has taken all that was sent, so each is read at the drain time it was sent. Without
+     * it a reader may never catch up. Neither way does the drain take wall time to speak of.
      */
     private final class PacedClock implements IncusApi.DrainClock {
         private final long pausesPerChunk;
         private final Iterator<String> chunks;
-        private final boolean realPauses;
+        private final boolean readersKeepUp;
+        private final Thread drain = Thread.currentThread();
+        /**
+         * The frames read, on either output: a reader looks at the time after each. The two sent before the
+         * drain count too, stdout's first chunk and stderr's empty frame.
+         */
+        private final AtomicInteger read = new AtomicInteger();
         private long now;
         private long pauses;
+        private int sent = 2;
 
-        PacedClock(long gapMillis, Iterator<String> chunks, boolean realPauses) {
+        PacedClock(long gapMillis, Iterator<String> chunks, boolean readersKeepUp) {
             if (gapMillis <= 0 || gapMillis % OutputDrain.POLL_MS != 0) {
                 throw new IllegalArgumentException("a gap is a whole number of drain polls: " + gapMillis);
             }
             this.pausesPerChunk = gapMillis / OutputDrain.POLL_MS;
             this.chunks = chunks;
-            this.realPauses = realPauses;
+            this.readersKeepUp = readersKeepUp;
         }
 
         @Override
         public synchronized long nanoTime() {
+            if (Thread.currentThread() != drain) read.incrementAndGet();
             return now;
         }
 
         @Override
-        public void sleep(long millis) throws InterruptedException {
+        public void sleep(long millis) {
             String due;
             synchronized (this) {
                 now += millis * 1_000_000L;
                 due = ++pauses % pausesPerChunk == 0 && chunks.hasNext() ? chunks.next() : null;
             }
-            if (due != null) server.sendStdout(due);
-            if (realPauses) Thread.sleep(millis);
+            if (due == null) return;
+            server.sendStdout(due);
+            sent++;
+            if (readersKeepUp) awaitRead(read, sent);
+        }
+    }
+
+    private static void awaitRead(AtomicInteger read, int frames) {
+        try {
+            Eventually.await("the readers to take " + frames + " frames", () -> read.get() >= frames);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -494,24 +514,53 @@ class IncusApiLossyTunnelTest {
     void drainKeepsOutputWaitingUnreadInTheSocket() {
         server.sendCloseFrames = false;
         server.stdout = "a";
-        server.trailingStdout = List.of("b", "c");
-        server.trailingInOneWrite = true; // "c" is in the host's socket before "b" is read
+        server.trailingStdout = List.of("b");
+        // "c" is sent once the reader has taken "b": sent with it, "c" would be read into the reader's
+        // own buffer, which a close does not discard. The drain's time stands still until then.
+        var waiting = new CountDownLatch(1);
+        // The reader is held at "b" until the drain has given up on the socket, or has waited long
+        // past the point where an idle drain would have, and then takes "c" before the drain goes on
+        var letGo = new CountDownLatch(1);
+        var drain = Thread.currentThread();
+        var read = new AtomicInteger();
+        var clock = new IncusApi.DrainClock() {
+            private final AtomicLong now = new AtomicLong();
+
+            @Override
+            public long nanoTime() {
+                if (Thread.currentThread() != drain) read.incrementAndGet();
+                return now.get();
+            }
+
+            @Override
+            public void sleep(long millis) {
+                try {
+                    Eventually.await("c to wait in the socket", () -> waiting.getCount() == 0);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                if (now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis)) < TimeUnit.MILLISECONDS.toNanos(3 * OutputDrain.IDLE_MS)) return;
+                letGo.countDown();
+                awaitRead(read, 3);
+            }
+        };
         var out = new ByteArrayOutputStream() {
             @Override
             public void write(byte[] b, int off, int len) {
                 super.write(b, off, len);
                 if (new String(b, off, len, StandardCharsets.UTF_8).equals("b")) {
-                    // Hold the reader until the drain has given up on the socket, or long past
-                    // the point where an idle drain would have.
+                    server.sendStdout("c");
+                    waiting.countDown();
                     try {
-                        server.stdoutHungUp.await(3 * OutputDrain.IDLE_MS, TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+                        Eventually.await("the drain to give up or wait on",
+                                () -> letGo.getCount() == 0 || server.stdoutHungUp.getCount() == 0);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
                     }
                 }
             }
         };
-        assertEquals(0, api().execStream("c1", List.of("true"), null, null, null, null, out, null));
+        assertEquals(0, api(clock).execStream("c1", List.of("true"), null, null, null, null, out, null));
         assertEquals("abc", out.toString(StandardCharsets.UTF_8),
                 "output waiting in the socket must be read before it is closed");
     }
@@ -1041,15 +1090,18 @@ class IncusApiLossyTunnelTest {
 
     /**
      * A refused handshake consumes none of the caller's stdin: the stdin socket opens beside the
-     * others, but nothing is read until they all are open. The refusal waits for a read, so a
-     * forwarder that reads early is seen reading.
+     * others, but nothing is read until they all are open. The refusal comes once the server has the
+     * others, so a forwarder that starts as its own socket opens is nearly always seen reading. It can
+     * be missed when it runs late, since nothing on the client's side says that it has started.
      */
     @Test
     @Timeout(10)
     void aSocketRefusedAmongTheExecsReadsNoStdin() {
         server.rejectsFd = "2";
         var read = new CountDownLatch(1);
-        server.rejectsAfter = read;
+        var othersOpen = new CountDownLatch(3);
+        server.afterFdRegistered = othersOpen::countDown;
+        server.rejectsAfter = othersOpen;
         var stdin = new java.io.InputStream() {
             @Override
             public int read() {
@@ -1127,13 +1179,14 @@ class IncusApiLossyTunnelTest {
     }
 
     /**
-     * The system clock, counting the drain's polls made after its previous pause ended with
-     * stdout's reader gone: the drain sees that reader ended before it could poll again.
+     * Each of its pauses ends once stdout's reader has, and moves its time on. It counts the pauses
+     * after the first: the drain then saw that reader ended and went on all the same.
      */
     private static final class StdoutDoneClock implements IncusApi.DrainClock {
-        volatile int pollsAfterStdoutEnded;
+        int pollsAfterStdoutEnded;
+        private final AtomicLong now = new AtomicLong();
         private volatile Thread stdoutReader;
-        private boolean readerEndedBeforeThisPoll;
+        private boolean readerEnded;
         /** Stdout's sink, which learns the thread reading stdout from its writes. */
         final ByteArrayOutputStream stdout = new ByteArrayOutputStream() {
             @Override
@@ -1143,14 +1196,21 @@ class IncusApiLossyTunnelTest {
             }
         };
 
-        @Override public long nanoTime() { return System.nanoTime(); }
+        @Override public long nanoTime() { return now.get(); }
 
         @Override
-        public void sleep(long millis) throws InterruptedException {
-            if (readerEndedBeforeThisPoll) pollsAfterStdoutEnded++;
-            Thread.sleep(millis);
-            var reader = stdoutReader;
-            readerEndedBeforeThisPoll = reader != null && !reader.isAlive();
+        public void sleep(long millis) {
+            now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));
+            if (readerEnded) {
+                pollsAfterStdoutEnded++;
+                return;
+            }
+            try {
+                Eventually.await("stdout's reader to end", () -> stdoutReader != null && !stdoutReader.isAlive());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            readerEnded = true;
         }
     }
 

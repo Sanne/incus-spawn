@@ -180,17 +180,13 @@ class BranchSetupWarningsTest {
         var meanwhile = new RecordingOutput();
         var out = new RecordingOutput();
 
+        var lockFile = Environment.lockDir().resolve(".ssh-config.lock");
         try (var ignored = BuildOutput.bind(meanwhile)) {
             RuntimeSetup.SshHostEntry entry;
-            try (var held = dev.incusspawn.util.HostLock.acquire(Environment.lockDir().resolve(".ssh-config.lock"),
-                    "testing", line -> {})) {
+            try (var held = dev.incusspawn.util.HostLock.acquire(lockFile, "testing", line -> {})) {
                 entry = RuntimeSetup.configureSshHostEntry(InstanceName.of("dev-1"), true, "10.166.11.9",
                         List.of(TestHostKeys.key("ssh-ed25519", 9)));
-                // The last write before the lock: from here on the entry waits for it
-                dev.incusspawn.util.Eventually.await("the entry at the SSH config's lock",
-                        dev.incusspawn.ssh.SshKeyManager::hasSshConfigInclude);
-                // Longer than a wait between threads goes unsaid
-                Thread.sleep(700);
+                dev.incusspawn.util.HostLockWaiter.awaitSaid(lockFile);
             }
             entry.finish(out);
         }

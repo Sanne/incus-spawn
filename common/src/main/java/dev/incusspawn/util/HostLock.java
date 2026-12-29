@@ -67,6 +67,8 @@ public final class HostLock implements AutoCloseable {
         int refs;
         /** Threads that found it held by another one and wait for that, read by {@link #hasWaiter} alone. */
         final AtomicInteger waiting = new AtomicInteger();
+        /** Those of them that said so, read by {@link #hasSaidItWaits} alone. */
+        final AtomicInteger saidWaiting = new AtomicInteger();
         int sharedHolders;
         FileChannel sharedChannel;
         FileLock sharedLock;
@@ -88,6 +90,12 @@ public final class HostLock implements AutoCloseable {
     static boolean hasWaiter(Path path) {
         var entry = IN_PROCESS.get(key(path).path());
         return entry != null && entry.waiting.get() > 0;
+    }
+
+    /** Whether such a thread has waited long enough to say so, and did (for tests). */
+    static boolean hasSaidItWaits(Path path) {
+        var entry = IN_PROCESS.get(key(path).path());
+        return entry != null && entry.saidWaiting.get() > 0;
     }
 
     /** Number of lock files currently tracked in {@link #IN_PROCESS} (for tests). */
@@ -309,11 +317,14 @@ public final class HostLock implements AutoCloseable {
         if (timeout.isZero() || timeout.isNegative()) throw timedOut("operation", activity);
         long deadline = System.nanoTime() + timeout.toNanos();
         entry.waiting.incrementAndGet();
+        boolean said = false;
         try {
             // A thread's wait can be as long as another process's, so the TUI or isx mcp says so
             // too, once it is not one of the brief ones between threads, which some callers warn of
             if (log != null && !lock.tryLock(Math.min(IN_PROCESS_QUIET_NANOS, timeout.toNanos()), TimeUnit.NANOSECONDS)) {
                 log.accept("Another isx operation is " + activity + " — waiting...");
+                said = true;
+                entry.saidWaiting.incrementAndGet();
             } else if (log != null) {
                 return true;
             }
@@ -325,6 +336,7 @@ public final class HostLock implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new HostLockException("Interrupted waiting for another isx operation " + activity, e);
         } finally {
+            if (said) entry.saidWaiting.decrementAndGet();
             entry.waiting.decrementAndGet();
         }
     }

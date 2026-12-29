@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -302,15 +303,12 @@ class FlockInstanceLockManagerTest {
     /** As after a waiter was suspended past its deadline: the instance is free by then, so it is not "in use". */
     @Test
     void anInstanceFreedByTheDeadlineIsAcquired() throws Exception {
-        var mgr = new FlockInstanceLockManager(lockDir);
+        var now = new AtomicLong();
+        var mgr = new FlockInstanceLockManager(lockDir, now::get);
         var held = mgr.tryAcquire("late", "starting").orElseThrow();
-        var timeout = Duration.ofMillis(100);
+        var timeout = Duration.ofSeconds(30);
         var lock = mgr.acquire("late", "stopping", timeout, () -> {
-            try {
-                Thread.sleep(timeout.plusMillis(50));
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
+            now.addAndGet(timeout.plusSeconds(1).toNanos());
             held.close();
         });
         assertTrue(lock.isPresent(), "a free instance must not be refused because the deadline passed");

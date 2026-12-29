@@ -81,8 +81,8 @@ final class LossyIncusServer implements AutoCloseable {
     volatile Fault fault = Fault.NONE;
     volatile Framing framing = Framing.LENGTH;
     static final int BODY_PIECE = 1024 * 1024;
-    /** How long to wait before each {@link #BODY_PIECE} of a request's body is read: a slow disk or tunnel. */
-    volatile long bodyPauseMillis = 0;
+    /** Run before each {@link #BODY_PIECE} of a request's body is read, with the bytes left: a slow disk or tunnel. */
+    volatile java.util.function.IntConsumer beforeBodyPiece = left -> { };
 
     // --- exec behaviour ---
     /** false reproduces vfkit's tunnel: no close frame ever arrives, and the fds are never closed. */
@@ -301,7 +301,7 @@ final class LossyIncusServer implements AutoCloseable {
     private void readBody(InputStream in, int length) throws IOException {
         for (int left = length; left > 0; left -= BODY_PIECE) {
             try {
-                if (bodyPauseMillis > 0) Thread.sleep(bodyPauseMillis); // pause is the test: a slow reader
+                beforeBodyPiece.accept(left);
                 if (in.readNBytes(Math.min(left, BODY_PIECE)).length == 0) return; // client closed
                 // Not parkUntilClosed, whose reads would keep the upload moving.
                 if (fault == Fault.STALL_IN_BODY) closed.await();
@@ -519,7 +519,7 @@ final class LossyIncusServer implements AutoCloseable {
             var gate = rejectsAfter;
             if (gate != null) {
                 try {
-                    gate.await(1, TimeUnit.SECONDS);
+                    gate.await();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }

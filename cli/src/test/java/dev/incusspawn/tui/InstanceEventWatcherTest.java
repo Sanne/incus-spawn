@@ -10,6 +10,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,7 +99,7 @@ class InstanceEventWatcherTest {
                     var s = new FakeStream();
                     streams.add(s);
                     return s;
-                }, changes::add, resyncs::incrementAndGet, () -> {}, 50, 60_000).start()) {
+                }, changes::add, resyncs::incrementAndGet, () -> {}, 50, System::nanoTime).start()) {
             var first = streams.poll(5, TimeUnit.SECONDS);
             first.messages.add(event("instance-exec", "a"));
             first.messages.add(event("instance-stopped", "a"));
@@ -128,7 +129,7 @@ class InstanceEventWatcherTest {
         try (var watcher = new InstanceEventWatcher(() -> {
                     attempts.incrementAndGet();
                     throw new dev.incusspawn.incus.IncusException("unreachable");
-                }, c -> {}, resyncs::incrementAndGet, gaveUp::countDown, 10, 60_000).start()) {
+                }, c -> {}, resyncs::incrementAndGet, gaveUp::countDown, 10, System::nanoTime).start()) {
             assertTrue(gaveUp.await(5, TimeUnit.SECONDS), "should give up");
             assertTrue(watcher.hasGivenUp());
             assertFalse(watcher.isConnected());
@@ -151,7 +152,7 @@ class InstanceEventWatcherTest {
                     var s = new FakeStream();
                     s.drop();
                     return s;
-                }, c -> {}, () -> {}, gaveUp::countDown, 10, 60_000).start()) {
+                }, c -> {}, () -> {}, gaveUp::countDown, 10, System::nanoTime).start()) {
             assertTrue(gaveUp.await(5, TimeUnit.SECONDS), "should give up");
             assertEquals(InstanceEventWatcher.MAX_CONSECUTIVE_FAILURES, attempts.get());
         }
@@ -160,19 +161,25 @@ class InstanceEventWatcherTest {
     @Test
     @Timeout(10)
     void aHealthySessionResetsTheFailureBudget() throws Exception {
-        // Every session lasts past the (shortened) healthy threshold before dropping, so however
-        // many times it drops, the watcher keeps reconnecting.
+        // Every session lasts to the healthy threshold before dropping, so however many times it
+        // drops, the watcher keeps reconnecting.
         var attempts = new AtomicInteger();
+        var now = new AtomicLong();
         var gaveUp = new java.util.concurrent.atomic.AtomicBoolean();
         try (var watcher = new InstanceEventWatcher(() -> {
                     attempts.incrementAndGet();
-                    var s = new FakeStream();
-                    Thread.ofVirtual().start(() -> {
-                        try { Thread.sleep(60); } catch (InterruptedException ignored) {}
-                        s.drop();
-                    });
-                    return s;
-                }, c -> {}, () -> {}, () -> gaveUp.set(true), 5, 30).start()) {
+                    return new IncusEventStream() {
+                        @Override
+                        public String next() {
+                            now.addAndGet(TimeUnit.MILLISECONDS.toNanos(InstanceEventWatcher.HEALTHY_SESSION_MS));
+                            return null;
+                        }
+
+                        @Override
+                        public void close() {
+                        }
+                    };
+                }, c -> {}, () -> {}, () -> gaveUp.set(true), 1, now::get).start()) {
             Eventually.await("the failed attempts", () -> attempts.get() >= InstanceEventWatcher.MAX_CONSECUTIVE_FAILURES + 3);
             assertFalse(gaveUp.get());
             assertFalse(watcher.hasGivenUp());
@@ -188,7 +195,7 @@ class InstanceEventWatcherTest {
             var s = new FakeStream();
             streams.add(s);
             return s;
-        }, c -> {}, () -> {}, () -> gaveUp.set(true), 10, 60_000).start();
+        }, c -> {}, () -> {}, () -> gaveUp.set(true), 10, System::nanoTime).start();
         streams.poll(5, TimeUnit.SECONDS);
         watcher.close();
         Eventually.await("the watcher to end", watcher::hasEnded);
@@ -204,7 +211,7 @@ class InstanceEventWatcherTest {
             var s = new FakeStream();
             streams.add(s);
             return s;
-        }, c -> {}, () -> {}, () -> {}, 50, 60_000).start();
+        }, c -> {}, () -> {}, () -> {}, 50, System::nanoTime).start();
         var stream = streams.poll(5, TimeUnit.SECONDS);
         watcher.close();
         // The opener hands us the stream before the watcher stores it as current. If close()

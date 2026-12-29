@@ -69,6 +69,8 @@ public class ChatGptSignIn implements AutoCloseable {
 
     private final HttpClient client;
     private final String issuer;
+    /** What the browser sign-in's limits are measured on; a test moves it. Its sockets' own timeouts run in real time. */
+    volatile java.util.function.LongSupplier nanoTime = System::nanoTime;
 
     /** Against OpenAI's auth server, trusting the host's system CA store. */
     public ChatGptSignIn() {
@@ -292,10 +294,10 @@ public class ChatGptSignIn implements AutoCloseable {
      */
     private String awaitCallback(ServerSocket listener, String state) throws IOException, InterruptedException {
         var wait = testBrowserWait == null ? BROWSER_WAIT : testBrowserWait;
-        var deadline = System.nanoTime() + wait.toNanos();
-        while (System.nanoTime() < deadline) {
+        var deadline = nanoTime.getAsLong() + wait.toNanos();
+        while (nanoTime.getAsLong() < deadline) {
             // Never 0, which would block past the deadline forever
-            listener.setSoTimeout(Math.max(1, (int) Duration.ofNanos(deadline - System.nanoTime()).toMillis()));
+            listener.setSoTimeout(Math.max(1, (int) Duration.ofNanos(deadline - nanoTime.getAsLong()).toMillis()));
             Socket socket;
             try {
                 socket = listener.accept();
@@ -304,7 +306,7 @@ public class ChatGptSignIn implements AutoCloseable {
             }
             try (socket) {
                 var readLimit = testReadTimeout == null ? Duration.ofSeconds(10) : testReadTimeout;
-                var untilDeadline = Duration.ofNanos(Math.max(1, deadline - System.nanoTime()));
+                var untilDeadline = Duration.ofNanos(Math.max(1, deadline - nanoTime.getAsLong()));
                 // Never past the sign-in's own deadline
                 var request = readRequest(socket, readLimit.compareTo(untilDeadline) < 0 ? readLimit : untilDeadline);
                 if (request == null) continue;
@@ -352,8 +354,8 @@ public class ChatGptSignIn implements AutoCloseable {
      * they are still read, and only {@code limit} ends that: a socket closed with bytes unread
      * resets the connection, and the browser would then show an error where the answer belongs.
      */
-    private static Map<String, String> readRequest(Socket socket, Duration limit) throws IOException {
-        var deadline = System.nanoTime() + limit.toNanos();
+    private Map<String, String> readRequest(Socket socket, Duration limit) throws IOException {
+        var deadline = nanoTime.getAsLong() + limit.toNanos();
         var in = new java.io.BufferedInputStream(socket.getInputStream());
         var lines = new java.util.ArrayList<String>();
         var line = new java.io.ByteArrayOutputStream();
@@ -364,7 +366,7 @@ public class ChatGptSignIn implements AutoCloseable {
         var dropped = 0;
         try {
             while (true) {
-                var left = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
+                var left = Duration.ofNanos(deadline - nanoTime.getAsLong()).toMillis();
                 if (left <= 0) {
                     if (discarding) break;
                     return null;

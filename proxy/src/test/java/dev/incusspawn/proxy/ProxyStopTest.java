@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static dev.incusspawn.proxy.ContainerTls.startInBackground;
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * used to be dropped after 1 or 2 s without a word, leaving a port bound after stop() returned.
  * <p>
  * A slow close is made by stalling the proxy's only event loop, which every close needs: its
- * completion is delivered there. Nothing is timed but the stall itself.
+ * completion is delivered there. How long it takes is told by {@link MitmProxy#closeWait}, never slept.
  * <p>
  * A completed close may still hold its port for a moment: the JDK closes a channel registered
  * with a selector only when that selector next runs, on Vert.x's acceptor thread (#1942). So a
@@ -73,16 +74,15 @@ class ProxyStopTest {
         int mitm = proxy.mitmPort();
         int health = proxy.healthPort();
         stallEventLoop();
-        var releaser = new Thread(() -> {
-            try {
-                // Past the 2 s the MITM listener used to get, well inside the budget
-                Thread.sleep(3_000);
-            } catch (InterruptedException ignored) {
-            } finally {
+        // The first close waited for takes 3 s: past the 2 s the MITM listener used to get, well inside
+        // the budget. A wait given less than that ends as it would once its time was up.
+        proxy.closeWait = (closing, nanos) -> {
+            if (release.getCount() > 0) {
+                if (nanos < TimeUnit.SECONDS.toNanos(3)) throw new TimeoutException();
                 release.countDown();
             }
-        });
-        releaser.start();
+            closing.get(nanos, TimeUnit.NANOSECONDS);
+        };
 
         proxy.stop();
 

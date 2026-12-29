@@ -5,6 +5,7 @@ import dev.incusspawn.proxy.EventLogAppender;
 import io.hyperfoil.tools.jjq.value.JqObject;
 
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,6 +50,17 @@ final class TaskRunLog {
     /** How many ended runs are remembered, and as many released ones. */
     static final int MAX_ENDED = 4096;
 
+    private final InstantSource clock;
+
+    TaskRunLog() {
+        this(InstantSource.system());
+    }
+
+    /** With the clock its lines are stamped from, for a test that moves it. */
+    TaskRunLog(InstantSource clock) {
+        this.clock = clock;
+    }
+
     private final Map<Key, Launching> launching = new ConcurrentHashMap<>();
     /** Held to read or change {@link #open}, {@link #released} and {@link #ended}, never while a line is written. */
     private final Object lock = new Object();
@@ -90,7 +102,7 @@ final class TaskRunLog {
      * {@link #started} holds the end back.
      */
     void launching(Tasks.Task task) {
-        launching.put(key(task, task.runs()), new Launching(Instant.now(), null));
+        launching.put(key(task, task.runs()), new Launching(clock.instant(), null));
     }
 
     /** The launch failed: there was no run. */
@@ -114,7 +126,7 @@ final class TaskRunLog {
         }
         var sent = launching.get(k);
         write(JqObject.builder(9)
-                .put("t", (sent != null ? sent.at() : Instant.now()).toString())
+                .put("t", (sent != null ? sent.at() : clock.instant()).toString())
                 .put("kind", "task")
                 .put("op", "start")
                 .put("instance", run.instance())
@@ -146,7 +158,7 @@ final class TaskRunLog {
             return;
         }
         if (!ENDED.contains(state)) return;
-        var seenEnd = new End(Instant.now(), state, exit);
+        var seenEnd = new End(clock.instant(), state, exit);
         // Ended before its launch returned: written after the start, with the time it was seen
         if (launching.computeIfPresent(k, (x, pending) -> pending.ended(seenEnd)) != null) return;
         end(task, run, seenEnd);

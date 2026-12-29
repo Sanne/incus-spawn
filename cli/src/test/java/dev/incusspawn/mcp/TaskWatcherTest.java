@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -7,10 +8,10 @@ import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What {@link TaskWatcher} reports, whatever order readings of a task arrive in. */
 class TaskWatcherTest {
@@ -150,11 +151,18 @@ class TaskWatcherTest {
     @Test
     void aTaskThatEndedAndCannotBeReportedDoesNotSpin() throws Exception {
         var rounds = new LinkedBlockingQueue<Boolean>();
-        var live = new TaskWatcher(rounds::add, millis -> true);
+        var poller = new AtomicReference<Thread>();
+        var live = new TaskWatcher(rounds::add, millis -> {
+            poller.set(Thread.currentThread());
+            return true;
+        });
         live.start();
         try {
             assertEquals(false, rounds.poll(TaskWatcher.INTERVAL_MS / 2, TimeUnit.MILLISECONDS));
-            assertNull(rounds.poll(TaskWatcher.INTERVAL_MS / 4, TimeUnit.MILLISECONDS), "a second round at once");
+            // Its only timed wait here is the pause after a round that changed nothing.
+            Eventually.await("the watcher to pause, or to go round again",
+                    () -> poller.get().getState() == Thread.State.TIMED_WAITING || !rounds.isEmpty());
+            assertEquals(List.of(), List.copyOf(rounds), "a second round at once");
         } finally {
             live.stop();
         }
@@ -163,23 +171,21 @@ class TaskWatcherTest {
     /** Else a round that waits out a silent instance is followed by another at once, without end. */
     @Test
     void theNextSlowRoundIsCountedFromTheEndOfTheLast() throws Exception {
+        var now = new AtomicLong();
         var waits = new LinkedBlockingQueue<Long>();
         var never = new LinkedBlockingQueue<Boolean>();
-        var live = new TaskWatcher(slow -> {
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }, millis -> {
+        var live = new TaskWatcher(slow -> now.addAndGet(TimeUnit.SECONDS.toNanos(1)), millis -> {
             waits.add(millis);
-            return never.poll(millis + 1, TimeUnit.MILLISECONDS) != null;
+            if (waits.size() == 2) return never.take();
+            now.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));
+            return false;
         });
+        live.clock = now::get;
         live.start();
         try {
-            waits.poll(20, TimeUnit.SECONDS);
-            long second = waits.poll(20, TimeUnit.SECONDS);
-            assertTrue(second > TaskWatcher.SLOW_EVERY * TaskWatcher.INTERVAL_MS - 500, "waits only " + second + " ms");
+            Eventually.await("the wait after the first slow round", () -> waits.size() == 2);
+            assertEquals(List.of(TaskWatcher.INTERVAL_MS, TaskWatcher.SLOW_EVERY * TaskWatcher.INTERVAL_MS),
+                    List.copyOf(waits));
         } finally {
             live.stop();
         }

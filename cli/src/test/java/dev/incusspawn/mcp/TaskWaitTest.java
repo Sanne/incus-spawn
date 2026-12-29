@@ -81,6 +81,8 @@ class TaskWaitTest {
 
     private final Guests guests = new Guests();
     private final TaskWait.Slots slots = new TaskWait.Slots(2);
+    /** The thread of the last wait {@link #start}ed. */
+    private Thread waiter;
 
     private TaskWait wait(String... instances) {
         var byInstance = new LinkedHashMap<String, List<String>>();
@@ -88,9 +90,9 @@ class TaskWaitTest {
         return new TaskWait(guests, byInstance, slots, 60_000);
     }
 
-    private static CompletableFuture<Map<String, String>> start(TaskWait wait) {
+    private CompletableFuture<Map<String, String>> start(TaskWait wait) {
         var result = new CompletableFuture<Map<String, String>>();
-        Thread.ofVirtual().start(() -> {
+        waiter = Thread.ofVirtual().start(() -> {
             try {
                 result.complete(wait.await(() -> { }));
             } catch (Throwable e) {
@@ -210,7 +212,9 @@ class TaskWaitTest {
         var waiting = start(wait);
         Eventually.await("the instance to block", () -> guests.blocked.contains("a"));
         guests.holds.get("a").read(); // until the time is up
-        Thread.sleep(200);
+        // The waiting thread itself ended the hold, so its next timed wait is the one for last answers.
+        Eventually.await("the wait to wait for the last answer, or to be over without it",
+                () -> waiter.getState() == Thread.State.TIMED_WAITING || waiting.isDone());
         guests.silent.get("a").release();
         assertEquals(Map.of("a", TaskWatcher.RUNNING), atOnce(waiting));
         assertTrue(wait.answered("a"));

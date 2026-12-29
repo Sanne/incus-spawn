@@ -175,6 +175,8 @@ class Upstream {
     // before its connection closes without it (LingeringClose). Package-private for tests.
     volatile long lingerMillis = 5000;
     volatile long lingerCapMillis = 30_000;
+    /** When such a rest was last read, by {@link #clock}; only tests read it. */
+    final java.util.concurrent.atomic.AtomicLong lingerReadAt = new java.util.concurrent.atomic.AtomicLong(clock.nanoTime());
     // For the benchmark (bench/run.sh's stubbed loads, via ISX_BENCH_UPSTREAM) and tests:
     // send a host's upstream connections to a local stub. The HTTP clients keep the real
     // host in the Host header and SNI; a WebSocket dial puts the override's address in SNI
@@ -244,7 +246,7 @@ class Upstream {
 
     /** Closes {@code clientReq}'s connection once the rest of its body is read and dropped ({@link LingeringClose}). */
     void lingeringClose(HttpServerRequest clientReq, boolean bodyComing, Runnable close) {
-        LingeringClose.after(vertx, clientReq, bodyComing, close, lingerMillis, lingerCapMillis);
+        LingeringClose.after(vertx, clock, clientReq, bodyComing, close, lingerMillis, lingerCapMillis, lingerReadAt);
     }
 
     /** Creates the upstream clients; {@link MitmProxy#start} calls it before it listens. */

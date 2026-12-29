@@ -22,6 +22,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -71,6 +72,8 @@ class UnixSocketTransport implements IncusTransport {
     private final int timeoutSeconds;
     // What a timeout most likely means, for its message: not every peer is the Incus daemon.
     private final String timeoutHint;
+    /** What an upload's timeout runs on: {@link TransportTimer}, or one a test moves (#3788). */
+    private final ScheduledExecutorService uploadTimer;
 
     // Diagnostics: track how many transport connections are open at once. This counts every one:
     // one-shot requests, WebSockets, and ConnectionPool's keep-alive connections, whether in use
@@ -214,10 +217,21 @@ class UnixSocketTransport implements IncusTransport {
     }
 
     UnixSocketTransport(String socketPath, int timeoutSeconds, String timeoutHint) {
+        this(socketPath, timeoutSeconds, timeoutHint, null);
+    }
+
+    /** With the timer an upload's timeout runs on, for a test that moves it. */
+    UnixSocketTransport(String socketPath, int timeoutSeconds, ScheduledExecutorService uploadTimer) {
+        this(socketPath, timeoutSeconds, INCUS_TIMEOUT_HINT, uploadTimer);
+    }
+
+    private UnixSocketTransport(String socketPath, int timeoutSeconds, String timeoutHint,
+                                ScheduledExecutorService uploadTimer) {
         this.socketPath = socketPath;
         this.socketAddress = UnixDomainSocketAddress.of(socketPath);
         this.timeoutSeconds = timeoutSeconds;
         this.timeoutHint = timeoutHint;
+        this.uploadTimer = uploadTimer;
     }
 
     @Override
@@ -341,7 +355,7 @@ class UnixSocketTransport implements IncusTransport {
                                Path bodyFile) throws IOException {
         boolean permit = connectionOpened();
         try (var channel = openChannel()) {
-            var watchdog = startWatchdog(channel, timeoutSeconds);
+            var watchdog = new Watchdog(channel, timeoutSeconds, uploadTimer != null ? uploadTimer : TransportTimer.shared());
             try {
                 channel.connect(socketAddress);
                 var out = Channels.newOutputStream(channel);
@@ -847,7 +861,7 @@ class UnixSocketTransport implements IncusTransport {
     }
 
     static Watchdog startWatchdog(SocketChannel channel, int timeoutSeconds) {
-        return new Watchdog(channel, timeoutSeconds);
+        return new Watchdog(channel, timeoutSeconds, TransportTimer.shared());
     }
 
     /**
@@ -859,18 +873,20 @@ class UnixSocketTransport implements IncusTransport {
     static final class Watchdog {
         private final SocketChannel channel;
         private final int timeoutSeconds;
+        private final ScheduledExecutorService timer;
         private ScheduledFuture<?> future;
         private boolean cancelled;
         private boolean fired;
 
-        Watchdog(SocketChannel channel, int timeoutSeconds) {
+        Watchdog(SocketChannel channel, int timeoutSeconds, ScheduledExecutorService timer) {
             this.channel = channel;
             this.timeoutSeconds = timeoutSeconds;
+            this.timer = timer;
             future = schedule();
         }
 
         private ScheduledFuture<?> schedule() {
-            return TransportTimer.shared().schedule(() -> {
+            return timer.schedule(() -> {
                 synchronized (this) {
                     if (cancelled) return;
                     fired = true;

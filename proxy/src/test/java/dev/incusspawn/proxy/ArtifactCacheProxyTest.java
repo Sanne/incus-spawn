@@ -11,11 +11,13 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpClientRequest;
+import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpConnection;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpServerOptions;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
@@ -137,15 +139,14 @@ class ArtifactCacheProxyTest {
     static final Set<HttpConnection> heldConnections = ConcurrentHashMap.newKeySet();
     /** HEADs left to receive but never answer, like a connection that died silently. */
     static final AtomicInteger headsToStall = new AtomicInteger();
-    static volatile long headDelayMs;
-    /** Redirects answer with a body that trickles in over about 2.4 s. */
-    static volatile boolean slowRedirectBody;
+    /** When set, the next redirect sends its head and is handed over here, for the test to write its body. */
+    static volatile CompletableFuture<HttpServerResponse> redirectToTrickle;
     static final AtomicInteger headsAnswered = new AtomicInteger();
     /** GETs left to cut off halfway through their body: stalled, or closed when {@link #cutByClosing}. */
     static final AtomicInteger getsToCut = new AtomicInteger();
     /** How much of the file upstream had sent at each stall so far: {@link #getThroughStalls}. */
     static final List<Integer> stalledAt = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** What the rest of a cut body waits for, when set: a pause the test ends, or {@link #openGates} after it. */
+    /** What the rest of a cut body waits for, when set: the test, or {@link #openGates} after it. */
     static volatile CompletableFuture<Void> cutGate;
     static volatile boolean cutByClosing;
     /** Whether a Range request gets its 206, as from the real repositories and registries. */
@@ -180,14 +181,8 @@ class ArtifactCacheProxyTest {
     static volatile boolean changeOnCut;
     /** GETs left to receive but never answer. */
     static final AtomicInteger getsToIgnore = new AtomicInteger();
-    /**
-     * How long the next GET's head takes, answered as its route was when it arrived; a cut then comes
-     * before any of its body when {@link #cutBeforeBody}.
-     */
-    static volatile long nextGetDelayMs;
+    /** Whether a cut comes before any of the body. */
     static volatile boolean cutBeforeBody;
-    /** When set, a cut GET is not left stalled: the rest follows after this pause. */
-    static volatile long cutPauseMs;
     /** How many connections a cut GET was answered on have closed. */
     static final AtomicInteger cutConnectionsClosed = new AtomicInteger();
     /**
@@ -266,6 +261,11 @@ class ArtifactCacheProxyTest {
             getConnections.add(req.path() + " " + req.getHeader("Connection"));
             acceptEncodings.add(req.path() + " " + req.getHeader("Accept-Encoding"));
         }
+        if (req.method() == HttpMethod.HEAD) {
+            headVersions.add(req.version());
+            headConnections.add(req.connection());
+            lastHeadConnection = req.connection();
+        }
         var arrivalGate = arrivalGates.get(req.method() + " " + key);
         if (arrivalGate != null && !arrivalGate.isDone()) {
             var context = vertx.getOrCreateContext();
@@ -279,18 +279,9 @@ class ArtifactCacheProxyTest {
             gate.thenRun(() -> context.runOnContext(v -> reply(req, key)));
             return;
         }
-        if (req.method() == HttpMethod.HEAD) {
-            headVersions.add(req.version());
-            headConnections.add(req.connection());
-            lastHeadConnection = req.connection();
-            if (hold(headsToStall, req)) {
-                if (stalledConnection == null) stalledConnection = req.connection();
-                return;
-            }
-            if (headDelayMs > 0) {
-                vertx.setTimer(headDelayMs, t -> reply(req, key));
-                return;
-            }
+        if (req.method() == HttpMethod.HEAD && hold(headsToStall, req)) {
+            if (stalledConnection == null) stalledConnection = req.connection();
+            return;
         }
         if (req.method() == HttpMethod.GET && req.getHeader("Range") == null
                 && getsToThrottle.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
@@ -306,13 +297,6 @@ class ArtifactCacheProxyTest {
         if (req.getHeader("Range") != null && rangesToDrop.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             rangesDropped.incrementAndGet();
             req.connection().close();
-            return;
-        }
-        var delay = req.method() == HttpMethod.GET ? nextGetDelayMs : 0;
-        if (delay > 0) {
-            nextGetDelayMs = 0;
-            var held = routes.get(key);
-            vertx.setTimer(delay, t -> reply(req, key, held));
             return;
         }
         reply(req, key);
@@ -350,16 +334,10 @@ class ArtifactCacheProxyTest {
         var currentRetryAfter = retryAfter;
         if (currentRetryAfter != null && reply.status() == 429) resp.putHeader("Retry-After", currentRetryAfter);
         if (reply.location() != null) resp.putHeader("Location", reply.location());
-        if (slowRedirectBody && reply.location() != null) {
-            resp.setChunked(true).write("x");
-            var chunks = new AtomicInteger(5);
-            vertx.setPeriodic(400, t -> {
-                if (chunks.getAndDecrement() > 0) resp.write("x");
-                else {
-                    vertx.cancelTimer(t);
-                    resp.end();
-                }
-            });
+        var trickled = redirectToTrickle;
+        if (trickled != null && reply.location() != null) {
+            redirectToTrickle = null;
+            resp.setChunked(true).writeHead().onComplete(sent -> trickled.complete(resp));
             return;
         }
         if (reply.checksumHeader() != null) resp.putHeader("X-Checksum-SHA1", reply.checksumHeader());
@@ -424,11 +402,10 @@ class ArtifactCacheProxyTest {
                 routes.put(key, new Reply(200, changed, reply.location(), reply.checksumHeader()));
             }
             var cutAt = cutBeforeBody ? 0 : body.length / 2;
-            var pause = cutPauseMs;
             var resumed = cutGate;
             req.connection().closeHandler(v -> cutConnectionsClosed.incrementAndGet());
             // Held only if neither closed nor resumed
-            if (!cutByClosing && pause == 0 && resumed == null) heldConnections.add(req.connection());
+            if (!cutByClosing && resumed == null) heldConnections.add(req.connection());
             resp.write(Buffer.buffer(java.util.Arrays.copyOf(body, cutAt)))
                     .onComplete(written -> {
                         if (cutByClosing) req.connection().close();
@@ -438,8 +415,6 @@ class ArtifactCacheProxyTest {
                 var context = vertx.getOrCreateContext();
                 resumed.thenRun(() -> context.runOnContext(
                         v -> resp.end(Buffer.buffer(java.util.Arrays.copyOfRange(body, cutAt, body.length)))));
-            } else if (pause > 0) {
-                vertx.setTimer(pause, t -> resp.end(Buffer.buffer(java.util.Arrays.copyOfRange(body, cutAt, body.length))));
             }
             return;
         }
@@ -475,8 +450,7 @@ class ArtifactCacheProxyTest {
         lastHeadConnection = null;
         stalledConnection = null;
         resetHoldBudgets();
-        headDelayMs = 0;
-        slowRedirectBody = false;
+        redirectToTrickle = null;
         headsAnswered.set(0);
         cutByClosing = false;
         honourRange = true;
@@ -495,10 +469,8 @@ class ArtifactCacheProxyTest {
         negotiates = false;
         acceptEncodings.clear();
         rangeExtraBytes = 0;
-        nextGetDelayMs = 0;
         proxy.upstream.probeReadIdleSeconds = 1;
         cutBeforeBody = false;
-        cutPauseMs = 0;
         cutGate = null;
         stalledAt.clear();
         cutConnectionsClosed.set(0);
@@ -752,12 +724,7 @@ class ArtifactCacheProxyTest {
 
     /** Commits happen after the response ends, on a worker thread. */
     static void awaitFile(Path file, String content) throws Exception {
-        awaitFile(file, content, AWAIT);
-    }
-
-    /** As {@link #awaitFile(Path, String)}, for a download whose own delays take part of the wait. */
-    static void awaitFile(Path file, String content, Duration within) throws Exception {
-        Eventually.await(file + " to hold " + content, within,
+        Eventually.await(file + " to hold " + content, AWAIT,
                 () -> Files.isRegularFile(file) && Files.readString(file).equals(content));
     }
 
@@ -961,16 +928,21 @@ class ArtifactCacheProxyTest {
         assertEquals(0, hitsOn(CENTRAL, JAR + ".sha1"));
     }
 
-    /** Cache the jars, then confirm them all at once, each HEAD answered after {@code delayMs}. */
-    static void confirmConcurrently(List<String> jars, long delayMs) throws Exception {
+    /** Cache the jars, then confirm them all at once: no HEAD is answered before {@code together} have arrived. */
+    static void confirmConcurrently(List<String> jars, int together) throws Exception {
         for (var jar : jars) {
             publishJar(CENTRAL, jar, jar);
             get(CENTRAL, jar);
             awaitFile(cached(CENTRAL, jar), jar);
         }
-        headDelayMs = delayMs;
-        var responses = Future.all(jars.stream().map(jar -> getAsync(CENTRAL, jar)).toList())
-                .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+        proxy.upstream.probeReadIdleSeconds = 20; // the first HEAD waits for the others, on a loaded host too
+        var enoughArrived = new CompletableFuture<Void>();
+        for (var jar : jars) gates.put("HEAD " + CENTRAL + " " + jar, enoughArrived);
+        var sent = Future.all(jars.stream().map(jar -> getAsync(CENTRAL, jar)).toList());
+        await(together + " HEADs to be waiting at once",
+                () -> jars.stream().filter(jar -> headsOn(CENTRAL, jar) == 1).count() >= together);
+        enoughArrived.complete(null);
+        var responses = sent.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
         for (int i = 0; i < jars.size(); i++) {
             assertEquals(jars.get(i), responses.<Response>resultAt(i).text());
             assertNotNull(responses.<Response>resultAt(i).checksumHeader(), "confirmed by upstream");
@@ -991,7 +963,7 @@ class ArtifactCacheProxyTest {
         get(CENTRAL, JAR);
 
         var jars = jars(6);
-        confirmConcurrently(jars, 300);
+        confirmConcurrently(jars, jars.size());
         assertEquals(Set.of(HttpVersion.HTTP_2), headVersions);
         // Over HTTP/1.1 each concurrent HEAD needs a connection of its own. The pool may still
         // hold connections from earlier tests, so this asserts sharing, not an exact count.
@@ -1002,13 +974,11 @@ class ArtifactCacheProxyTest {
     @Test
     void confirmationsToAnHttp1UpstreamRunInParallel() throws Exception {
         assertTrue(ProxyMain.applyBenchUpstream(proxy, CENTRAL + "=127.0.0.1:" + h1UpstreamPort, ""));
-        long start = System.nanoTime();
-        confirmConcurrently(jars(8), 500);
-        long confirmMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        // One at a time, the first HEAD would wait for the others for ever. Not all 8: the pool opens as many
+        // connections at first as it may over HTTP/2, which is 4, and further ones as it finds them to be HTTP/1.1
+        confirmConcurrently(jars(8), 4);
         assertEquals(Set.of(HttpVersion.HTTP_1_1), headVersions);
         assertTrue(headConnections.size() > 1, "HEADs spread over " + headConnections.size() + " connection(s)");
-        // One at a time would take 8 x 500ms on top of the downloads
-        assertTrue(confirmMs < 4000, "took " + confirmMs + "ms");
     }
 
     @Test
@@ -1037,10 +1007,19 @@ class ArtifactCacheProxyTest {
 
         // Idle for 1.6 read-idle periods, then an answer that takes 0.6 of one: well inside the
         // period counted from the HEAD, across the one counted from the connection's last read (#1007)
-        Thread.sleep(1600);
-        headDelayMs = 600;
+        proxy.upstream.probeReadIdleSeconds = 15;
+        CLOCK.advance(Duration.ofSeconds(24));
         var heads = headsAnswered.get();
-        assertNotEquals(ArtifactCacheHandler.SidecarAnswer.UNREACHABLE, confirm());
+        var arrived = headsOn(CENTRAL, JAR);
+        var answer = new CompletableFuture<Void>();
+        gates.put("HEAD " + CENTRAL + " " + JAR, answer);
+        var confirming = confirmAsync();
+        Eventually.await("the HEAD to reach upstream", () -> headsOn(CENTRAL, JAR) > arrived);
+        CLOCK.advance(Duration.ofSeconds(9));
+        EventLoops.turn(vertx); // a close that this made due has happened before the answer
+        answer.complete(null);
+        assertNotEquals(ArtifactCacheHandler.SidecarAnswer.UNREACHABLE,
+                confirming.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS));
         assertEquals(heads + 1, headsAnswered.get(), "one HEAD, not retried");
         assertSame(pooled, lastHeadConnection, "on the pooled connection");
     }
@@ -1051,11 +1030,22 @@ class ArtifactCacheProxyTest {
         routes.put(GRADLE + " " + DIST + ".sha256",
                 new Reply(301, null, "https://" + GRADLE_DOWNLOADS + DIST + ".sha256"));
         routes.put(GRADLE_DOWNLOADS + " " + DIST + ".sha256", new Reply(200, hex("SHA-256", zip).getBytes(), null));
-        slowRedirectBody = true;
+        var redirect = new CompletableFuture<HttpServerResponse>();
+        redirectToTrickle = redirect;
+        proxy.upstream.probeReadIdleSeconds = 15;
 
         // The body takes 2.4 periods, each chunk well inside one: reads count, not the time since the request (#1007)
-        var answer = onClientContext(() -> proxy.artifactCache.fetchSidecar(GRADLE, DIST + ".sha256"))
-                .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+        var fetching = onClientContext(() -> proxy.artifactCache.fetchSidecar(GRADLE, DIST + ".sha256"));
+        var body = redirect.get(10, TimeUnit.SECONDS);
+        for (int chunk = 0; chunk < 6; chunk++) {
+            body.write("x").toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            for (int i = 0; i < 3; i++) EventLoops.turn(vertx); // the proxy has read it
+            CLOCK.advance(Duration.ofSeconds(6));
+            EventLoops.turn(vertx); // a close that this made due has happened
+        }
+        assertFalse(body.closed(), "the connection was closed under a body still coming");
+        body.end();
+        var answer = fetching.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
         assertEquals(200, answer.status());
         assertEquals(1, hitsOn(GRADLE, DIST + ".sha256"), "not retried");
     }
@@ -1192,20 +1182,20 @@ class ArtifactCacheProxyTest {
         confirmedAgo(stored, Duration.ofHours(3));
 
         hits.clear();
-        // Answered later than a serve from disk takes. (The 1s read-idle timeout counts from the
-        // connection's last read, so a delayed HEAD may be retried: count "at least", not "exactly".)
-        headDelayMs = 300;
+        proxy.upstream.probeReadIdleSeconds = 20; // so the held HEAD is not asked again
+        var answer = new CompletableFuture<Void>();
+        gates.put("HEAD " + CENTRAL + " " + JAR, answer);
         var hit = get(CENTRAL, JAR);
         assertEquals("v1", hit.text());
         assertEquals(0, headsAnswered.get(), "served before its HEAD was answered");
         assertTrue(proxy.artifactCache.cacheStats.drain().contains("(1 served while confirming again)"));
 
+        answer.complete(null);
         await("the confirmation to be renewed", () -> Duration.between(
                 Files.getLastModifiedTime(stored).toInstant(), Instant.now()).toMinutes() < 1);
-        var heads = headsOn(CENTRAL, JAR);
-        assertTrue(heads >= 1);
+        assertEquals(1, headsOn(CENTRAL, JAR));
         get(CENTRAL, JAR);
-        assertEquals(heads, headsOn(CENTRAL, JAR), "renewed, so fresh again");
+        assertEquals(1, headsOn(CENTRAL, JAR), "renewed, so fresh again");
     }
 
     @Test
@@ -1831,7 +1821,7 @@ class ArtifactCacheProxyTest {
         // Nothing would keep it, so upstream is not read to the end for nobody
         publishCutJar(false);
         encoding = "br";
-        cutPauseMs = 30_000;
+        cutGate = new CompletableFuture<>(); // the rest never comes while the test runs
 
         sendAsync(CENTRAL, JAR, resp -> {
             resp.handler(b -> resp.request().connection().close());
@@ -2081,8 +2071,7 @@ class ArtifactCacheProxyTest {
         MitmProxy freshProxy = null;
         HttpClient freshClient = null;
         try {
-            var ticks = new AtomicInteger();
-            long timerId = freshVertx.setPeriodic(25, id -> ticks.incrementAndGet());
+            long timerId = CLOCK.setTimer(freshVertx, TimeUnit.DAYS.toMillis(1), id -> {});
             assertEquals(0L, timerId, "the first Vert.x timer has ID 0");
 
             freshProxy = new MitmProxy(freshVertx, "127.0.0.1", 0, 0, "127.0.0.1",
@@ -2111,9 +2100,7 @@ class ArtifactCacheProxyTest {
                     .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertEquals("200:brotli-encoded-bytes", body);
 
-            int ticksAfter = ticks.get();
-            await("timer ID 0 continues firing after unsupported-encoding download",
-                    () -> ticks.get() >= ticksAfter + 3);
+            assertTrue(CLOCK.cancelTimer(freshVertx, timerId), "the download cancelled timer 0, which is not its own");
         } finally {
             if (freshClient != null) freshClient.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
             if (freshProxy != null) freshProxy.stop();
@@ -2324,51 +2311,49 @@ class ArtifactCacheProxyTest {
         // the close, so the close comes while the proxy holds the rest (#2088). Not a
         // reproduction: on NIO the paused connection had mostly stopped reading before the close,
         // so this guards the hold itself
-        var body = new byte[4 << 20];
+        // More than the proxy's socket to the client takes, which Linux grows to 4 MB
+        var body = new byte[16 << 20];
         new java.util.Random(2088).nextBytes(body);
         var answer = Buffer.buffer("HTTP/1.1 404 Not Found\r\nContent-Length: " + body.length + "\r\n\r\n")
                 .appendBytes(body);
         // Kept alive: a client that asks for Connection: close is closed on once the body is
         // sent, and the test client's own paused connection would drop its tail then too
-        var keepAlive = vertx.createHttpClient(new HttpClientOptions()
-                .setSsl(true).setTrustAll(true).setVerifyHost(false));
-        var ticker = new java.util.concurrent.atomic.AtomicLong(-1);
+        var keepAlive = slowReader(true);
+        var holds = proxy.upstream.sourceHolds.get();
         try (var closing = closingUpstream(CENTRAL, answer)) {
-            var readAtClose = new java.util.concurrent.atomic.AtomicLong(-1);
+            var response = new CompletableFuture<HttpClientResponse>();
+            var received = Buffer.buffer();
+            var read = new java.util.concurrent.atomic.AtomicLong();
+            var chunks = new AtomicInteger();
             var got = requestAsync(keepAlive, CENTRAL, JAR, req -> req.send().compose(resp -> {
-                var received = Buffer.buffer();
                 var done = io.vertx.core.Promise.<Buffer>promise();
-                // Chunks asked for and not yet read: a fetch only once they are, or the demand
-                // left over by a slow stretch would add up to reading at full speed
-                var demand = new int[1];
                 resp.pause();
                 resp.handler(chunk -> {
                     received.appendBuffer(chunk);
-                    demand[0]--;
+                    read.addAndGet(chunk.length());
+                    chunks.incrementAndGet();
                 });
                 resp.endHandler(v -> done.tryComplete(received));
                 resp.exceptionHandler(done::tryFail);
-                ticker.set(vertx.setPeriodic(20, tick -> {
-                    if (closing.closed.get() == 0) {
-                        if (demand[0] <= 0) {
-                            demand[0] = 4;
-                            resp.fetch(4);
-                        }
-                        return;
-                    }
-                    vertx.cancelTimer(tick);
-                    readAtClose.set(received.length());
-                    resp.resume();
-                }));
+                response.complete(resp);
                 return done.future();
-            })).toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
-            assertTrue(readAtClose.get() >= 0 && readAtClose.get() < body.length,
-                    "upstream should close while the client has more to read, but the client had read "
-                            + readAtClose.get() + " of " + body.length + " bytes (-1: no close seen)");
-            assertArrayEquals(body, got.getBytes());
+            }));
+            var resp = response.get(10, TimeUnit.SECONDS);
+            await("the proxy to hold upstream back", () -> proxy.upstream.sourceHolds.get() > holds);
+            // A chunk at a time, and only once every loop has passed on what it could, so the sockets
+            // stay full; never the last of it, which fits in them, so upstream closes without it
+            while (closing.closed.get() == 0 && body.length - read.get() > 128 * 1024) {
+                int before = chunks.get();
+                clientContext.runOnContext(v -> resp.fetch(1));
+                await("the next chunk", () -> chunks.get() > before);
+                EventLoops.turn(vertx);
+            }
+            await("upstream to close", () -> closing.closed.get() > 0);
+            assertTrue(read.get() < body.length, "the client had read it all when upstream closed");
+            clientContext.runOnContext(v -> resp.resume());
+            var whole = got.toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
+            assertArrayEquals(body, whole.getBytes());
         } finally {
-            // A failed or timed-out run leaves the trickle ticking for the rest of the class otherwise
-            vertx.cancelTimer(ticker.get());
             keepAlive.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         }
     }
@@ -2395,6 +2380,15 @@ class ArtifactCacheProxyTest {
         assertTrue(ResponseHold.checked() - checkedBefore >= jars.size(),
                 "every download's loop was checked: " + (ResponseHold.checked() - checkedBefore));
         assertEquals(0, ResponseHold.offLoop() - before, "upstream responses handled off their connection's event loop");
+    }
+
+    /**
+     * A client for a test that reads slowly, or not at all for a while. Its socket takes little unread: left to
+     * itself Linux grows it to {@code tcp_rmem}'s limit, which on some hosts is more than the whole body.
+     */
+    static HttpClient slowReader(boolean keepAlive) {
+        return vertx.createHttpClient(new HttpClientOptions()
+                .setSsl(true).setTrustAll(true).setVerifyHost(false).setKeepAlive(keepAlive).setReceiveBufferSize(64 * 1024));
     }
 
     /** An HTTP/1.1 upstream for {@code host} that answers {@link #JAR} with {@code answer} and closes, anything else 404. */
@@ -2636,21 +2630,29 @@ class ArtifactCacheProxyTest {
         // Left while the head was awaited: no budget for anyone, so the stall is resumed
         var content = publishCutJar(false);
         cutBeforeBody = true;
-        proxy.artifactCache.downloadIdleSeconds = 1;
-        // The head gets 1.5s of slack; after it, less of the budget is left than a resume needs
-        var headDelay = Duration.ofMillis(2_500);
-        nextGetDelayMs = headDelay.toMillis();
-        proxy.upstream.clientSilenceBudgetMillis = 4_000;
+        proxy.artifactCache.downloadIdleSeconds = 10;
+        // Once the head is there, less of the budget is left than a stall check and a resume need
+        proxy.upstream.clientSilenceBudgetMillis = 40_000;
+        var head = new CompletableFuture<Void>();
+        arrivalGates.put("GET " + CENTRAL + " " + JAR, head);
 
+        var connection = new CompletableFuture<HttpConnection>();
         requestAsync(CENTRAL, JAR, req -> {
             req.send();
-            vertx.setTimer(300, t -> req.connection().close());
+            connection.complete(req.connection());
             return Future.succeededFuture();
         });
-
-        // The head's delay and a stall check come before the resume, by design: the wait is on top of them
+        await("the GET to reach upstream", () -> hitsOn(CENTRAL, JAR) == 1);
+        connection.get(10, TimeUnit.SECONDS).close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        for (int i = 0; i < 3; i++) EventLoops.turn(vertx); // the proxy has seen the client leave
+        CLOCK.advance(Duration.ofSeconds(30));
+        head.complete(null);
         var stallCheck = Duration.ofSeconds(proxy.artifactCache.downloadIdleSeconds);
-        awaitFile(cached(CENTRAL, JAR), content, AWAIT.plus(headDelay).plus(stallCheck));
+        // The first is set with the head, the one that counts once the file to write to is open
+        await("the stall check", () -> CLOCK.dueTimes(stallCheck.minusSeconds(1), stallCheck).size() == 2);
+        CLOCK.advance(stallCheck);
+
+        awaitFile(cached(CENTRAL, JAR), content);
     }
 
     @Test
@@ -2676,41 +2678,50 @@ class ArtifactCacheProxyTest {
 
     @Test
     void clientThatStopsReadingIsNotTakenForAStalledUpstream() throws Exception {
-        // Enough to fill every socket buffer between here and upstream, so upstream is paused
+        // More than the sockets between here and upstream take, so upstream is paused
         var content = randomText(64 * 1024).repeat(256);
         publishJar(CENTRAL, JAR, content);
         etag = ETAG;
-        // Not 1s: a pause of the whole JVM that long on a loaded runner would look like a stall
-        proxy.artifactCache.downloadIdleSeconds = 2;
-        var rangesWhilePaused = new CompletableFuture<List<String>>();
-        var rangesJustAfter = new CompletableFuture<List<String>>();
+        // The real time upstream has to go on once let go of: TCP backs off its probes of a window held
+        // at zero, so it may take a while, and a cut would then be the watchdog's job (#1116)
+        proxy.artifactCache.downloadIdleSeconds = 20;
+        var holds = proxy.upstream.sourceHolds.get();
+        var paused = new CompletableFuture<HttpClientResponse>();
 
-        var body = sendAsync(CENTRAL, JAR, resp -> {
-            var received = io.vertx.core.Promise.<Buffer>promise();
-            var buffer = Buffer.buffer(content.length());
-            resp.pause();
-            // Longer than two stall checks
-            vertx.setTimer(4_500, t -> {
-                rangesWhilePaused.complete(List.copyOf(rangesAsked));
-                resp.resume();
-                // Within downloadIdleSeconds of the resume: a cut by then is an idle clock the
-                // pause left running, not upstream going quiet
-                vertx.setTimer(1_000, t2 -> rangesJustAfter.complete(List.copyOf(rangesAsked)));
+        Buffer body;
+        var reader = slowReader(false);
+        try {
+            var receiving = requestAsync(reader, CENTRAL, JAR, req -> req.send().compose(resp -> {
+                var received = io.vertx.core.Promise.<Buffer>promise();
+                var buffer = Buffer.buffer(content.length());
+                resp.pause();
+                resp.handler(buffer::appendBuffer);
+                resp.endHandler(end -> received.complete(buffer));
+                resp.exceptionHandler(received::tryFail);
+                paused.complete(resp);
+                return received.future();
+            }));
+            var resp = paused.get(10, TimeUnit.SECONDS);
+            // Held for the disk, it would soon read on by itself
+            await("the download to wait for the client", () -> {
+                EventLoops.awaitHeldBack(proxy.upstream.sourceHolds, holds, vertx);
+                return proxy.artifactCache.waitsForClient;
             });
-            resp.handler(buffer::appendBuffer);
-            resp.endHandler(end -> received.complete(buffer));
-            resp.exceptionHandler(received::tryFail);
-            return received.future();
-        }).toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+            assertFalse(noDownloadInFlight(cached(CENTRAL, JAR).getParent()), "the client's side took it all, so nothing was paused");
+            for (int check = 0; check < 2; check++) {
+                CLOCK.advance(Duration.ofSeconds(25)); // past a stall check
+                EventLoops.turn(vertx); // which has run
+            }
+            // Checked again as soon as upstream is let go of: an idle clock the pause left running cuts it then
+            clientContext.runOnContext(v -> resp.resume());
+            body = receiving.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
+        } finally {
+            reader.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
 
         assertEquals(content.length(), body.length());
         assertEquals(hex("SHA-1", content.getBytes()), hex("SHA-1", body.getBytes()));
-        // Never while the client is paused, nor just after it resumes. Later, upstream has had
-        // downloadIdleSeconds to go on, and a connection held at a zero window for seconds can
-        // take that long to send again (TCP backs off its window probes): cutting that is the
-        // watchdog's job, and the client still gets every byte (#1116)
-        assertEquals(List.of(), rangesWhilePaused.getNow(null), "a healthy upstream was not reset");
-        assertEquals(List.of(), rangesJustAfter.get(5, TimeUnit.SECONDS), "resumed with a stale idle clock");
+        assertEquals(List.of(), rangesAsked, "a healthy upstream was cut, while the client was paused or as it went on");
     }
 
     @Test

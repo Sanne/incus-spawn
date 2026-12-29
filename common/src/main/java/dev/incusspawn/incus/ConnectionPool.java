@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 /**
  * Process-wide keep-alive connection cache for the request path.
@@ -32,22 +33,33 @@ final class ConnectionPool {
 
     private final Map<String, Deque<KeepAliveConnection>> idle = new HashMap<>();
     private final long idleTtlNanos;
+    private final LongSupplier nanoTime;
     private java.util.concurrent.ScheduledFuture<?> reaper;
 
     ConnectionPool() {
-        this(IDLE_TTL_NANOS);
+        this(IDLE_TTL_NANOS, System::nanoTime);
     }
 
-    /** Test seam: a short TTL, so expiry is exercised without waiting out the real one. */
+    /** Test seam: a short TTL, for a test of the timer that closes an expired connection. */
     ConnectionPool(long idleTtlNanos) {
+        this(idleTtlNanos, System::nanoTime);
+    }
+
+    /** Test seam: a clock the test moves past the TTL. The timer that closes idle connections stays in real time. */
+    ConnectionPool(LongSupplier nanoTime) {
+        this(IDLE_TTL_NANOS, nanoTime);
+    }
+
+    private ConnectionPool(long idleTtlNanos, LongSupplier nanoTime) {
         this.idleTtlNanos = idleTtlNanos;
+        this.nanoTime = nanoTime;
     }
 
     /** A warm, non-expired connection for the path, or null if none is cached. */
     synchronized KeepAliveConnection borrow(String socketPath) {
         var q = idle.get(socketPath);
         if (q == null) return null;
-        long now = System.nanoTime();
+        long now = nanoTime.getAsLong();
         while (!q.isEmpty()) {
             var c = q.pollFirst();
             if (c.healthy() && (now - c.idleSinceNanos()) < idleTtlNanos) {
@@ -65,7 +77,7 @@ final class ConnectionPool {
             return;
         }
         var q = idle.computeIfAbsent(c.socketPath(), k -> new ArrayDeque<>());
-        long now = System.nanoTime();
+        long now = nanoTime.getAsLong();
         // Reclaim slots held by dead/expired parked connections first, so a fresh healthy
         // connection is never dropped in favour of stale ones sitting in a full deque.
         pruneExpired(q, now);
@@ -73,7 +85,7 @@ final class ConnectionPool {
             c.close(); // overflow beyond the retention cap — don't hoard
             return;
         }
-        c.markIdle();
+        c.markIdle(now);
         q.addLast(c);
         scheduleReapLocked(now);
     }
@@ -99,7 +111,7 @@ final class ConnectionPool {
 
     private synchronized void reap() {
         reaper = null;
-        long now = System.nanoTime();
+        long now = nanoTime.getAsLong();
         var it = idle.values().iterator();
         while (it.hasNext()) {
             var q = it.next();

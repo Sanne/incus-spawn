@@ -113,6 +113,8 @@ class ArtifactCacheHandler {
     // How long a download to the cache may go without a byte from upstream before it is
     // resumed (#925)
     int downloadIdleSeconds = 20;
+    /** Whether the download that last looked waits for its client to read on, not for the disk; only tests read it. */
+    volatile boolean waitsForClient;
     // From config.yaml's artifact-cache: section, through useConfig(); null when it has none, so a
     // repository's own default applies (Revalidation.tiersOr)
     volatile ArtifactCacheTiers artifactCacheTiers;
@@ -1128,7 +1130,9 @@ class ArtifactCacheHandler {
 
         private void resumeWhenWritable() {
             if (failed || done || file == null) return;
-            if (clientBackedUp()) {
+            waitsForClient = clientBackedUp();
+            if (waitsForClient) {
+                upstream.sourceHolds.incrementAndGet();
                 clientResp.drainHandler(v -> {
                     // The client took what we had: it was not left waiting. A disk that drains
                     // tells it nothing, so only this renews its budget
