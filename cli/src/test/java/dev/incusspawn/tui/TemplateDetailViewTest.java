@@ -227,6 +227,15 @@ class TemplateDetailViewTest {
         assertTrue(screen.contains("KVM:            off by default: project-local (--kvm or the branch dialog)"), screen);
     }
 
+    @Test
+    void aProjectLocalGuiTemplateSaysWhatTurnsItOnAtMinimumWidth() throws Exception {
+        var defs = defs();
+        defs.get("tpl-kvm").setGui(true);
+        defs.get("tpl-kvm").setProjectRoot(Path.of("/home/me/cloned"));
+        var screen = text(view(defs, Set.of(), Map.of(), Map.of()), NOT_BUILT, 80, 24);
+        assertTrue(screen.contains("GUI:            off by default: project-local (--gui or the branch dialog)"), screen);
+    }
+
     /** A template on its way out says so, and why, before anyone builds it or on it (#1195). */
     @Test
     void aDeprecatedParentIsShownWithItsNote() throws Exception {
