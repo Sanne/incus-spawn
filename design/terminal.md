@@ -1085,7 +1085,8 @@ Only an answer whose script ended well (exit 0) is kept, on either occasion, so 
 A restart, and the stops a build, a network repair or `isx update-all` makes, read nothing, since the instance runs again or is not a person's.
 A stopped instance shows the kept reading with its age: the preview says `read 4 days ago, before it stopped`, the overview's WORK cell `clean, read 4 days ago`, and its formats `read_at`.
 Each kept file records which of the two occasions wrote it, and the instance's `last_used_at` as Incus gave it at the read.
-Every stop isx makes writes its own read, so a live read is left as the last reading only when the stop was not isx's: a host reboot, a shutdown in the guest or a plain `incus stop`.
+Every stop isx makes writes its own read, except `isx stop --force`, since an overloaded guest would not answer it.
+So a live read is left as the last reading only after a forced stop, or when the stop was not isx's: a host reboot, a shutdown in the guest or a plain `incus stop`.
 Such a reading may miss what the guest did after it: the preview says `while it ran, so it may have changed before it stopped`, the overview's cell `while it ran`, and the formats `read_at_stop: false`.
 When the instance started again after the reading, its `last_used_at` differs from the one recorded: the preview says `before its last start, so it may have changed`, the overview's cell `before its last start`, and the formats `read_before_last_start`.
 In both cases the Work tab's WORK cell ends in a warning `?`, and DONE is never `untouched`.

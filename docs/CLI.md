@@ -402,15 +402,27 @@ If another isx process is starting or stopping it, `isx start` waits for that fi
 Stop a running instance.
 
 ```shell
-isx stop <instance>
+isx stop <instance> [options]
 ```
 
+| Option | What it does |
+|--------|--------------|
+| `--force` | Stop the instance at once, without asking it to shut down. It keeps its disk, but unsaved work in its memory is lost, and in a VM also files saved moments earlier |
+
+`isx stop` asks the instance to shut down, and fails if it does not manage that in time.
+An instance that uses up the memory of the host, or of the VM on a Mac, can be too slow for it, and then `--force` still stops it.
+isx never forces a stop unless you ask.
+
+For an instance that is a VM, a forced stop is like a power cut: a file saved just before it can be gone.
+If you can still run a command in the instance, `sync` writes such files to its disk first.
+
 Stopping an instance that is already stopped succeeds, so a script can repeat it.
-A frozen instance cannot shut down, so `isx stop` refuses it with an error.
+A frozen instance cannot shut down, so `isx stop` refuses it with an error, unless you pass `--force`.
 If another isx process is starting or stopping it, `isx stop` waits for that first, for up to two minutes.
 
 Just before the stop, isx reads the instance's work for `isx overview` and the TUI's Work tab, which show it while the instance is stopped.
 That read is short, and an instance that does not answer is stopped all the same.
+With `--force`, isx skips that read, so the overview shows the last one it made while the instance ran.
 
 ## `isx exec`
 

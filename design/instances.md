@@ -963,6 +963,31 @@ A plain request that the launcher refused took about 0.5 ms on a Mac; isx's own 
 The guest announcing its readiness to the launcher would remove the pause altogether, but it needs a change in the launcher and in the appliance, with a fallback for an older one of either, to save what is left of a short pause.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
+## Stopping at once: `isx stop --force`
+
+`isx stop` asks the guest to shut down, and Incus gives up after the limit in `IncusClient.stop`.
+An instance that uses up its host's memory, or a Mac's VM's, has its own processes swapped out and may not manage that, while Incus itself still answers (#3902).
+`--force` stops it without asking the guest, so a person does not have to destroy it to get the memory back.
+It works on a frozen instance too, which cannot shut down either.
+
+**isx never decides to force a stop.**
+What the guest holds only in memory is lost, and in a VM that includes files its kernel has not written to disk yet.
+So a stop that fails names `isx stop --force <name>` and leaves the choice to the person, and so does the refusal of a frozen instance.
+`isx doctor` names the forced stop for a VM that is short of memory, since the plain one is what fails there.
+A longer limit was the alternative: it is slower, and nothing shows that the shutdown would ever finish.
+
+It takes the instance's lock as any stop does, so it waits for another isx process that holds the instance, a plain `isx stop` still under way included.
+It only tries to write the `stopping` mark, where the other stops require it (`InstanceDestroyer.forceStopIf`).
+After a shutdown that timed out, Incus keeps that stop open and refuses every config write with `Instance is busy running a "stop" operation`, but still takes a forced stop (seen with Incus 6.23).
+So a required mark would refuse `--force` exactly after the plain stop that named it.
+For the same reason the plain stop's own mark stays on the instance, and the forced stop clears it.
+Host integrations are told first, or an open herdr would start the instance again.
+The guest is not read for the overview, since an overloaded one would only spend that read's limit.
+What that gives up: the overview shows the last reading made while the instance ran, which may be older than its last work.
+
+`isx shell` into the overloading instance can still get no prompt, since the shell is one more process of a guest that is swapped out.
+Stopping it with `--force` and starting it again with `isx shell` is the way back in.
+
 ## Running one command: `isx exec`
 
 `isx exec <instance> -- <command> [args...]` (`ExecCommand`) runs one command in a running instance and waits for it.

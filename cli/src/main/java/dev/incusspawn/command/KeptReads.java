@@ -127,6 +127,16 @@ public record KeptReads(Path dir) {
     }
 
     /**
+     * Before a stop that does not read the guest: a reading kept for an earlier stop, one that
+     * failed, is no longer the one just before the stop, since the guest ran on after it. Asks
+     * nothing of the guest and never throws.
+     */
+    void beforeUnreadStop(String name, String incarnation) {
+        var answer = answer(name, incarnation);
+        if (answer != null && answer.atStop()) put(name, incarnation, answer.of(false, answer.lastUsed()));
+    }
+
+    /**
      * Moves the instance's reading to its new name, after a rename: it is the same instance, with
      * the same incarnation. Never throws; a reading that cannot be moved is only lost.
      */

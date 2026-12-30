@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.incus.InstanceName;
@@ -130,6 +131,57 @@ public final class InstanceDestroyer {
         }
         incus.configUnset(name, Metadata.PENDING_OP);
         return true;
+    }
+
+    /**
+     * {@link #stopMarkedIf} without asking the guest to shut down, for {@code isx stop --force}, which
+     * a person asks for (#3902). The mark is only tried: after a shutdown the guest did not finish,
+     * Incus keeps that stop open and refuses every config write until the instance has stopped, but
+     * still takes a forced stop. The mark that shutdown left behind is cleared once this one is done.
+     * So an instance already gone is not refused by the mark, but throws at the read. That shutdown may
+     * also end while this one is asked for, which Incus answers as a failure: stopped is what was wanted.
+     */
+    public static boolean forceStopIf(IncusClient incus, String name, Predicate<JqValue> stillWanted,
+                                      Runnable beforeStop, Runnable onFailure) {
+        incus.setPendingOperation(name, Metadata.OP_STOPPING);
+        try {
+            var instance = incus.instanceMetadataOrThrow(name);
+            if (instance == null) throw new IncusException("it no longer exists");
+            if (!stillWanted.test(instance)) {
+                incus.clearPendingOperation(name);
+                return false;
+            }
+            beforeStop.run();
+            try {
+                incus.forceStop(name);
+            } catch (RuntimeException e) {
+                if (!isStopped(incus, name)) {
+                    onFailure.run();
+                    throw e;
+                }
+            }
+        } catch (RuntimeException e) {
+            incus.clearPendingOperation(name);
+            throw e;
+        }
+        try {
+            incus.configUnset(name, Metadata.PENDING_OP);
+        } catch (RuntimeException e) {
+            // It did stop, so no failure; but isx mcp takes a marked instance for busy
+            BuildOutput.bound().warn(format("%s stopped, but isx still has it marked as stopping", line(name)),
+                    format("Run 'isx stop --force %s' again to clear the mark.", line(name)));
+        }
+        return true;
+    }
+
+    /** Whether the instance is stopped; false when it cannot be read. */
+    private static boolean isStopped(IncusClient incus, String name) {
+        try {
+            var instance = incus.instanceMetadataOrThrow(name);
+            return instance != null && "Stopped".equals(instance.path("status").asText(""));
+        } catch (RuntimeException unread) {
+            return false;
+        }
     }
 
     private static List<String> deleteMarked(IncusClient incus, InstanceName name, JqValue meta) {

@@ -10,12 +10,15 @@ import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
+import org.aesh.command.option.Option;
 
 import java.io.UncheckedIOException;
 import java.time.Duration;
+import java.util.function.Predicate;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -26,7 +29,8 @@ import static dev.incusspawn.util.TerminalText.lines;
  * suspending a workspace. As the TUI and {@code isx mcp}'s {@code stop_instance} do it: under the
  * instance's lock and its {@link Metadata#OP_STOPPING} mark, so another isx process sees the stop
  * in flight, waiting for another isx process as {@code isx start} does. One already stopped is
- * success, so a repeated suspend is harmless.
+ * success, so a repeated suspend is harmless. {@code --force} is for an instance too overloaded to
+ * shut down (#3902); isx names it when a stop fails and never decides to force one itself.
  */
 @CommandDefinition(
         name = "stop",
@@ -37,6 +41,12 @@ public class StopCommand extends BaseCommand {
 
     @Argument(completer = Completers.Instance.class, description = "Name of the instance to stop", required = true)
     String name;
+
+    @Option(name = "force", hasValue = false,
+            description = "Stop the instance at once, for one that is too overloaded to shut down: "
+                    + "it keeps its disk, but unsaved work in its memory is lost, "
+                    + "and in a VM also files saved moments earlier")
+    boolean force;
 
     @Override
     protected CommandResult doExecute() throws Exception {
@@ -65,30 +75,38 @@ public class StopCommand extends BaseCommand {
                 var incarnation = new java.util.concurrent.atomic.AtomicReference<String>("");
                 var lastUsed = new java.util.concurrent.atomic.AtomicReference<String>("");
                 var shuttingDown = new java.util.concurrent.atomic.AtomicBoolean();
+                Predicate<JqValue> wanted = instance -> {
+                    status.set(instance.path("status").asText(""));
+                    incarnation.set(instance.path("created_at").asText(""));
+                    lastUsed.set(instance.path("last_used_at").asText(""));
+                    return force ? !"Stopped".equals(status.get()) : InstanceStatus.isRunning(status.get());
+                };
+                // A tool that would start it again is told first, under the mark (#2041)
+                Runnable before = () -> {
+                    BuildOutput.stepStart(force ? "Stopping without a shutdown" : "Shutting down instance");
+                    shuttingDown.set(true);
+                    HostIntegration.stoppingAll(box, BuildOutput.bound());
+                    // An overloaded guest would only spend the read's time limit
+                    if (force) kept.get().beforeUnreadStop(name, incarnation.get());
+                    else kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
+                };
+                Runnable failed = () -> HostIntegration.stopFailedAll(incus, box, BuildOutput.bound());
                 try {
-                    stopped = InstanceDestroyer.stopMarkedIf(incus, name, instance -> {
-                        status.set(instance.path("status").asText(""));
-                        incarnation.set(instance.path("created_at").asText(""));
-                        lastUsed.set(instance.path("last_used_at").asText(""));
-                        return InstanceStatus.isRunning(status.get());
-                        // A tool that would start it again is told first, under the mark (#2041)
-                    }, () -> {
-                        BuildOutput.stepStart("Shutting down instance");
-                        shuttingDown.set(true);
-                        HostIntegration.stoppingAll(box, BuildOutput.bound());
-                        kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
-                    },
-                            () -> HostIntegration.stopFailedAll(incus, box, BuildOutput.bound()));
+                    stopped = force ? InstanceDestroyer.forceStopIf(incus, name, wanted, before, failed)
+                            : InstanceDestroyer.stopMarkedIf(incus, name, wanted, before, failed);
                 } catch (RuntimeException e) {
                     if (shuttingDown.get()) BuildOutput.stepBreak();
-                    BuildOutput.error(format("could not stop %s: %s", shown, lines(failure(e))));
+                    var why = format("could not stop %s: %s", shown, lines(failure(e)));
+                    // Named for a mark Incus refuses too, as it does after an earlier stop that timed out
+                    if (force) BuildOutput.error(why);
+                    else BuildOutput.error(why, forceAdvice(shown));
                     return CommandResult.valueOf(1);
                 }
                 if (!stopped && !"Stopped".equals(status.get())) {
                     // A frozen guest cannot shut down, and isx does not decide to force it
                     BuildOutput.error(format("%s is %s, not running, so it cannot shut down.",
                             shown, line(status.get().toLowerCase(java.util.Locale.ROOT))),
-                            TerminalText.literal("Resume it first, then stop it."));
+                            TerminalText.literal("Resume it first, then stop it."), forceAdvice(shown));
                     return CommandResult.valueOf(1);
                 }
                 if (!stopped) {
@@ -106,5 +124,10 @@ public class StopCommand extends BaseCommand {
             block.success(format("Stopped %s", shown));
             return CommandResult.SUCCESS;
         }
+    }
+
+    private static TerminalText forceAdvice(TerminalText shown) {
+        return format("'isx stop --force %s' stops it at once: it keeps its disk, but unsaved work in its memory is lost,"
+                + " and in a VM also files saved moments earlier.", shown);
     }
 }

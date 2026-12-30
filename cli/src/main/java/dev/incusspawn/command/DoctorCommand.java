@@ -1831,7 +1831,9 @@ public class DoctorCommand extends BaseCommand {
         }
         advice.add("The instances are still running, and Incus answers again when they need less memory.");
         load.largestInstances().ifPresent(advice::add);
-        advice.add("Wait, or end a build in one of them. 'isx stop <name>' stops a whole instance.");
+        advice.add("Wait, or end a build in one of them.");
+        // A plain stop waits for a shutdown that an instance swapped out may not manage (#3902)
+        advice.add("'isx stop --force <name>' stops a whole instance at once: it keeps its disk, but unsaved work in its memory is lost.");
         advice.add("Only if this does not clear: 'isx vm restart' stops every running instance.");
         return new Finding(reachable ? Status.WARN : Status.FAIL, OVERLOADED, String.join("\n", advice), null, true);
     }
