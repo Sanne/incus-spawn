@@ -395,3 +395,5 @@ The bridge runs SSH as the account that selected the profile and waits for Windo
 The TUI offers a terminal hyperlink only when Windows or the desktop can open the selected profile from the URI alone.
 The Windows CLI lists extensions and opens the folder with the same user-data directory.
 The `code` shell script can delegate both operations to the WSL extension, which can read the extensions installed in Linux.
+Setup allows 15 seconds for PowerShell to start and reads the Windows profile path from standard output so warnings stay out of it.
+Only a successful extension listing can show that Remote - SSH is missing.

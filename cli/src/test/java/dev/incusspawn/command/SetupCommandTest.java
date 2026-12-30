@@ -12,6 +12,13 @@ import static org.junit.jupiter.api.Assertions.*;
 @ExtendWith(IsolatedHome.class)
 class SetupCommandTest {
     @Test
+    void windowsProfilePathExcludesStartupWarnings() throws Exception {
+        var path = SetupCommand.output(java.time.Duration.ofSeconds(5), "sh", "-c",
+                "echo 'startup warning' >&2; echo 'C:/Users/Test User/AppData/Local'");
+        assertEquals("C:/Users/Test User/AppData/Local", path);
+    }
+
+    @Test
     void choiceSurvivesEofAndCanBeChanged() throws Exception {
         SetupCommand.configure(ScriptedPrompts.lines(""), "");
         var directory = VscodeProfile.localDirectory().toString();

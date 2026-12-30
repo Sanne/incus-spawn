@@ -14,11 +14,15 @@ import java.nio.file.Files;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.regex.Pattern;
 
 @CommandDefinition(name = "setup", description = "Choose the VS Code profile for opening instances", generateHelp = true)
 public class SetupCommand extends BaseCommand {
+    private static final Duration POWERSHELL_LIMIT = Duration.ofSeconds(15);
+    private static final Duration WSLPATH_LIMIT = Duration.ofSeconds(5);
+    private static final int PATH_OUTPUT = 64 * 1024;
     private static final Pattern DISTRO = Pattern.compile("[a-zA-Z0-9_-][a-zA-Z0-9_. -]*");
 
     private static final Pattern ACCOUNT = Pattern.compile("[a-zA-Z0-9_][a-zA-Z0-9_.-]*\\$?");
@@ -65,13 +69,13 @@ public class SetupCommand extends BaseCommand {
         if (!ACCOUNT.matcher(account).matches()) {
             throw new IOException("The Linux account name cannot be used in the Windows SSH script.");
         }
-        var appData = output("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        var appData = output(POWERSHELL_LIMIT, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                 "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Environment]::GetFolderPath('LocalApplicationData')");
-        var base = Path.of(output("wslpath", "-u", appData));
+        var base = Path.of(output(WSLPATH_LIMIT, "wslpath", "-u", appData));
         if (!base.isAbsolute() || !Files.isDirectory(base)) throw new IOException("Could not locate Windows LocalAppData.");
         var root = base.resolve(VscodeProfile.accountDirectory(distro, account));
         ensureDirectories(base, root);
-        var windowsRoot = output("wslpath", "-w", root.toString());
+        var windowsRoot = output(WSLPATH_LIMIT, "wslpath", "-w", root.toString());
         return installBridge(distro, account, root, windowsRoot);
     }
 
@@ -109,9 +113,13 @@ public class SetupCommand extends BaseCommand {
         return windowsRoot + "\\vscode";
     }
 
-    private static String output(String... args) throws IOException {
-        var outcome = Subprocess.probe(List.of(args)).run();
-        if (outcome instanceof Subprocess.Outcome.Exited exit && exit.code() == 0) {
+    static String output(Duration limit, String... args) throws IOException {
+        var outcome = Subprocess.command(List.of(args)).timeout(limit).noInput().capture(PATH_OUTPUT, 0).run();
+        if (outcome instanceof Subprocess.Outcome.TimedOut) {
+            throw new IOException(args[0] + " took longer than " + limit.toSeconds() + " seconds to locate the Windows profile.");
+        }
+        if (outcome instanceof Subprocess.Outcome.Exited exit && exit.code() == 0
+                && !exit.out().cutShort() && exit.out().stdoutBytes() <= PATH_OUTPUT) {
             var value = exit.out().stdout().forParsing().strip();
             if (!value.isEmpty()) return value;
         }

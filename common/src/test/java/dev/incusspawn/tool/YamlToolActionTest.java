@@ -33,6 +33,20 @@ class YamlToolActionTest {
     }
 
     @Test
+    void failedWindowsCliReportsTheProcessError() {
+        var failure = assertThrows(java.io.IOException.class, () -> YamlToolAction.isVscodeExtensionInstalled(
+                List.of("sh", "-c", "echo 'Code.exe: Exec format error' >&2; exit 126"), "profile", "extension"));
+        assertTrue(failure.getMessage().contains("exit code 126"));
+        assertTrue(failure.getMessage().contains("Code.exe: Exec format error"));
+    }
+
+    @Test
+    void successfulExtensionProbeReadsOnlyStandardOutput() throws Exception {
+        assertFalse(YamlToolAction.isVscodeExtensionInstalled(List.of("sh", "-c", "echo extension >&2"), "profile", "extension"));
+        assertTrue(YamlToolAction.isVscodeExtensionInstalled(List.of("sh", "-c", "echo extension"), "profile", "extension"));
+    }
+
+    @Test
     void dedicatedWslLaunchAndExtensionProbeUseTheWindowsCliWithTheSameProfile() {
         var exe = java.nio.file.Path.of("/mnt/c/Program Files/VS Code/Code.exe");
         var script = "C:\\Program Files\\VS Code\\resources\\app\\out\\cli.js";
