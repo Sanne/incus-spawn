@@ -165,7 +165,7 @@ pinned=false
 for host in github.com release-assets.githubusercontent.com objects.githubusercontent.com; do
     [ "$(getent ahostsv6 "$host" | awk 'NR==1{print $1}')" = "::" ] || continue
     grep -qE "[[:space:]]$host([[:space:]]|$)" /etc/hosts && continue
-    ipv4=$(getent ahostsv4 "$host" | awk 'NR==1{print $1}')
+    ipv4=$(getent ahostsv4 "$host" | awk 'NR==1{print $1}') || true  # getent fails when there is none
     [ -n "$ipv4" ] || continue
     echo "$ipv4 $host  # scripts/local-incus.sh, nested isx (#814)" | sudo tee -a /etc/hosts >/dev/null
     pinned=true
