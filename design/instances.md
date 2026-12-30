@@ -957,7 +957,9 @@ An unusable lock file (a home without working `fcntl` locks) degrades both sides
 Every code path that launches the VM verifies readiness within the lock scope: `start()`, `restart()`, `ensureRunningLocked()` and `resetDataDisk()` call `awaitReady()`, which polls `waitUntilReady()` and reports one `BuildOutput` step.
 A VM that already ran and does not answer goes through `recoverReachability()` instead.
 The pause between two checks (`READY_POLL_INTERVAL_MS`) is time a person can wait after the VM is ready, so it is short (#3747).
+On a Mac, a start ended within 0.1 s of Incus answering with 100 ms, which made it 61 to 374 ms shorter than with 1 s; 50 ms made it no shorter still (docs/dev/PERFORMANCE-NOTES.md "The pause between two checks for a started VM, on a Mac").
 What it gives up: a booting VM is asked more often, and each check it refuses opens connections through the launcher and can add a line to `client.log`.
+A plain request that the launcher refused took about 0.5 ms on a Mac; isx's own check was not timed (same section).
 The guest announcing its readiness to the launcher would remove the pause altogether, but it needs a change in the launcher and in the appliance, with a fallback for an older one of either, to save what is left of a short pause.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
