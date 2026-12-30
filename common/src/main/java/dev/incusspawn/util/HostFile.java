@@ -9,6 +9,7 @@ import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileSystemLoopException;
@@ -44,7 +45,8 @@ import java.util.function.BiPredicate;
  * last whether it replaces what is there ({@link Write#replace}) or is made only once
  * ({@link Write#createOnce}). The content always goes to a temporary file beside the target,
  * made with its final mode, so no reader ever sees half of it or a wider mode than the caller
- * chose.
+ * chose. Each write first deletes the copies a killed one left of the same file
+ * ({@link #removeStaleLeftovers}).
  *
  * <p>A read never takes "cannot read" for "missing": {@link #readIfPresent} answers empty only
  * when the file is absent, and {@link #isAbsent} is true only then too.
@@ -946,6 +948,11 @@ public final class HostFile {
         private Path written(Path target, Content content) throws IOException {
             var dir = target.getParent();
             if (follow) OwnDirectory.create(dir);
+            try {
+                removeStaleLeftovers(target);
+            } catch (IOException left) {
+                // Left for the next write: a crash's copy never stops this one
+            }
             var prefix = temporaryPrefix(target);
             // A file system without POSIX modes (rare under a home) has no other user to keep out
             var posix = OwnDirectory.isPosix(dir);
@@ -1062,6 +1069,8 @@ public final class HostFile {
      * modified at least {@link #STALE_COPY} ago is deleted, so a write under way elsewhere keeps
      * its copy. A {@link Write#createOnce} cut off after its link leaves a second name for the
      * file it made, which deleting the file to make a new one would leave on disk.
+     * Every write does this for its own file, as well as it can; a caller asks only when a copy that
+     * cannot go must stop it, or when it may end without writing.
      */
     public static void removeStaleLeftovers(Path file) throws IOException {
         removeLeftovers(file, STALE_COPY);
@@ -1087,6 +1096,10 @@ public final class HostFile {
                     else first.addSuppressed(e);
                 }
             }
+        } catch (DirectoryIteratorException e) {
+            // How a listing that fails part way says so: unchecked, it would end the write that swept
+            if (first != null) e.getCause().addSuppressed(first);
+            throw e.getCause();
         }
         if (first != null) throw first;
     }

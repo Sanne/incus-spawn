@@ -25,8 +25,6 @@ final class IntegrationRecord {
     static void write(Path file, String content) throws IOException {
         try {
             Files.createDirectories(file.getParent());
-            // A crash's copies: no lock serializes every writer of a record, so only old ones go
-            HostFile.removeStaleLeftovers(file);
         } catch (IOException e) {
             throw HostFile.failure("write", file, e);
         }

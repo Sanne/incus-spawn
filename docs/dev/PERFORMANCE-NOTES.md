@@ -3123,6 +3123,19 @@ Whole branches were 1397 against 1394 ms at the median on the JVM, twenty runs e
 java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostFileSync.java [dir] [samples]
 ```
 
+## Sweeping a killed write's copies at each HostFile write (issue #3650)
+
+`HostFile` lists a file's directory before it writes the file.
+`HostFile.removeStaleLeftovers`, measured on 2026-12-30 on a 32-thread x86_64 host, btrfs on NVMe, JVM, warm, the best mean of nine rounds of 500:
+
+| Entries in the directory | Per write |
+|---|---|
+| 10 | 8 µs |
+| 100 | 24 µs |
+| 1000 | 178 µs |
+
+A branch writes its SSH config and `known_hosts` beside its start, not before the shell, so neither listing is waited for in sequence.
+
 ## A branch's boot record and SSH entry beside its shell (issue #3750)
 
 After its setup answered, a branch still waited for the read and settings write that record its boot, and for the end of its SSH entry's syncs.
