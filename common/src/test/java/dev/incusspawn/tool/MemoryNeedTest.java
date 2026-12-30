@@ -116,6 +116,18 @@ class MemoryNeedTest {
         assertTrue(details.contains("estimate"), details);
     }
 
+    /** Only a detail's first line is indented, so a reason of several lines is as many details (#3904). */
+    @Test
+    void eachLineOfTheReasonIsADetailOfItsOwn() throws Exception {
+        var need = MemoryNeed.of(List.of(declared(tool(INDEXER), Map.of())), w -> fail(w));
+        var out = new RecordingOutput();
+
+        need.warnIfShort(out, "x", GIB, "1GiB", "The VM is small.\nThis Mac is small too.", false);
+
+        var details = out.events().getFirst().details();
+        assertEquals(List.of("The VM is small.", "This Mac is small too."), details.subList(1, details.size() - 1));
+    }
+
     @Test
     void enoughMemoryOrAnUnreadableSizeSaysNothing() throws Exception {
         var need = MemoryNeed.of(List.of(declared(tool(INDEXER), Map.of())), w -> fail(w));

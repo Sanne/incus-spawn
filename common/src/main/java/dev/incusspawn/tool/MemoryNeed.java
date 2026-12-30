@@ -2,7 +2,6 @@ package dev.incusspawn.tool;
 
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
-import static dev.incusspawn.util.TerminalText.lines;
 import static dev.incusspawn.util.TerminalText.literal;
 
 import dev.incusspawn.util.MemorySize;
@@ -129,7 +128,8 @@ public record MemoryNeed(long baseline, List<Part> parts) {
     /**
      * Warns on {@code out} when {@code given} bytes of memory are less than this need: names
      * {@code what} gets {@code givenShown}, the tools that ask for the most, the size to pass,
-     * and that the figure is an estimate. {@code why}, when not null, says why isx gave no more.
+     * and that the figure is an estimate. {@code why}, when not null, says why isx gave no more,
+     * each of its lines a detail of its own.
      */
     public void warnIfShort(Output out, String what, long given, String givenShown, String why) {
         warnIfShort(out, what, given, givenShown, why, true);
@@ -145,7 +145,7 @@ public record MemoryNeed(long baseline, List<Part> parts) {
         var details = new ArrayList<TerminalText>();
         details.add(format("Asking the most: %s.", line(String.join(", ", largest(3).stream()
                 .map(p -> p.tool() + " " + MemorySize.shown(p.most())).toList()))));
-        if (why != null) details.add(lines(why));
+        if (why != null) why.lines().map(TerminalText::line).forEach(details::add);
         if (memoryFlag) {
             details.add(format("Pass --memory %s to give it what they are expected to need.", line(MemorySize.wholeGib(total))));
         }
