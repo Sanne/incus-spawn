@@ -3138,7 +3138,27 @@ Seven alternating `isx branch --shell` of a template with `sshd` each, on a pseu
 
 The gain to "ready" is clear, while the difference at the prompt is within the noise of that host.
 After every one of these branches the boot was recorded and the Host block written.
-Not measured: a native build, a quiet host and macOS.
+Not measured there: a native build and a quiet host.
+
+**On a Mac, native builds.**
+Measured on 2026-12-30 on an Apple M6 with 16 GB of RAM and an idle desktop, under `isx-vm`, with the 0.6.7 appliance.
+"Before" is d418a88ef and "after" the change itself, ecabcb223, its next commit.
+Thirty `bench/trace-branch.sh` runs of each, in blocks of three, from a template with `sshd`.
+Times are from the end of the instance's setup command, as the daemon's events show it, medians with the range:
+
+| build | shell requested | shell's process started | a prompt that runs a typed line |
+|---|---|---|---|
+| before | 22 ms (17 to 30) | 36.5 ms (27 to 47) | 76.5 ms (60 to 93) |
+| beside the shell | 5 ms (3 to 9) | 25.5 ms (18 to 37) | 71.5 ms (56 to 84) |
+
+- isx asks for the shell 17 ms sooner, its process starts 11 ms sooner, and the prompt comes 5 ms sooner.
+  The prompt's ranges overlap widely, so its gain is small at best.
+- In every run before the change the boot's settings write ended before the shell was requested, and in none after it.
+- After the change the shell's request and that write run at the same time in Incus, and the process started at about the moment the write ended.
+  Whether one waits for the other was not looked into.
+- The whole branch cannot show this: it took about 0.5 s or about 1.4 s on both builds, and the difference lies in the setup command, before the part measured here.
+- isx restarts the proxy when a different build of it runs, so a run right after a switch of builds took longer still; the times above start after that.
+- On `main` (a54491b94) `ssh` connected right after a `--shell` branch was left and right after a `--format=json` one.
 
 ## Parallel ssh-proxy connections to a stopped instance (issue #3271)
 
