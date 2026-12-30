@@ -726,13 +726,16 @@ timing is kept under `--out`.
 Overloads the appliance VM's memory and times what a person needs to get out of it (#3564,
 appliance/DESIGN.md "The daemons' memory"): Incus's instance listing and the control agent's `ping`,
 at rest and overloaded, then `isx branch`, `isx exec` and `isx stop` during the overload. Two
-containers hold more than the VM's RAM and keep touching it.
+containers hold about twice the VM's RAM, in a few large processes and many small ones, and keep
+touching it. The guests need only bash and coreutils, so any built container template works.
 
 **It stalls the VM, and the kernel may kill a process of any instance in it.** Run it on a Mac whose
 instances you can lose, once per appliance to compare:
 
 ```shell
 bench/vm-overload.sh tpl-minimal
+WRITERS=100 bench/vm-overload.sh tpl-minimal       # a busy disk too: isx stop may then fail on any appliance
+SAMPLE_EVERY=0.5 bench/vm-overload.sh tpl-minimal  # more samples, but asking this often keeps Incus in memory
 ```
 
 ## The Mac's VM Out of Memory (`vm-thrash.sh`)
