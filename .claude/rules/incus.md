@@ -46,6 +46,8 @@ Incus accepts NIC ACLs only under its nftables firewall driver and with the `net
 A proxy-only branch's copy request already carries the NIC's ACL keys and the `network-mode` stamp, so a branch killed before `configureBranch` leaves a restricted copy (#2009).
 An airgapped branch's copy request likewise carries the `type: none` masks, `network-mode` and `airgap-masked` (`InstanceNetwork.masks`, #2014), so a killed one leaves a copy with no network device.
 A proxy-only branch that fails after its copy deletes the copy (`BranchFlow.removeFailedCopy`).
+A new `Metadata` key about one instance alone is unset by the copy request, and a device chosen for one instance is removed by `configureBranch` with the key beside it: Incus copies both (#3884).
+`BranchKeepsOnlyListedKeysTest` fails for a key a branch keeps that it does not list; it sees no device, so one with no key beside it is yours to remember.
 A new path that starts an instance for use goes through `prepareForStart`, or proxy-only instances from before #1137 start unrestricted, and airgapped ones start with any network device a profile gained since their branch (`AirgapGuard`, #1518).
 What counts as a way out is `IncusClient.isNetworkDevice` (masked by airgap, refused by proxy-only) and `isPassthrough` (`pci`/`usb`, refused by both); a new device type that can reach a network goes in one of them, not in a mode's own check.
 The `startInstance` IP-filtering fallback must not touch a NIC with the ACL keys (`InstanceNetwork.disableIpFiltering`).
