@@ -16,11 +16,11 @@ import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
 /** Prepare only the running instance, never its template. */
-class GuiDesktop {
+class VncDesktop {
     private final IncusClient incus;
     private final InstanceName name;
 
-    GuiDesktop(IncusClient incus, InstanceName name) {
+    VncDesktop(IncusClient incus, InstanceName name) {
         this.incus = incus;
         this.name = name;
     }
@@ -46,7 +46,7 @@ class GuiDesktop {
             if (state == State.NEEDS_DESKTOP && prompts == null) throw needTerminal();
             if (!install && (prompts == null || !BaseCommand.askYesNo(prompts,
                     format("Install %s in %s?", line(names), name), false))) {
-                throw new IOException("No packages installed. Run isx gui --install " + name.value() + " to install them.");
+                throw new IOException("No packages installed. Run isx vnc --install " + name.value() + " to install them.");
             }
             if (!BuildOutput.liveStep(format("Installing packages in %s", name), () -> install(packages))) {
                 throw new IOException("Could not install the desktop packages. Check the instance's dnf repositories.");
@@ -60,7 +60,7 @@ class GuiDesktop {
     }
 
     private IOException needTerminal() {
-        return new IOException("Run isx gui " + name.value() + " in a terminal to start a desktop and set its password.");
+        return new IOException("Run isx vnc " + name.value() + " in a terminal to start a desktop and set its password.");
     }
 
     State probe() throws IOException {
@@ -87,14 +87,14 @@ class GuiDesktop {
     void start() throws IOException {
         if (!BuildOutput.liveStep("Starting the desktop on :98", () -> GuestExec.in(incus, name.value())
                 .within(Duration.ofSeconds(20))
-                .root("systemd-run", "--quiet", "--collect", "--unit=isx-gui", "--description=isx VNC desktop",
-                        "--property=RuntimeDirectory=isx-gui", "--property=RuntimeDirectoryMode=0700",
+                .root("systemd-run", "--quiet", "--collect", "--unit=isx-vnc", "--description=isx VNC desktop",
+                        "--property=RuntimeDirectory=isx-vnc", "--property=RuntimeDirectoryMode=0700",
                         "--property=Type=notify", "--property=NotifyAccess=all", "--property=TimeoutStartSec=15s",
                         "--uid=1000", "--gid=1000", "--working-directory=" + WorkState.AGENT_HOME,
                         "--setenv=HOME=" + WorkState.AGENT_HOME, "--setenv=DISPLAY=:98",
                         "--expand-environment=no", "/usr/bin/bash", "-ec", SESSION)
                 .captureEnds().orThrow().exitCode() == 0)) {
-            throw new IOException("Could not start the desktop. Check journalctl -u isx-gui in the instance.");
+            throw new IOException("Could not start the desktop. Check journalctl -u isx-vnc in the instance.");
         }
         BuildOutput.note("Run applications with DISPLAY=:98 in the instance.");
     }
@@ -121,12 +121,12 @@ class GuiDesktop {
             # Start locked with an independent, unknown password until the host sets the viewer's.
             umask 077
             set -o pipefail
-            head -c 6 /dev/urandom | base64 | vncpasswd -f > /run/isx-gui/passwd
-            test "$(stat -c %s /run/isx-gui/passwd)" = 8
+            head -c 6 /dev/urandom | base64 | vncpasswd -f > /run/isx-vnc/passwd
+            test "$(stat -c %s /run/isx-vnc/passwd)" = 8
             coproc VNC {
                 exec Xvnc :98 -displayfd 1 -geometry 1440x900 -depth 24 -nolisten tcp -noreset \
                     -interface 127.0.0.1 -UseIPv6=0 -rfbport 5900 -SecurityTypes VncAuth \
-                    -PasswordFile /run/isx-gui/passwd -AllowOverride=desktop \
+                    -PasswordFile /run/isx-vnc/passwd -AllowOverride=desktop \
                     -SendCutText=0 -AcceptCutText=0 -SendPrimary=0 -SetPrimary=0
             }
             server=$VNC_PID

@@ -20,20 +20,20 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @Timeout(10)
-class GuiCommandTest {
+class VncCommandTest {
     private static final byte[] VERSION = "RFB 003.008\n".getBytes(StandardCharsets.US_ASCII);
     private static final InstanceName BOX = InstanceName.of("box");
 
     @Test
     void generatedPasswordOnlyGoesToClipboardOnLowercaseC() {
-        var password = GuiPassword.choose(new ScriptedPrompts(), false);
+        var password = VncPassword.choose(new ScriptedPrompts(), false);
         assertEquals(8, password.length());
         assertTrue(password.chars().allMatch(c -> c < 128 && Character.isLetterOrDigit(c)));
         var copies = new java.util.ArrayList<String>();
         var output = RecordingOutput.during(() -> {
-            GuiPassword.shortcut('x', password, copies::add);
-            GuiPassword.shortcut('c', password, copies::add);
-            GuiPassword.shortcut('c', password, ignored -> false);
+            VncPassword.shortcut('x', password, copies::add);
+            VncPassword.shortcut('c', password, copies::add);
+            VncPassword.shortcut('c', password, ignored -> false);
         });
         assertEquals(1, copies.size());
         assertTrue(password.equals(copies.getFirst()));
@@ -46,8 +46,8 @@ class GuiCommandTest {
         var prompts = new ScriptedPrompts().secret("123456789").secret("1234567!")
                 .secret("Abcd1234").secret("Abcd5678").secret("New12345").secret("New12345");
         var output = RecordingOutput.during(() -> {
-            assertEquals("New12345", GuiPassword.choose(prompts, true));
-            assertNull(GuiPassword.choose(new ScriptedPrompts(), true));
+            assertEquals("New12345", VncPassword.choose(prompts, true));
+            assertNull(VncPassword.choose(new ScriptedPrompts(), true));
         });
         assertEquals(3, output.events(RecordingOutput.Kind.WARN).size());
         assertFalse(output.lines().toString().contains("New12345"));
@@ -62,10 +62,10 @@ class GuiCommandTest {
                 JqObject.builder(1).put("status", "Running").build(),
                 JqObject.builder(2).put("status", "Running").put("config", config).build());
         RecordingOutput.during(() -> {
-            assertNull(GuiCommand.running(incus, BOX));
-            assertNull(GuiCommand.running(incus, BOX));
-            assertNull(GuiCommand.running(incus, BOX));
-            assertNotNull(GuiCommand.running(incus, BOX));
+            assertNull(VncCommand.running(incus, BOX));
+            assertNull(VncCommand.running(incus, BOX));
+            assertNull(VncCommand.running(incus, BOX));
+            assertNotNull(VncCommand.running(incus, BOX));
         });
         verify(incus, times(4)).instanceMetadataOrThrow("box");
         verifyNoMoreInteractions(incus);
@@ -87,7 +87,7 @@ class GuiCommandTest {
                     assertArrayEquals(new byte[]{2, 0, -1}, in.readNBytes(3));
                     return 0;
                 });
-        try (var listener = GuiCommand.listen()) {
+        try (var listener = VncCommand.listen()) {
             assertEquals("127.0.0.1", listener.getInetAddress().getHostAddress());
             for (int i = 0; i < 2; i++) {
                 try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
@@ -95,7 +95,7 @@ class GuiCommandTest {
                     client.setSoTimeout(2000);
                     client.getOutputStream().write(VERSION);
                     client.getOutputStream().write(new byte[]{2, 0, -1});
-                    var events = RecordingOutput.during(() -> GuiCommand.relay(incus, BOX, peer));
+                    var events = RecordingOutput.during(() -> VncCommand.relay(incus, BOX, peer));
                     assertTrue(events.events().isEmpty());
                     assertArrayEquals(VERSION, client.getInputStream().readNBytes(12));
                     assertArrayEquals(new byte[]{1, 2, -1, 0}, client.getInputStream().readNBytes(4));
@@ -109,7 +109,7 @@ class GuiCommandTest {
     @Test
     void clipboardNeverReachesTheGuestAndKeyboardEventsStillDo() throws IOException {
         for (byte[] version : new byte[][]{VERSION, SCREEN_SHARING}) {
-            try (var listener = GuiCommand.listen();
+            try (var listener = VncCommand.listen();
                  var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
                  var peer = listener.accept()) {
                 var gate = new VncHandshake(peer);
@@ -148,7 +148,7 @@ class GuiCommandTest {
 
     @Test
     void screenSharingRepliesWith33AndSendsNoSelectionByte() throws IOException {
-        try (var listener = GuiCommand.listen();
+        try (var listener = VncCommand.listen();
              var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
              var peer = listener.accept()) {
             client.setSoTimeout(2000);
@@ -170,7 +170,7 @@ class GuiCommandTest {
 
     @Test
     void screenSharingRejectsNoneAndEveryOtherFraming() throws IOException {
-        try (var listener = GuiCommand.listen()) {
+        try (var listener = VncCommand.listen()) {
             for (var invalid : new byte[][]{{0, 0, 0, 1}, {0, 0, 0, 19}, {1, 2}, {0, 0, 1, 2}}) {
                 try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
                      var peer = listener.accept()) {
@@ -191,7 +191,7 @@ class GuiCommandTest {
 
     @Test
     void viewerCannotChooseNoAuthentication() throws IOException {
-        try (var listener = GuiCommand.listen();
+        try (var listener = VncCommand.listen();
              var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
              var peer = listener.accept()) {
             var gate = new VncHandshake(peer);
@@ -208,7 +208,7 @@ class GuiCommandTest {
 
     @Test
     void rejectsOtherProtocolsAndOffersIncludingNone() throws IOException {
-        try (var listener = GuiCommand.listen()) {
+        try (var listener = VncCommand.listen()) {
             for (var invalid : new byte[][]{{'H'}, {1, 1}, {2, 2, 1}, {1, 19}}) {
                 try (var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
                      var peer = listener.accept()) {

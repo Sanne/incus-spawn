@@ -412,17 +412,18 @@ If another isx process is starting or stopping it, `isx stop` waits for that fir
 Just before the stop, isx reads the instance's work for `isx overview` and the TUI's Work tab, which show it while the instance is stopped.
 That read is short, and an instance that does not answer is stopped all the same.
 
-## `isx gui`
+## `isx vnc`
 
 Start or reconnect to a VNC desktop in a running instance (experimental).
+Unlike `isx branch --gui`, this opens a separate desktop and needs no Wayland session on the host.
 
 ```console
-isx gui my-box
+isx vnc my-box
 ```
 
 If no desktop is listening, isx starts TigerVNC on display `:98`.
 It asks before installing missing packages with dnf in this instance, leaving the template alone.
-Use `isx gui --install my-box` to approve the install without that question.
+Use `isx vnc --install my-box` to approve the install without that question.
 Airgapped and proxy-only instances must already have the packages, even with `--install`.
 
 For a template, include `tigervnc-x11-server`, `tigervnc-server-common`, `nmap-ncat`, `xkeyboard-config` and `xkbcomp`.
@@ -434,7 +435,7 @@ Press `c` in the terminal to copy the temporary password, then paste it in the v
 Clipboard history may retain it.
 
 Each interactive attachment to a desktop isx started sets a new password.
-To choose your own, run `isx gui --set-password my-box` and enter eight ASCII letters or digits twice.
+To choose your own, run `isx vnc --set-password my-box` and enter eight ASCII letters or digits twice.
 Use a password you do not use elsewhere: the instance receives it.
 
 You can also run your own server with `nc` installed in the instance.

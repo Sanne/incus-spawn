@@ -48,7 +48,8 @@ class CompletersTest {
         var offered = linux("");
         for (var name : IncusSpawn.HIDDEN_COMMANDS) assertFalse(offered.contains(name), name);
         assertFalse(offered.contains("completion"), offered.toString());
-        assertEquals(List.of("gui"), linux("g"));
+        assertEquals(List.of(), linux("g"));
+        assertEquals(List.of("vnc"), linux("vn"));
         // Still runnable: hidden from completion only.
         assertTrue(linux("completion", "").contains("pwsh"));
     }

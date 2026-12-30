@@ -961,7 +961,7 @@ What it gives up: a booting VM is asked more often, and each check it refuses op
 The guest announcing its readiness to the launcher would remove the pause altogether, but it needs a change in the launcher and in the appliance, with a fallback for an older one of either, to save what is left of a short pause.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
-## Attaching a desktop: `isx gui`
+## Attaching a desktop: `isx vnc`
 
 This experiment makes no change to the instance network or the host display.
 The cost belongs to the instance where someone asks for a desktop, not to every template or branch.
@@ -970,12 +970,12 @@ Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offe
 Only a yes or `--install` authorizes that change, and neither permits it on an airgapped or proxy-only instance.
 A second probe checks what the transaction actually provided.
 
-The system manager in the guest starts `isx-gui.service` as user 1000.
+The system manager in the guest starts `isx-vnc.service` as user 1000.
 The transient service survives closing the viewer or the host command without holding an Incus exec open past its four-hour limit.
 It ends when the instance stops and never starts at boot.
 The X server listens only on a local socket, and the VNC server disables clipboard exchange.
 
-The unit owns a private runtime directory at `/run/isx-gui`, so the last logout cannot remove the password as it could in `/dev/shm`.
+The unit owns a private runtime directory at `/run/isx-vnc`, so the last logout cannot remove the password as it could in `/dev/shm`.
 Stopping the unit removes the directory, so a later server does not inherit it.
 The service starts with a random password and the host replaces it before offering the connection.
 TigerVNC rereads the file for each connection, so a new interactive bridge replaces it atomically without ending the desktop.

@@ -16,7 +16,7 @@ import java.util.Arrays;
 import java.util.function.Predicate;
 
 /** A temporary password for a desktop that opted in by creating its private password file. */
-final class GuiPassword implements AutoCloseable {
+final class VncPassword implements AutoCloseable {
     private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final int LENGTH = 8;
     private static final int UNMANAGED = 42;
@@ -24,7 +24,7 @@ final class GuiPassword implements AutoCloseable {
     private final Thread restore;
     private volatile boolean closed;
 
-    private GuiPassword(String settings) {
+    private VncPassword(String settings) {
         this.settings = settings;
         restore = Thread.ofPlatform().unstarted(() -> TerminalMode.restore(settings));
         Runtime.getRuntime().addShutdownHook(restore);
@@ -57,24 +57,24 @@ final class GuiPassword implements AutoCloseable {
         }
     }
 
-    static GuiPassword prepare(IncusClient incus, InstanceName name, Prompts prompts, boolean explicit,
-                               GuiDesktop toStart) throws IOException {
+    static VncPassword prepare(IncusClient incus, InstanceName name, Prompts prompts, boolean explicit,
+                               VncDesktop toStart) throws IOException {
         if (prompts == null) return null;
         if (toStart == null) {
             int status = run(incus, name, CHECK, null);
             if (status == UNMANAGED && !explicit) return null;
-            if (status != 0) throw new IOException("Check the desktop's private password file in /run/isx-gui.");
+            if (status != 0) throw new IOException("Check the desktop's private password file in /run/isx-vnc.");
         }
         var clipboard = Clipboard.command();
         var settings = clipboard == null ? null : TerminalMode.settings();
-        if (!explicit && settings == null) throw new IOException("No local clipboard or keyboard. Use isx gui --set-password instead.");
+        if (!explicit && settings == null) throw new IOException("No local clipboard or keyboard. Use isx vnc --set-password instead.");
         if (explicit) BuildOutput.note("Use a separate password. The instance receives it.");
         var password = choose(prompts, explicit);
         if (password == null) throw new IOException("No VNC password entered.");
-        var keys = new GuiPassword(settings);
+        var keys = new VncPassword(settings);
         try {
             boolean canCopy = settings != null && TerminalMode.singleKey();
-            if (!canCopy && !explicit) throw new IOException("Cannot read shortcuts. Use isx gui --set-password instead.");
+            if (!canCopy && !explicit) throw new IOException("Cannot read shortcuts. Use isx vnc --set-password instead.");
             if (toStart != null) toStart.start();
             if (run(incus, name, UPDATE, password) != 0) {
                 throw new IOException("Cannot set the desktop password. Check vncpasswd in the instance.");
@@ -131,7 +131,7 @@ final class GuiPassword implements AutoCloseable {
     }
 
     private static final String CHECK = """
-            dir=/run/isx-gui
+            dir=/run/isx-vnc
             [ -e "$dir" ] || exit 42
             test ! -L "$dir" && test "$(stat -c %u:%a "$dir")" = 1000:700 || exit 1
             cd "$dir"

@@ -10,15 +10,15 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.List;
 
-import static dev.incusspawn.command.GuiDesktop.State.*;
+import static dev.incusspawn.command.VncDesktop.State.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class GuiDesktopTest {
+class VncDesktopTest {
     private static final JqObject ONLINE = JqObject.builder(0).build();
     private static final JqObject OFFLINE = JqObject.builder(1).put("config",
             JqObject.builder(1).put(Metadata.NETWORK_MODE, "AIRGAP").build()).build();
 
-    private static final class Desktop extends GuiDesktop {
+    private static final class Desktop extends VncDesktop {
         final ArrayDeque<State> states;
         List<String> installed = List.of();
 

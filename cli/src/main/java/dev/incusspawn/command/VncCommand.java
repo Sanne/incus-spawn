@@ -21,9 +21,9 @@ import java.net.Socket;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.number;
 
-@CommandDefinition(name = "gui", description = "Start or reconnect to a VNC desktop in an instance (experimental)",
+@CommandDefinition(name = "vnc", description = "Start or reconnect to a VNC desktop in an instance (experimental)",
         generateHelp = true)
-public class GuiCommand extends BaseCommand {
+public class VncCommand extends BaseCommand {
     @Argument(completer = Completers.Instance.class, description = "Running isx instance", required = true)
     String instance;
 
@@ -40,11 +40,11 @@ public class GuiCommand extends BaseCommand {
         var metadata = running(incus, name);
         if (metadata == null) return CommandResult.FAILURE;
         var prompts = Prompts.terminal();
-        if (setPassword && prompts == null) throw new IOException("Run isx gui --set-password in a terminal.");
-        var desktop = new GuiDesktop(incus, name);
+        if (setPassword && prompts == null) throw new IOException("Run isx vnc --set-password in a terminal.");
+        var desktop = new VncDesktop(incus, name);
         boolean start = desktop.needsStart(metadata, prompts, install);
         try (var listener = listen();
-             var password = GuiPassword.prepare(incus, name, prompts, setPassword, start ? desktop : null)) {
+             var password = VncPassword.prepare(incus, name, prompts, setPassword, start ? desktop : null)) {
             BuildOutput.results().println(format("vnc://127.0.0.1:%s", number(listener.getLocalPort())));
             BuildOutput.note("Open this address in Screen Sharing. Press Ctrl+C here to stop sharing the connection.");
             while (true) {
