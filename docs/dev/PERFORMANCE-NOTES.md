@@ -3333,7 +3333,8 @@ Measured 2026-12-30 with isx 0.6.7+221 (native) under `isx-vm`: an M-series Mac 
 "Before" is the v0.6.6 appliance and "after" v0.6.7, which also has a newer kernel (7.4, before it 7.3).
 Three overloads, each in two containers of `tpl-minimal` with `gawk` added, which it lacks (#3898):
 
-- **Script**: `bench/vm-overload.sh` as it is, 6 processes that hold 130% of the VM's RAM.
+- **Script**: `bench/vm-overload.sh` as it was then, 6 `awk` processes that hold 130% of the VM's RAM.
+  Since #3898 its default is modelled on the next overload, with `bash` processes in place of `awk`.
 - **Many processes**: `HOLD_MB=7800`, and 300 more processes of 38 MB each, about twice the VM's RAM in all.
 - **Many processes and writes**: the same, and 200 processes that write and `fsync` 64 MB files.
 
@@ -3352,7 +3353,26 @@ Three overloads, each in two containers of `tpl-minimal` with `gawk` added, whic
   These were separate overloads, 2 before and 3 after, with three shells in each.
 - With writes, `isx stop` failed before and after, and `isx shell` gave no prompt within 2 minutes in either: the guest itself is swapped out, which `isx-system` does not change.
 
-The memory of `isx-system` on the same VM, after:
+**The script's own load, since #3898.**
+Measured 2026-12-31 with isx 0.6.7+235 (native) on the same Mac, its VM and the same two appliances, with `tpl-minimal` as isx builds it.
+Each of the two containers held 3 processes of 1280 MB and 151 of 38 MB.
+The 60 s of timing began once all of them held their memory, 91 to 183 s after the start without writers and 166 to 245 s with them.
+`SAMPLE_EVERY` is the pause between two listings:
+
+| Load, `SAMPLE_EVERY`, runs before and after | Listing, median and slowest, before | after | `isx branch`, before | after |
+|---|---|---|---|---|
+| Default, 10 s, 4 and 3 | 1461 to 9305 ms, 4.0 to 16.4 s | 387 to 487 ms, 0.5 to 0.7 s | 5.3 to 19.4 s | 1.1 to 1.3 s |
+| Default, 0.5 s, 2 and 2 | 317 and 565 ms, 4.9 and 17.9 s | 373 and 278 ms, 0.9 and 0.7 s | 6.4 and 11.2 s | 2.2 and 1.1 s |
+| `WRITERS=100`, 10 s, 1 and 1 | 32.4 s, 46.8 s | 1087 ms, 3.3 s | 70 s | 48 s |
+
+- At rest the median listing was 28 to 31 ms in every run.
+- **Asking twice a second hides most of the difference between the medians**, probably because it keeps `incusd` in RAM, so the script asks every 10 s by default.
+  That leaves 3 to 6 listings in a run, and 2 in the run with writers before the change: compare several runs, the slowest listing and `isx branch`.
+- `isx exec` took 6 to 14 s before and 8 to 31 s after, without writers: it waits on the guest, which `isx-system` does not change.
+- `isx stop` worked in 6 of 6 runs before (9 to 28 s) and in none of 5 after, without writers (#3902).
+- No listing or ping failed, and the kernel killed no process.
+
+The memory of `isx-system` on the same VM, on v0.6.7:
 
 | State | `memory.current` | of it, anonymous | of it, file cache |
 |---|---|---|---|
