@@ -1773,8 +1773,11 @@ public class Tui {
                         : selected.name() + "'s tool actions need it running");
                 return true;
             }
-            actionsMenu.open(actions, instanceActions.buildActionContext(selected));
-            mode = Mode.ACTIONS;
+            var context = instanceActions.buildActionContext(selected);
+            openWhenRead(ActionsMenu::allowSystemVscode, allowSystemVscode -> {
+                actionsMenu.open(actions, context, allowSystemVscode);
+                mode = Mode.ACTIONS;
+            });
             return true;
         }
         return false;

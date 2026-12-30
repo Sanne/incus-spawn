@@ -3,11 +3,13 @@ package dev.incusspawn.tui;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.tool.YamlToolAction;
+import dev.incusspawn.tool.VscodeProfile;
 import dev.tamboui.style.Style;
 import dev.tamboui.text.Line;
 import dev.tamboui.text.Span;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +33,7 @@ final class ActionsMenu {
     private int actionsScrollOffset;
 
     private ActionContext actionsContext;
+    private boolean allowSystemVscode;
 
     ActionsMenu(ModalRenderer modal, TuiTheme theme) {
         this.modal = modal;
@@ -38,11 +41,21 @@ final class ActionsMenu {
     }
 
     /** Offer {@code actions} for the instance {@code context} describes, the first one selected. */
-    void open(java.util.List<ToolAction> actions, ActionContext context) {
+    void open(java.util.List<ToolAction> actions, ActionContext context, boolean allowSystemVscode) {
         actionsList = actions;
         actionsSelectedIndex = 0;
         actionsScrollOffset = 0;
         actionsContext = context;
+        this.allowSystemVscode = allowSystemVscode;
+    }
+
+    static boolean allowSystemVscode() {
+        // A terminal hyperlink opens the system profile and cannot pass --user-data-dir.
+        try {
+            return VscodeProfile.selection().orElse("").isEmpty();
+        } catch (IOException e) {
+            return false; // Enter runs the action and reports the unreadable preference.
+        }
     }
 
     /** What the actions run against; null before the menu first opens. */
@@ -84,6 +97,11 @@ final class ActionsMenu {
         return Outcome.UNHANDLED;
     }
 
+    String hyperlink(YamlToolAction action) {
+        var url = action.resolveUrl(actionsContext);
+        return YamlToolAction.isVscodeSshUrl(url) && !allowSystemVscode ? null : url;
+    }
+
     void render(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen) {
         if (actionsList == null || actionsList.isEmpty()) return;
 
@@ -96,7 +114,7 @@ final class ActionsMenu {
                     ? Style.EMPTY.bold().fg(theme.focusedLabel()).bg(modal.bg())
                     : Style.EMPTY.fg(modal.fg()).bg(modal.bg());
             if (action instanceof YamlToolAction ya && ya.isUrl()) {
-                var url = ya.resolveUrl(actionsContext);
+                var url = hyperlink(ya);
                 if (url != null && !url.isBlank()) {
                     style = style.hyperlink(url);
                 }

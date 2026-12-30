@@ -127,6 +127,26 @@ class InitAgainTranscriptsTest {
                     Files.writeString(restriction, "1\n");
                     init.runOne("podman");
                 }));
+        f.add(new Flow("18-rerun-wsl", "isx init again on WSL; select the usual VS Code profile",
+                false, true, ScriptedPrompts.lines("n", "2", ""), init -> {
+                    init.distro = "Fedora";
+                    init.runLinuxAgain(false);
+                    assertEquals("", dev.incusspawn.tool.VscodeProfile.selection().orElseThrow());
+                }));
+        f.add(new Flow("19-rerun-wsl-configured", "isx init again on WSL with the editor profile already set",
+                false, true, ScriptedPrompts.lines("n", ""), init -> {
+                    init.distro = "Fedora";
+                    dev.incusspawn.tool.VscodeProfile.select(InitTranscriptsTest.windowsProfile("Fedora"));
+                    init.runLinuxAgain(false);
+                    assertEquals(InitTranscriptsTest.windowsProfile("Fedora"), dev.incusspawn.tool.VscodeProfile.selection().orElseThrow());
+                }));
+        f.add(new Flow("20-rerun-wsl-import", "isx init after importing a WSL distribution under another name",
+                false, true, ScriptedPrompts.lines("n", "2", ""), init -> {
+                    init.distro = "Fedora-copy";
+                    dev.incusspawn.tool.VscodeProfile.select(InitTranscriptsTest.windowsProfile("Fedora"));
+                    init.runLinuxAgain(false);
+                    assertEquals("", dev.incusspawn.tool.VscodeProfile.selection().orElseThrow());
+                }));
         return f;
     }
 
@@ -151,6 +171,9 @@ class InitAgainTranscriptsTest {
             faults.addAll(TranscriptGate.faults(flow.name(), text, NEVER, null));
             var other = flow.macOs() ? "this computer" : "this Mac";
             if (text.substring(text.indexOf('\n') + 1).contains(other)) faults.add(flow.name() + ": says \"" + other + "\"");
+            if (flow.name().equals("19-rerun-wsl-configured") && text.contains("A dedicated isx profile")) {
+                faults.add(flow.name() + ": asks again for the saved profile");
+            }
             if (text.contains("⟪the run threw")) faults.add(flow.name() + ": the run threw");
         }
         Files.writeString(OUT.resolve("faults.txt"), String.join("\n", faults) + "\n");
@@ -160,6 +183,7 @@ class InitAgainTranscriptsTest {
     /** {@code flow} run from a fresh home on a host init set up before, as the terminal shows it. */
     static String transcript(Flow flow) throws Exception {
         IsolatedHome.configFile().toFile().delete();
+        Files.deleteIfExists(Environment.configDir().resolve("vscode-profile"));
         var bytes = new ByteArrayOutputStream();
         var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
         var init = new InitTranscriptsTest.Init();

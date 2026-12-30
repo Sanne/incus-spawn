@@ -230,7 +230,7 @@ public class IncusSpawn {
     @CommandDefinition(name = "isx",
             description = "Safe sandboxes for AI coding agents",
             groupCommands = {
-                InitCommand.class, BuildCommand.class, ProjectCommand.class,
+                InitCommand.class, SetupCommand.class, BuildCommand.class, ProjectCommand.class,
                 BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,
                 RunCommand.class, ListCommand.class, OverviewCommand.class,
                 DestroyCommand.class, UpdateAllCommand.class, ProxyCommand.class,
@@ -257,7 +257,7 @@ public class IncusSpawn {
     @CommandDefinition(name = "isx",
             description = "Safe sandboxes for AI coding agents",
             groupCommands = {
-                InitCommand.class, BuildCommand.class, ProjectCommand.class,
+                InitCommand.class, SetupCommand.class, BuildCommand.class, ProjectCommand.class,
                 BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,
                 RunCommand.class, ListCommand.class, OverviewCommand.class,
                 DestroyCommand.class, UpdateAllCommand.class, ProxyCommand.class,

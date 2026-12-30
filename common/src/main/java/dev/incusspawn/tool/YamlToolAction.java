@@ -21,6 +21,8 @@ public class YamlToolAction implements ToolAction {
     private static final String TYPE_COPY_TO_CLIPBOARD = "copy-to-clipboard";
     public static final String EXPAND_REPOS = "repos";
 
+    private static final String VSCODE_REMOTE = "vscode://vscode-remote/";
+
     /** How long 'code' has to open a folder before it is taken to be waiting on the window it opened. */
     private static final Duration FOLDER_OPENED = Duration.ofSeconds(5);
     /** How long 'code --list-extensions' may take, and what of its list is kept. */
@@ -164,10 +166,36 @@ public class YamlToolAction implements ToolAction {
         };
     }
 
+    public static boolean isVscodeSshUrl(String url) {
+        return url != null && url.regionMatches(true, 0, VSCODE_REMOTE, 0, VSCODE_REMOTE.length())
+                && url.startsWith("ssh-remote+", VSCODE_REMOTE.length());
+    }
+
     private ActionResult executeUrl(ActionContext context, UnaryOperator<String> ask) {
         var url = interpolate(entry.getUrl(), context);
         if (url == null || url.isBlank()) {
             return ActionResult.error("The action '" + label() + "' does not set a URL.");
+        }
+
+        String directory = "";
+        if (isVscodeSshUrl(url)) {
+            try {
+                directory = VscodeProfile.selection().orElse("");
+                if (!VscodeProfile.currentForWsl(directory, dev.incusspawn.Environment.strippedEnv("WSL_DISTRO_NAME"))) {
+                    return ActionResult.error("Run 'isx setup' to choose a VS Code profile for this WSL distribution and account.");
+                }
+            } catch (IOException e) {
+                return ActionResult.error(e.getMessage());
+            }
+        }
+        if (!directory.isEmpty()) {
+            var code = findVscodeCli();
+            if (code == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
+            if (!isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh")) {
+                return ActionResult.error("Install the Remote - SSH extension in the isx profile with 'code --user-data-dir \""
+                        + directory + "\" --install-extension ms-vscode-remote.remote-ssh'.");
+            }
+            return openVscodeFolder(code, toVscodeRemoteFolderUri(url), directory);
         }
 
         var prereq = checkUrlPrerequisites(url, ask);
@@ -208,7 +236,11 @@ public class YamlToolAction implements ToolAction {
         if (codePath == null) {
             return null;
         }
-        try (var p = Subprocess.launch(List.of(codePath, "--folder-uri", folderUri, "--disable-workspace-trust"))
+        return openVscodeFolder(codePath, folderUri, "");
+    }
+
+    private static ActionResult openVscodeFolder(String codePath, String folderUri, String directory) {
+        try (var p = Subprocess.launch(VscodeProfile.command(codePath, directory, "--folder-uri", folderUri, "--disable-workspace-trust"))
                 .noInput().discard().start()) {
             var exit = p.exitWithin(FOLDER_OPENED);
             if (exit.isPresent()) {
@@ -224,16 +256,15 @@ public class YamlToolAction implements ToolAction {
             }
             return ActionResult.ok("Opened " + folderUri);
         } catch (IOException e) {
-            return null;
+            return directory.isEmpty() ? null : ActionResult.error("Could not open the isx VS Code profile: " + e.getMessage());
         }
     }
 
     static String toVscodeRemoteFolderUri(String vscodeUrl) {
-        var prefix = "vscode://vscode-remote/";
-        if (!vscodeUrl.startsWith(prefix)) {
+        if (!vscodeUrl.regionMatches(true, 0, VSCODE_REMOTE, 0, VSCODE_REMOTE.length())) {
             return null;
         }
-        return "vscode-remote://" + vscodeUrl.substring(prefix.length());
+        return "vscode-remote://" + vscodeUrl.substring(VSCODE_REMOTE.length());
     }
 
     private ActionResult executeCommand(ActionContext context) {
@@ -319,7 +350,7 @@ public class YamlToolAction implements ToolAction {
             @Override public String cli() { return findVscodeCli(); }
             @Override public boolean installed() { return isVscodeInstalled(); }
             @Override public boolean hasExtension(String cli, String extensionId) {
-                return isVscodeExtensionInstalled(cli, extensionId);
+                return isVscodeExtensionInstalled(cli, "", extensionId);
             }
             @Override public boolean open(String url) { return dev.incusspawn.Platform.openUrl(url); }
         };
@@ -333,7 +364,7 @@ public class YamlToolAction implements ToolAction {
                     "Install it from https://code.visualstudio.com/, then try the action again.");
         }
 
-        if (codePath != null && url.contains("vscode-remote/ssh-remote")) {
+        if (codePath != null && isVscodeSshUrl(url)) {
             if (!probe.hasExtension(codePath, "ms-vscode-remote.remote-ssh")) {
                 var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed."
                         + " Install ms-vscode-remote.remote-ssh, then try the action again.");
@@ -389,9 +420,9 @@ public class YamlToolAction implements ToolAction {
         return HostPath.isOnPath(command);
     }
 
-    static boolean isVscodeExtensionInstalled(String codePath, String extensionId) {
+    static boolean isVscodeExtensionInstalled(String codePath, String directory, String extensionId) {
         // When it cannot tell, it says installed: the action is offered rather than hidden
-        var outcome = Subprocess.command(List.of(codePath, "--list-extensions"))
+        var outcome = Subprocess.command(VscodeProfile.command(codePath, directory, "--list-extensions"))
                 .timeout(EXTENSIONS_LIMIT).noInput().merged(EXTENSIONS_OUTPUT).run();
         // A list cut to its last part may have lost the extension, so that cannot tell either
         return !(outcome instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()
