@@ -33,6 +33,24 @@ public final class VscodeProfile {
         return HostFile.readStringIfPresent(Environment.configDir().resolve("vscode-profile"));
     }
 
+    /** A terminal that can ask for and save a profile. Empty means it closed before a choice. */
+    @FunctionalInterface
+    public interface Chooser {
+        Optional<String> choose(String distribution) throws IOException;
+    }
+
+    /** A missing choice defaults to the usual editor outside WSL. In WSL it needs an answer. */
+    static Optional<String> forDistribution(String distribution) throws IOException {
+        var saved = selection();
+        if (distribution.isEmpty()) return Optional.of(saved.orElse(""));
+        if (saved.isPresent() && currentForWsl(saved.get(), distribution)) return saved;
+        return Optional.empty();
+    }
+
+    public static boolean needsChoice(String distribution) throws IOException {
+        return !distribution.isEmpty() && forDistribution(distribution).isEmpty();
+    }
+
     public static void select(String directory) throws IOException {
         HostFile.at(Environment.configDir().resolve("vscode-profile")).durable().notFollowingLinks()
                 .ownerOnly().replace(directory);

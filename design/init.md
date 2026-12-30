@@ -387,10 +387,11 @@ What this gives up: a host that never runs a VM still gets one more package.
 ## VS Code on WSL
 
 Windows SSH cannot read the SSH aliases isx maintains in the WSL distribution.
-An interactive WSL init offers the same profile choice as `isx setup`.
+The first VS Code action on WSL asks which profile to use, so people who never open the editor get no extra question during host setup.
+The shell menu shares the terminal with the running guest and directs users to `isx setup` when a choice is needed.
 The dedicated profile uses a separate VS Code user-data directory, so its SSH setting applies only when isx opens an instance.
 On WSL that directory and the SSH command live under Windows LocalAppData, with one directory per Linux account in each distribution.
-A WSL import can carry a saved choice from another distribution or account, so init offers the choice again and the launcher refuses the old bridge.
+A WSL import can carry a saved choice from another distribution or account, so the next interactive launch offers the choice again.
 The bridge runs SSH as the account that selected the profile and waits for Windows to reach the forwarded port before passing the bootstrap output to VS Code.
 The TUI offers a terminal hyperlink only when Windows or the desktop can open the selected profile from the URI alone.
 The Windows CLI lists extensions and opens the folder with the same user-data directory.

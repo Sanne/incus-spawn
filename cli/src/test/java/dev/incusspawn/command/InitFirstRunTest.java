@@ -35,7 +35,6 @@ class InitFirstRunTest {
 
     /** A first run whose host, credential steps, plumbing, build and branch are the test's own. */
     static class FirstRunInit extends InitCommand {
-        @Override String wslDistribution() { return ""; }
         /** The host's switch for AppArmor's user namespace restriction: missing, whatever the computer running the test has. */
         @Override java.nio.file.Path hostFile(String path) {
             return HostSetup.USERNS_RESTRICTION.equals(path) ? java.nio.file.Path.of("/nonexistent/userns-restriction") : super.hostFile(path);

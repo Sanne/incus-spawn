@@ -132,12 +132,16 @@ public class YamlToolAction implements ToolAction {
 
     @Override
     public ActionResult execute(ActionContext context) {
-        return run(context, null);
+        return run(context, null, null);
     }
 
     @Override
     public ActionResult execute(ActionContext context, UnaryOperator<String> ask) {
-        return run(context, ask);
+        return run(context, ask, null);
+    }
+
+    public ActionResult execute(ActionContext context, UnaryOperator<String> ask, VscodeProfile.Chooser choose) {
+        return run(context, ask, choose);
     }
 
     @Override
@@ -147,18 +151,18 @@ public class YamlToolAction implements ToolAction {
             return ActionResult.error("'" + label() + "' takes over the terminal, so it cannot run from this menu."
                     + " Run it with 'isx run' or from the TUI.");
         }
-        return run(context, null);
+        return run(context, null, null);
     }
 
     /** {@code ask} shows a question and returns its answer, null at EOF; null itself when nothing may be asked. */
-    private ActionResult run(ActionContext context, UnaryOperator<String> ask) {
+    private ActionResult run(ActionContext context, UnaryOperator<String> ask, VscodeProfile.Chooser choose) {
         var type = entry.getType();
         if (type == null || type.isBlank()) {
             return ActionResult.error("The action '" + label() + "' of the tool " + toolName + " does not set a type.");
         }
 
         return switch (type) {
-            case TYPE_URL -> executeUrl(context, ask);
+            case TYPE_URL -> executeUrl(context, ask, choose);
             case TYPE_COMMAND -> executeCommand(context);
             case TYPE_SHELL -> ActionResult.error("The shell action '" + label() + "' does not set a command.");
             case TYPE_COPY_TO_CLIPBOARD -> executeCopyToClipboard(context);
@@ -171,25 +175,38 @@ public class YamlToolAction implements ToolAction {
                 && url.startsWith("ssh-remote+", VSCODE_REMOTE.length());
     }
 
-    private ActionResult executeUrl(ActionContext context, UnaryOperator<String> ask) {
+    String wslDistribution() {
+        return dev.incusspawn.Environment.strippedEnv("WSL_DISTRO_NAME");
+    }
+
+    private ActionResult executeUrl(ActionContext context, UnaryOperator<String> ask, VscodeProfile.Chooser choose) {
         var url = interpolate(entry.getUrl(), context);
         if (url == null || url.isBlank()) {
             return ActionResult.error("The action '" + label() + "' does not set a URL.");
         }
 
         String directory = "";
+        String distribution = "";
         if (isVscodeSshUrl(url)) {
+            distribution = wslDistribution();
             try {
-                directory = VscodeProfile.selection().orElse("");
-                if (!VscodeProfile.currentForWsl(directory, dev.incusspawn.Environment.strippedEnv("WSL_DISTRO_NAME"))) {
-                    return ActionResult.error("Run 'isx setup' to choose a VS Code profile for this WSL distribution and account.");
+                var saved = VscodeProfile.forDistribution(distribution);
+                if (saved.isEmpty()) {
+                    if (choose == null) return ActionResult.error("Run 'isx setup' to choose your VS Code profile, then open the instance again.");
+                    saved = choose.choose(distribution);
+                    if (saved.isEmpty()) return ActionResult.error("No VS Code profile chosen. Open the instance again to choose one.");
                 }
+                directory = saved.get();
             } catch (IOException e) {
                 return ActionResult.error(e.getMessage());
             }
         }
+        return openUrl(url, directory, distribution, ask);
+    }
+
+    ActionResult openUrl(String url, String directory, String distribution, UnaryOperator<String> ask) {
         if (!directory.isEmpty()) {
-            var wsl = !dev.incusspawn.Environment.strippedEnv("WSL_DISTRO_NAME").isEmpty();
+            var wsl = !distribution.isEmpty();
             List<String> code;
             if (wsl) {
                 try {

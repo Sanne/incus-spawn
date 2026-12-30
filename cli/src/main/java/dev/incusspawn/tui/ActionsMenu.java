@@ -49,10 +49,10 @@ final class ActionsMenu {
         this.allowSystemVscode = allowSystemVscode;
     }
 
-    static boolean allowSystemVscode() {
+    static boolean allowSystemVscode(String distro) {
         // A terminal hyperlink opens the system profile and cannot pass --user-data-dir.
         try {
-            return VscodeProfile.selection().orElse("").isEmpty();
+            return VscodeProfile.selection().map(String::isEmpty).orElse(distro.isEmpty());
         } catch (IOException e) {
             return false; // Enter runs the action and reports the unreadable preference.
         }
