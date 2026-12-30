@@ -14,9 +14,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * An in-memory Incus daemon behind an {@link IncusClient}, recording every request the client
@@ -70,6 +72,8 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** Running instances' init pids; every start gets a fresh one, as a new QEMU process would. */
     private final Map<String, Long> pids = new LinkedHashMap<>();
     private final List<String> shutdownIgnored = new ArrayList<>();
+    private final Set<String> stopStillOpen = new HashSet<>();
+    private final Set<String> stopKeptOpen = new HashSet<>();
     private final List<String> stateActions = new ArrayList<>();
     /** Dynamic DHCP leases on the bridge, by address, as another MAC holds them. */
     private final List<String> leases = new ArrayList<>();
@@ -390,7 +394,16 @@ public final class FakeIncusDaemon implements IncusTransport {
         return this;
     }
 
-    /** Have the guest ignore a graceful stop, as a wedged one does: only a forced stop works. */
+    /** Have Incus keep an earlier stop open through the next forced one, so config writes stay refused. */
+    public synchronized FakeIncusDaemon keepStopOpen(String instanceName) {
+        stopKeptOpen.add(instanceName);
+        return this;
+    }
+
+    /**
+     * Have the guest ignore a graceful stop, as a wedged one does: only a forced stop works, and until
+     * it, Incus refuses every config write, since the stop that timed out stays open (Incus 6.23, #3902).
+     */
     public synchronized FakeIncusDaemon ignoreShutdown(String instanceName) {
         shutdownIgnored.add(instanceName);
         return this;
@@ -1489,6 +1502,9 @@ public final class FakeIncusDaemon implements IncusTransport {
             instances.remove(name);
             return async();
         }
+        if (rest.isEmpty() && (method.equals("PUT") || method.equals("PATCH")) && stopStillOpen.contains(name)) {
+            return badRequest("Failed to create instance update operation: Instance is busy running a \"stop\" operation");
+        }
         if (rest.isEmpty() && (method.equals("PUT") || method.equals("PATCH")) && body != null) {
             // Incus checks the ETag before it looks at what the write carries.
             var ifMatch = headers.get("If-Match");
@@ -1573,7 +1589,14 @@ public final class FakeIncusDaemon implements IncusTransport {
             boolean force = request.path("force").asBoolean(false);
             stateActions.add(name + " " + action + (force ? " force" : ""));
             if (action.equals("start")) startHooks.forEach(Runnable::run);
-            if (action.equals("stop") && !force && shutdownIgnored.contains(name)) return badRequest();
+            if (action.equals("stop") && !force && shutdownIgnored.contains(name)) {
+                stopStillOpen.add(name);
+                return badRequest();
+            }
+            if (action.equals("stop") && !stopKeptOpen.contains(name)) stopStillOpen.remove(name);
+            if (action.equals("stop") && "Stopped".equals(instance.path("status").asText(""))) {
+                return badRequest("The instance is already stopped");
+            }
             // As Incus refuses it: a second start is how two isx processes collide on one box (#1065)
             if (action.equals("start") && InstanceStatus.isRunning(instance)) {
                 return badRequest("The instance is already running");

@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
@@ -264,7 +265,149 @@ class StartStopCommandTest {
         assertEquals("Frozen", daemon.instance("dev").path("status").asText());
         assertFalse(daemon.instance("dev").path("config").has(Metadata.PENDING_OP));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
-                "dev is frozen, not running, so it cannot shut down.", "Resume it first, then stop it.")),
+                "dev is frozen, not running, so it cannot shut down.", "Resume it first, then stop it.", FORCE_ADVICE)),
                 recorded.events(RecordingOutput.Kind.ERROR));
+    }
+
+    private static final String FORCE_ADVICE =
+            "'isx stop --force dev' stops it at once: it keeps its disk, but unsaved work in its memory is lost,"
+                    + " and in a VM also files saved moments earlier.";
+
+    /** An instance too overloaded to shut down: the stop fails, forces nothing, and names what works (#3902). */
+    @Test
+    void aStopThatFailsNamesTheForcedOneWhichThenWorks() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of()).ignoreShutdown("dev");
+        var command = new StopCommand();
+        command.name = "dev";
+        command.kept = () -> new KeptReads(dir);
+
+        var recorded = RecordingOutput.during(() -> assertEquals(1,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+
+        assertEquals(List.of("dev stop"), daemon.stateActions(), "isx never forces a stop by itself");
+        var errors = recorded.events(RecordingOutput.Kind.ERROR);
+        assertEquals(1, errors.size());
+        assertEquals(List.of(FORCE_ADVICE), errors.getFirst().details());
+
+        // Incus still refuses to mark it, and the first stop's mark could not be taken back
+        assertEquals(Metadata.OP_STOPPING, daemon.instance("dev").path("config").path(Metadata.PENDING_OP).asText());
+        var again = RecordingOutput.during(() -> assertEquals(1,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+        assertEquals(List.of(FORCE_ADVICE), again.events(RecordingOutput.Kind.ERROR).getFirst().details());
+
+        command.force = true;
+        RecordingOutput.during(() -> assertEquals(0,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+        assertEquals(List.of("dev stop", "dev stop force"), daemon.stateActions());
+        assertFalse(daemon.instance("dev").path("config").has(Metadata.PENDING_OP), "the mark left behind is cleared");
+    }
+
+    @Test
+    void aForcedStopNeedsNothingFromTheGuest() {
+        // Error is what Incus reports of an instance whose state it cannot read
+        for (var status : List.of("Running", "Frozen", "Error")) {
+            var daemon = new FakeIncusDaemon().instance("dev", "container", status, Map.of())
+                    .createdAt("dev", "2026-11-01T00:00:00Z").ignoreShutdown("dev");
+            var command = new StopCommand();
+            command.name = "dev";
+            command.force = true;
+            command.kept = () -> new KeptReads(dir);
+            var locks = new Locks();
+
+            RecordingOutput.during(() -> assertEquals(0,
+                    assertDoesNotThrow(() -> command.stop(daemon.client(), locks)).getResultValue()));
+
+            assertEquals(List.of("dev stop force"), daemon.stateActions(), status);
+            assertTrue(daemon.requests().stream().noneMatch(r -> r.contains("/exec")),
+                    "the guest is not read: it may be too overloaded to answer");
+            assertEquals("Stopped", daemon.instance("dev").path("status").asText(), status);
+            assertEquals(List.of("dev:" + Metadata.OP_STOPPING), locks.taken, "still one operation at a time");
+            assertFalse(daemon.instance("dev").path("config").has(Metadata.PENDING_OP), "the mark is cleared");
+        }
+    }
+
+    /** A stop waits for another isx process, which may be destroying the instance. */
+    @Test
+    void aForcedStopOfAnInstanceGoneMeanwhileSaysSo() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of());
+        var command = new StopCommand();
+        command.name = "dev";
+        command.force = true;
+        var locks = new InstanceLockManager() {
+            @Override
+            public Optional<LockHandle> tryAcquire(String instanceName, String operation) {
+                daemon.client().delete(instanceName, true);
+                return Optional.of(() -> { });
+            }
+
+            @Override
+            public Optional<LockHandle> acquire(String instanceName, String operation, Duration timeout, Runnable onContended) {
+                return tryAcquire(instanceName, operation);
+            }
+
+            @Override
+            public boolean isHeldByOther(String instanceName) {
+                return false;
+            }
+        };
+
+        var recorded = RecordingOutput.during(() -> assertEquals(1,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), locks)).getResultValue()));
+
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR, "could not stop dev: it no longer exists")),
+                recorded.events(RecordingOutput.Kind.ERROR));
+    }
+
+    /** The shutdown an earlier stop asked for may end just before the forced stop does. */
+    @Test
+    void aForcedStopOfAnInstanceThatJustStoppedSucceeds() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of());
+
+        assertTrue(InstanceDestroyer.forceStopIf(daemon.client(), "dev", instance -> true,
+                () -> daemon.instance("dev", "container", "Stopped", Map.of()),
+                () -> fail("nothing to undo: it stopped")));
+
+        assertEquals(List.of("dev stop force"), daemon.stateActions());
+    }
+
+    /** An earlier stop's mark that stays would leave the instance busy for isx mcp, so it is said. */
+    @Test
+    void aForcedStopThatCannotClearTheMarkSaysSo() {
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of()).ignoreShutdown("dev");
+        assertThrows(RuntimeException.class, () -> daemon.client().stop("dev"));
+
+        var recorded = RecordingOutput.during(() -> assertTrue(InstanceDestroyer.forceStopIf(daemon.client(), "dev",
+                instance -> true,
+                // The earlier shutdown ends by itself, and Incus still has it open
+                () -> daemon.instance("dev", "container", "Stopped", Map.of(Metadata.PENDING_OP, Metadata.OP_STOPPING)).keepStopOpen("dev"),
+                () -> fail("nothing to undo: it stopped"))));
+
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
+                "dev stopped, but isx still has it marked as stopping",
+                "Run 'isx stop --force dev' again to clear the mark.")),
+                recorded.events(RecordingOutput.Kind.WARN));
+    }
+
+    /** The guest ran on after the read the failed stop made, so that read is not exact any more. */
+    @Test
+    void aForcedStopDoesNotPassOffAFailedStopsReadingAsItsOwn() {
+        var created = "2026-11-01T00:00:00Z";
+        var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of())
+                .createdAt("dev", created).ignoreShutdown("dev")
+                .execOutput(WorkState.HEADER, WorkState.HEADER + "\nrepo 4 0 0 app\nend\n");
+        var command = new StopCommand();
+        command.name = "dev";
+        command.kept = () -> new KeptReads(dir);
+        RecordingOutput.during(() -> assertEquals(1,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+        assertTrue(new KeptReads(dir).get("dev", created).atStop());
+
+        command.force = true;
+        RecordingOutput.during(() -> assertEquals(0,
+                assertDoesNotThrow(() -> command.stop(daemon.client(), new Locks())).getResultValue()));
+
+        var kept = new KeptReads(dir).get("dev", created);
+        assertEquals(4, kept.work().uncommitted(), "the reading itself stays");
+        assertFalse(kept.atStop(), "the guest may have worked after it");
     }
 }
