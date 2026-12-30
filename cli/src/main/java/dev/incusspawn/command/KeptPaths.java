@@ -3,7 +3,6 @@ package dev.incusspawn.command;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.SpawnConfig;
-import dev.incusspawn.tool.VscodeProfile;
 import dev.incusspawn.util.BuildOutput;
 
 import java.io.IOException;
@@ -22,9 +21,9 @@ import java.util.List;
  * {@code isx init} offers the config directory as the place for the templates checkout, so
  * deleting that directory whole deleted work nobody had committed.
  *
- * <p>A configured search path anywhere in those directories stays, as do the legacy VS Code
- * profile and any Git checkout in the config directory. A checkout is found on disk, so a second
- * reset keeps it too. A search path that is not one is named only by the config.yaml the first reset deleted, so a later reset
+ * <p>Two rules: a configured search path anywhere in those directories, and a Git checkout in the
+ * config directory. A checkout is found on disk, so a second reset keeps it too; a search path
+ * that is not one is named only by the config.yaml the first reset deleted, so a later reset
  * deletes it, into its archive unless {@code --no-backup} (design/init.md).
  *
  * <p>The Git rule stops at the config directory because isx makes Git repositories of its own in
@@ -51,9 +50,7 @@ final class KeptPaths {
         }
         var config = Environment.configDir();
         if (dirs.contains(config) && Files.isDirectory(config, LinkOption.NOFOLLOW_LINKS)) {
-            var editor = VscodeProfile.legacyDirectory();
-            if (Files.isDirectory(editor)) found.add(new Kept(editor, "your VS Code profile"));
-            gitCheckouts(config, editor).forEach(path -> found.add(new Kept(path, GIT_CHECKOUT)));
+            gitCheckouts(config).forEach(path -> found.add(new Kept(path, GIT_CHECKOUT)));
         }
         return outermost(found);
     }
@@ -63,7 +60,7 @@ final class KeptPaths {
     }
 
     /**
-     * Whether config.yaml could be read for its search paths; when not, only the paths found on disk are kept,
+     * Whether config.yaml could be read for its search paths; when not, only the Git rule holds,
      * which the caller says before it asks.
      */
     static boolean searchPathsKnown() {
@@ -79,7 +76,7 @@ final class KeptPaths {
     static void warnIfSearchPathsUnknown(Collection<Path> dirs) {
         if (!dirs.contains(Environment.configDir()) || searchPathsKnown()) return;
         BuildOutput.warn("config.yaml could not be read, so its search paths are not known.",
-                "Search paths inside the directories being removed may be deleted.");
+                "Only Git checkouts are kept; a search path that is not one is deleted.");
     }
 
     private static List<String> searchPaths() {
@@ -111,13 +108,12 @@ final class KeptPaths {
     }
 
     /** The directories under {@code root} that hold a {@code .git}, a worktree's file included. */
-    private static List<Path> gitCheckouts(Path root, Path editor) {
+    private static List<Path> gitCheckouts(Path root) {
         var checkouts = new ArrayList<Path>();
         try {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (dir.equals(editor)) return FileVisitResult.SKIP_SUBTREE;
                     if (dir.equals(root) || !Files.exists(dir.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
                         return FileVisitResult.CONTINUE;
                     }

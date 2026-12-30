@@ -1292,7 +1292,7 @@ All subcommands accept these options:
 `isx clean config` and `isx clean all` also accept `--no-backup`.
 
 Neither deletes a Git checkout in `~/.config/incus-spawn/`, such as the templates repository `isx init` clones there.
-They also keep a directory that `searchPaths` in `config.yaml` names and any existing VS Code profile at `~/.config/incus-spawn/vscode`.
+They also keep a directory that `searchPaths` in `config.yaml` names.
 
 Before they delete anything, they write what they will delete from `~/.config/incus-spawn/` to `isx-config-backup-<date>-<time>.tar.gz` in the current directory.
 That file holds your credentials, your SSH keys and the CA key, so delete it when you no longer need it.
@@ -1324,7 +1324,7 @@ It shows what it will remove and asks first.
 Run `isx init` afterwards to set up again.
 
 It keeps what you wrote, and backs up the configuration it deletes, as `isx clean config` does.
-Git checkouts in `~/.config/incus-spawn/`, the legacy VS Code profile there and directories that `searchPaths` names stay.
+A Git checkout in `~/.config/incus-spawn/` and a directory that `searchPaths` names both stay.
 The backup is written to the current directory before anything is destroyed, and a reset that cannot write it removes nothing.
 
 Like `isx clean cache`, it refuses to run while isx builds or updates a template or downloads a file, and keeps isx's lock files.

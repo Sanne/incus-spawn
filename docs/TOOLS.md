@@ -693,7 +693,7 @@ On WSL, `isx init` also offers this choice.
 
 The dedicated profile runs SSH as your Linux user in your WSL distribution so Windows VS Code can connect to instance names.
 Press Enter on the VS Code action in the TUI to open that profile.
-If isx finds an older profile shared by a whole distribution, run `isx setup` again to choose a profile for your account.
+After importing a WSL distribution under a new name, run `isx setup` to choose its profile.
 
 ```yaml
 name: tpl-java-vscode
