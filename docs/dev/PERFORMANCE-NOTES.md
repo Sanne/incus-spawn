@@ -3551,7 +3551,26 @@ Each cell is the median and the 95th percentile of 200 requests on one kept-aliv
 
 - The whole `isx list --format=json` on the JVM went from a median of 172 ms to 158 ms, over 25 runs of each build in turn.
 - That was with eight containers running, one frozen and one stopped, and one of the running ones had no address stamp, so the new build made two requests.
-- Not measured: running or booting VMs, since the machine has no KVM, and the native binary.
+- Not measured: the native binary.
+
+**With VMs**, measured 2026-12-30 on `main` at acc160f1a, on a nested Incus 6.23 with three Fedora 45 VMs of 2 GiB each.
+The machine is itself a VM (x86_64, 8 vCPUs of an AMD Ryzen 9 9950X3D2, kernel 7.3.10).
+Each run lasted 20 s, with the kinds of request taking turns on one kept-alive connection, and made about 450 requests of each kind.
+The restart runs began right after `incus restart --force` of all three VMs.
+Each cell is the median, the 95th percentile and the maximum.
+
+| Run | `instances?recursion=1` | `instances?recursion=2` | one VM's `/state` |
+|---|---|---|---|
+| three VMs running | 2.8 ms, 3.7 ms, 5.9 ms | 27.8 ms, 34.0 ms, 48.9 ms | 13.0 ms, 16.7 ms, 26.3 ms |
+| forced restart 1 | 3.4 ms, 9.4 ms, 29.1 ms | 35.4 ms, 69.9 ms, 142.0 ms | not measured |
+| forced restart 2 | 3.4 ms, 8.4 ms, 34.2 ms | 33.2 ms, 70.2 ms, 126.8 ms | not measured |
+| forced restart 3 | 3.4 ms, 10.2 ms, 31.3 ms | 36.0 ms, 73.9 ms, 141.7 ms | not measured |
+
+- **With three VMs running, `recursion=1` takes a tenth of the time of `recursion=2`**, about 25 ms less.
+- **A booting VM did not make `recursion=2` wait for seconds**: its slowest request took 142 ms.
+- `recursion=1` is slower during a boot too: its median rose by 0.6 ms and its slowest request took 34 ms.
+  The cause was not looked for; three VMs booting on the same 8 vCPUs is a likely one.
+- The first VM's agent answered 12.4 to 13.4 s after each restart, so each restart run also holds about 7 s with that VM booted.
 
 ## Waiting for a task in the guest, against the two-second poll (issue #3745)
 
