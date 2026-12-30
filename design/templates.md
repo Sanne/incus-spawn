@@ -721,7 +721,11 @@ The upstream project ships no release binaries yet.
 Cargo builds a fixed revision with its lockfile as the instance user, not root.
 The upstream watch does not track this commit.
 Until upstream publishes releases, update the revision by hand after checking the new lockfile and testing both kinds of window in an airgapped branch.
-The build discards its private Cargo cache but keeps the Fedora build packages, since another tool may need them.
+The tool uses two DNF transactions without weak dependencies so it does not pull in optional drivers or change how other tools install packages.
+It installs the desktop first, then compares installed package names and architectures before and after adding the compiler tools.
+Ignoring versions keeps upgrades to existing packages out of the removal list.
+After discarding the private Cargo cache, it asks RPM to erase only the additions in one dependency-checked transaction.
+DNF removal could also take packages from the parent template.
 
 wldk presents one virtual monitor.
 Nesting labwc on that monitor gives dialogs and other windows a window manager, and Xwayland runs beside native Wayland clients.

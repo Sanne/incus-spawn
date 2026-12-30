@@ -2,29 +2,36 @@
 name: wldk
 description: Wayland and X11 desktop in a terminal that supports Kitty graphics
 
-packages:
-  - cargo
-  - gcc
-  - pkgconf-pkg-config
-  - libxkbcommon-devel
-  - pixman-devel
-  - labwc
-  - dbus-daemon
-  - dbus-tools
-  - foot
-  - dejavu-sans-mono-fonts
-  - xorg-x11-server-Xwayland
-  - xkbcomp
-  - xkeyboard-config
-
-run_as_user:
+run:
   - |
-    set -eu
+    set -euo pipefail
+    dnf install -y --setopt=install_weak_deps=False \
+      labwc dbus-daemon dbus-tools foot dejavu-sans-mono-fonts \
+      xorg-x11-server-Xwayland xkbcomp xkeyboard-config
+
+    # Keep everything the template and the desktop already had, even across upgrades.
+    export LC_ALL=C
+    state=$(mktemp -d)
+    trap 'rm -rf "$state"' EXIT
+    installed() { rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u; }
+    installed > "$state/before"
+    dnf install -y --setopt=install_weak_deps=False \
+      cargo gcc pkgconf-pkg-config libxkbcommon-devel pixman-devel
+    installed > "$state/after"
+    comm -13 "$state/before" "$state/after" > "$state/added"
+
+    runuser -u agentuser -- bash -e <<'BUILD'
+    cd "$HOME"
     CARGO_HOME=$(mktemp -d)
     export CARGO_HOME
     trap 'rm -rf "$CARGO_HOME"' EXIT
     cargo install --locked --root "$HOME/.local" --jobs 4 --git https://github.com/lebr0nli/wldk \
       --rev eb4baf09cf8612e76da1a87c31843a29b2480872 wldk
+    BUILD
+
+    # One checked transaction: unlike dnf remove, rpm cannot pull in other removals.
+    mapfile -t added < "$state/added"
+    if (( ${#added[@]} )); then rpm -e -- "${added[@]}"; fi
 
 files:
   - path: /usr/local/bin/wldk-desktop

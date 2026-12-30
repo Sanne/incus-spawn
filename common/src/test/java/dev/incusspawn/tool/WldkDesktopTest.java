@@ -16,6 +16,35 @@ class WldkDesktopTest {
     @TempDir Path runtime;
 
     @Test
+    void removesOnlyCompilerPackagesAddedAfterTheDesktop() {
+        var tool = assertInstanceOf(YamlToolSetup.class, new ToolDefLoader().find("wldk"));
+        var script = """
+                # Simulate the runtime and compiler transactions with GCC already installed.
+                packages=gcc.aarch64
+                dnf() {
+                    [[ " $* " == *' --setopt=install_weak_deps=False '* ]] || exit 10
+                    case " $* " in
+                        *' labwc '*) packages+=" labwc.aarch64" ;;
+                        *' cargo '*) packages+=" cargo.aarch64 rust.aarch64" ;;
+                        *) exit 11 ;;
+                    esac
+                }
+                rpm() {
+                    case "$1" in
+                        -qa) printf '%s\\n' $packages ;;
+                        -e) echo "$*" ;;
+                        *) exit 12 ;;
+                    esac
+                }
+                runuser() { [[ $2 == agentuser ]] && echo build; }
+                """ + String.join("\n", tool.toolDef().getRun());
+        var result = Subprocess.command(List.of("bash", "-c", script)).timeout(Duration.ofSeconds(10))
+                .noInput().capture(1024, 1024).run().orThrow(IllegalStateException::new);
+        assertEquals(0, result.code(), result.out().stderr().forParsing());
+        assertEquals("build\n-e -- cargo.aarch64 rust.aarch64\n", result.out().stdout().forParsing());
+    }
+
+    @Test
     void aSecondShellUsesTheWindowManagersDisplaysAndPreservesArguments() throws Exception {
         var dir = Files.createDirectories(runtime.resolve("wldk/desktop"));
         Files.writeString(dir.resolve("pid"), "123\n");

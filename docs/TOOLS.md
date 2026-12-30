@@ -833,7 +833,7 @@ The `orca` tool's `server-cache` parameter names a directory in the template tha
 ### Graphical desktop (wldk)
 
 Add `wldk` to your template's `tools` to run a desktop inside a terminal that supports Kitty graphics, such as Rex, Ghostty or kitty.
-The build compiles [wldk](https://github.com/lebr0nli/wldk) from source and leaves Cargo and GCC installed.
+The build compiles [wldk](https://github.com/lebr0nli/wldk) from source and removes only the build packages it added.
 Choose wldk to keep windows in a terminal pane, or a VNC viewer for a separate desktop window.
 
 The desktop works offline.
