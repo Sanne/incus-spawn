@@ -3,10 +3,12 @@ package dev.incusspawn.command;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /** Only pass complete, known viewer messages. Never search pixels or payloads for a type byte. */
 final class VncViewerInput extends InputStream {
+    private static final int EXTENDED_MOUSE_BUTTONS = -316;
     private final DataInputStream in;
     // VncAuth response and ClientInit precede the first framed message in both 3.3 and 3.8.
     private int prefix = 16 + 1;
@@ -57,6 +59,18 @@ final class VncViewerInput extends InputStream {
                 take(4);
                 int count = (u8(2) << 8) | u8(3);
                 take(4 + 4 * count);
+                // Do not negotiate a longer PointerEvent that we cannot safely frame.
+                var encodings = ByteBuffer.wrap(message);
+                int kept = 4;
+                for (int i = 4; i < end; i += 4) {
+                    int encoding = encodings.getInt(i);
+                    if (encoding != EXTENDED_MOUSE_BUTTONS) {
+                        encodings.putInt(kept, encoding);
+                        kept += 4;
+                    }
+                }
+                end = kept;
+                encodings.putShort(2, (short) ((kept - 4) / 4));
             }
             case 3, 150 -> take(10); // FramebufferUpdateRequest, EnableContinuousUpdates
             case 4 -> take(8); // KeyEvent

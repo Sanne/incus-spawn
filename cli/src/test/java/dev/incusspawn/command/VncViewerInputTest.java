@@ -31,6 +31,19 @@ class VncViewerInputTest {
         assertArrayEquals(expected.toByteArray(), actual.toByteArray());
     }
 
+    @Test
+    void removesExtendedMouseNegotiationWithoutLosingOtherEncodingsOrTheNextEvent() throws IOException {
+        var wire = new ByteArrayOutputStream();
+        wire.write(new byte[17]);
+        wire.write(new byte[]{2, 0, 0, 4, 0, 0, 0, 7, -1, -1, -2, -60, 0, 0, 0, 0, -1, -1, -2, -60});
+        wire.write(new byte[]{2, 0, 0, 1, -1, -1, -2, -60});
+        wire.write(new byte[]{6, 0, 0, 0, 0, 0, 0, 1, 42, 5, 1, 0, 3, 0, 4});
+        var input = new VncViewerInput(new ByteArrayInputStream(wire.toByteArray()));
+        input.skipNBytes(17);
+        assertArrayEquals(new byte[]{2, 0, 0, 2, 0, 0, 0, 7, 0, 0, 0, 0,
+                2, 0, 0, 0, 5, 1, 0, 3, 0, 4}, input.readAllBytes());
+    }
+
     private static byte[] frame(int type, int size, int... fields) {
         var bytes = new byte[size];
         Arrays.fill(bytes, (byte) 6);

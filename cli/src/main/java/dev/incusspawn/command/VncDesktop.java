@@ -116,9 +116,10 @@ class VncDesktop {
     // wait for that signal, not the lifetime of the desktop (exec has a four-hour ceiling).
     private static final String SESSION = """
             # Start locked with an independent, unknown password until the host sets the viewer's.
-            umask 077
+            notify_socket=$NOTIFY_SOCKET
+            unset NOTIFY_SOCKET
             set -o pipefail
-            head -c 6 /dev/urandom | base64 | vncpasswd -f > /run/isx-vnc/passwd
+            (umask 077; head -c 6 /dev/urandom | base64 | vncpasswd -f > /run/isx-vnc/passwd)
             test "$(stat -c %s /run/isx-vnc/passwd)" = 8
             coproc VNC {
                 exec Xvnc :98 -displayfd 1 -geometry 1440x900 -depth 24 -nolisten tcp -noreset \
@@ -129,9 +130,12 @@ class VncDesktop {
             server=$VNC_PID
             read -r display <&"${VNC[0]}"
             [[ $display == 98 ]]
-            if command -v openbox >/dev/null; then openbox & fi
-            if command -v xterm >/dev/null; then xterm & fi
-            systemd-notify --ready
+            if command -v openbox >/dev/null; then
+                if command -v xterm >/dev/null; then openbox --startup xterm & else openbox & fi
+            elif command -v xterm >/dev/null; then
+                xterm &
+            fi
+            NOTIFY_SOCKET="$notify_socket" systemd-notify --ready
             wait "$server"
             """;
 }

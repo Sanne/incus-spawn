@@ -978,6 +978,10 @@ The transient service survives closing the viewer or the host command without ho
 It ends when the instance stops and never starts at boot.
 The X server listens only on a local socket, and the VNC server disables clipboard exchange.
 
+Openbox starts xterm after it is ready to manage the first window, or the service starts xterm directly if Openbox is absent.
+Only the password writer needs a private file mask.
+Only the readiness signal gets the notify socket, so applications cannot accidentally stop the service with their own notifications.
+
 The unit owns a private runtime directory at `/run/isx-vnc`, so the last logout cannot remove the password as it could in `/dev/shm`.
 Stopping the unit removes the directory, so a later server does not inherit it.
 The service starts with a random password and the host replaces it before offering the connection.
@@ -1001,6 +1005,7 @@ A guest can still lie about authentication or send hostile viewer data.
 The viewer and server handle the password exchange, and no bytes from the relay go to the terminal.
 The host cannot rely on the server's clipboard settings: any program in the instance could replace the server.
 After the VncAuth response and ClientInit, the relay reads whole viewer messages and discards both forms of ClientCutText.
+The relay removes the extended mouse button encoding from negotiation because it cannot distinguish the longer pointer event from a new message.
 Unknown framing closes the connection rather than risking a clipboard payload crossing the boundary.
 The reverse direction carries encoded framebuffer updates, so filtering ServerCutText would require understanding each negotiated encoding.
 The viewer must still refuse clipboard writes from the guest.
