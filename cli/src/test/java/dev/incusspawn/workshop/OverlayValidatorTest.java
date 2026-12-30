@@ -1,8 +1,10 @@
 package dev.incusspawn.workshop;
 
+import dev.incusspawn.FileTrees;
 import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
 import dev.incusspawn.workshop.WorkshopManifest.Operation;
@@ -16,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -234,6 +237,42 @@ class OverlayValidatorTest {
         assertFalse(benignDelta.hasNewReach());
         assertEquals(1, benignDelta.unchanged().size());
         assertTrue(benignDelta.removed().isEmpty());
+    }
+
+    /** A search path may be the working directory's own .incus-spawn, whose templates the check words as project-local. */
+    @Test
+    void anEditOfASearchPathsTemplateInTheWorkingDirectorysProjectIsComparedAsTrusted() throws IOException {
+        var images = ImageDef.projectImagesDir().toAbsolutePath();
+        // The outermost directory this makes, or null when the project layer already exists
+        Path made = null;
+        for (var d = images; !Files.exists(d); d = d.getParent()) made = d;
+        Files.createDirectories(images);
+        var file = images.resolve("tpl-in-project.yaml");
+        try {
+            var yaml = "name: tpl-in-project\nparent: tpl-minimal\ngui: true\ncoordinator:\n  control-over: [tpl-java]\n";
+            Files.writeString(file, yaml);
+            var config = new SpawnConfig();
+            config.setSearchPaths(List.of(images.getParent().toString()));
+            var live = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+
+            var benign = reachDelta(stagedEdit("tpl-in-project", file, yaml + "description: v2\n"), live, config);
+            assertFalse(benign.hasNewReach(), () -> "only the description changed, got: " + benign);
+            assertEquals(2, benign.unchanged().size(), () -> "gui and the coordinator, got: " + benign);
+
+            var wider = reachDelta(stagedEdit("tpl-in-project", file,
+                    yaml.replace("[tpl-java]", "[tpl-java, tpl-minimal]")), live, config);
+            assertEquals(List.of("coordinator.control-over"), wider.added().stream().map(TemplateReach::field).toList());
+            assertTrue(wider.added().getFirst().detail().contains("tpl-java, tpl-minimal"), () -> wider.added().toString());
+        } finally {
+            Files.deleteIfExists(file);
+            if (made != null) FileTrees.deleteQuietly(made);
+        }
+    }
+
+    private static OverlayValidator.ReachDelta reachDelta(StagedEntry entry, Map<String, ImageDef> live, SpawnConfig config) {
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+        return OverlayValidator.validate(List.of(entry), live, config, tools, ToolDefLoader.CDI_TOOLS)
+                .forEntry(entry.id()).orElseThrow().reachDelta();
     }
 
     @Test
