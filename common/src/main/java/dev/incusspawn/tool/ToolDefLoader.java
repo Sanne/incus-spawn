@@ -65,6 +65,7 @@ public class ToolDefLoader {
             "starship.yaml",
             "tmux.yaml",
             "typesafe.yaml",
+            "vnc.yaml",
             "zmx.yaml"
     );
 
@@ -111,6 +112,13 @@ public class ToolDefLoader {
         if (setup == null) return "";
         var description = setup.description();
         return description == null ? "" : description;
+    }
+
+    /** Packages shipped with isx, never those of a file overriding the tool in a checkout. */
+    public static List<String> builtinPackages(String name) {
+        var setup = BUILTIN_SETUPS.get(name);
+        if (setup == null) throw new IllegalArgumentException("Unknown built-in YAML tool: " + name);
+        return List.copyOf(setup.packages());
     }
 
     private static Builtins loadBuiltinIndex() {

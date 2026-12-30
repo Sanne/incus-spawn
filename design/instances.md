@@ -963,6 +963,60 @@ A plain request that the launcher refused took about 0.5 ms on a Mac; isx's own 
 The guest announcing its readiness to the launcher would remove the pause altogether, but it needs a change in the launcher and in the appliance, with a fallback for an older one of either, to save what is left of a short pause.
 `startLocked()` returns a `StartResult` enum (`LAUNCHED`/`ALREADY_RUNNING`/`FAILED`) so callers can distinguish a fresh launch (needs readiness wait) from a no-op (VM was already up).
 
+## Attaching a desktop: `isx vnc`
+
+This experiment makes no change to the instance network or the host display.
+The optional `vnc` tool lets a template pay the installation cost once, before a branch loses access to package mirrors.
+It installs only packages, so a branch inherits neither a running service nor a desktop password.
+The on-demand installer reads the same package list directly from the built-in tool.
+A project can override a tool for its own build but cannot supply arguments to dnf in an unrelated instance.
+A listener on guest loopback needs only `nc`, so attaching to an existing server never installs a second desktop.
+Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offering to install packages with the guest's own dnf.
+Only a yes or `--install` authorizes that change, and neither permits it on an airgapped or proxy-only instance.
+A second probe checks what the transaction actually provided.
+
+Like `isx exec`, the command restores missing proofs for a managed instance that Incus restarted on its own.
+A failure warns without blocking the desktop, and the proxy still refuses requests without proofs.
+The probe checks listening X sockets rather than files a killed Xvnc may have left behind.
+Xvnc itself arbitrates the display lock.
+The system manager in the guest starts `isx-vnc.service` as user 1000.
+The transient service survives closing the viewer or the host command without holding an Incus exec open past its four-hour limit.
+It ends when the instance stops and never starts at boot.
+The X server listens only on a local socket, and the VNC server disables clipboard exchange.
+
+Openbox starts xterm after it is ready to manage the first window, or the service starts xterm directly if Openbox is absent.
+On a branch with host display sharing, the xterm shell clears the Wayland overrides after its startup files run so applications stay on display `:98`.
+Only the password writer needs a private file mask.
+Only the readiness signal gets the notify socket, so applications cannot accidentally stop the service with their own notifications.
+
+The unit owns a private runtime directory at `/run/isx-vnc`, so the last logout cannot remove the password as it could in `/dev/shm`.
+Stopping the unit removes the directory, so a later server does not inherit it.
+The service starts with a random password and the host replaces it before offering the connection.
+TigerVNC rereads the file for each connection, so a new interactive bridge replaces it atomically without ending the desktop.
+The bridge keeps the same password for viewer reconnects and generates a new one on the next invocation rather than storing it on the host.
+Classic VNC uses only eight bytes, so `--set-password` asks for exactly eight ASCII letters or digits without echo and never takes a value on the command line.
+Only the guest filter and, on `c`, the local clipboard command receive the password on stdin.
+The keyboard keeps signal handling so Ctrl+C can restore the terminal even while the viewer holds the relay open.
+The foreground command binds an ephemeral IPv4 loopback port and accepts one viewer at a time.
+Each connection checks for a running isx instance again and runs a fixed relay as uid and gid 1000 through the Incus exec streams.
+The destination is always the guest's own `127.0.0.1:5900`, never an address from either peer.
+The relay runs `nc` directly, as the SSH proxy does when it connects to the running server.
+On Fedora, Ncat closes its write side when the viewer disconnects, so TigerVNC ends the connection and the relay exits without a shell or interpreter.
+
+Loopback excludes remote clients, not other local users.
+The host checks the RFB version and password authentication on the connection it forwards, so a separate probe cannot approve a different server.
+A viewer that accepts the server's 3.8 banner must choose VncAuth from a list containing only that type.
+Screen Sharing can reply with 3.3 instead.
+In that framing the server selects VncAuth with a single four byte integer in network order, and the viewer sends no selection byte.
+A guest can still lie about authentication or send hostile viewer data.
+The viewer and server handle the password exchange, and no bytes from the relay go to the terminal.
+The host cannot rely on the server's clipboard settings: any program in the instance could replace the server.
+After the VncAuth response and ClientInit, the relay reads whole viewer messages and discards both forms of ClientCutText.
+The relay removes the extended mouse button encoding from negotiation because it cannot distinguish the longer pointer event from a new message.
+Unknown framing closes the connection rather than risking a clipboard payload crossing the boundary.
+The reverse direction carries encoded framebuffer updates, so filtering ServerCutText would require understanding each negotiated encoding.
+The viewer must still refuse clipboard writes from the guest.
+
 ## Running one command: `isx exec`
 
 `isx exec <instance> -- <command> [args...]` (`ExecCommand`) runs one command in a running instance and waits for it.

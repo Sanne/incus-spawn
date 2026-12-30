@@ -34,6 +34,7 @@ The last column links to what each one sets up in an instance.
 | `agent-cli-tools` | `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`, which `antigravity` installs with it | [Command line tools](#command-line-tools-for-agents-agent-cli-tools) |
 | `perf` | Linux perf tools and tracing utilities for performance analysis | [Performance analysis](#performance-analysis-perf) |
 | `sshd` | OpenSSH server for remote access | [SSH access](#ssh-access-sshd) |
+| `vnc` | TigerVNC desktop with Openbox and xterm for isx vnc | [VNC desktop](#vnc-desktop) |
 | `idea-backend` | JetBrains IntelliJ IDEA Remote Development backend | [IntelliJ](#jetbrains-intellij-gateway) |
 | `vscode-remote` | VS Code Remote Development via SSH | [VS Code](#vs-code-remote-ssh) |
 | `starship` | Starship cross-shell prompt with an isx indicator | [Shell prompt](#shell-prompt-starship) |
@@ -948,6 +949,19 @@ The `starship` tool installs the [Starship](https://starship.rs) prompt for the 
 The prompt starts with the instance's name in brackets, so you can tell an instance's shell from your host's.
 After it come the directory, the Git branch and status, and the time a long command took.
 Its configuration is `~/.config/starship.toml` in the instance.
+
+### VNC desktop
+
+Add `vnc` to a template to use [`isx vnc`](CLI.md#isx-vnc) without installing packages in each instance.
+This works for airgapped and proxy-only branches.
+
+```yaml
+tools: [vnc]
+```
+
+The tool installs TigerVNC, Openbox, xterm and the relay and keyboard tools.
+It neither starts a desktop nor sets a password.
+Run `isx vnc` on a running instance when you want the desktop.
 
 ### SSH access (sshd)
 

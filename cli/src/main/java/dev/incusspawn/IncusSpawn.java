@@ -231,7 +231,7 @@ public class IncusSpawn {
             description = "Safe sandboxes for AI coding agents",
             groupCommands = {
                 InitCommand.class, BuildCommand.class, ProjectCommand.class,
-                BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,
+                BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, VncCommand.class, PurposeCommand.class,
                 RunCommand.class, ListCommand.class, OverviewCommand.class,
                 DestroyCommand.class, UpdateAllCommand.class, ProxyCommand.class,
                 CleanCommand.class, ResetCommand.class, CompletionCommand.class, TemplatesCommand.class,
@@ -258,7 +258,7 @@ public class IncusSpawn {
             description = "Safe sandboxes for AI coding agents",
             groupCommands = {
                 InitCommand.class, BuildCommand.class, ProjectCommand.class,
-                BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,
+                BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, VncCommand.class, PurposeCommand.class,
                 RunCommand.class, ListCommand.class, OverviewCommand.class,
                 DestroyCommand.class, UpdateAllCommand.class, ProxyCommand.class,
                 CleanCommand.class, ResetCommand.class, CompletionCommand.class, TemplatesCommand.class,

@@ -140,6 +140,22 @@ class ToolDefLoaderTest {
     }
 
     @Test
+    void projectOverrideCannotChangeTheOnDemandVncInstall(@TempDir Path project) throws Exception {
+        Files.writeString(project.resolve("vnc.yaml"), """
+                name: vnc
+                description: Local desktop
+                packages: [project-package]
+                """);
+        var loader = new ToolDefLoader();
+        loader.setProjectToolsDir(project);
+        assertEquals(List.of("project-package"), loader.find("vnc").packages());
+        var shipped = ToolDefLoader.builtinPackages("vnc");
+        assertFalse(shipped.contains("project-package"));
+        assertTrue(shipped.containsAll(List.of("tigervnc-x11-server", "tigervnc-server-common", "nmap-ncat",
+                "xkeyboard-config", "xkbcomp", "openbox", "xterm")));
+    }
+
+    @Test
     void userDefinedToolOverridesBuiltin(@TempDir Path tempDir) throws Exception {
         // Create a user-defined podman.yaml that overrides the built-in
         var userYaml = """

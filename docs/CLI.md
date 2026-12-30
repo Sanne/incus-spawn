@@ -412,6 +412,48 @@ If another isx process is starting or stopping it, `isx stop` waits for that fir
 Just before the stop, isx reads the instance's work for `isx overview` and the TUI's Work tab, which show it while the instance is stopped.
 That read is short, and an instance that does not answer is stopped all the same.
 
+## `isx vnc`
+
+Start or reconnect to a VNC desktop in a running instance (experimental).
+Unlike `isx branch --gui`, this opens a separate desktop and needs no Wayland session on the host.
+
+```console
+isx vnc my-box
+```
+
+If no desktop is listening, isx starts TigerVNC on display `:98`.
+It asks before installing missing packages with dnf in this instance, leaving the template alone.
+Use `isx vnc --install my-box` to approve the install without that question.
+To install the packages at build time instead, add the [`vnc` tool](TOOLS.md#vnc-desktop) to the template.
+
+Airgapped and proxy-only instances must already have the packages, even with `--install`.
+You can start an application from another shell in the instance with `DISPLAY=:98`.
+
+On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
+Press `c` in the terminal to copy the temporary password, then paste it in the viewer.
+Clipboard history may retain it.
+
+Each interactive attachment to a desktop isx started sets a new password.
+To choose your own, run `isx vnc --set-password my-box` and enter eight ASCII letters or digits twice.
+Use a password you do not use elsewhere: the instance receives it.
+
+You can also run your own server with `nc` installed in the instance.
+Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
+The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
+Use your existing password for a server you start yourself.
+
+Without a terminal, isx only connects to an existing desktop and refuses `--set-password`.
+You can reconnect at the same address after you close the viewer.
+Press Ctrl+C in the terminal to close the connection and stop listening, leaving the desktop running.
+
+Other local users can reach the listener while it runs.
+After several wrong passwords, TigerVNC can temporarily block all viewers because they share one address.
+
+isx drops clipboard messages from the viewer and disconnects on unknown viewer messages.
+Turn off clipboard sharing in the viewer too: a server in the instance could still change your clipboard.
+Use a trusted viewer and desktop.
+The command checks the authentication offer, but only the server checks the password.
+
 ## `isx exec`
 
 Run a command in a running instance and wait for it to finish.

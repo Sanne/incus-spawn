@@ -78,7 +78,7 @@ final class SetupTokenCapture {
     static Run run(Function<OutputStream, Subprocess.Ready> relayed, boolean keyboard, OutputStream screen)
             throws IOException, InterruptedException {
         // script sets the keyboard's terminal raw; BSD's may die on SIGTERM without restoring it
-        var terminal = keyboard ? sttySettings() : null;
+        var terminal = keyboard ? TerminalMode.settings() : null;
         var model = new Screen();
         var outcome = relayed.apply(new OutputStream() {
             @Override
@@ -97,44 +97,24 @@ final class SetupTokenCapture {
             return switch (outcome) {
                 case Subprocess.Outcome.Exited exited -> {
                     // A script killed from outside (SIGTERM, SIGHUP) may not have restored the terminal
-                    if (exited.code() != 0) restore(terminal);
+                    if (exited.code() != 0) TerminalMode.restore(terminal);
                     yield new Run(exited.code(), model.tokens(), model.drew());
                 }
                 case Subprocess.Outcome.TimedOut t -> {
-                    restore(terminal);
+                    TerminalMode.restore(terminal);
                     yield new Run(null, model.tokens(), model.drew());
                 }
                 case Subprocess.Outcome.FailedToStart f -> throw f.cause();
                 // Never leave script holding the terminal raw while isx goes on to prompt
                 case Subprocess.Outcome.Cancelled _, Subprocess.Outcome.Interrupted _ -> {
                     Thread.interrupted();
-                    restore(terminal);
+                    TerminalMode.restore(terminal);
                     throw new InterruptedException("'claude setup-token' was interrupted");
                 }
             };
         } finally {
             model.clear();
         }
-    }
-
-    /** How long {@code stty} may take to read or set the keyboard's terminal: it answers at once, or never will. */
-    private static final Duration STTY_LIMIT = Duration.ofSeconds(2);
-
-    /** Gives the keyboard's terminal back the settings {@code stty -g} read before the run, when it read them. */
-    private static void restore(String terminal) {
-        if (terminal == null) return;
-        // Without stty, or if it fails, the person's terminal needs a reset by hand
-        Subprocess.interactive(List.of("stty", terminal)).timeout(STTY_LIMIT).keyboard().discard().run();
-    }
-
-    /** The keyboard's terminal settings as {@code stty -g} prints them, or null when they do not read. */
-    private static String sttySettings() {
-        var outcome = Subprocess.interactive(List.of("stty", "-g")).timeout(STTY_LIMIT).keyboard().capture(4096, 0).run();
-        if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0) return null;
-        var settings = exited.out().stdout().forParsing().strip();
-        // Only what stty -g writes: colon-separated hex and the like, never an option
-        return !settings.isEmpty() && settings.chars().allMatch(c -> c == ':' || c == '=' || Character.isLetterOrDigit(c))
-                && !settings.startsWith("-") ? settings : null;
     }
 
     /**
