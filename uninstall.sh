@@ -429,9 +429,9 @@ done
 # INSTALL_DIR), or a legacy copy when the formula is no longer installed.
 # install.sh reverts its own links by the same rule: keep the two in sync.
 BREW_FORMULA="incus-spawn"   # formula name differs from the binary name (isx)
-if command -v brew >/dev/null 2>&1; then
-    BREW_PREFIX="$(brew --prefix)"
-    BREW_BIN="$BREW_PREFIX/bin"
+# A brew that cannot name its prefix skips this part: the rest is still to be removed.
+if command -v brew >/dev/null 2>&1 \
+    && BREW_PREFIX="$(brew --prefix)" && BREW_BIN="$BREW_PREFIX/bin"; then
     if [ "$INSTALL_DIR" != "$BREW_BIN" ]; then
         # The linked keg, relative to the prefix's opt/ and so to its bin/ too.
         # The tap's incus-spawn-dev installs the same binaries, and the two conflict:
@@ -495,6 +495,9 @@ if command -v brew >/dev/null 2>&1; then
             echo "  It stops at any link outside Homebrew still in its way; 'brew link --overwrite $UNLINKED' replaces those too, another user's included." >&2
         fi
     fi
+elif command -v brew >/dev/null 2>&1; then
+    echo "Warning: 'brew --prefix' failed, so Homebrew's bin directory was not checked for links to the removed isx." >&2
+    echo "  Once brew works, run this uninstall again to remove any that an earlier install.sh made." >&2
 fi
 
 if $BINARIES_ONLY; then
