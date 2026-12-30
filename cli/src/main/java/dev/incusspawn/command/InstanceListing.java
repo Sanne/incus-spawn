@@ -79,6 +79,8 @@ public final class InstanceListing {
                 var type = configVal(config, Metadata.TYPE, "");
                 // Only show instances managed by incus-spawn (have any metadata)
                 if (type.isEmpty() && parent.isEmpty() && created.isEmpty()) continue;
+                // Never for a template: its stamp is its build time, which staleness compares
+                if (Metadata.TYPE_CLONE.equals(type)) created = Metadata.createdOr(created, node.pathText("created_at", ""));
 
                 var expandedDevices = node.getField("expanded_devices");
                 var rootSize = expandedDevices.getField("root").pathText("size", "");

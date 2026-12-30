@@ -39,6 +39,24 @@ class InterruptedBranchTest {
                 "the template keeps its own");
     }
 
+    /** #3894: a listing would show the source's age and parent as the branch's, for good if isx is killed here. */
+    @Test
+    void aCopyNeverCarriesItsSourcesAgeOrParent() {
+        var daemon = new FakeIncusDaemon()
+                .container("tpl-dev", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PARENT, "tpl-minimal",
+                        Metadata.CREATED, "2026-11-25T09:00:00"))
+                .refuseWritesContaining("limits.memory");
+        var request = new BranchFlow.Request("tpl-dev", "dev-1", false, false, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), false, Map.of());
+
+        assertThrows(RuntimeException.class,
+                () -> BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of())));
+
+        var config = daemon.instance("dev-1").path("config");
+        assertFalse(config.has(Metadata.CREATED), config.toString());
+        assertEquals("tpl-dev", config.path(Metadata.PARENT).asText());
+    }
+
     /** #3603: the caller may delete the instance from its callback on, and nothing touches it once the callback throws. */
     @Test
     void theCopiedCallbackRunsBeforeAnyWriteOrStartAndItsThrowEndsTheBranch() {

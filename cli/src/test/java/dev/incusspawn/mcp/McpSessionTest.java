@@ -288,6 +288,16 @@ class McpSessionTest {
         assertFalse(backend.instances.get(name).containsKey(Metadata.MCP_ORPHANED));
     }
 
+    /** #3894: a copy its session never configured has no stamp of its own, and is not as new as its adoption. */
+    @Test
+    void anAdoptedInstanceWithoutACreatedStampIsAsOldAsIncusSays() {
+        other("mcp-dev-cut-off", DEAD, "alice");
+        backend.instances.get("mcp-dev-cut-off").remove(Metadata.CREATED);
+        backend.createdAt.put("mcp-dev-cut-off", "2026-10-06T08:00:00Z");
+        assertEquals(java.time.Instant.parse("2026-10-06T08:00:00Z"),
+                session(3).adopt("mcp-dev-cut-off", false).instance().created());
+    }
+
     @Test
     void anOrphanIsAdoptedWithItsPurpose() {
         other("mcp-dev-870-impl-abcde", DEAD, "alice", Metadata.MCP_PURPOSE, "#870 implement",

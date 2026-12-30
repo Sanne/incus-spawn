@@ -814,10 +814,11 @@ public final class BranchFlow {
                 if (Metadata.isOwnershipKey(key)) copyConfig.putIfAbsent(key, "");
             });
         }
-        // A keyed MCP create can use the creation stamp once configured, even if it has no IP.
-        if (copyConfig.containsKey(Metadata.MCP_IDEMPOTENCY_KEY)) {
-            copyConfig.put(Metadata.CREATED, "");
-        }
+        // Nor its source's parent and age (#3894), which it would show until configureBranch, and for
+        // good if isx is killed first. No time of its own yet: an empty stamp is how isx mcp knows an
+        // airgapped copy nobody configured, and a listing shows Incus's time meanwhile (Metadata.createdOr)
+        copyConfig.put(Metadata.PARENT, source.value());
+        copyConfig.put(Metadata.CREATED, "");
         // A proxy-only copy is restricted from the copy request on (#2009): a branch killed before
         // configureBranch runs no cleanup, and its copy must not then start with full network,
         // whether isx starts it (the stamp, which ProxyOnlyAcl.enforce reads) or Incus does (the ACL)

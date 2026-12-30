@@ -242,6 +242,28 @@ class ListCommandOutputTest {
         assertTrue(createdAt == null || createdAt.isNull());
     }
 
+    /** #3894: a branch cut off before it was configured has no stamp of its own; a template's is its build time. */
+    @Test
+    void aBranchWithoutACreatedStampShowsWhenIncusMadeIt() {
+        var made = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusHours(3).minusSeconds(5);
+        var daemon = new FakeIncusDaemon()
+                .container("cut-off", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-java"))
+                .container("tpl-java", Map.of(Metadata.TYPE, Metadata.TYPE_BASE))
+                .createdAt("cut-off", made.toString()).createdAt("tpl-java", made.toString());
+
+        var table = list(cmd("table"), daemon);
+        assertTrue(table.contains("3h ago"), table);
+        // The command reads a stamp in the zone it is given, which here is not the one stamps are written in
+        var shown = made.atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime()
+                .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).atZone(ZONE)
+                .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        var json = list(cmd("json"), daemon);
+        assertTrue(json.contains(shown), json);
+        var template = InstanceListing.collectEntries(daemon.client().listJsonConfig()).stream()
+                .filter(e -> e.name().equals("tpl-java")).findFirst().orElseThrow();
+        assertEquals("", template.created());
+    }
+
     @Test
     void tableKeepsTheHumanListing() {
         var table = list(cmd(null));
