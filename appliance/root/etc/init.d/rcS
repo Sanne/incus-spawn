@@ -177,9 +177,9 @@ while [ ! -f /run/lxcfs.pid ]; do
 done
 
 #-- Incus daemon --#
-# With the usual OOM score, not this script's: "incus exec" gives a container's processes incusd's
-# own, and a build the OOM killer may not take would leave it nothing to kill.
-( echo 0 > /proc/self/oom_score_adj; exec incusd ) &
+# It keeps this script's OOM score: isx's patch to it (appliance/incus/0029) gives what runs in the
+# containers the usual one. A stock incusd here would leave the OOM killer no build to end.
+incusd &
 echo "incus-spawn: incusd started ($(ts)s)"
 
 #-- First-boot initialization (bridge, storage pool, iptables) --#

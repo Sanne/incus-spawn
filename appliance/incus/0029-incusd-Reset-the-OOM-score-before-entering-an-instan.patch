@@ -1,0 +1,59 @@
+Not a backport: isx's own change, for the appliance (Sanne/incus-spawn#3565). rcS gives incusd an OOM
+score of -1000, so that the kernel, which ends a process when the VM runs out of memory, never takes
+Incus. Without this patch every process of "incus exec" would inherit that score, and with it every
+isx shell, build step and agent, and the kernel could end none of them. Remove this file once
+INCUS_VERSION is a release that resets the score itself.
+
+From 1275f484e5a1388ca18769c369e5fa7093463a01 Mon Sep 17 00:00:00 2001
+From: Sanne's AI assistant <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 08:55:59 +0000
+Subject: [PATCH] incusd: Reset the OOM score before entering an instance
+
+A process started by "incus exec" inherits the daemon's oom_score_adj, and so
+does whatever a container's init starts before the daemon resets the score of
+init itself. With incusd started at -1000, so that the OOM killer never takes
+it, the killer could then take none of those processes either.
+
+Reset the score in forklxc and forkexec, before they start anything in the
+instance. The container's monitor starts from forklxc too, and keeps 0.
+
+Signed-off-by: Sanne's AI assistant <noreply@anthropic.com>
+---
+ cmd/incusd/main_nsexec.go | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/cmd/incusd/main_nsexec.go b/cmd/incusd/main_nsexec.go
+index 0bc4d22..b1a2042 100644
+--- a/cmd/incusd/main_nsexec.go
++++ b/cmd/incusd/main_nsexec.go
+@@ -311,6 +311,17 @@ int mount_detach_idmap(const char *path, int fd_userns)
+ 	return move_fd(fd_tree);
+ }
+ 
++// The processes forklxc and forkexec start in an instance inherit the OOM score, which must not be the daemon's:
++// one that spares the daemon would leave the OOM killer nothing to take in the instances.
++static void reset_oom_score_adj(void)
++{
++	__do_close int fd = -EBADF;
++
++	fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
++	if (fd < 0 || write_nointr(fd, "0", 1) != 1)
++		fprintf(stderr, "Failed to reset the OOM score: %s\n", strerror(errno));
++}
++
+ __attribute__((constructor)) void init(void) {
+ 	__do_free char *cmdline = NULL;
+ 	int ret;
+@@ -332,6 +343,9 @@ __attribute__((constructor)) void init(void) {
+ 		return;
+ 	}
+ 
++	if (strcmp(cmdline_cur, "forklxc") == 0 || strcmp(cmdline_cur, "forkexec") == 0)
++		reset_oom_score_adj();
++
+ 	// Intercepts some subcommands
+ 	if (strcmp(cmdline_cur, "forkexec") == 0)
+ 		forkexec();
+-- 
+2.98.0
+
