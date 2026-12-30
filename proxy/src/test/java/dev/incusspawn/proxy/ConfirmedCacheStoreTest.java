@@ -109,6 +109,25 @@ class ConfirmedCacheStoreTest {
         assertTrue(Files.exists(temp));
     }
 
+    /**
+     * What a proxy killed while it wrote a copy's head or {@code current} left beside the copy goes
+     * with a later eviction, though the object keeps its copy (#3650); a commit under way keeps its own.
+     */
+    @Test
+    void aTemporaryFileAKilledProxyLeftIsEvictedBesideTheCopyItKeeps() throws Exception {
+        var object = ConfirmedCacheStore.objectDir("h.example.com", "/blob", null);
+        store(object, "\"a\"", "bytes");
+        var left = Files.writeString(object.resolve("write-1.tmp"), "cut off");
+        Files.setLastModifiedTime(left, FileTime.from(Instant.now().minusSeconds(7200)));
+        var underWay = Files.writeString(object.resolve("write-2.tmp"), "being written");
+
+        ConfirmedCacheStore.evict(1000);
+
+        assertFalse(Files.exists(left), "the killed proxy's file is still there");
+        assertTrue(Files.exists(underWay));
+        assertNotNull(ConfirmedCacheStore.current(object));
+    }
+
     @Test
     void theLeastRecentlyServedCopiesAreEvictedFirst() throws Exception {
         var old = store(ConfirmedCacheStore.objectDir("h.example.com", "/old", null), "\"a\"", "x".repeat(100));
