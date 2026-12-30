@@ -414,31 +414,35 @@ That read is short, and an instance that does not answer is stopped all the same
 
 ## `isx gui`
 
-Connect to a desktop you already run inside an isx instance (experimental).
+Start or reconnect to a VNC desktop in a running instance (experimental).
 
 ```console
 isx gui my-box
 ```
 
-First set up TigerVNC in the running instance with a separate VNC password.
-Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
-The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
-The instance needs `nc` (the `nmap-ncat` package on Fedora).
+If no desktop is listening, isx starts TigerVNC on display `:98`.
+It asks before installing missing packages with dnf in this instance, leaving the template alone.
+Use `isx gui --install my-box` to approve the install without that question.
+An airgapped instance must already have the packages, even with `--install`.
+
+For a template, include `tigervnc-x11-server`, `tigervnc-server-common`, `nmap-ncat`, `xkeyboard-config` and `xkbcomp`.
+The on-demand install also includes Openbox and xterm.
+Without them you can start an application from another shell in the instance with `DISPLAY=:98`.
 
 On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
-Enter the desktop password in the viewer.
-
-To let isx set temporary passwords, run TigerVNC as user 1000 with `-PasswordFile /dev/shm/isx-gui-1000/passwd` and install `vncpasswd` in the instance.
-Create that directory with mode `700` and the initial password file with mode `600` as that user.
-Without that directory, isx leaves the desktop password alone.
-
-With that setup, each `isx gui my-box` in a terminal sets a new password.
-Press `c` in the terminal to copy it, then paste it in the viewer.
+Press `c` in the terminal to copy the temporary password, then paste it in the viewer.
 Clipboard history may retain it.
-To choose your own instead, run `isx gui --set-password my-box` and enter eight ASCII letters or digits twice.
-Use a password you do not use elsewhere: the instance receives it.
-Without a terminal, isx only connects with the existing password and refuses `--set-password`.
 
+Each interactive attachment to a desktop isx started sets a new password.
+To choose your own, run `isx gui --set-password my-box` and enter eight ASCII letters or digits twice.
+Use a password you do not use elsewhere: the instance receives it.
+
+You can also run your own server with `nc` installed in the instance.
+Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
+The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
+Use your existing password unless you opted into isx password management with `-PasswordFile /dev/shm/isx-gui-1000/passwd`.
+
+Without a terminal, isx only connects to an existing desktop and refuses `--set-password`.
 You can reconnect at the same address after you close the viewer.
 Press Ctrl+C in the terminal to close the connection and stop listening, leaving the desktop running.
 

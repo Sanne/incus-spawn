@@ -6,6 +6,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -20,27 +21,36 @@ import java.net.Socket;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.number;
 
-@CommandDefinition(name = "gui", description = "Connect a VNC viewer to a running desktop (experimental)",
+@CommandDefinition(name = "gui", description = "Start or reconnect to a VNC desktop in an instance (experimental)",
         generateHelp = true)
 public class GuiCommand extends BaseCommand {
-    @Argument(completer = Completers.Instance.class, description = "Running instance with a VNC password", required = true)
+    @Argument(completer = Completers.Instance.class, description = "Running isx instance", required = true)
     String instance;
 
     @Option(name = "set-password", hasValue = false, description = "Choose a temporary VNC password instead of generating one")
     boolean setPassword;
 
+    @Option(name = "install", hasValue = false, description = "Install missing desktop packages in the instance without asking")
+    boolean install;
+
     @Override
     protected CommandResult doExecute() throws IOException {
         var name = InstanceName.of(instance);
         var incus = RuntimeServices.incus();
-        if (!running(incus, name)) return CommandResult.FAILURE;
+        var metadata = running(incus, name);
+        if (metadata == null) return CommandResult.FAILURE;
+        var prompts = Prompts.terminal();
+        if (setPassword && prompts == null) throw new IOException("Run isx gui --set-password in a terminal.");
+        var desktop = new GuiDesktop(incus, name);
+        boolean start = desktop.needsStart(metadata, prompts, install);
         try (var listener = listen();
-             var password = GuiPassword.prepare(incus, name, setPassword)) {
+             var password = GuiPassword.prepare(incus, name, prompts, setPassword, start)) {
+            if (start) desktop.start();
             BuildOutput.results().println(format("vnc://127.0.0.1:%s", number(listener.getLocalPort())));
             BuildOutput.note("Open this address in Screen Sharing. Press Ctrl+C here to stop sharing the connection.");
             while (true) {
                 try (var viewer = listener.accept()) {
-                    if (!running(incus, name)) return CommandResult.FAILURE;
+                    if (running(incus, name) == null) return CommandResult.FAILURE;
                     relay(incus, name, viewer);
                 }
             }
@@ -51,14 +61,14 @@ public class GuiCommand extends BaseCommand {
         return new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
     }
 
-    static boolean running(IncusClient incus, InstanceName name) {
+    static JqValue running(IncusClient incus, InstanceName name) {
         var read = incus.instanceMetadataOrThrow(name.value());
         if (read == null || read.path("config").pathText(Metadata.PARENT, "").isBlank()
                 || !"Running".equalsIgnoreCase(read.path("status").asText(""))) {
             BuildOutput.error(format("'%s' must be a running isx instance.", name));
-            return false;
+            return null;
         }
-        return true;
+        return read;
     }
 
     static void relay(IncusClient incus, InstanceName name, Socket viewer) {

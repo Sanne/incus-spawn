@@ -1,0 +1,131 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.incus.GuestExec;
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.util.BuildOutput;
+import io.hyperfoil.tools.jjq.value.JqValue;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
+/** Prepare only the running instance, never its template. */
+class GuiDesktop {
+    private final IncusClient incus;
+    private final InstanceName name;
+
+    GuiDesktop(IncusClient incus, InstanceName name) {
+        this.incus = incus;
+        this.name = name;
+    }
+
+    enum State { RUNNING, READY, NEEDS_RELAY, NEEDS_DESKTOP }
+
+    private static final List<String> RELAY = List.of("nmap-ncat");
+    private static final List<String> DESKTOP = List.of("tigervnc-x11-server", "tigervnc-server-common",
+            "nmap-ncat", "xkeyboard-config", "xkbcomp", "openbox", "xterm");
+
+    /** A true result means the caller must set a password before starting Xvnc. */
+    boolean needsStart(JqValue instance, Prompts prompts, boolean install) throws IOException {
+        var state = probe();
+        if (state == State.NEEDS_DESKTOP || state == State.NEEDS_RELAY) {
+            var packages = state == State.NEEDS_RELAY ? RELAY : DESKTOP;
+            var names = String.join(" ", packages);
+            if (NetworkMode.isAirgapped(instance)) {
+                throw new IOException("This instance is airgapped. Install these packages in the template first: " + names);
+            }
+            if (state == State.NEEDS_DESKTOP && prompts == null) throw needTerminal();
+            if (!install && (prompts == null || !BaseCommand.askYesNo(prompts,
+                    format("Install %s in %s?", line(names), name), false))) {
+                throw new IOException("No packages installed. Run isx gui --install " + name.value() + " to install them.");
+            }
+            if (!BuildOutput.liveStep(format("Installing packages in %s", name), () -> install(packages))) {
+                throw new IOException("Could not install the desktop packages. Check the instance's dnf repositories.");
+            }
+            state = probe();
+        }
+        if (state == State.RUNNING) return false;
+        if (state != State.READY) throw new IOException("The required desktop tools are still missing after installation.");
+        if (prompts == null) throw needTerminal();
+        return true;
+    }
+
+    private IOException needTerminal() {
+        return new IOException("Run isx gui " + name.value() + " in a terminal to start a desktop and set its password.");
+    }
+
+    State probe() throws IOException {
+        int code = GuestExec.in(incus, name.value()).within(Duration.ofSeconds(5))
+                .as(1000, 1000, WorkState.AGENT_HOME, "bash", "-ec", PROBE).capture(4096).orThrow().exitCode();
+        return switch (code) {
+            case 0 -> State.RUNNING;
+            case 10 -> State.READY;
+            case 11 -> State.NEEDS_RELAY;
+            case 12 -> State.NEEDS_DESKTOP;
+            case 13 -> throw new IOException("Bind the VNC server only to 127.0.0.1:5900 in the instance.");
+            case 14 -> throw new IOException("Display :98 is already in use. Start its VNC server on 127.0.0.1:5900.");
+            default -> throw new IOException("Cannot check the desktop. Check that ss is installed in the instance.");
+        };
+    }
+
+    boolean install(List<String> packages) {
+        var command = new ArrayList<>(List.of("dnf", "install", "-y", "--setopt=install_weak_deps=False"));
+        command.addAll(packages);
+        return GuestExec.in(incus, name.value()).within(Duration.ofMinutes(10))
+                .root(command.toArray(String[]::new)).captureEnds().orThrow().exitCode() == 0;
+    }
+
+    void start() throws IOException {
+        if (!BuildOutput.liveStep("Starting the desktop on :98", () -> GuestExec.in(incus, name.value())
+                .within(Duration.ofSeconds(20))
+                .root("systemd-run", "--quiet", "--collect", "--unit=isx-gui", "--description=isx VNC desktop",
+                        "--property=Type=notify", "--property=NotifyAccess=all", "--property=TimeoutStartSec=15s",
+                        "--uid=1000", "--gid=1000", "--working-directory=" + WorkState.AGENT_HOME,
+                        "--setenv=HOME=" + WorkState.AGENT_HOME, "--setenv=DISPLAY=:98",
+                        "--expand-environment=no", "/usr/bin/bash", "-ec", SESSION)
+                .captureEnds().orThrow().exitCode() == 0)) {
+            throw new IOException("Could not start the desktop. Check journalctl -u isx-gui in the instance.");
+        }
+        BuildOutput.note("Run applications with DISPLAY=:98 in the instance.");
+    }
+
+    // A listener needs only nc. Never try to replace another server or a busy X display.
+    private static final String PROBE = """
+            listeners=$(ss -H -ltn 'sport = :5900')
+            if [[ -n "$listeners" ]]; then
+                while read -r state recv send address rest; do
+                    [[ $address == 127.0.0.1:5900 ]] || exit 13
+                done <<<"$listeners"
+                command -v nc >/dev/null || exit 11
+                exit 0
+            fi
+            [[ ! -e /tmp/.X98-lock && ! -S /tmp/.X11-unix/X98 ]] || exit 14
+            command -v Xvnc >/dev/null && command -v vncpasswd >/dev/null && command -v nc >/dev/null \
+                && command -v xkbcomp >/dev/null && test -f /usr/share/X11/xkb/rules/evdev || exit 12
+            exit 10
+            """;
+
+    // Xvnc writes the display number only once it can accept clients. Let systemd-run
+    // wait for that signal, not the lifetime of the desktop (exec has a four-hour ceiling).
+    private static final String SESSION = """
+            coproc VNC {
+                exec Xvnc :98 -displayfd 1 -geometry 1440x900 -depth 24 -nolisten tcp -noreset \
+                    -interface 127.0.0.1 -UseIPv6=0 -rfbport 5900 -SecurityTypes VncAuth \
+                    -PasswordFile /dev/shm/isx-gui-1000/passwd -AllowOverride=desktop \
+                    -SendCutText=0 -AcceptCutText=0 -SendPrimary=0 -SetPrimary=0
+            }
+            server=$VNC_PID
+            read -r display <&"${VNC[0]}"
+            [[ $display == 98 ]]
+            if command -v openbox >/dev/null; then openbox & fi
+            if command -v xterm >/dev/null; then xterm & fi
+            systemd-notify --ready
+            wait "$server"
+            """;
+}

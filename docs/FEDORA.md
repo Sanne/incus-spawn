@@ -6,6 +6,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 
 | What differs | Why | Where |
 | --- | --- | --- |
+| `isx gui` can start a private TigerVNC display on `:98` | The desktop stays available when the viewer disconnects | `isx-gui.service`, a transient unit that starts only on request |
 | The isx CA is a system trust anchor | The host proxy signs traffic to intercepted domains with it | `update-ca-trust` |
 | Trust variables point runtimes at the system store | A runtime that ships its own root bundle does not read the system anchors | `/etc/profile.d/isx-env.sh`, `/etc/environment.d/00-isx-trust.conf`, `/etc/systemd/system.conf.d/00-isx-trust.conf` |
 | JDK and `certifi` bundles are symlinks to the system store | A JDK or `certifi` from outside Fedora ships its own root bundle | `isx-trust-system.path`, `isx-trust-home.path`, `isx-trust` |

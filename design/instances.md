@@ -964,6 +964,17 @@ The guest announcing its readiness to the launcher would remove the pause altoge
 ## Attaching a desktop: `isx gui`
 
 This experiment makes no change to the instance network or the host display.
+The cost belongs to the instance where someone asks for a desktop, not to every template or branch.
+A listener on guest loopback needs only `nc`, so attaching to an existing server never installs a second desktop.
+Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offering to install packages with the guest's own dnf.
+Only a yes or `--install` authorizes that change, and neither permits it on an airgapped instance.
+A second probe checks what the transaction actually provided.
+
+The system manager in the guest starts `isx-gui.service` as user 1000 after the password file is ready.
+The transient service survives closing the viewer or the host command without holding an Incus exec open past its four-hour limit.
+It ends when the instance stops and never starts at boot.
+The X server listens only on a local socket, and the VNC server disables clipboard exchange.
+
 A private password file under `/dev/shm/isx-gui-1000` opts the desktop into password changes without putting a password in the image.
 TigerVNC rereads the file for each connection, so a new interactive bridge replaces it atomically without ending the desktop.
 The bridge keeps the same password for viewer reconnects and generates a new one on the next invocation rather than storing it on the host.

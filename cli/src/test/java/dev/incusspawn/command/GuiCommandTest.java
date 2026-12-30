@@ -62,10 +62,10 @@ class GuiCommandTest {
                 JqObject.builder(1).put("status", "Running").build(),
                 JqObject.builder(2).put("status", "Running").put("config", config).build());
         RecordingOutput.during(() -> {
-            assertFalse(GuiCommand.running(incus, BOX));
-            assertFalse(GuiCommand.running(incus, BOX));
-            assertFalse(GuiCommand.running(incus, BOX));
-            assertTrue(GuiCommand.running(incus, BOX));
+            assertNull(GuiCommand.running(incus, BOX));
+            assertNull(GuiCommand.running(incus, BOX));
+            assertNull(GuiCommand.running(incus, BOX));
+            assertNotNull(GuiCommand.running(incus, BOX));
         });
         verify(incus, times(4)).instanceMetadataOrThrow("box");
         verifyNoMoreInteractions(incus);
