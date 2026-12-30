@@ -843,7 +843,9 @@ public final class OverlayValidator {
             collectCredentialFindings(parsed, overlay, config, allTools, servedTools, findings, missingCredentials);
         }
 
-        var afterReach = baseResult.reach();
+        // As the workshop loads the file, trusted: told as project-local, a wider coordinator grant
+        // would read as the same ignored block. baseResult keeps its stricter findings.
+        var afterReach = parsed != null ? TemplateReach.of(parsed, false) : baseResult.reach();
         var existing = liveDefs.get(entry.name());
         var beforeReach = entry.operation() == Operation.EDIT && existing != null
                 ? TemplateReach.of(existing, false)

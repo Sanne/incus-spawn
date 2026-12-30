@@ -1392,6 +1392,8 @@ A delete exposes what the host reads without the deleted file (`ImageDef.loadTru
 A create whose name the host now defines, or an edit whose name is now defined by a file other than the one it rewrites, is an error, since applying it would write a second definition that shadows the first.
 A delete whose name is now defined by another file is an error too, and the reach delta of a delete compares against the definition it exposes, so review sees what that definition adds.
 For edits it computes a `TemplateReach` delta matched by `(kind, detail)` multiset so host review can spotlight newly added host reach without false positives when list entries shift index.
+Both sides are told as trusted, as the workshop loads them, even for a search path that is the working directory's own `.incus-spawn`.
+What is a branch default only outside that directory, such as `gui`, is then told as one, but a wider coordinator grant is never hidden behind "ignored".
 
 `StagingApplier` is a separate class from the staging store, destination policy and validator so the workshop MCP server holds no write path to active host directories.
 Before writing or deleting any file, it re-validates the chosen batch or partial subset as an overlay, re-checks path confinement and verifies every recorded base SHA-256 (and file absence for creates and new built-in overrides), refusing cleanly when any host file changed concurrently.
