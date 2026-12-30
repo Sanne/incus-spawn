@@ -30,8 +30,9 @@ run:
     BUILD
 
     # One checked transaction: unlike dnf remove, rpm cannot pull in other removals.
-    mapfile -t added < "$state/added"
-    if (( ${#added[@]} )); then rpm -e -- "${added[@]}"; fi
+    set --
+    while IFS= read -r package; do set -- "$@" "$package"; done < "$state/added"
+    if (( $# )); then rpm -e -- "$@"; fi
 
 files:
   - path: /usr/local/bin/wldk-desktop
@@ -74,7 +75,7 @@ files:
     content: |
       #!/bin/bash
       set -eu
-      dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY
+      dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP
       dir=$XDG_RUNTIME_DIR/wldk/desktop
       printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" > "$dir/labwc-env.tmp"
       mv "$dir/labwc-env.tmp" "$dir/labwc-env"

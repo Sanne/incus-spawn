@@ -71,7 +71,7 @@ class WldkDesktopTest {
                 dbus-update-activation-environment() { echo "$*"; }
                 """);
         assertEquals(0, result.code(), result.out().stderr().forParsing());
-        assertEquals("WAYLAND_DISPLAY DISPLAY\nfoot\n", result.out().stdout().forParsing());
+        assertEquals("WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP\nfoot\n", result.out().stdout().forParsing());
     }
 
     @Test

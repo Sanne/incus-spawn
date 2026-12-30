@@ -733,6 +733,7 @@ The pixman renderer works without a GPU.
 `wldk env` names the outer monitor, so a second shell using that display would bypass the window manager.
 The branch must not have a host Wayland profile because the shell in foot would restore the host display.
 The private D-Bus session starts before labwc, so its activation environment must switch to the inner displays before the first application starts.
+The session bus also needs labwc’s desktop name so the portal can select its backend.
 The labwc startup script publishes only the inner display names and session bus address in the private session directory.
 The launcher reads them as data and passes the command and its arguments directly to `exec`.
 
