@@ -65,7 +65,8 @@ final class VncHandshake extends OutputStream {
     }
 
     InputStream fromViewer() throws IOException {
-        var in = viewer.getInputStream();
+        var in = new java.io.BufferedInputStream(viewer.getInputStream());
+        var messages = new VncViewerInput(in);
         return new InputStream() {
             private byte[] reply;
             private int sent;
@@ -79,8 +80,8 @@ final class VncHandshake extends OutputStream {
             @Override
             public int read(byte[] b, int off, int len) throws IOException {
                 if (len == 0) return 0;
-                if (ready) return in.read(b, off, len);
                 try {
+                    if (ready) return messages.read(b, off, len);
                     if (reply == null) {
                         if (!banner.await(10, TimeUnit.SECONDS)) return -1;
                         var version = in.readNBytes(VERSION.length);
@@ -100,9 +101,12 @@ final class VncHandshake extends OutputStream {
                     if (security == OFFER && in.read() != VNC_AUTH) return -1;
                     viewer.setSoTimeout(0);
                     ready = true;
-                    if (security == SELECTION_33) return in.read(b, off, len);
+                    if (security == SELECTION_33) return messages.read(b, off, len);
                     b[off] = VNC_AUTH;
                     return 1;
+                } catch (IOException e) {
+                    viewer.close();
+                    throw e;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return -1;

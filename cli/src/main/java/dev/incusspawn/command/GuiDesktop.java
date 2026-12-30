@@ -40,6 +40,9 @@ class GuiDesktop {
             if (NetworkMode.isAirgapped(instance)) {
                 throw new IOException("This instance is airgapped. Install these packages in the template first: " + names);
             }
+            if (NetworkMode.isProxyOnly(instance)) {
+                throw new IOException("This instance is proxy-only. Install these packages in the template first: " + names);
+            }
             if (state == State.NEEDS_DESKTOP && prompts == null) throw needTerminal();
             if (!install && (prompts == null || !BaseCommand.askYesNo(prompts,
                     format("Install %s in %s?", line(names), name), false))) {
@@ -85,6 +88,7 @@ class GuiDesktop {
         if (!BuildOutput.liveStep("Starting the desktop on :98", () -> GuestExec.in(incus, name.value())
                 .within(Duration.ofSeconds(20))
                 .root("systemd-run", "--quiet", "--collect", "--unit=isx-gui", "--description=isx VNC desktop",
+                        "--property=RuntimeDirectory=isx-gui", "--property=RuntimeDirectoryMode=0700",
                         "--property=Type=notify", "--property=NotifyAccess=all", "--property=TimeoutStartSec=15s",
                         "--uid=1000", "--gid=1000", "--working-directory=" + WorkState.AGENT_HOME,
                         "--setenv=HOME=" + WorkState.AGENT_HOME, "--setenv=DISPLAY=:98",
@@ -114,10 +118,15 @@ class GuiDesktop {
     // Xvnc writes the display number only once it can accept clients. Let systemd-run
     // wait for that signal, not the lifetime of the desktop (exec has a four-hour ceiling).
     private static final String SESSION = """
+            # Start locked with an independent, unknown password until the host sets the viewer's.
+            umask 077
+            set -o pipefail
+            head -c 6 /dev/urandom | base64 | vncpasswd -f > /run/isx-gui/passwd
+            test "$(stat -c %s /run/isx-gui/passwd)" = 8
             coproc VNC {
                 exec Xvnc :98 -displayfd 1 -geometry 1440x900 -depth 24 -nolisten tcp -noreset \
                     -interface 127.0.0.1 -UseIPv6=0 -rfbport 5900 -SecurityTypes VncAuth \
-                    -PasswordFile /dev/shm/isx-gui-1000/passwd -AllowOverride=desktop \
+                    -PasswordFile /run/isx-gui/passwd -AllowOverride=desktop \
                     -SendCutText=0 -AcceptCutText=0 -SendPrimary=0 -SetPrimary=0
             }
             server=$VNC_PID

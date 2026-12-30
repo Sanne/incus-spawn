@@ -107,6 +107,46 @@ class GuiCommandTest {
     private static final byte[] SCREEN_SHARING = "RFB 003.003\n".getBytes(StandardCharsets.US_ASCII);
 
     @Test
+    void clipboardNeverReachesTheGuestAndKeyboardEventsStillDo() throws IOException {
+        for (byte[] version : new byte[][]{VERSION, SCREEN_SHARING}) {
+            try (var listener = GuiCommand.listen();
+                 var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                 var peer = listener.accept()) {
+                var gate = new VncHandshake(peer);
+                var input = gate.fromViewer();
+                var viewer = new java.io.DataOutputStream(client.getOutputStream());
+                gate.write(VERSION);
+                viewer.write(version);
+                assertArrayEquals(version, input.readNBytes(12));
+                if (version == VERSION) {
+                    gate.write(new byte[]{1, 2});
+                    viewer.write(2);
+                    assertEquals(2, input.read());
+                } else {
+                    gate.write(new byte[]{0, 0, 0, 2});
+                }
+                byte[] response = new byte[16];
+                response[0] = 6;
+                viewer.write(response);
+                assertArrayEquals(response, input.readNBytes(16));
+                viewer.write(1); // ClientInit
+                var key = new byte[]{4, 1, 0, 0, 0, 0, 0, 6};
+                for (int length : new int[]{0, 4, -4}) {
+                    viewer.write(new byte[]{6, 0, 0, 0});
+                    viewer.writeInt(length);
+                    if (length != 0) viewer.writeBytes("test");
+                }
+                viewer.write(key);
+                viewer.write(77); // unknown framing: disconnect, never guess where to resume
+                assertEquals(1, input.read());
+                assertArrayEquals(key, input.readNBytes(key.length));
+                assertThrows(IOException.class, input::read);
+                assertTrue(peer.isClosed());
+            }
+        }
+    }
+
+    @Test
     void screenSharingRepliesWith33AndSendsNoSelectionByte() throws IOException {
         try (var listener = GuiCommand.listen();
              var client = new Socket(listener.getInetAddress(), listener.getLocalPort());

@@ -49,6 +49,22 @@ class GuiDesktopTest {
     }
 
     @Test
+    void proxyOnlyUsesInstalledPackagesButNeverOffersToFetchThem() throws IOException {
+        var proxyOnly = JqObject.builder(1).put("config",
+                JqObject.builder(1).put(Metadata.NETWORK_MODE, "PROXY_ONLY").build()).build();
+        var prompts = ScriptedPrompts.lines("yes");
+        for (boolean install : new boolean[]{true, false}) {
+            var desktop = new Desktop(NEEDS_DESKTOP);
+            var failure = assertThrows(IOException.class, () -> desktop.needsStart(proxyOnly, prompts, install));
+            assertTrue(failure.getMessage().contains("proxy-only"));
+            assertTrue(prompts.conversation().isEmpty());
+            assertTrue(desktop.installed.isEmpty());
+        }
+        assertTrue(new Desktop(READY).needsStart(proxyOnly, prompts, false));
+        assertFalse(new Desktop(RUNNING).needsStart(proxyOnly, null, false));
+    }
+
+    @Test
     void noApprovalOrNoTerminalDoesNotInstallOrStart() {
         RecordingOutput.during(() -> {
             for (var prompts : List.of(ScriptedPrompts.lines("n"), ScriptedPrompts.lines(""), new ScriptedPrompts())) {

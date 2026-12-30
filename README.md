@@ -32,8 +32,7 @@ isx is a safe sandbox for them: it gives each agent what you would give a new te
 Each agent works in its own machine and asks for no approval, so you can run many side by side and build automations that run with nobody watching.
 isx runs on Linux and macOS, on your own devices, with no cloud service to sign up for, and your repositories and credentials stay there.
 
-Agents are the main use, not the only one.
-The same disposable machines are ideal for triaging untrusted patches, reproducing bug reports and testing on a clean system.
+You can also use these disposable machines to triage untrusted patches, reproduce bugs and test on a clean system.
 
 Built with [Quarkus](https://quarkus.io/) and [Tamboui](https://tamboui.dev/), powered by [Incus](https://linuxcontainers.org/incus/) system containers.
 Written in Java, compiled to native binaries with [GraalVM](https://www.graalvm.org/).

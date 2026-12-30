@@ -967,15 +967,17 @@ This experiment makes no change to the instance network or the host display.
 The cost belongs to the instance where someone asks for a desktop, not to every template or branch.
 A listener on guest loopback needs only `nc`, so attaching to an existing server never installs a second desktop.
 Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offering to install packages with the guest's own dnf.
-Only a yes or `--install` authorizes that change, and neither permits it on an airgapped instance.
+Only a yes or `--install` authorizes that change, and neither permits it on an airgapped or proxy-only instance.
 A second probe checks what the transaction actually provided.
 
-The system manager in the guest starts `isx-gui.service` as user 1000 after the password file is ready.
+The system manager in the guest starts `isx-gui.service` as user 1000.
 The transient service survives closing the viewer or the host command without holding an Incus exec open past its four-hour limit.
 It ends when the instance stops and never starts at boot.
 The X server listens only on a local socket, and the VNC server disables clipboard exchange.
 
-A private password file under `/dev/shm/isx-gui-1000` opts the desktop into password changes without putting a password in the image.
+The unit owns a private runtime directory at `/run/isx-gui`, so the last logout cannot remove the password as it could in `/dev/shm`.
+Stopping the unit removes the directory, so a later server does not inherit it.
+The service starts with a random password and the host replaces it before offering the connection.
 TigerVNC rereads the file for each connection, so a new interactive bridge replaces it atomically without ending the desktop.
 The bridge keeps the same password for viewer reconnects and generates a new one on the next invocation rather than storing it on the host.
 Classic VNC uses only eight bytes, so `--set-password` asks for exactly eight ASCII letters or digits without echo and never takes a value on the command line.
@@ -994,7 +996,11 @@ Screen Sharing can reply with 3.3 instead.
 In that framing the server selects VncAuth with a single four byte integer in network order, and the viewer sends no selection byte.
 A guest can still lie about authentication or send hostile viewer data.
 The viewer and server handle the password exchange, and no bytes from the relay go to the terminal.
-This does not grant the guest a host socket, but a viewer can itself share host data such as clipboard contents.
+The host cannot rely on the server's clipboard settings: any program in the instance could replace the server.
+After the VncAuth response and ClientInit, the relay reads whole viewer messages and discards both forms of ClientCutText.
+Unknown framing closes the connection rather than risking a clipboard payload crossing the boundary.
+The reverse direction carries encoded framebuffer updates, so filtering ServerCutText would require understanding each negotiated encoding.
+The viewer must still refuse clipboard writes from the guest.
 
 ## Running one command: `isx exec`
 

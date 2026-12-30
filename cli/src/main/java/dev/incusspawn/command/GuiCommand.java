@@ -44,8 +44,7 @@ public class GuiCommand extends BaseCommand {
         var desktop = new GuiDesktop(incus, name);
         boolean start = desktop.needsStart(metadata, prompts, install);
         try (var listener = listen();
-             var password = GuiPassword.prepare(incus, name, prompts, setPassword, start)) {
-            if (start) desktop.start();
+             var password = GuiPassword.prepare(incus, name, prompts, setPassword, start ? desktop : null)) {
             BuildOutput.results().println(format("vnc://127.0.0.1:%s", number(listener.getLocalPort())));
             BuildOutput.note("Open this address in Screen Sharing. Press Ctrl+C here to stop sharing the connection.");
             while (true) {
@@ -81,6 +80,7 @@ public class GuiCommand extends BaseCommand {
         } catch (IOException | RuntimeException ignored) {
             // Neither guest diagnostics nor the failed connection's data belong on the terminal.
         }
-        BuildOutput.warn("Could not connect the viewer. Check that the instance has nc and TigerVNC uses VncAuth on 127.0.0.1:5900.");
+        BuildOutput.warn("Could not connect the viewer. After repeated wrong passwords, wait before retrying.",
+                "Otherwise check that the instance has nc and TigerVNC uses VncAuth on 127.0.0.1:5900.");
     }
 }

@@ -58,12 +58,12 @@ final class GuiPassword implements AutoCloseable {
     }
 
     static GuiPassword prepare(IncusClient incus, InstanceName name, Prompts prompts, boolean explicit,
-                               boolean start) throws IOException {
+                               GuiDesktop toStart) throws IOException {
         if (prompts == null) return null;
-        if (!start) {
+        if (toStart == null) {
             int status = run(incus, name, CHECK, null);
             if (status == UNMANAGED && !explicit) return null;
-            if (status != 0) throw new IOException("Check the desktop's private password file in /dev/shm/isx-gui-1000.");
+            if (status != 0) throw new IOException("Check the desktop's private password file in /run/isx-gui.");
         }
         var clipboard = Clipboard.command();
         var settings = clipboard == null ? null : TerminalMode.settings();
@@ -75,7 +75,10 @@ final class GuiPassword implements AutoCloseable {
         try {
             boolean canCopy = settings != null && TerminalMode.singleKey();
             if (!canCopy && !explicit) throw new IOException("Cannot read shortcuts. Use isx gui --set-password instead.");
-            if (run(incus, name, (start ? CREATE : CHECK) + UPDATE, password) != 0) throw new IOException("Cannot set the desktop password. Check vncpasswd in the instance.");
+            if (toStart != null) toStart.start();
+            if (run(incus, name, UPDATE, password) != 0) {
+                throw new IOException("Cannot set the desktop password. Check vncpasswd in the instance.");
+            }
             if (canCopy) {
                 Thread.ofPlatform().daemon().start(() -> keys.listen(password, text -> Clipboard.copy(clipboard, text)));
                 BuildOutput.note("Press c to copy the temporary VNC password. Clipboard history may keep it.");
@@ -127,16 +130,14 @@ final class GuiPassword implements AutoCloseable {
         }
     }
 
-    private static final String DIRECTORY = "dir=/dev/shm/isx-gui-1000\n";
-    private static final String ENTER = """
+    private static final String CHECK = """
+            dir=/run/isx-gui
+            [ -e "$dir" ] || exit 42
             test ! -L "$dir" && test "$(stat -c %u:%a "$dir")" = 1000:700 || exit 1
             cd "$dir"
-            """;
-    private static final String CREATE = DIRECTORY + "[ -d \"$dir\" ] || mkdir -m 700 \"$dir\"\n" + ENTER;
-    private static final String CHECK = DIRECTORY + "[ -e \"$dir\" ] || exit 42\n" + ENTER + """
             test -f passwd && test ! -L passwd && test "$(stat -c %u:%a passwd)" = 1000:600 || exit 1
             """;
-    private static final String UPDATE = """
+    private static final String UPDATE = CHECK + """
             umask 077
             tmp=$(mktemp ./new.XXXXXXXX)
             trap 'rm -f "$tmp"' EXIT

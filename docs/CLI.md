@@ -423,7 +423,7 @@ isx gui my-box
 If no desktop is listening, isx starts TigerVNC on display `:98`.
 It asks before installing missing packages with dnf in this instance, leaving the template alone.
 Use `isx gui --install my-box` to approve the install without that question.
-An airgapped instance must already have the packages, even with `--install`.
+Airgapped and proxy-only instances must already have the packages, even with `--install`.
 
 For a template, include `tigervnc-x11-server`, `tigervnc-server-common`, `nmap-ncat`, `xkeyboard-config` and `xkbcomp`.
 The on-demand install also includes Openbox and xterm.
@@ -440,14 +440,18 @@ Use a password you do not use elsewhere: the instance receives it.
 You can also run your own server with `nc` installed in the instance.
 Bind it only to `127.0.0.1:5900` and offer only `VncAuth` with RFB 3.8.
 The viewer can reply with RFB 3.8 or 3.3, as macOS Screen Sharing does.
-Use your existing password unless you opted into isx password management with `-PasswordFile /dev/shm/isx-gui-1000/passwd`.
+Use your existing password for a server you start yourself.
 
 Without a terminal, isx only connects to an existing desktop and refuses `--set-password`.
 You can reconnect at the same address after you close the viewer.
 Press Ctrl+C in the terminal to close the connection and stop listening, leaving the desktop running.
 
 Other local users can reach the listener while it runs.
-Use a trusted viewer and desktop, and turn off shared clipboard access in the viewer.
+After several wrong passwords, TigerVNC can temporarily block all viewers because they share one address.
+
+isx drops clipboard messages from the viewer and disconnects on unknown viewer messages.
+Turn off clipboard sharing in the viewer too: a server in the instance could still change your clipboard.
+Use a trusted viewer and desktop.
 The command checks the authentication offer, but only the server checks the password.
 
 ## `isx exec`
