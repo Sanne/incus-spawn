@@ -47,8 +47,7 @@ It asks its questions first, so the long work then runs while nobody has to watc
    Enter is No.
 5. On a Mac, how much of its memory the VM that runs your instances may use.
    Enter accepts the size shown.
-6. On WSL, which VS Code profile to use for instances, if you have yet to choose one.
-7. On Linux, your sudo password.
+6. On Linux, your sudo password.
 
 Before the first question, the welcome says how to be asked [every step](#every-step) instead.
 

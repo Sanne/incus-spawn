@@ -6,6 +6,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Terminfo;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
+import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ActionResult;
 import dev.incusspawn.tool.ShellMenu;
@@ -146,7 +147,7 @@ public class RunCommand extends BaseCommand {
         prepared.integrations().finish(BuildOutput.bound());
         // It may ask only a terminal
         var prompts = Prompts.terminal();
-        var result = toolAction.execute(context, prompts == null ? null : prompts::ask);
+        var result = executeAction(toolAction, context, prompts);
         var succeeded = report(result);
 
         // For YAML actions with auto_return: false, wait for keypress (only in interactive terminals)
@@ -157,6 +158,14 @@ public class RunCommand extends BaseCommand {
         Platform.awaitMacAppsToFront(MAC_APP_WAIT);
 
         return succeeded ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+    }
+
+    /** For a terminal in isx run or handed back by the TUI; the shell menu can never ask. */
+    public static ActionResult executeAction(ToolAction action, ActionContext context, Prompts prompts) {
+        if (action instanceof YamlToolAction yaml && prompts != null) {
+            return yaml.execute(context, prompts::ask, distro -> SetupCommand.configure(prompts, distro));
+        }
+        return action.execute(context, prompts == null ? null : prompts::ask);
     }
 
     /**

@@ -62,6 +62,7 @@ import dev.incusspawn.tool.ToolAction;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolAction;
+import dev.incusspawn.tool.VscodeProfile;
 import dev.tamboui.layout.Constraint;
 import dev.tamboui.layout.Layout;
 import dev.tamboui.style.Style;
@@ -1103,8 +1104,9 @@ public class Tui {
                     }
                     case EXECUTE_ACTION -> {
                         // As isx run reports it: a failure is an error, which the log keeps too
-                        RunCommand.report(pendingToolAction.execute(pendingActionTarget));
-                        if (pendingToolAction instanceof YamlToolAction yamlAction && !yamlAction.shouldAutoReturn()) {
+                        boolean succeeded = RunCommand.report(
+                                RunCommand.executeAction(pendingToolAction, pendingActionTarget, Prompts.terminal()));
+                        if (!succeeded || (pendingToolAction instanceof YamlToolAction yamlAction && !yamlAction.shouldAutoReturn())) {
                             // Its output stays on screen until the user is ready
                             PreTuiOutput.waitForEnter("Press Enter to continue...");
                         }
@@ -1741,7 +1743,7 @@ public class Tui {
         }
         if (key.isKey(KeyCode.ENTER)) {
             whenShellReady(new ActionContext(selected.name(), selected.machineType()), () -> {
-                if (dispatchDefaultAction(selected)) tui.quit();
+                dispatchDefaultAction(selected, () -> tui.quit());
             });
             return true;
         }
@@ -1774,7 +1776,7 @@ public class Tui {
                 return true;
             }
             var context = instanceActions.buildActionContext(selected);
-            openWhenRead(ActionsMenu::allowSystemVscode, allowSystemVscode -> {
+            openWhenRead(() -> ActionsMenu.allowSystemVscode(Environment.strippedEnv("WSL_DISTRO_NAME")), allowSystemVscode -> {
                 actionsMenu.open(actions, context, allowSystemVscode);
                 mode = Mode.ACTIONS;
             });
@@ -3200,7 +3202,7 @@ public class Tui {
                 if (refusedAsBusy()) yield true;
                 whenSelectedPresent(selected -> whenShellReady(new ActionContext(selected.name(), selected.machineType()), () -> {
                     mode = Mode.BROWSE;
-                    if (dispatchDefaultAction(selected)) tui.quit();
+                    dispatchDefaultAction(selected, () -> tui.quit());
                 }));
                 yield true;
             }
@@ -3375,7 +3377,7 @@ public class Tui {
                 var action = actionsMenu.selectedAction();
                 whenPresent(actionsContext.instanceName(), () -> {
                     mode = Mode.BROWSE;
-                    if (dispatchAction(action, actionsContext)) tui.quit();
+                    runAction(action, actionsContext, Environment.strippedEnv("WSL_DISTRO_NAME"), () -> tui.quit());
                 });
                 yield true;
             }
@@ -3790,18 +3792,16 @@ public class Tui {
         return result;
     }
 
-    private boolean dispatchDefaultAction(InstanceInfo selected) {
+    private void dispatchDefaultAction(InstanceInfo selected, Runnable quit) {
         var ref = defaultActionRef.get(selected.name());
         if (ref == null || ref.isBlank()) {
             pendingAction = PendingAction.SHELL;
             pendingActionTarget = new ActionContext(selected.name(), selected.machineType());
-            return true;
+            quit.run();
+            return;
         }
-        var result = findDefaultAction(ref, selected);
-        if (result.isEmpty()) {
-            return false;
-        }
-        return dispatchAction(result.get(), instanceActions.buildActionContext(selected));
+        findDefaultAction(ref, selected).ifPresent(action -> runAction(action,
+                instanceActions.buildActionContext(selected), Environment.strippedEnv("WSL_DISTRO_NAME"), quit));
     }
 
     /** The definitions and tools {@link #doExecute} would load, for tests that drive action resolution. */
@@ -3916,6 +3916,34 @@ public class Tui {
                 && markedInstances.contains(rowToEntry.get(row).name());
     }
 
+    /** A first WSL editor launch gets the terminal for its question; later ones run in the TUI. */
+    void runAction(ToolAction action, ActionContext context, String distro, Runnable quit) {
+        if (!distro.isEmpty() && action instanceof YamlToolAction yaml && YamlToolAction.isVscodeSshUrl(yaml.resolveUrl(context))) {
+            actWhenRead(() -> {
+                try {
+                    return VscodeProfile.needsChoice(distro);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e.getMessage(), e);
+                }
+            }, needsChoice -> {
+                if (needsChoice) {
+                    deferAction(action, context);
+                    quit.run();
+                } else {
+                    runInTui(action, context);
+                }
+            }, "Could not read the VS Code profile: ");
+        } else if (dispatchAction(action, context)) {
+            quit.run();
+        }
+    }
+
+    private void deferAction(ToolAction action, ActionContext context) {
+        pendingAction = PendingAction.EXECUTE_ACTION;
+        pendingToolAction = action;
+        pendingActionTarget = context;
+    }
+
     boolean dispatchAction(ToolAction action, ActionContext context) {
         var cmd = action.shellCommand(context);
         if (cmd.isPresent()) {
@@ -3926,9 +3954,7 @@ public class Tui {
             return true;
         }
         if (action.needsDeferredExecution()) {
-            pendingAction = PendingAction.EXECUTE_ACTION;
-            pendingToolAction = action;
-            pendingActionTarget = context;
+            deferAction(action, context);
             return true;
         }
         // The TUI still owns the terminal: an action that would ask on stdin says what to do instead

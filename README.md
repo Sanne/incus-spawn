@@ -30,7 +30,7 @@ isx is a safe sandbox for them: it gives each agent what you would give a new te
 </picture>
 
 Each agent works in its own machine and asks for no approval, so you can run many side by side and build automations that run with nobody watching.
-isx runs on Linux and macOS, on your own devices, with no cloud service to sign up for, and your repositories and credentials stay there.
+isx runs on Linux (including WSL) and macOS, on your own devices, with no cloud service to sign up for, and your repositories and credentials stay there.
 
 Agents are the main use, not the only one.
 The same disposable machines are ideal for triaging untrusted patches, reproducing bug reports and testing on a clean system.
@@ -356,8 +356,8 @@ A credential can have several accounts, for example a personal and a client Clau
 
 ## Installation
 
-isx runs on Linux, and on macOS 15 (Sequoia) or later.
-Windows is not supported.
+isx runs on Linux and on macOS 15 (Sequoia) or later.
+On Windows, isx supports running inside WSL on a best-effort basis.
 
 **Linux**: `isx init` installs [Incus](https://linuxcontainers.org/incus/) with your package manager.
 It also installs and enables firewalld when the host has neither firewalld nor UFW, since the proxy's redirect needs a firewall.

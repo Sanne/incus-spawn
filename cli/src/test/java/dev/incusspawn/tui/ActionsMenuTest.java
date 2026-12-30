@@ -16,8 +16,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.nio.file.Files;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -41,7 +46,7 @@ class ActionsMenuTest {
 
     private static ActionsMenu menu() {
         var menu = new ActionsMenu(new ModalRenderer(THEME), THEME);
-        menu.open(List.of(OPEN, COPY), new ActionContext("dev-1", MachineType.CONTAINER), ActionsMenu.allowSystemVscode());
+        menu.open(List.of(OPEN, COPY), new ActionContext("dev-1", MachineType.CONTAINER), ActionsMenu.allowSystemVscode("Fedora"));
         return menu;
     }
 
@@ -51,11 +56,47 @@ class ActionsMenuTest {
         entry.setType("url");
         entry.setUrl("vscode://vscode-remote/ssh-remote+${name}/home");
         var action = new YamlToolAction("vscode-remote", entry);
+        assertNull(menu().hyperlink(action), "a first-use link would skip the WSL question");
         Files.createDirectories(Environment.configDir());
         VscodeProfile.select("/dedicated");
         assertNull(menu().hyperlink(action));
         VscodeProfile.select("");
         assertEquals("vscode://vscode-remote/ssh-remote+dev-1/home", menu().hyperlink(action));
+    }
+
+    @Test
+    void firstWslLaunchReturnsTheTerminalForItsQuestionAndLaterLaunchesStayInTheTui() throws Exception {
+        var entry = new ToolDef.ActionEntry();
+        entry.setType("url");
+        entry.setUrl("vscode://vscode-remote/ssh-remote+${name}/home");
+        entry.setLabel("Open in VS Code");
+        var ran = new AtomicBoolean();
+        var action = new YamlToolAction("vscode-remote", entry) {
+            @Override public ActionResult executeWithoutPrompting(ActionContext context) {
+                ran.set(true);
+                return ActionResult.ok("Opened");
+            }
+        };
+        var first = new Tui();
+        var reads = new ArrayList<Runnable>();
+        first.dialogReader = reads::add;
+        var quit = new AtomicBoolean();
+        var context = new ActionContext("dev", MachineType.CONTAINER);
+        first.runAction(action, context, "Fedora", () -> quit.set(true));
+        assertEquals(Tui.PendingAction.NONE, first.pendingAction(), "the key only queued the read");
+        reads.getFirst().run();
+        first.runUiTasks();
+        assertEquals(Tui.PendingAction.EXECUTE_ACTION, first.pendingAction());
+        assertTrue(quit.get());
+        assertFalse(ran.get(), "the action waits until the TUI releases the terminal");
+
+        Files.createDirectories(Environment.configDir());
+        VscodeProfile.select("");
+        var again = new Tui();
+        again.dialogReader = Runnable::run;
+        again.runAction(action, context, "Fedora", () -> fail("already configured"));
+        assertEquals(Tui.PendingAction.NONE, again.pendingAction());
+        assertTrue(ran.get());
     }
 
     @Test

@@ -16,6 +16,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 @CommandDefinition(name = "setup", description = "Choose the VS Code profile for opening instances", generateHelp = true)
@@ -40,18 +41,18 @@ public class SetupCommand extends BaseCommand {
         return CommandResult.SUCCESS;
     }
 
-    static void configure(Prompts prompts, String distro) throws IOException {
-        configure(prompts, distro, SetupCommand::installBridge);
+    static Optional<String> configure(Prompts prompts, String distro) throws IOException {
+        return configure(prompts, distro, SetupCommand::installBridge);
     }
 
-    static void configure(Prompts prompts, String distro, WslInstaller installer) throws IOException {
+    static Optional<String> configure(Prompts prompts, String distro, WslInstaller installer) throws IOException {
         var choice = prompts.chooseDefault("Which VS Code profile should isx use?",
                 List.of("A dedicated isx profile", "My usual VS Code profile"),
                 distro.isEmpty() ? null : "Windows SSH may miss instance names in your usual profile.", 1);
         while (choice != null && !List.of("", "1", "2").contains(choice.strip())) {
             choice = prompts.ask("Enter 1 or 2: ");
         }
-        if (choice == null) return;
+        if (choice == null) return Optional.empty();
         String directory = "";
         if (!choice.strip().equals("2")) {
             directory = distro.isEmpty() ? VscodeProfile.localDirectory().toString() : installer.install(distro);
@@ -59,6 +60,7 @@ public class SetupCommand extends BaseCommand {
         InitCommand.ownConfigDirectory(Environment.configDir());
         VscodeProfile.select(directory);
         BuildOutput.step("Saved your VS Code profile choice.");
+        return Optional.of(directory);
     }
 
     private static String installBridge(String distro) throws IOException {
