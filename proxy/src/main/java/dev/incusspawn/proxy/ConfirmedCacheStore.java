@@ -41,6 +41,8 @@ final class ConfirmedCacheStore {
     // Beside a copy a newer one replaced: its time is when that happened
     private static final String SUPERSEDED = ".superseded";
     private static final String TEMP_PREFIX = "fill-";
+    // Every temporary file's, a fill's or not: what eviction finds a killed proxy's by
+    private static final String TEMP_SUFFIX = ".tmp";
     /** How long a superseded copy stays, for a serve upstream confirmed before the new one landed. */
     static final long SUPERSEDED_KEEP_MILLIS = 10 * 60 * 1000;
 
@@ -141,7 +143,7 @@ final class ConfirmedCacheStore {
     static Path newTemp(Path objectDir) throws IOException {
         synchronized (lockFor(objectDir)) {
             Files.createDirectories(objectDir);
-            return Files.createTempFile(objectDir, TEMP_PREFIX, ".tmp");
+            return Files.createTempFile(objectDir, TEMP_PREFIX, TEMP_SUFFIX);
         }
     }
 
@@ -189,7 +191,7 @@ final class ConfirmedCacheStore {
     }
 
     private static void writeAtomically(Path dir, String name, String text) throws IOException {
-        var temp = Files.createTempFile(dir, "write-", ".tmp");
+        var temp = Files.createTempFile(dir, "write-", TEMP_SUFFIX);
         try {
             Files.writeString(temp, text, StandardCharsets.UTF_8);
             Files.move(temp, dir.resolve(name), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -236,7 +238,7 @@ final class ConfirmedCacheStore {
 
     /**
      * Removes the least recently served copies until those left take at most {@code maxBytes}, and
-     * temporary files of fills that ended without a commit an hour ago or more. An object left with
+     * temporary files nobody has written to for an hour, such as a killed proxy's. An object left with
      * no copy and no fill under way loses its directory too, {@code current} and marks with it, so
      * the directories stay as few as the copies.
      */
@@ -260,7 +262,7 @@ final class ConfirmedCacheStore {
                             copies.add(new Stored(file,
                                     attrs != null ? attrs.size() : 0,
                                     attrs != null ? attrs.lastModifiedTime().toMillis() : Long.MAX_VALUE));
-                        } else if (name.startsWith(TEMP_PREFIX) && modified(file) < staleTemp) {
+                        } else if (name.endsWith(TEMP_SUFFIX) && modified(file) < staleTemp) {
                             HostFile.delete(file).under(dir()).ifPresent();
                         } else if (name.endsWith(SUPERSEDED)
                                 && !Files.exists(file.resolveSibling(name.substring(0, name.length() - SUPERSEDED.length())))) {
