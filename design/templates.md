@@ -719,12 +719,16 @@ The optional `wldk` tool uses the shell's existing terminal stream for both Kitt
 Unlike `--gui`, it needs no device or socket from the host, so a branch can run it airgapped.
 The upstream project ships no release binaries yet.
 Cargo builds a fixed revision with its lockfile as the instance user, not root.
+The upstream watch does not track this commit.
+Until upstream publishes releases, update the revision by hand after checking the new lockfile and testing both kinds of window in an airgapped branch.
 The build discards its private Cargo cache but keeps the Fedora build packages, since another tool may need them.
 
 wldk presents one virtual monitor.
 Nesting labwc on that monitor gives dialogs and other windows a window manager, and Xwayland runs beside native Wayland clients.
 The pixman renderer works without a GPU.
 `wldk env` names the outer monitor, so a second shell using that display would bypass the window manager.
+The branch must not have a host Wayland profile because the shell in foot would restore the host display.
+The private D-Bus session starts before labwc, so its activation environment must switch to the inner displays before the first application starts.
 The labwc startup script publishes only the inner display names and session bus address in the private session directory.
 The launcher reads them as data and passes the command and its arguments directly to `exec`.
 

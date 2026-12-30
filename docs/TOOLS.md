@@ -834,7 +834,11 @@ The `orca` tool's `server-cache` parameter names a directory in the template tha
 
 Add `wldk` to your template's `tools` to run a desktop inside a terminal that supports Kitty graphics, such as Rex, Ghostty or kitty.
 The build compiles [wldk](https://github.com/lebr0nli/wldk) from source and leaves Cargo and GCC installed.
-The desktop works offline and needs no `--gui`.
+Choose wldk to keep windows in a terminal pane, or a VNC viewer for a separate desktop window.
+
+The desktop works offline.
+Make the branch with `--no-gui`.
+With `--gui`, a new shell would send Wayland applications to the host display, so `wldk-desktop` refuses to start.
 
 Open a plain shell with `isx shell --no-attach NAME` to bypass tmux or zmx.
 Run `wldk-desktop` inside it.

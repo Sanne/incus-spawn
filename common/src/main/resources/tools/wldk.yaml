@@ -10,6 +10,7 @@ packages:
   - pixman-devel
   - labwc
   - dbus-daemon
+  - dbus-tools
   - foot
   - dejavu-sans-mono-fonts
   - xorg-x11-server-Xwayland
@@ -31,6 +32,11 @@ files:
     content: |
       #!/bin/bash
       set -eu
+      # A shell in foot would source this profile and send windows to the host.
+      if [[ -s /etc/profile.d/wayland.sh ]]; then
+          echo 'The host display is enabled. Use a branch made with --no-gui for wldk-desktop.' >&2
+          exit 1
+      fi
       if [[ ${1:-} == --exec ]]; then
           shift
           if (( $# == 0 )); then
@@ -61,6 +67,7 @@ files:
     content: |
       #!/bin/bash
       set -eu
+      dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY
       dir=$XDG_RUNTIME_DIR/wldk/desktop
       printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" > "$dir/labwc-env.tmp"
       mv "$dir/labwc-env.tmp" "$dir/labwc-env"
@@ -68,4 +75,5 @@ files:
 
 verify: >-
   command -v wldk-desktop && command -v labwc && command -v foot &&
-  command -v Xwayland && command -v dbus-run-session && wldk --help >/dev/null
+  command -v Xwayland && command -v dbus-run-session &&
+  command -v dbus-update-activation-environment && wldk --help >/dev/null
