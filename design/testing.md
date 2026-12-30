@@ -435,6 +435,7 @@ A test gives the proxy an `AdvancingClock` (proxy tests), which runs with the sy
 That adds to every later monotonic reading and fires at once each timer then due, on the context that set it.
 Its wall clock stays real, since the caches' confirmation times are file times that `VerifiedArtifactStore` compares with the real time.
 `advancePastTimer` first waits until the code has set a timer of the expected length, so the test advances only once the code is waiting.
+Where the code's state can still change by itself, `advancePastTimerWhile` moves the clock on the code's own event loop and only while that state holds, so the move never falls in a gap that lasts milliseconds in real time (#3918).
 A test of a budget first waits until the client has read part of the answer, so the budget counts from that last byte.
 A test of a download that stalls first waits until the client has read all that upstream sent, since moving the clock during a transfer would cut one that is still arriving.
 A clock that ran with the system clock is what lets the same test class keep tests of real sockets beside these.

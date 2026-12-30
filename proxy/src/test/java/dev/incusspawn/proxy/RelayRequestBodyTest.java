@@ -471,6 +471,7 @@ class RelayRequestBodyTest {
         CLOCK.forget();
         var budget = Duration.ofMillis(proxy.upstream.clientSilenceBudgetMillis);
         var holds = proxy.upstream.sourceHolds.get();
+        var heldBefore = proxy.upstream.responsesHeld.get();
         var socket = connect(host);
         socket.pause();
         var answer = collectUntilClose(socket, Buffer.buffer("PUT /answer-at-once/v2/app/blobs/uploads/1 HTTP/1.1\r\n"
@@ -483,8 +484,12 @@ class RelayRequestBodyTest {
         socket.write(Buffer.buffer("cd"));
         awaitUploaded(4);
         // Three times the budget holding the answer back after the upload has ended: each time the
-        // relay waits a whole budget more
-        for (int i = 0; i < 3; i++) CLOCK.advancePastTimer("the relay to wait on the client, round " + i, budget);
+        // relay waits a whole budget more. The sockets between still take a little more now and then,
+        // and the relay lets go until they are full again: a budget passed in that gap is a stall
+        for (int i = 0; i < 3; i++) {
+            CLOCK.advancePastTimerWhile("the relay to wait on the client, round " + i, budget,
+                    () -> proxy.upstream.responsesHeld.get() > heldBefore);
+        }
         Eventually.await("the relay to wait on the client still", () -> CLOCK.waits(budget));
         socket.resume();
         var reply = answer.get(10, TimeUnit.SECONDS);
