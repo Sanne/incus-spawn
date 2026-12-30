@@ -445,7 +445,6 @@ To uninstall, run `uninstall.sh`:
 | [`isx mcp`](docs/CLI.md#isx-mcp) | Serve isx to a local agent over MCP |
 | [`isx completion`](docs/CLI.md#isx-completion) | Print the shell completion script for bash, zsh, fish or PowerShell |
 
-Use `isx <command> --help` for detailed options on any command.
 Scripts read `--format=plain` or `--format=json`, which stay stable: see [Scripting isx](docs/CLI.md#scripting-isx).
 
 ## Further reading

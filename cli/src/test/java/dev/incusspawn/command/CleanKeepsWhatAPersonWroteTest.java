@@ -1,7 +1,6 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
-import dev.incusspawn.tool.VscodeProfile;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,26 +50,6 @@ class CleanKeepsWhatAPersonWroteTest {
         command.noBackup = noBackup;
         command.dryRun = dryRun;
         return String.join("\n", RecordingOutput.during(command::doExecute).lines());
-    }
-
-    @Test
-    void dedicatedEditorDataSurvivesCleaningWithoutABackup() throws Exception {
-        var fresh = VscodeProfile.localDirectory();
-        var snippets = Files.createDirectories(fresh.resolve("User/snippets"));
-        Files.writeString(snippets.resolve("work.json"), "{}");
-
-        var old = Files.createDirectories(config().resolve("vscode/Backups")).getParent();
-        Files.writeString(old.resolve("Backups/unsaved"), "in progress");
-        assertEquals(old, VscodeProfile.localDirectory());
-        Files.writeString(config().resolve("vscode-profile"), old.toString());
-
-        var out = cleanConfig(true, false);
-        assertTrue(out.contains("Kept " + old + ": your VS Code profile."), out);
-        assertFalse(Files.exists(config().resolve("vscode-profile")));
-        cleanConfig(true, false);
-        assertEquals("in progress", Files.readString(old.resolve("Backups/unsaved")));
-        assertEquals("{}", Files.readString(snippets.resolve("work.json")));
-        assertEquals(old, VscodeProfile.localDirectory());
     }
 
     /** The names in {@code archive}, as {@code tar} lists them. */

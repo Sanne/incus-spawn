@@ -24,14 +24,7 @@ public final class VscodeProfile {
 
     private VscodeProfile() {}
 
-    public static Path legacyDirectory() {
-        return Environment.configDir().resolve("vscode");
-    }
-
-    /** Existing editor windows and backups still refer to the first location. */
     public static Path localDirectory() {
-        var old = legacyDirectory();
-        if (Files.isDirectory(old)) return old;
         return Environment.home().resolve(dev.incusspawn.Platform.isMacOS()
                 ? "Library/Application Support/isx-vscode" : ".local/share/isx-vscode");
     }

@@ -168,11 +168,11 @@ Directly in `Environment.lockDir()` its name starts with a dot, or an instance o
 
 **Removing isx's directories never takes what a person wrote (#2666).**
 `isx init` offers `~/.config/incus-spawn/incus-spawn-templates` for the templates checkout, so deleting the config directory whole deleted uncommitted work.
-`isx reset`, `isx clean config` and `isx clean all` keep a configured search path inside any directory they remove and keep Git checkouts and the legacy VS Code profile inside the config directory (`KeptPaths`), and say which.
+`isx reset`, `isx clean config` and `isx clean all` keep a configured search path inside any directory they remove and a Git checkout inside the config directory (`KeptPaths`), and say which.
 The Git rule stops at the config directory, since isx prepares Git repositories of its own in the cache.
 Before they delete anything they archive what they will delete from the config directory to the current directory (`ConfigBackup`), read it back, and delete nothing when that fails.
 With `--no-backup` they do not write the archive, and `--skip-confirmation` alone still writes it.
-`uninstall.sh --purge` keeps the Git checkouts and the legacy editor profile, since a script cannot read the search paths, and does not write an archive.
+`uninstall.sh --purge` keeps the Git checkouts, since a script cannot read the search paths, and does not write an archive.
 Its plan names each checkout it keeps before it asks (#2685).
 A `config.yaml` that cannot be read leaves the search paths unknown, which the plan says in a warning.
 A new command that deletes `configDir()` goes through `KeptPaths`, `ConfigBackup` and `FileTrees.delete(root, keep)`.

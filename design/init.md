@@ -333,22 +333,17 @@ A reset or a clean of the configuration never deletes a person's own files, and 
 `isx reset`, `isx clean config` and `isx clean all` deleted `~/.config/incus-spawn` whole.
 The plan showed that directory as one line, so a person who reset to repair a failed install lost templates they had not committed.
 
-`KeptPaths` identifies directories that hold user work.
+Two rules decide what stays (`KeptPaths`).
 A directory that `searchPaths` in `config.yaml` names stays, wherever it lies in the directories being removed.
 A Git checkout in the config directory stays, whether or not a search path names it.
-Finding the checkout on disk makes a second reset safe: the first one deleted `config.yaml`, so nothing names the search paths any more, but the checkout is still found on disk.
+The second rule is what makes a second reset safe for a checkout: the first one deleted `config.yaml`, so nothing names the search paths any more, but the checkout is still found on disk.
 A search path that is not a Git checkout has no such protection: once `config.yaml` is gone nothing names it, so a later reset deletes it and it is only in that reset's archive.
 With `--no-backup` on that later reset it is lost, which is accepted, since the flag is asked for by name and init's default path is a checkout.
 Writing the kept search paths to a new `config.yaml` would close this, but init would then take the host for a configured one and present itself as a repair.
 It stops at the config directory because isx prepares Git repositories of its own in the cache, which a clean is there to delete.
 A search path is compared by its real path, so one spelled through a symlink, such as `/home` on a host whose home is `/var/home`, is kept all the same.
-A `config.yaml` that cannot be read leaves the search paths unknown: the plan warns that a search path can be deleted, and the archive still holds the rest.
+A `config.yaml` that cannot be read leaves the search paths unknown: the plan warns that only Git checkouts are kept, and the archive still holds the rest.
 The config directory itself is never kept, even when it is a checkout or a search path, since a reset has to remove the configuration.
-
-A dedicated VS Code profile contains settings, snippets and backups of unsaved files.
-New profiles use a separate application data directory outside the trees that isx cleans.
-An existing profile under `~/.config/incus-spawn/vscode` stays in place and is used again, since a running editor or a backup may still refer to that location.
-Cleanup and uninstall recognize that directory by its name even after a reset removes the saved choice.
 
 Everything else in the config directory is deleted as before, hand-written definitions under `images/` and `tools/` included.
 So before anything is deleted, what will be deleted from the config directory is archived (`ConfigBackup`).
@@ -373,7 +368,7 @@ Init's default clone path stays where it is.
 Moving it would not help an install that already has the checkout there, and one directory to look in is simpler for a person.
 A reset followed by `isx init` finds the kept checkout at that path and adds it to the search paths again.
 
-`uninstall.sh --purge` keeps Git checkouts and the legacy editor directory in the config directory and does not write an archive: a script cannot read the search paths, and `--purge` is asked for by name.
+`uninstall.sh --purge` keeps the Git checkouts in the config directory and does not write an archive: a script cannot read the search paths, and `--purge` is asked for by name.
 Its plan names each checkout it keeps before it asks (#2685).
 
 ## Incus gets virtiofsd on a host that can run VMs (#3480)

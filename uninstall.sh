@@ -14,7 +14,6 @@ BINARY_NAME="isx"
 SERVICE_NAME="incus-spawn-proxy"
 
 CONFIG_DIR="$HOME/.config/incus-spawn"
-LEGACY_EDITOR="$CONFIG_DIR/vscode"
 CACHE_DIR="$HOME/.cache/incus-spawn"
 STATE_DIR="$HOME/.local/state/incus-spawn"
 APPLIANCE_DIR="$HOME/.local/share/incus-spawn"
@@ -204,7 +203,7 @@ is_git_checkout='test -e "$1/.git"'
 # On macOS the VM client config is removed whole, so a checkout in it is not kept.
 config_checkouts() {
     [ -d "$CONFIG_DIR" ] || return 0
-    find "$CONFIG_DIR" -mindepth 1 -name vscode -exec test {} = "$LEGACY_EDITOR" \; -prune -o -type d -exec sh -c "$is_git_checkout" _ {} \; -prune -print 2>/dev/null | sort \
+    find "$CONFIG_DIR" -mindepth 1 -type d -exec sh -c "$is_git_checkout" _ {} \; -prune -print 2>/dev/null | sort \
         | while IFS= read -r checkout; do
             if $IS_MACOS; then
                 case "$checkout" in "$CONFIG_DIR/vm"|"$CONFIG_DIR/vm/"*) continue ;; esac
@@ -260,9 +259,6 @@ else
     if $PURGE; then
         echo "  - Cache:             $CACHE_DIR/  (--purge)"
         echo "  - Config:            $CONFIG_DIR/  (--purge)"
-        if [ -d "$LEGACY_EDITOR" ]; then
-            echo "Kept:                  $LEGACY_EDITOR (your VS Code profile)"
-        fi
         KEPT_CHECKOUTS="$(config_checkouts)"
         if [ -n "$KEPT_CHECKOUTS" ]; then
             echo ""
@@ -563,15 +559,15 @@ fi
 # ── Remove cache and config (only with --purge) ──────────────────────────
 
 purge_config() {
-    if [ ! -d "$LEGACY_EDITOR" ] && [ -z "$(find "$CONFIG_DIR" -mindepth 2 -name .git -print -quit 2>/dev/null)" ]; then
+    if [ -z "$(find "$CONFIG_DIR" -mindepth 2 -name .git -print -quit 2>/dev/null)" ]; then
         rm -rf "$CONFIG_DIR"
         return
     fi
     find "$CONFIG_DIR" -mindepth 1 \
-        \( -name vscode -exec test {} = "$LEGACY_EDITOR" \; -prune \) -o \( -type d -exec sh -c "$is_git_checkout" _ {} \; -prune -exec echo "Kept {}: a Git checkout." \; \) \
+        \( -type d -exec sh -c "$is_git_checkout" _ {} \; -prune -exec echo "Kept {}: a Git checkout." \; \) \
         -o \( ! -type d -exec rm -f {} + \)
     # Deepest first, and rmdir leaves a directory that still leads to a checkout
-    find "$CONFIG_DIR" -mindepth 1 \( -name vscode -exec test {} = "$LEGACY_EDITOR" \; -prune \) -o \( -type d -exec sh -c "$is_git_checkout" _ {} \; -prune \) -o \( -type d -print \) \
+    find "$CONFIG_DIR" -mindepth 1 \( -type d -exec sh -c "$is_git_checkout" _ {} \; -prune \) -o \( -type d -print \) \
         | sort -r | while IFS= read -r dir; do rmdir "$dir" 2>/dev/null || true; done
 }
 
