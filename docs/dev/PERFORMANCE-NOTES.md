@@ -3408,3 +3408,38 @@ A harness called `Tasks.await` and `Tasks.awaitAny` against real tasks that slep
 - With three execs blocked the process held 12 to 13 more sockets than before the wait, some of its requests on connections it already had open.
 - A cancelled wait returned at once and left no `waitpid` in the guests, and neither did a `kill -9` of the waiting process.
 - Not measured: a Mac, where each connection crosses the VM's tunnel.
+
+## The pause between two checks for a started VM, on a Mac (issue #3747)
+
+Measured 2026-12-30 on an Apple M6 with 16 GB of RAM, macOS 27.3, under `isx-vm`, with the 0.6.7 appliance and native builds of `main` at a54491b94 that differ only in `READY_POLL_INTERVAL_MS`.
+Each round ran `isx vm stop` and then `isx vm start`, ten rounds a set, the two builds of a set alternating.
+In sets 1 and 2 an observer asked Incus every 10 ms whether it answers; in set 3 nothing ran beside isx; in set 4 the observer only read the VM's console log for `ISX READY`.
+"The VM is ready" is the moment Incus first answered the observer in sets 1 and 2, and the console's `ISX READY` line in set 4; set 3 did not measure it.
+The guest starts the forwarder to Incus before it prints that line, so Incus may answer earlier than set 4's times, and what is left after them may be longer than set 4 shows.
+Medians in ms, with the range:
+
+| Set | Pause | `isx vm start` | The VM is ready | `isx vm start` ran on after that |
+|---|---|---|---|---|
+| 1, asking Incus | 1000 ms | 2296 (2292 to 2353) | 1876 (1859 to 1926) | 425 (386 to 475) |
+| 1, asking Incus | 100 ms | 1923 (1892 to 2020) | 1892 (1861 to 1929) | 36 (-12 to 91) |
+| 2, asking Incus | 100 ms | 2004 (1978 to 2080) | 1960 (1921 to 2066) | 42 (6 to 71) |
+| 2, asking Incus | 50 ms | 2012 (1950 to 2062) | 1985 (1940 to 2052) | 12 (-1 to 56) |
+| 3, no observer | 1000 ms | 2299 (2292 to 2347) | | |
+| 3, no observer | 100 ms | 2134 (2052 to 2231) | | |
+| 4, console log | 1000 ms | 2294 (2285 to 2447) | 2148 (2091 to 2344) | 144 (68 to 197) |
+| 4, console log | 100 ms | 2233 (2146 to 2255) | 2176 (2106 to 2212) | 49 (29 to 93) |
+
+- **With 100 ms, a start ends within 0.1 s of Incus answering**, by sets 1 and 2.
+  With 1 s it ended at about 2.3 s in nearly every run, which fits the same check finding the VM ready each time.
+- **The gain was 374, 165 and 61 ms** in sets 1, 3 and 4.
+  A start can gain what was left of the old pause, so a VM that is ready later, but before the same check, gains less.
+  That is the likely reason for the smaller gains, not a measured one: set 4's VM printed `ISX READY` later than set 1's answered, which are two different events, and set 3 shows only that its starts with 100 ms took longer than set 1's.
+  By the same reasoning, a VM that is ready just after a check would gain nearly 1 s.
+- **Many starts in a row make the VM boot more slowly**: `ISX READY` came 1.5 s after the guest's kernel started at first, and rose to as much as 1.9 s in later starts.
+  After 100 s with the VM stopped it was back at 1.5 s, and the starts at 1.9 s with 100 ms against 2.3 s with 1 s (two rounds).
+  Set 1 is therefore the nearest to a person's start; the cause of the slowdown was not looked for.
+- The observer that asked Incus did not cause it: four more rounds with it, after set 4, gave the times of set 4.
+- 50 ms leaves less after the VM is ready, but the whole start was no shorter, so 100 ms stands.
+- **A refused request is cheap**: a median of 0.4 to 0.6 ms, and 22 ms at most, over 65 to 72 refused requests a start.
+  These are the observer's requests, not isx's own checks, which were not timed.
+- A negative value means isx saw Incus answer before the observer did.
