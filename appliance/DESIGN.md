@@ -179,15 +179,19 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 
 When the instances together need more memory than the VM has, the kernel used to page out the VM's own daemons along with the builds.
 Incus then stopped answering for minutes, so a person could not list, enter or stop the instance that caused it (#3564, seen in #3562).
+The protection below keeps Incus answering, but it does not cover the instance's own processes, which are still swapped out.
+**A clean `isx stop` of that instance got worse**: on a Mac overloaded by many processes, it worked in 3 of 3 runs on the last appliance without the protection, and in none of 4 on the first with it.
+That appliance also has a newer kernel, so the cause is not established (#3902, docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
 
 `rcS` now moves itself into the cgroup `isx-system/daemons` and gives itself an OOM score of -1000 before it starts anything.
 Every daemon it starts inherits both: `qemu-ga`, `chronyd`, `dbus-daemon`, `lxcfs`, `incusd`, the control agent's `socat` with each `isx-agent` it runs, and the vsock forwarder, one that the agent restarts included.
 
 - **`isx-system` has a `memory.min`**, the memory the kernel does not reclaim from it.
-  With ten running instances and a session open in each, the group used about two thirds of the value (docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
+  With ten running instances and a session open in each, the daemons' own memory took less than two thirds of the value on a Mac (docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
   Each running instance and each open session adds to it, since Incus keeps a process for each.
 - **What it gives up**: the memory the daemons hold is not available to instances under pressure.
   Only what they use is held back, never the unused part of `memory.min`.
+  File cache counts as used: what a build or an image import read or wrote through `incusd` stays charged to the group, so after a build most of the value may be cache (measured on a Mac).
   A group that outgrows the value is protected up to it.
 - **The containers stay outside.**
   liblxc makes `lxc.payload.<name>` and `lxc.monitor.<name>` beside PID 1's cgroup, not beside `incusd`'s.

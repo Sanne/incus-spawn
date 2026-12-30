@@ -3295,7 +3295,41 @@ A client asked for `GET /1.0/instances?recursion=2` with four containers running
 | before | 11 ms, 20 ms | 152 ms, 1990 ms | 22 MiB, 32 MiB |
 | with `isx-system` | 15 ms, 20 ms | 16 ms, 40 ms | 80 MiB, 0 MiB |
 
-- Not measured: a Mac's VM, where the overload is larger and swap slower; `bench/vm-overload.sh` measures it there.
+**On a Mac's VM.**
+Measured 2026-12-30 with isx 0.6.7+221 (native) under `isx-vm`: an M-series Mac with 16 GB of RAM, a VM with 9.4 GiB, 2 CPUs and 12 GiB of swap.
+"Before" is the v0.6.6 appliance and "after" v0.6.7, which also has a newer kernel (7.4, before it 7.3).
+Three overloads, each in two containers of `tpl-minimal` with `gawk` added, which it lacks (#3898):
+
+- **Script**: `bench/vm-overload.sh` as it is, 6 processes that hold 130% of the VM's RAM.
+- **Many processes**: `HOLD_MB=7800`, and 300 more processes of 38 MB each, about twice the VM's RAM in all.
+- **Many processes and writes**: the same, and 200 processes that write and `fsync` 64 MB files.
+
+| Overload, runs before and after | Listing, median and slowest, before | after | `isx branch`, before | after |
+|---|---|---|---|---|
+| Script, 1 and 1 | 48 ms, 0.9 s | 19 ms, 1.0 s | 2.4 s | 0.3 s |
+| Many processes, 3 and 3 | 399 to 2326 ms, 11.6 to 14.6 s | 122 to 200 ms, 2.4 to 6.8 s | 9.5 to 60 s | 1.1 to 2.0 s |
+| Many processes and writes, 2 and 2 | 397 and 1151 ms, 38 and 20 s | 96 and 103 ms, 48 and 13 s | 101 s, and one failed | 42 and 24 s |
+
+- One listing of all runs failed, before the change, with many processes.
+- The control agent's median stayed at 14 to 20 ms in every run, and its slowest answer was 4.0 s before and 3.5 s after.
+- The kernel killed no process in any run.
+- **`isx stop` of an overloading instance got worse**: with many processes it worked in 3 of 3 runs before (8 to 26 s) and in none of 4 after: the 3 runs of the table, and one more in which only the stop was timed.
+  The guest does not shut down cleanly within the 30 s isx gives it; a forced stop took 1.2 s (#3902).
+- **`isx shell` into an overloading instance works, slowly**: with many processes it gave a prompt in 6 of 6 tries before (7 to 25 s) and in 9 of 9 after (7 to 15 s), against about 1 s at rest.
+  These were separate overloads, 2 before and 3 after, with three shells in each.
+- With writes, `isx stop` failed before and after, and `isx shell` gave no prompt within 2 minutes in either: the guest itself is swapped out, which `isx-system` does not change.
+
+The memory of `isx-system` on the same VM, after:
+
+| State | `memory.current` | of it, anonymous | of it, file cache |
+|---|---|---|---|
+| after `isx build tpl-minimal`, nothing running | 510 MiB | 62 MiB | 434 MiB |
+| after two overloads | 505 MiB | 76 MiB | 419 MiB |
+| 10 running instances, an `incus exec` open in each | 722 MiB | 290 MiB | 416 MiB |
+
+- The daemons' own memory stays well under the 512 MiB.
+- File cache left by a build fills the rest of it, and up to the 512 MiB is then kept from the instances too.
+- A container's `memory.swap.max` is `max`, so it may still swap.
 
 ## AES key schedules on GraalVM 25.5 and 25.6 (issue #3720)
 
