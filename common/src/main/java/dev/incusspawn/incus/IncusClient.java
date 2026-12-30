@@ -2143,6 +2143,10 @@ public class IncusClient {
         config.put(Metadata.STATIC_GATEWAY, "");
         // Owed to the source's guest; the copy gets its own file when it is branched
         config.put(Metadata.NETWORK_PUSH_PENDING, "");
+        // About the source alone (#3884): whoever stops or deletes the source clears its mark there,
+        // never the copy's, which would stay busy; and the boot is the source VM's process
+        config.put(Metadata.PENDING_OP, "");
+        config.put(Metadata.AGENT_RESTART_BOOT, "");
         config.put(Metadata.INSTANCE_SECRET_SHA256, "");
         config.put(Metadata.INSTANCE_PROOF_ID, "");
         config.put(Metadata.INSTANCE_PROOF_SHA256, "");
