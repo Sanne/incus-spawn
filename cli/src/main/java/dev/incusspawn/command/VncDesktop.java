@@ -4,6 +4,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -28,21 +29,17 @@ class VncDesktop {
     enum State { RUNNING, READY, NEEDS_RELAY, NEEDS_DESKTOP }
 
     private static final List<String> RELAY = List.of("nmap-ncat");
-    private static final List<String> DESKTOP = List.of("tigervnc-x11-server", "tigervnc-server-common",
-            "nmap-ncat", "xkeyboard-config", "xkbcomp", "openbox", "xterm");
 
     /** A true result means the caller must set a password before starting Xvnc. */
     boolean needsStart(JqValue instance, Prompts prompts, boolean install) throws IOException {
         var state = probe();
         if (state == State.NEEDS_DESKTOP || state == State.NEEDS_RELAY) {
-            var packages = state == State.NEEDS_RELAY ? RELAY : DESKTOP;
+            if (NetworkMode.isAirgapped(instance) || NetworkMode.isProxyOnly(instance)) {
+                var mode = NetworkMode.isAirgapped(instance) ? "airgapped" : "proxy-only";
+                throw new IOException("This instance is " + mode + ". Add vnc to the template's tools, rebuild it and branch again.");
+            }
+            var packages = state == State.NEEDS_RELAY ? RELAY : ToolDefLoader.builtinPackages("vnc");
             var names = String.join(" ", packages);
-            if (NetworkMode.isAirgapped(instance)) {
-                throw new IOException("This instance is airgapped. Install these packages in the template first: " + names);
-            }
-            if (NetworkMode.isProxyOnly(instance)) {
-                throw new IOException("This instance is proxy-only. Install these packages in the template first: " + names);
-            }
             if (state == State.NEEDS_DESKTOP && prompts == null) throw needTerminal();
             if (!install && (prompts == null || !BaseCommand.askYesNo(prompts,
                     format("Install %s in %s?", line(names), name), false))) {

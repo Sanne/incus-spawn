@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ class VncDesktopTest {
             var prompts = ScriptedPrompts.lines("y");
             var failure = assertThrows(IOException.class, () -> desktop.needsStart(OFFLINE, prompts, true));
             assertTrue(failure.getMessage().contains("airgapped"));
+            assertTrue(failure.getMessage().contains("vnc"));
             assertTrue(prompts.conversation().isEmpty());
             assertTrue(desktop.installed.isEmpty());
         }
@@ -85,7 +87,7 @@ class VncDesktopTest {
         RecordingOutput.during(() -> {
             var desktop = new Desktop(NEEDS_DESKTOP, READY);
             assertTrue(desktop.needsStart(ONLINE, ScriptedPrompts.lines("y"), false));
-            assertTrue(desktop.installed.containsAll(List.of("tigervnc-x11-server", "tigervnc-server-common", "nmap-ncat")));
+            assertEquals(ToolDefLoader.builtinPackages("vnc"), desktop.installed);
             var relay = new Desktop(NEEDS_RELAY, RUNNING);
             assertFalse(relay.needsStart(ONLINE, new ScriptedPrompts(), true));
             assertEquals(List.of("nmap-ncat"), relay.installed);

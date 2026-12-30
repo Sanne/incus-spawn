@@ -964,7 +964,10 @@ The guest announcing its readiness to the launcher would remove the pause altoge
 ## Attaching a desktop: `isx vnc`
 
 This experiment makes no change to the instance network or the host display.
-The cost belongs to the instance where someone asks for a desktop, not to every template or branch.
+The optional `vnc` tool lets a template pay the installation cost once, before a branch loses access to package mirrors.
+It installs only packages, so a branch inherits neither a running service nor a desktop password.
+The on-demand installer reads the same package list directly from the built-in tool.
+A project can override a tool for its own build but cannot supply arguments to dnf in an unrelated instance.
 A listener on guest loopback needs only `nc`, so attaching to an existing server never installs a second desktop.
 Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offering to install packages with the guest's own dnf.
 Only a yes or `--install` authorizes that change, and neither permits it on an airgapped or proxy-only instance.

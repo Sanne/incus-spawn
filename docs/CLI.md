@@ -424,11 +424,10 @@ isx vnc my-box
 If no desktop is listening, isx starts TigerVNC on display `:98`.
 It asks before installing missing packages with dnf in this instance, leaving the template alone.
 Use `isx vnc --install my-box` to approve the install without that question.
-Airgapped and proxy-only instances must already have the packages, even with `--install`.
+To install the packages at build time instead, add the [`vnc` tool](TOOLS.md#vnc-desktop) to the template.
 
-For a template, include `tigervnc-x11-server`, `tigervnc-server-common`, `nmap-ncat`, `xkeyboard-config` and `xkbcomp`.
-The on-demand install also includes Openbox and xterm.
-Without them you can start an application from another shell in the instance with `DISPLAY=:98`.
+Airgapped and proxy-only instances must already have the packages, even with `--install`.
+You can start an application from another shell in the instance with `DISPLAY=:98`.
 
 On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
 Press `c` in the terminal to copy the temporary password, then paste it in the viewer.
