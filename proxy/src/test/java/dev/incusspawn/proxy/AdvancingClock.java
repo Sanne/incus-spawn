@@ -10,10 +10,12 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * A {@link ProxyClock} that runs with the system clock and that a test moves forward (#3425).
@@ -161,6 +163,22 @@ final class AdvancingClock implements ProxyClock {
      */
     void advancePastTimer(String what, Duration delay) throws Exception {
         Eventually.await(what, () -> advanceIfWaiting(delay));
+    }
+
+    /**
+     * As {@link #advancePastTimer}, but moves time only while {@code state} holds, read on the event
+     * loop of the code that set the timer (#3918). What changes that state on the same loop comes
+     * wholly before the move, or after it, when the time it reads is already the later one: never
+     * between the two, where the code would count the whole move as passed in the new state.
+     */
+    void advancePastTimerWhile(String what, Duration delay, BooleanSupplier state) throws Exception {
+        Eventually.await(what, () -> {
+            var timer = pending.values().stream().filter(t -> asked(t, delay)).findFirst();
+            if (timer.isEmpty()) return false;
+            var moved = new CompletableFuture<Boolean>();
+            timer.get().context().runOnContext(v -> moved.complete(state.getAsBoolean() && advanceIfWaiting(delay)));
+            return moved.get(10, TimeUnit.SECONDS);
+        });
     }
 
     /**
