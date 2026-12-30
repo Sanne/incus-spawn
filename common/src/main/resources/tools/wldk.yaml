@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: wldk
+description: Wayland and X11 desktop in a terminal that supports Kitty graphics
+
+packages:
+  - cargo
+  - gcc
+  - pkgconf-pkg-config
+  - libxkbcommon-devel
+  - pixman-devel
+  - labwc
+  - dbus-daemon
+  - foot
+  - dejavu-sans-mono-fonts
+  - xorg-x11-server-Xwayland
+  - xkbcomp
+  - xkeyboard-config
+
+run_as_user:
+  - |
+    set -eu
+    CARGO_HOME=$(mktemp -d)
+    export CARGO_HOME
+    trap 'rm -rf "$CARGO_HOME"' EXIT
+    cargo install --locked --root "$HOME/.local" --jobs 4 --git https://github.com/lebr0nli/wldk \
+      --rev eb4baf09cf8612e76da1a87c31843a29b2480872 wldk
+
+files:
+  - path: /usr/local/bin/wldk-desktop
+    mode: "755"
+    content: |
+      #!/bin/bash
+      set -eu
+      if [[ ${1:-} == --exec ]]; then
+          shift
+          if (( $# == 0 )); then
+              echo 'Usage: wldk-desktop --exec command [args...]' >&2
+              exit 2
+          fi
+          runtime=$(wldk env -s desktop)
+          runtime=${runtime%%$'\n'*}
+          export XDG_RUNTIME_DIR=${runtime#XDG_RUNTIME_DIR=}
+          # wldk reports the outer display. Applications need labwc's inner displays.
+          dir=$XDG_RUNTIME_DIR/wldk/desktop
+          if [[ ! -f $dir/labwc-env || $dir/labwc-env -ot $dir/pid ]]; then
+              echo 'The desktop is not ready. Wait for the terminal to open.' >&2
+              exit 1
+          fi
+          {
+              IFS= read -r WAYLAND_DISPLAY
+              IFS= read -r DISPLAY
+              IFS= read -r DBUS_SESSION_BUS_ADDRESS
+          } < "$dir/labwc-env"
+          export WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+          exec -- "$@"
+      fi
+      exec wldk -s desktop "$@" -- env WLR_BACKENDS=wayland WLR_RENDERER=pixman \
+          dbus-run-session labwc -s /usr/local/lib/isx/wldk-start
+  - path: /usr/local/lib/isx/wldk-start
+    mode: "755"
+    content: |
+      #!/bin/bash
+      set -eu
+      dir=$XDG_RUNTIME_DIR/wldk/desktop
+      printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" > "$dir/labwc-env.tmp"
+      mv "$dir/labwc-env.tmp" "$dir/labwc-env"
+      exec foot
+
+verify: >-
+  command -v wldk-desktop && command -v labwc && command -v foot &&
+  command -v Xwayland && command -v dbus-run-session && wldk --help >/dev/null

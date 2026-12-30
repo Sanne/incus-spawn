@@ -713,6 +713,21 @@ It gives up an exact limit while the archive unpacks: what `tar` writes between 
 It also refuses a legitimate tool above a limit.
 Such a tool downloads and unpacks its archive in a `run` step, inside the instance, which works in a container and in a VM alike.
 
+## A desktop over the terminal
+
+The optional `wldk` tool uses the shell's existing terminal stream for both Kitty graphics and input.
+Unlike `--gui`, it needs no device or socket from the host, so a branch can run it airgapped.
+The upstream project ships no release binaries yet.
+Cargo builds a fixed revision with its lockfile as the instance user, not root.
+The build discards its private Cargo cache but keeps the Fedora build packages, since another tool may need them.
+
+wldk presents one virtual monitor.
+Nesting labwc on that monitor gives dialogs and other windows a window manager, and Xwayland runs beside native Wayland clients.
+The pixman renderer works without a GPU.
+`wldk env` names the outer monitor, so a second shell using that display would bypass the window manager.
+The labwc startup script publishes only the inner display names and session bus address in the private session directory.
+The launcher reads them as data and passes the command and its arguments directly to `exec`.
+
 ## YAML tools vs a full plugin system (Packer, Ansible, etc.)
 We evaluated Packer (null builder + shell provisioner) and Ansible but rejected both.
 Packer's null builder is just indirection over what Java already does, and Ansible adds a Python dependency and playbook complexity for what amounts to "install some packages and run some scripts."

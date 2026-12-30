@@ -38,6 +38,7 @@ The last column links to what each one sets up in an instance.
 | `vscode-remote` | VS Code Remote Development via SSH | [VS Code](#vs-code-remote-ssh) |
 | `starship` | Starship cross-shell prompt with an isx indicator | [Shell prompt](#shell-prompt-starship) |
 | `tmux` | Terminal multiplexer with isx session integration | [tmux sessions](#sessions-in-tmux) |
+| `wldk` | Wayland and X11 applications in your terminal | [Graphical desktop](#graphical-desktop-wldk) |
 | `zmx` | zmx: session attach/detach for the terminal | [zmx sessions](#terminal-session-persistence-zmx) |
 | `herdr` | herdr terminal workspace manager and its core, `hc`, with each instance added to the host's herdr and `hc` | [herdr](#agents-from-the-hosts-herdr) |
 | `rex` | Rex terminal multiplexer, with each instance added to the host's Rex | [Rex](#rex-sessions-from-the-hosts-rex) |
@@ -828,6 +829,21 @@ The `orca` tool adds what [Orca](https://github.com/stablyai/orca) needs to run 
 
 The `orca` tool's `server-cache` parameter names a directory in the template that holds a saved Orca server, so new instances skip installing it.
 [Faster first connections](guides/orca.md#faster-first-connections-experimental) in the guide shows how to save one.
+
+### Graphical desktop (wldk)
+
+Add `wldk` to your template's `tools` to run a desktop inside a terminal that supports Kitty graphics, such as Rex, Ghostty or kitty.
+The build compiles [wldk](https://github.com/lebr0nli/wldk) from source and leaves Cargo and GCC installed.
+The desktop works offline and needs no `--gui`.
+
+Open a plain shell with `isx shell --no-attach NAME` to bypass tmux or zmx.
+Run `wldk-desktop` inside it.
+The labwc window manager opens a foot terminal where you can start Wayland and X11 applications.
+From another shell in the same instance, run `wldk-desktop --exec COMMAND [ARGS...]` to open an application on that desktop.
+
+Press `Ctrl+\` to detach and run `wldk-desktop` to reconnect.
+Use `wldk-desktop --no-resize` to fit the existing screen into a smaller pane, or `wldk-desktop --scale 1` to override automatic scaling.
+`wldk stop -s desktop` ends the desktop session.
 
 ### Terminal Session Persistence (zmx)
 

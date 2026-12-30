@@ -65,6 +65,7 @@ public class ToolDefLoader {
             "starship.yaml",
             "tmux.yaml",
             "typesafe.yaml",
+            "wldk.yaml",
             "zmx.yaml"
     );
 
