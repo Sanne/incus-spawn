@@ -3371,10 +3371,25 @@ Emulated CPUs are many times slower than a Mac's, so these figures show how the 
 - **`incusd` was killed once**, with 988 MB of RAM at 1000 ms, in one of two runs.
   It held 124 MiB and each of the six about 100 MiB at that moment, so it was the largest process, and Incus stayed down.
   At 10000 ms the same VM killed three of the six, the first after 9 s.
+  `incusd` had the usual OOM score then; the patch measured below takes it off the killer's list.
 - Without #3564's `memory.min`, the same 988 MB VM killed nothing at 1000 ms in its one run, and at 10000 ms one process, after 14 s.
   The guard does not count protected memory, so the daemons' older pages no longer hold it back, which can make it fire sooner.
 - Writing a 2.9 GB file and reading it twice at 10000 ms, before that change too, did not kill anything, though the kernel scanned about 8 GB of pages for it.
 - The two options cost little kernel size: the aarch64 image grew by 2 KB, 30 KB gzipped, and the x86_64 one by 32 KB.
+
+### `incusd` and the OOM killer
+
+Measured 2026-12-30 on the x86_64 appliance under QEMU without hardware acceleration, with 986 MB of usable RAM.
+Swap was turned off, so that the kernel had to kill, and 20 processes in one container each filled up to about 64 MB.
+`incusd` held about 120 MB, so it was the largest process.
+
+| `incusd` | Runs | `incusd` afterwards |
+|---|---|---|
+| OOM score 0, without `incus/0029` | 2 | killed in both, and Incus did not answer again |
+| OOM score -1000, with `incus/0029` | 2 | running in both, and Incus answered; only processes of the container were killed |
+
+- With swap and `bench/vm-thrash.sh`, with three and with six processes in each container, neither `incusd` was killed in its four runs of 40 s, two at 1000 ms and two at 10000 ms.
+  So those runs do not show the difference.
 
 ## AES key schedules on GraalVM 25.5 and 25.6 (issue #3720)
 
