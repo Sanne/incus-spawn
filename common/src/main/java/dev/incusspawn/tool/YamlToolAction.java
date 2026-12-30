@@ -189,11 +189,23 @@ public class YamlToolAction implements ToolAction {
             }
         }
         if (!directory.isEmpty()) {
-            var code = findVscodeCli();
-            if (code == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
+            var wsl = !dev.incusspawn.Environment.strippedEnv("WSL_DISTRO_NAME").isEmpty();
+            List<String> code;
+            if (wsl) {
+                try {
+                    code = VscodeProfile.windowsCli();
+                } catch (IOException e) {
+                    return ActionResult.error(e.getMessage());
+                }
+            } else {
+                var cli = findVscodeCli();
+                if (cli == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
+                code = List.of(cli);
+            }
             if (!isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh")) {
-                return ActionResult.error("Install the Remote - SSH extension in the isx profile with 'code --user-data-dir \""
-                        + directory + "\" --install-extension ms-vscode-remote.remote-ssh'.");
+                var where = wsl ? " in Windows PowerShell" : "";
+                return ActionResult.error("Install Remote - SSH by running 'code --user-data-dir \"" + directory
+                        + "\" --install-extension ms-vscode-remote.remote-ssh'" + where + ".");
             }
             return openVscodeFolder(code, toVscodeRemoteFolderUri(url), directory);
         }
@@ -236,10 +248,10 @@ public class YamlToolAction implements ToolAction {
         if (codePath == null) {
             return null;
         }
-        return openVscodeFolder(codePath, folderUri, "");
+        return openVscodeFolder(List.of(codePath), folderUri, "");
     }
 
-    private static ActionResult openVscodeFolder(String codePath, String folderUri, String directory) {
+    private static ActionResult openVscodeFolder(List<String> codePath, String folderUri, String directory) {
         try (var p = Subprocess.launch(VscodeProfile.command(codePath, directory, "--folder-uri", folderUri, "--disable-workspace-trust"))
                 .noInput().discard().start()) {
             var exit = p.exitWithin(FOLDER_OPENED);
@@ -350,7 +362,7 @@ public class YamlToolAction implements ToolAction {
             @Override public String cli() { return findVscodeCli(); }
             @Override public boolean installed() { return isVscodeInstalled(); }
             @Override public boolean hasExtension(String cli, String extensionId) {
-                return isVscodeExtensionInstalled(cli, "", extensionId);
+                return isVscodeExtensionInstalled(List.of(cli), "", extensionId);
             }
             @Override public boolean open(String url) { return dev.incusspawn.Platform.openUrl(url); }
         };
@@ -420,7 +432,7 @@ public class YamlToolAction implements ToolAction {
         return HostPath.isOnPath(command);
     }
 
-    static boolean isVscodeExtensionInstalled(String codePath, String directory, String extensionId) {
+    static boolean isVscodeExtensionInstalled(List<String> codePath, String directory, String extensionId) {
         // When it cannot tell, it says installed: the action is offered rather than hidden
         var outcome = Subprocess.command(VscodeProfile.command(codePath, directory, "--list-extensions"))
                 .timeout(EXTENSIONS_LIMIT).noInput().merged(EXTENSIONS_OUTPUT).run();

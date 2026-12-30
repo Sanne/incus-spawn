@@ -398,3 +398,5 @@ On WSL that directory and the SSH command live under Windows LocalAppData, with 
 A WSL import can carry a saved choice from another distribution or account, so init offers the choice again and the launcher refuses the old bridge.
 The bridge runs SSH as the account that selected the profile and waits for Windows to reach the forwarded port before passing the bootstrap output to VS Code.
 The TUI offers a terminal hyperlink only when Windows or the desktop can open the selected profile from the URI alone.
+The Windows CLI lists extensions and opens the folder with the same user-data directory.
+The `code` shell script can delegate both operations to the WSL extension, which can read the extensions installed in Linux.
