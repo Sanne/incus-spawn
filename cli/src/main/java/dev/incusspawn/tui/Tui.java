@@ -1897,7 +1897,7 @@ public class Tui {
                     var incarnation = dev.incusspawn.command.OverviewCommand.incarnation(instance);
                     var kept = overviewKept.get();
                     kept.beforeStop(incus, instance.name(), incarnation, lastUsedAt(instance));
-                    incus.stop(instance.name());
+                    stopOrAdvise(instance.name());
                     showKept(kept, instance.name(), incarnation);
                 }));
     }
@@ -2427,6 +2427,16 @@ public class Tui {
         return "Failed to stop " + source + ": ";
     }
 
+    /** Stops {@code name}; a failure names the forced stop first, since the status line cuts a long reason (#3902). */
+    private void stopOrAdvise(String name) {
+        try {
+            incus.stop(name);
+        } catch (RuntimeException e) {
+            throw new IncusException("'isx stop --force " + name + "' stops it at once, but loses unsaved work. "
+                    + BaseCommand.failure(e), e);
+        }
+    }
+
     private static String purposeFailed(String source) {
         return "Failed to set the purpose of " + source + ": ";
     }
@@ -2457,7 +2467,7 @@ public class Tui {
                 // As any stop isx makes: an open herdr must not start it again before the rename (#2041)
                 HostIntegration.stopAll(incus, InstanceName.of(source), drawing, () -> {
                     overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
-                    incus.stop(source);
+                    stopOrAdvise(source);
                 });
             } catch (Exception | Error e) {
                 return new EditOutcome(stopFailed(source) + BaseCommand.failure(e), null, null, null, false);

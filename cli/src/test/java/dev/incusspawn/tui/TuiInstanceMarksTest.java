@@ -366,7 +366,8 @@ class TuiInstanceMarksTest {
         press(tui, DOWN);
         var after = screen(tui);
         assertFalse(after.contains("no longer running or gone"), after);
-        assertTrue(after.contains("Stopping alpha failed: Failed to stop alpha"), "the failure shows after the next key:\n" + after);
+        assertTrue(after.contains("Stopping alpha failed: 'isx stop --force alpha' stops it at once"),
+                "the failure shows after the next key, with the way out where 80 columns still show it:\n" + after);
     }
 
     @Test
