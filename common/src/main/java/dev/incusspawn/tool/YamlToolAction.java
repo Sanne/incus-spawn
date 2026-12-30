@@ -205,32 +205,29 @@ public class YamlToolAction implements ToolAction {
     }
 
     ActionResult openUrl(String url, String directory, String distribution, UnaryOperator<String> ask) {
-        if (!directory.isEmpty()) {
-            var wsl = !distribution.isEmpty();
-            List<String> code;
-            if (wsl) {
-                try {
-                    code = VscodeProfile.windowsCli();
-                } catch (IOException e) {
-                    return ActionResult.error(e.getMessage());
-                }
-            } else {
-                var cli = findVscodeCli();
-                if (cli == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
-                code = List.of(cli);
-            }
-            boolean installed;
+        var wsl = !distribution.isEmpty();
+        if (wsl || !directory.isEmpty()) {
             try {
-                installed = isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh");
+                List<String> code;
+                if (wsl) {
+                    code = VscodeProfile.windowsCli();
+                } else {
+                    var cli = findVscodeCli();
+                    if (cli == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
+                    code = List.of(cli);
+                }
+                if (!isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh")) {
+                    if (directory.isEmpty()) return missingRemoteSsh(ask, VscodeProbe.HOST);
+                    var where = wsl ? " in Windows PowerShell" : "";
+                    return ActionResult.error("Install Remote - SSH by running 'code --user-data-dir \"" + directory
+                            + "\" --install-extension ms-vscode-remote.remote-ssh'" + where + ".");
+                }
+                var opened = openVscodeFolder(code, toVscodeRemoteFolderUri(url), directory);
+                if (opened != null) return opened;
             } catch (IOException e) {
-                return ActionResult.error(e.getMessage());
+                if (!directory.isEmpty()) return ActionResult.error(e.getMessage());
             }
-            if (!installed) {
-                var where = wsl ? " in Windows PowerShell" : "";
-                return ActionResult.error("Install Remote - SSH by running 'code --user-data-dir \"" + directory
-                        + "\" --install-extension ms-vscode-remote.remote-ssh'" + where + ".");
-            }
-            return openVscodeFolder(code, toVscodeRemoteFolderUri(url), directory);
+            return openLink(url);
         }
 
         var prereq = checkUrlPrerequisites(url, ask);
@@ -243,6 +240,10 @@ public class YamlToolAction implements ToolAction {
             return cliResult;
         }
 
+        return openLink(url);
+    }
+
+    private ActionResult openLink(String url) {
         if (dev.incusspawn.Platform.openUrl(url)) {
             // Best effort and in the background: the URL did open, and the app shows its window later.
             if (macosApp() != null) {
@@ -404,24 +405,28 @@ public class YamlToolAction implements ToolAction {
             try {
                 installed = probe.hasExtension(codePath, "ms-vscode-remote.remote-ssh");
             } catch (IOException e) {
-                return ActionResult.error(e.getMessage());
+                return null; // The usual profile can still open through the desktop URL handler.
             }
             if (!installed) {
-                var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed."
-                        + " Install ms-vscode-remote.remote-ssh, then try the action again.");
-                if (ask == null) return notInstalled;
-                BuildOutput.step(
-                        "This action needs VS Code's 'Remote - SSH' extension, which is not installed.");
-                // EOF is nobody confirming: open nothing (#1786)
-                if (ask.apply("Press Enter to open the extension in VS Code, where you install it:") == null) return notInstalled;
-                // Nothing opened is no installation to wait for
-                if (!probe.open("vscode:extension/ms-vscode-remote.remote-ssh")) return notInstalled;
-                return ActionResult.error(
-                        "Once VS Code has installed the extension, try the action again.");
+                return missingRemoteSsh(ask, probe);
             }
         }
 
         return null;
+    }
+
+    private static ActionResult missingRemoteSsh(UnaryOperator<String> ask, VscodeProbe probe) {
+        var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed."
+                + " Install ms-vscode-remote.remote-ssh, then try the action again.");
+        if (ask == null) return notInstalled;
+        BuildOutput.step(
+                "This action needs VS Code's 'Remote - SSH' extension, which is not installed.");
+        // EOF is nobody confirming: open nothing (#1786)
+        if (ask.apply("Press Enter to open the extension in VS Code, where you install it:") == null) return notInstalled;
+        // Nothing opened is no installation to wait for
+        if (!probe.open("vscode:extension/ms-vscode-remote.remote-ssh")) return notInstalled;
+        return ActionResult.error(
+                "Once VS Code has installed the extension, try the action again.");
     }
 
     private static ActionResult checkGatewayPrerequisites() {

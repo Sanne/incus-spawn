@@ -438,6 +438,19 @@ class YamlToolActionTest {
     }
 
     @Test
+    void usualProfileCanOpenWhenItsCliCannotStart() {
+        var probe = new YamlToolAction.VscodeProbe() {
+            @Override public String cli() { return "code"; }
+            @Override public boolean installed() { return true; }
+            @Override public boolean hasExtension(String cli, String id) throws java.io.IOException {
+                throw new java.io.IOException("Missing interpreter");
+            }
+            @Override public boolean open(String url) { throw new AssertionError(url); }
+        };
+        assertNull(YamlToolAction.checkVscodePrerequisites(REMOTE_SSH_URL, null, probe));
+    }
+
+    @Test
     void withoutPromptingAMissingRemoteSshExtensionIsAnErrorNotAQuestion() {
         // The shell status bar runs this while the session holds the terminal in raw mode: a
         // prompt would be drawn over the session and its Enter would go to the shell.

@@ -394,7 +394,9 @@ On WSL that directory and the SSH command live under Windows LocalAppData, with 
 A WSL import can carry a saved choice from another distribution or account, so the next interactive launch offers the choice again.
 The bridge runs SSH as the account that selected the profile and waits for Windows to reach the forwarded port before passing the bootstrap output to VS Code.
 The TUI offers a terminal hyperlink only when Windows or the desktop can open the selected profile from the URI alone.
-The Windows CLI lists extensions and opens the folder with the same user-data directory.
+Setup writes the bridge durably because VS Code needs it on every dedicated launch.
+Both profiles use the Windows CLI to list extensions and open the folder, with a user-data directory argument only for the dedicated profile.
+The usual profile can also open through the desktop URL handler if the CLI cannot start.
 The `code` shell script can delegate both operations to the WSL extension, which can read the extensions installed in Linux.
 Setup allows 15 seconds for PowerShell to start and reads the Windows profile path from standard output so warnings stay out of it.
 Only a successful extension listing can show that Remote - SSH is missing.

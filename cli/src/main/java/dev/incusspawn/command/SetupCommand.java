@@ -106,7 +106,7 @@ public class SetupCommand extends BaseCommand {
             var content = new String(source.readAllBytes(), StandardCharsets.UTF_8)
                     .replace("@DISTRO@", distributionArg).replace("@USER@", account);
             var batch = content.lines().collect(java.util.stream.Collectors.joining("\r\n", "", "\r\n"));
-            HostFile.at(script).remadeWhenLost().notFollowingLinks().ownerOnly().replace(batch);
+            HostFile.at(script).durable().notFollowingLinks().ownerOnly().replace(batch);
             if (HostFile.readStringIfPresent(script).filter(batch::equals).isEmpty()) {
                 throw new IOException("Could not verify " + script + ". Run 'isx setup' again.");
             }
