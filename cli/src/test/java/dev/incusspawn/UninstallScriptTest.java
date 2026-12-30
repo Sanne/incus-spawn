@@ -571,6 +571,22 @@ class UninstallScriptTest {
         assertTrue(Files.exists(brewBin.resolve("isx")), result.output());
     }
 
+    /** A brew that cannot name its prefix skips the Homebrew part, not everything after it (#3910). */
+    @Test
+    void aBrokenBrewDoesNotStopTheUninstall() throws Exception {
+        stub("brew", "echo 'brew: broken' >&2; exit 1");
+        var completion = home.resolve(".local/share/bash-completion/completions/isx");
+        Files.createDirectories(completion.getParent());
+        Files.writeString(completion, "");
+
+        var result = run("--yes");
+
+        assertEquals(0, result.exit(), result.output());
+        assertFalse(Files.exists(completion), result.output());
+        assertTrue(result.output().contains("incus-spawn has been uninstalled."), result.output());
+        assertTrue(result.output().contains("Warning: 'brew --prefix' failed"), result.output());
+    }
+
     /**
      * The macOS uninstall ended every process with a socket on port 18080, a browser connected to
      * that port of another host included (#3555). Only {@code lsof} is a stub, which names the
