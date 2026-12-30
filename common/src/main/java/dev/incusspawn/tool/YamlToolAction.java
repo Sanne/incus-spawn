@@ -202,7 +202,13 @@ public class YamlToolAction implements ToolAction {
                 if (cli == null) return ActionResult.error("Install the VS Code 'code' command to open the isx profile.");
                 code = List.of(cli);
             }
-            if (!isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh")) {
+            boolean installed;
+            try {
+                installed = isVscodeExtensionInstalled(code, directory, "ms-vscode-remote.remote-ssh");
+            } catch (IOException e) {
+                return ActionResult.error(e.getMessage());
+            }
+            if (!installed) {
                 var where = wsl ? " in Windows PowerShell" : "";
                 return ActionResult.error("Install Remote - SSH by running 'code --user-data-dir \"" + directory
                         + "\" --install-extension ms-vscode-remote.remote-ssh'" + where + ".");
@@ -355,13 +361,13 @@ public class YamlToolAction implements ToolAction {
     interface VscodeProbe {
         String cli();
         boolean installed();
-        boolean hasExtension(String cli, String extensionId);
+        boolean hasExtension(String cli, String extensionId) throws IOException;
         boolean open(String url);
 
         VscodeProbe HOST = new VscodeProbe() {
             @Override public String cli() { return findVscodeCli(); }
             @Override public boolean installed() { return isVscodeInstalled(); }
-            @Override public boolean hasExtension(String cli, String extensionId) {
+            @Override public boolean hasExtension(String cli, String extensionId) throws IOException {
                 return isVscodeExtensionInstalled(List.of(cli), "", extensionId);
             }
             @Override public boolean open(String url) { return dev.incusspawn.Platform.openUrl(url); }
@@ -377,7 +383,13 @@ public class YamlToolAction implements ToolAction {
         }
 
         if (codePath != null && isVscodeSshUrl(url)) {
-            if (!probe.hasExtension(codePath, "ms-vscode-remote.remote-ssh")) {
+            boolean installed;
+            try {
+                installed = probe.hasExtension(codePath, "ms-vscode-remote.remote-ssh");
+            } catch (IOException e) {
+                return ActionResult.error(e.getMessage());
+            }
+            if (!installed) {
                 var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed."
                         + " Install ms-vscode-remote.remote-ssh, then try the action again.");
                 if (ask == null) return notInstalled;
@@ -432,13 +444,22 @@ public class YamlToolAction implements ToolAction {
         return HostPath.isOnPath(command);
     }
 
-    static boolean isVscodeExtensionInstalled(List<String> codePath, String directory, String extensionId) {
-        // When it cannot tell, it says installed: the action is offered rather than hidden
+    static boolean isVscodeExtensionInstalled(List<String> codePath, String directory, String extensionId) throws IOException {
         var outcome = Subprocess.command(VscodeProfile.command(codePath, directory, "--list-extensions"))
-                .timeout(EXTENSIONS_LIMIT).noInput().merged(EXTENSIONS_OUTPUT).run();
-        // A list cut to its last part may have lost the extension, so that cannot tell either
-        return !(outcome instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()
-                || exited.out().stdout().forParsing().lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
+                .timeout(EXTENSIONS_LIMIT).noInput().capture(EXTENSIONS_OUTPUT, 4096).run();
+        if (outcome instanceof Subprocess.Outcome.FailedToStart failure) {
+            throw new IOException("Could not start the VS Code CLI: " + failure.cause().getMessage(), failure.cause());
+        }
+        // A timeout or incomplete list cannot establish that the extension is missing.
+        if (!(outcome instanceof Subprocess.Outcome.Exited exited)) return true;
+        var out = exited.out();
+        if (exited.code() != 0) {
+            var detail = out.stderr().toString();
+            throw new IOException("The VS Code CLI failed to list extensions (exit code " + exited.code() + ")."
+                    + (detail.isEmpty() ? "" : "\n" + detail));
+        }
+        return out.cutShort() || out.stdoutBytes() > EXTENSIONS_OUTPUT
+                || out.stdout().forParsing().lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
     }
 
     static boolean isSchemeHandlerAvailable(String scheme) {
