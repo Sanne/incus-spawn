@@ -309,6 +309,21 @@ class UninstallScriptTest {
     }
 
     @Test
+    void purgeKeepsTheLegacyEditorProfileAndNamesItBeforeUninstalling() throws Exception {
+        var config = home.resolve(".config/incus-spawn");
+        var profile = config.resolve("vscode");
+        var backup = Files.createDirectories(profile.resolve("Backups")).resolve("work");
+        Files.writeString(backup, "unsaved");
+        Files.writeString(config.resolve("vscode-profile"), profile.toString());
+
+        var result = run("--yes", "--purge");
+        assertEquals(0, result.exit(), result.output());
+        assertTrue(result.output().contains("Kept:                  " + profile), result.output());
+        assertEquals("unsaved", Files.readString(backup));
+        assertFalse(Files.exists(config.resolve("vscode-profile")));
+    }
+
+    @Test
     void purgeWithNoCheckoutNamesNoneKept() throws Exception {
         Files.writeString(home.resolve(".config/incus-spawn/config.yaml"), "x: 1\n");
 

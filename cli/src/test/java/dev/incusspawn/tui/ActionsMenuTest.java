@@ -1,19 +1,28 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.Environment;
+import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ActionResult;
 import dev.incusspawn.tool.ToolAction;
+import dev.incusspawn.tool.ToolDef;
+import dev.incusspawn.tool.VscodeProfile;
+import dev.incusspawn.tool.YamlToolAction;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.nio.file.Files;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** The F9 actions dialog on its own: its selection keys, the keys it hands back, and how it looks. */
+@ExtendWith(IsolatedHome.class)
 class ActionsMenuTest {
 
     private static final TuiTheme THEME = TuiTheme.dark();
@@ -32,8 +41,21 @@ class ActionsMenuTest {
 
     private static ActionsMenu menu() {
         var menu = new ActionsMenu(new ModalRenderer(THEME), THEME);
-        menu.open(List.of(OPEN, COPY), new ActionContext("dev-1", MachineType.CONTAINER));
+        menu.open(List.of(OPEN, COPY), new ActionContext("dev-1", MachineType.CONTAINER), ActionsMenu.allowSystemVscode());
         return menu;
+    }
+
+    @Test
+    void terminalLinkOnlyOpensAnSshFolderInTheUsualProfile() throws Exception {
+        var entry = new ToolDef.ActionEntry();
+        entry.setType("url");
+        entry.setUrl("vscode://vscode-remote/ssh-remote+${name}/home");
+        var action = new YamlToolAction("vscode-remote", entry);
+        Files.createDirectories(Environment.configDir());
+        VscodeProfile.select("/dedicated");
+        assertNull(menu().hyperlink(action));
+        VscodeProfile.select("");
+        assertEquals("vscode://vscode-remote/ssh-remote+dev-1/home", menu().hyperlink(action));
     }
 
     @Test

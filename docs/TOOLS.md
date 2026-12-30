@@ -688,6 +688,12 @@ It declares `requires: [sshd]`, so the SSH server is installed automatically.
 No backend is pre-installed in the instance: VS Code downloads its own server component on first connect.
 
 On the host, install the [Remote SSH](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh) extension in VS Code.
+Run `isx setup` to choose between your usual VS Code profile and a dedicated profile for instances.
+On WSL, `isx init` also offers this choice.
+
+The dedicated profile runs SSH as your Linux user in your WSL distribution so Windows VS Code can connect to instance names.
+Press Enter on the VS Code action in the TUI to open that profile.
+If isx finds an older profile shared by a whole distribution, run `isx setup` again to choose a profile for your account.
 
 ```yaml
 name: tpl-java-vscode

@@ -12,6 +12,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class YamlToolActionTest {
 
     @Test
+    void aCopiedWslSelectionMustBelongToThisDistributionAndAccount() {
+        var root = "C:\\LocalAppData\\incus-spawn\\Fedora";
+        var profile = root + "\\accounts\\user-74657374\\vscode";
+        assertTrue(VscodeProfile.belongsTo(profile, "Fedora", "test"));
+        assertFalse(VscodeProfile.belongsTo(profile, "Fedora-copy", "test"));
+        assertFalse(VscodeProfile.belongsTo(profile, "Fedora", "Test"));
+        assertFalse(VscodeProfile.belongsTo(root + "\\vscode", "Fedora", "test"));
+    }
+
+    @Test
+    void editorReceivesTheSelectedProfileAsOneArgument() {
+        var path = "C:\\Users\\Test User\\isx";
+        assertEquals(List.of("code", "--user-data-dir", path, "--folder-uri", "uri"),
+                VscodeProfile.command("code", path, "--folder-uri", "uri"));
+        assertEquals(List.of("code", "--folder-uri", "uri"),
+                VscodeProfile.command("code", "", "--folder-uri", "uri"));
+    }
+
+    @Test
     void testLabelInterpolation() {
         var entry = new ActionEntry();
         entry.setLabel("Open ${repo_name} in Gateway");
@@ -249,6 +268,13 @@ class YamlToolActionTest {
     void testToVscodeRemoteFolderUri() {
         assertEquals("vscode-remote://ssh-remote+my-instance/home/agentuser/project",
                 YamlToolAction.toVscodeRemoteFolderUri("vscode://vscode-remote/ssh-remote+my-instance/home/agentuser/project"));
+    }
+
+    @Test
+    void mixedCaseEditorUriStillUsesTheProfileAndKeepsTheFolderName() {
+        var url = "VSCode://VSCode-Remote/ssh-remote+dev/home/Project";
+        assertTrue(YamlToolAction.isVscodeSshUrl(url));
+        assertEquals("vscode-remote://ssh-remote+dev/home/Project", YamlToolAction.toVscodeRemoteFolderUri(url));
     }
 
     @Test

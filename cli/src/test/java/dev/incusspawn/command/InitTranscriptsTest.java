@@ -175,6 +175,11 @@ class InitTranscriptsTest {
         boolean inAProject;
         final List<String> ran = new ArrayList<>();
 
+        String distro = "";
+        @Override String wslDistribution() { return distro; }
+        @Override void configureWslProfile(Prompts terminal, String distro) throws java.io.IOException {
+            SetupCommand.configure(terminal, distro, InitTranscriptsTest::windowsProfile);
+        }
         @Override Prompts prompts() { return prompts; }
         /** What the person types at the welcome's pause before Enter: {@code a} for the full walk. */
         String atWelcome = "";
@@ -666,7 +671,19 @@ class InitTranscriptsTest {
                 i -> i.noSudo = true, h -> { },
                 new ScriptedPrompts().line(String.valueOf(probe.none()), "2", ""),
                 false, true));
+        var noAgent = String.valueOf(probe.none());
+        b.add(new Branch("wsl-dedicated", "WSL; a dedicated VS Code profile",
+                i -> i.distro = "Fedora", h -> {}, new ScriptedPrompts().line(noAgent, "2", "", "1"), false, true));
+        b.add(new Branch("wsl-usual", "WSL; the usual VS Code profile",
+                i -> i.distro = "Fedora", h -> {}, new ScriptedPrompts().line(noAgent, "2", "", "2"), false, true));
+        b.add(new Branch("wsl-eof", "WSL; input ends at the profile question",
+                i -> i.distro = "Fedora", h -> {}, new ScriptedPrompts().line(noAgent, "2", ""), false, true));
         return b;
+    }
+
+    static String windowsProfile(String distro) throws java.io.IOException {
+        var path = dev.incusspawn.tool.VscodeProfile.accountDirectory(distro, dev.incusspawn.tool.VscodeProfile.wslAccount());
+        return "C:\\Test Profile\\" + path.resolve("vscode").toString().replace('/', '\\');
     }
 
     @Test
@@ -700,6 +717,16 @@ class InitTranscriptsTest {
     static void forgetTemplates() throws java.io.IOException {
         Files.deleteIfExists(ExampleTemplate.file());
         Files.deleteIfExists(ExampleTemplate.file().resolveSibling("tpl-mine.yaml"));
+    }
+
+    @Test
+    void wslProfileChoicesReachTheFileAndTheRecap() throws Exception {
+        assertTrue(transcriptOf("wsl-dedicated").contains("VS Code        dedicated to isx"));
+        assertEquals(windowsProfile("Fedora"), dev.incusspawn.tool.VscodeProfile.selection().orElseThrow());
+        assertTrue(transcriptOf("wsl-usual").contains("VS Code        your usual profile"));
+        assertEquals("", dev.incusspawn.tool.VscodeProfile.selection().orElseThrow());
+        assertTrue(transcriptOf("wsl-eof").contains("VS Code        left for later"));
+        assertTrue(dev.incusspawn.tool.VscodeProfile.selection().isEmpty());
     }
 
     /** The branch named {@code name}, run alone from a fresh home. */
@@ -952,6 +979,7 @@ class InitTranscriptsTest {
 
     /** {@code branch} run from its first question to the end of the run, as the terminal shows it. */
     static String transcript(Branch branch) throws Exception {
+        Files.deleteIfExists(dev.incusspawn.Environment.configDir().resolve("vscode-profile"));
         var bytes = new ByteArrayOutputStream();
         var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
         var init = new Init();

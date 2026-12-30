@@ -42,7 +42,7 @@ public class GroupContinuation {
      * {@code --version} is not here: it asks Incus for the server's version.
      */
     private static final Set<String> SKIP_CONTINUATION = Set.of(
-            "init", "completion", "tools", "validate");
+            "init", "completion", "setup", "tools", "validate");
 
     /**
      * Runs {@code args}' command under {@code sg} if {@link #command} says to, and returns its exit

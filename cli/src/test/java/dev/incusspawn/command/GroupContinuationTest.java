@@ -71,7 +71,7 @@ class GroupContinuationTest {
 
     @Test
     void localCommandsDoNotProbeTheSocketOrContinue() {
-        for (var first : List.of("completion", "tools", "validate")) {
+        for (var first : List.of("completion", "setup", "tools", "validate")) {
             var host = new FakeHost() {
                 @Override
                 boolean socketDenied() {

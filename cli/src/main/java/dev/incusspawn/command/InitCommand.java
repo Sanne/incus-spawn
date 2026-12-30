@@ -31,6 +31,7 @@ import dev.incusspawn.tool.BackgroundDownloads;
 import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.tool.VscodeProfile;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
@@ -743,6 +744,10 @@ public class InitCommand extends BaseCommand {
             return handOver(waiting.changes);
         }
 
+        if (rerun) {
+            var profile = wslProfileStep();
+            if (profile != null) profile.run().run();
+        }
         offerMenu();
         printCompletionBox(linuxClosingSteps(proxyServiceInstalled.get(), continued));
         return CommandResult.SUCCESS;
@@ -1778,6 +1783,40 @@ public class InitCommand extends BaseCommand {
         }
     }
 
+    String wslDistribution() {
+        return Environment.strippedEnv("WSL_DISTRO_NAME");
+    }
+
+    void configureWslProfile(Prompts terminal, String distro) throws IOException {
+        SetupCommand.configure(terminal, distro);
+    }
+
+    /** The optional editor question belongs to an interactive WSL run with no saved choice. */
+    private InitStep wslProfileStep() {
+        var distro = wslDistribution();
+        if (distro.isEmpty() || automatic || macOsRun || prompts() == null) return null;
+        try {
+            var selected = VscodeProfile.selection();
+            if (selected.isPresent() && VscodeProfile.currentForWsl(selected.get(), distro)) return null;
+        } catch (IOException e) {
+            BuildOutput.warn(lines(e.getMessage()));
+            return null;
+        }
+        return new InitStep("vscode-profile", "VS Code Profile", hint(
+                "You can change this choice later with 'isx setup'."), () -> {
+            var answer = new Answered("VS Code", "left for later", Mark.LATER);
+            try {
+                configureWslProfile(prompts(), distro);
+                var saved = VscodeProfile.selection();
+                if (saved.isPresent() && VscodeProfile.currentForWsl(saved.get(), distro)) answer = new Answered("VS Code",
+                        saved.get().isEmpty() ? "your usual profile" : "dedicated to isx", Mark.DONE);
+            } catch (IOException e) {
+                BuildOutput.warn(lines(e.getMessage()));
+            }
+            if (firstRun) recap.add(answer);
+        }, null);
+    }
+
     private CommandResult runLinuxFirstRun() throws Exception {
         macOsRun = false;
         var continued = continuedInGroup();
@@ -1892,7 +1931,7 @@ public class InitCommand extends BaseCommand {
             out.add(boxLine(concat(literal(INTRO_INDENT), row)));
         }
         out.add(boxLine());
-        var stages = List.of(introQuestions(questions, askPodman, asksAboutVmMemory()), introSetup(macOs, noSudo),
+        var stages = List.of(introQuestions(questions, askPodman, asksAboutVmMemory(), wslProfileStep() != null), introSetup(macOs, noSudo),
                 "Your agent is ready to open in an instance: its own isolated Linux system.");
         for (int n = 0; n < stages.size(); n++) {
             var lines = Lines.wrap(stages.get(n), BOX_WIDTH - 2 * INTRO_INDENT.length() - INTRO_INDENT.length());
@@ -1956,13 +1995,14 @@ public class InitCommand extends BaseCommand {
      * {@code podman}, the question about AppArmor's user namespace restriction, and {@code memory},
      * the one about the Mac's VM, each when it is asked.
      */
-    static String introQuestions(Questions questions, boolean podman, boolean memory) {
+    static String introQuestions(Questions questions, boolean podman, boolean memory, boolean profile) {
         var asked = new ArrayList<>(List.of("your preferred coding agent"));
         if (questions.accountIsGitHub()) asked.add("its GitHub account");
         else if (questions.account()) asked.add("its account");
         if (questions.gitHub()) asked.add("GitHub");
         if (podman) asked.add("Podman in instances");
         if (memory) asked.add("memory for instances");
+        if (profile) asked.add("your VS Code profile");
         if (asked.size() == 1) return "A question about " + asked.getFirst() + ".";
         return "A few questions about " + String.join(", ", asked.subList(0, asked.size() - 1))
                 + " and " + asked.getLast() + ".";
@@ -2131,6 +2171,8 @@ public class InitCommand extends BaseCommand {
         var gitHub = firstRunConfig();
         var needsGitHub = dev.incusspawn.config.AccountResolver.usableAccountNames(gitHub, dev.incusspawn.tool.GhSetup.NAMESPACE).isEmpty();
         var later = new ArrayList<InitStep>();
+        var profile = wslProfileStep();
+        if (profile != null) later.add(profile);
         if (all || searchPathAnswers != null || forkTemplates) later.add(searchPathsStep());
         if (all || codeDirAnswers != null) later.add(codeDirectoriesStep());
         if (all) later.add(mcpStep());
