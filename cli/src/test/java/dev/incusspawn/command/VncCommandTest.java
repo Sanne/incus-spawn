@@ -1,18 +1,24 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,6 +57,29 @@ class VncCommandTest {
         });
         assertEquals(3, output.events(RecordingOutput.Kind.WARN).size());
         assertFalse(output.lines().toString().contains("New12345"));
+    }
+
+    @Test
+    @ExtendWith(IsolatedHome.class)
+    void restoresProofsAfterAnIncusRestartOnlyForManagedInstances() {
+        var daemon = new FakeIncusDaemon().servesExecs()
+                .instance("box", "container", "Running", Map.of(Metadata.PARENT, "tpl-dev",
+                        Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:"))
+                .lastUsedAt("box", "2026-11-03T16:33:00Z")
+                .instance("other", "container", "Running", Map.of());
+        var incus = spy(daemon.client());
+        var delivered = new ArrayList<String>();
+        doAnswer(call -> {
+            Map<String, String> env = call.getArgument(1);
+            if (env.containsKey(InstanceSecret.DELIVERY_ENV)) delivered.add(call.getArgument(0));
+            return new IncusClient.ExecResult(0, "", "");
+        }).when(incus).shellExecWithin(any(String.class), anyMap(), any(java.time.Duration.class),
+                anyInt(), any(String[].class));
+        RecordingOutput.during(() -> {
+            assertNotNull(VncCommand.prepare(incus, BOX));
+            assertNull(VncCommand.prepare(incus, InstanceName.of("other")));
+        });
+        assertEquals(List.of("box"), delivered);
     }
 
     @Test

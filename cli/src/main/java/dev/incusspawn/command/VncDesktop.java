@@ -106,7 +106,8 @@ class VncDesktop {
                 command -v nc >/dev/null || exit 11
                 exit 0
             fi
-            [[ ! -e /tmp/.X98-lock && ! -S /tmp/.X11-unix/X98 ]] || exit 14
+            sockets=$(ss -H -xl 'src = /tmp/.X11-unix/X98 or src = @/tmp/.X11-unix/X98')
+            [[ -z "$sockets" ]] || exit 14
             command -v Xvnc >/dev/null && command -v vncpasswd >/dev/null && command -v nc >/dev/null \
                 && command -v xkbcomp >/dev/null && test -f /usr/share/X11/xkb/rules/evdev || exit 12
             exit 10
@@ -130,10 +131,20 @@ class VncDesktop {
             server=$VNC_PID
             read -r display <&"${VNC[0]}"
             [[ $display == 98 ]]
+            terminal=(xterm)
+            if [[ -s /etc/profile.d/wayland.sh ]]; then
+                # The normal bashrc sources the host display profile again. Clear it afterwards.
+                cat > /run/isx-vnc/bashrc <<'RC'
+            if [[ -f ~/.bashrc ]]; then source ~/.bashrc; fi
+            unset WAYLAND_DISPLAY GDK_BACKEND QT_QPA_PLATFORM SDL_VIDEODRIVER
+            unset MOZ_ENABLE_WAYLAND ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE
+            RC
+                terminal+=(-e bash --rcfile /run/isx-vnc/bashrc)
+            fi
             if command -v openbox >/dev/null; then
-                if command -v xterm >/dev/null; then openbox --startup xterm & else openbox & fi
+                if command -v xterm >/dev/null; then openbox --startup "${terminal[*]}" & else openbox & fi
             elif command -v xterm >/dev/null; then
-                xterm &
+                "${terminal[@]}" &
             fi
             NOTIFY_SOCKET="$notify_socket" systemd-notify --ready
             wait "$server"

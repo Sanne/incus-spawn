@@ -973,12 +973,17 @@ Otherwise a bounded probe checks for TigerVNC and its keyboard tools before offe
 Only a yes or `--install` authorizes that change, and neither permits it on an airgapped or proxy-only instance.
 A second probe checks what the transaction actually provided.
 
+Like `isx exec`, the command restores missing proofs for a managed instance that Incus restarted on its own.
+A failure warns without blocking the desktop, and the proxy still refuses requests without proofs.
+The probe checks listening X sockets rather than files a killed Xvnc may have left behind.
+Xvnc itself arbitrates the display lock.
 The system manager in the guest starts `isx-vnc.service` as user 1000.
 The transient service survives closing the viewer or the host command without holding an Incus exec open past its four-hour limit.
 It ends when the instance stops and never starts at boot.
 The X server listens only on a local socket, and the VNC server disables clipboard exchange.
 
 Openbox starts xterm after it is ready to manage the first window, or the service starts xterm directly if Openbox is absent.
+On a branch with host display sharing, the xterm shell clears the Wayland overrides after its startup files run so applications stay on display `:98`.
 Only the password writer needs a private file mask.
 Only the readiness signal gets the notify socket, so applications cannot accidentally stop the service with their own notifications.
 

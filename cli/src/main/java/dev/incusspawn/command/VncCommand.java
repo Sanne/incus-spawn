@@ -5,6 +5,7 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
@@ -37,7 +38,7 @@ public class VncCommand extends BaseCommand {
     protected CommandResult doExecute() throws IOException {
         var name = InstanceName.of(instance);
         var incus = RuntimeServices.incus();
-        var metadata = running(incus, name);
+        var metadata = prepare(incus, name);
         if (metadata == null) return CommandResult.FAILURE;
         var prompts = Prompts.terminal();
         if (setPassword && prompts == null) throw new IOException("Run isx vnc --set-password in a terminal.");
@@ -58,6 +59,18 @@ public class VncCommand extends BaseCommand {
 
     static ServerSocket listen() throws IOException {
         return new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+    }
+
+    // Incus may have restarted the instance without isx. Restore proofs once, not on each viewer connection.
+    static JqValue prepare(IncusClient incus, InstanceName name) {
+        var instance = running(incus, name);
+        if (instance == null) return null;
+        try {
+            InstanceLifecycle.giveSecretIfMissing(incus, name, instance, BuildOutput.bound());
+        } catch (RuntimeException e) {
+            BuildOutput.warn(InstanceLifecycle.secretNotGiven(name, failure(e)), InstanceLifecycle.secretNotGivenAdvice(name));
+        }
+        return instance;
     }
 
     static JqValue running(IncusClient incus, InstanceName name) {
