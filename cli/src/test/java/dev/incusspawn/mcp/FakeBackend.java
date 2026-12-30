@@ -130,7 +130,8 @@ class FakeBackend implements InstanceBackend {
         config.remove(Metadata.STATIC_IP);
         config.keySet().removeIf(k -> Metadata.isMcpKey(k) && !stamps.containsKey(k));
         layOver(config, stamps);
-        if (stamps.containsKey(Metadata.MCP_IDEMPOTENCY_KEY)) config.remove(Metadata.CREATED);
+        config.remove(Metadata.CREATED);
+        config.put(Metadata.PARENT, source);
         config.put(Metadata.TYPE, Metadata.TYPE_CLONE);
         instances.put(name, config);
         made(name);

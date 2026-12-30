@@ -529,6 +529,21 @@ public final class Metadata {
     }
 
     /**
+     * The {@link #CREATED} stamp {@code stamp}, or when it is empty, as on a branch cut off before
+     * it was configured, Incus's own {@code created_at} for the instance in the same form as
+     * {@link #now()}. Empty when neither tells.
+     */
+    public static String createdOr(String stamp, String incusCreatedAt) {
+        if (!stamp.isEmpty()) return stamp;
+        try {
+            return java.time.OffsetDateTime.parse(incusCreatedAt).atZoneSameInstant(java.time.ZoneId.systemDefault())
+                    .toLocalDateTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        } catch (java.time.format.DateTimeParseException e) {
+            return "";
+        }
+    }
+
+    /**
      * A {@link #now()} stamp, which is local time, as ISO-8601 with the offset that makes it an
      * instant, to the second: what machine-readable output shows. A legacy date-only stamp (isx
      * before time-of-day stamps) is an ISO-8601 date, {@code 2026-09-01}, since it never recorded

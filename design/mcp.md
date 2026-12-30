@@ -560,7 +560,7 @@ A call whose key already made something gets it back -- the original result shap
   The order is Incus's `created_at`, then the name, the same comparison everywhere one is chosen (`McpSession.FIRST_MADE`).
   Measured against Incus 6.23: a copy is listed, with the config its request stamped, from the moment its record exists -- while its files are still being copied -- and `created_at` is set then and never changes.
   So if only one of two racing creates sees the other, it was made after the other looked, it is the later of the two, and it gives way: exactly one of them destroys its copy.
-  `user.incus-spawn.created` cannot serve: a copy carries its source's until `configureBranch` writes its own, and that value is taken before the write that a reader would see.
+  `user.incus-spawn.created` cannot serve: a copy has none until `configureBranch` writes its own, and that value is taken before the write that a reader would see.
   A copy whose session died before `configureBranch` (no `static-ip`, which a copy never carries from its source -- the copy request unsets it -- and which only `configureBranch` gives; never started) is not what a create promises.
   So it never answers for its key, and the orphan sweep removes it.
 - *Partial intent.*

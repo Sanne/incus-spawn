@@ -290,8 +290,8 @@ final class McpSession {
      * looks again once its copy is listed, and Incus lists a copy, stamps and all, from the
      * moment its record is made, at the time it records: if only one of the two sees the other,
      * it was made after the other looked, so later, and it gives way. Never
-     * {@code user.incus-spawn.created}: a copy carries its source's until the branch writes its
-     * own, and that is taken before the write.
+     * {@code user.incus-spawn.created}: a copy has none until the branch writes its own, and
+     * that is taken before the write.
      */
     static final java.util.Comparator<Map.Entry<String, Map<String, String>>> FIRST_MADE =
             java.util.Comparator.<Map.Entry<String, Map<String, String>>, Instant>comparing(e -> createdAt(e.getValue()))
@@ -675,7 +675,8 @@ final class McpSession {
 
     private static Instant createdOf(Map<String, String> metadata) {
         try {
-            return java.time.LocalDateTime.parse(metadata.getOrDefault(Metadata.CREATED, ""))
+            return java.time.LocalDateTime.parse(Metadata.createdOr(metadata.getOrDefault(Metadata.CREATED, ""),
+                            metadata.getOrDefault(InstanceBackend.CREATED_AT, "")))
                     .atZone(java.time.ZoneId.systemDefault()).toInstant();
         } catch (RuntimeException e) {
             return Instant.now();

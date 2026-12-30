@@ -261,6 +261,9 @@ On macOS a VM that is set up but stopped is started first (`VmManager.ensureRunn
 An empty table after `isx vm reset` says the data disk was reset and when (`VmManager.dataDiskResetOn`, a date `resetDataDisk` writes next to the disk and the first non-empty listing forgets), not the first-run hint.
 `ListCommandOutputTest` pins the requests.
 The `created` time comes from `Metadata.createdIso`, next to `Metadata.now()` which writes the stamp, so every command that prints one prints the same instant.
+A branch has no stamp of its own until it is configured, and none at all if isx was killed before that.
+The copy request drops its source's and names its own parent, and `InstanceListing` shows Incus's `created_at` for it instead (`Metadata.createdOr`, #3894).
+The copy request does not stamp the current time, because `isx mcp` takes an airgapped copy with an empty stamp as one that was never configured.
 It tells templates apart by the `base` type every build stamps on them, so it needs no definitions, and never by the `tpl-` name prefix: a branch may be called `tpl-anything`.
 A copy carries its template's `base` type.
 So `BranchFlow` stamps `clone` in the copy request itself, as it does the instance secret.
