@@ -2,6 +2,7 @@ package dev.incusspawn.tool;
 
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.Subprocess;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
@@ -12,9 +13,15 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /** The VS Code user-data directory in the editor's own path syntax. */
 public final class VscodeProfile {
+    // code.cmd pins the active build on installations that keep successive versions side by side.
+    private static final Pattern WINDOWS_CLI_SCRIPT = Pattern.compile(
+            Pattern.quote("\"%~dp0..\\") + "(?:([0-9a-fA-F]+)" + Pattern.quote("\\") + ")?"
+                    + Pattern.quote("resources\\app\\out\\cli.js\""));
+
     private VscodeProfile() {}
 
     public static Path legacyDirectory() {
@@ -62,9 +69,40 @@ public final class VscodeProfile {
         return directory.regionMatches(true, directory.length() - suffix.length(), suffix, 0, suffix.length());
     }
 
-    static List<String> command(String cli, String directory, String... args) {
-        var command = new ArrayList<String>();
-        command.add(cli);
+    /** Launch the same CLI as Windows bin/code.cmd without passing instance arguments through cmd.exe. */
+    static List<String> windowsCli() throws IOException {
+        var bin = HostPath.find("code.cmd");
+        if (bin == null) throw new IOException("Add the Windows VS Code bin directory to the WSL PATH.");
+        var launcher = Path.of(bin).toRealPath();
+        var install = launcher.getParent().getParent();
+        var exe = install.resolve("Code.exe");
+        var cli = windowsScript(launcher);
+        if (!Files.isExecutable(exe) || !Files.isRegularFile(cli)) {
+            throw new IOException("Could not find the Windows VS Code CLI beside " + bin + ".");
+        }
+        var result = Subprocess.probe(List.of("wslpath", "-w", cli.toString())).run();
+        if (result instanceof Subprocess.Outcome.Exited exit && exit.code() == 0) {
+            var windowsPath = exit.out().stdout().forParsing().strip();
+            if (!windowsPath.isEmpty()) return windowsCli(exe, windowsPath, Environment.strippedEnv("WSLENV"));
+        }
+        throw new IOException("Could not translate the Windows VS Code CLI path with wslpath.");
+    }
+
+    static Path windowsScript(Path launcher) throws IOException {
+        var match = WINDOWS_CLI_SCRIPT.matcher(Files.readString(launcher));
+        if (!match.find()) throw new IOException("Could not find the Windows VS Code CLI script named by " + launcher + ".");
+        var install = launcher.getParent().getParent();
+        var version = match.group(1);
+        return (version == null ? install : install.resolve(version)).resolve("resources/app/out/cli.js");
+    }
+
+    static List<String> windowsCli(Path executable, String script, String wslenv) {
+        var export = "WSLENV=ELECTRON_RUN_AS_NODE/w" + (wslenv.isEmpty() ? "" : ":" + wslenv);
+        return List.of("/usr/bin/env", "ELECTRON_RUN_AS_NODE=1", export, executable.toString(), script);
+    }
+
+    static List<String> command(List<String> cli, String directory, String... args) {
+        var command = new ArrayList<>(cli);
         if (!directory.isEmpty()) Collections.addAll(command, "--user-data-dir", directory);
         Collections.addAll(command, args);
         return command;

@@ -22,12 +22,37 @@ class YamlToolActionTest {
     }
 
     @Test
+    void windowsLauncherSelectsItsOwnVersionOfTheCli(@org.junit.jupiter.api.io.TempDir java.nio.file.Path install)
+            throws java.io.IOException {
+        var cmd = java.nio.file.Files.createDirectories(install.resolve("bin")).resolve("code.cmd");
+        for (String version : List.of("", "5333c1dd67")) {
+            var prefix = version.isEmpty() ? "" : version + "\\";
+            java.nio.file.Files.writeString(cmd, "\"%~dp0..\\Code.exe\" \"%~dp0..\\" + prefix + "resources\\app\\out\\cli.js\" %*\r\n");
+            assertEquals(install.resolve(version).resolve("resources/app/out/cli.js"), VscodeProfile.windowsScript(cmd));
+        }
+    }
+
+    @Test
+    void dedicatedWslLaunchAndExtensionProbeUseTheWindowsCliWithTheSameProfile() {
+        var exe = java.nio.file.Path.of("/mnt/c/Program Files/VS Code/Code.exe");
+        var script = "C:\\Program Files\\VS Code\\resources\\app\\out\\cli.js";
+        var profile = "C:\\Users\\Test User\\vscode";
+        var cli = VscodeProfile.windowsCli(exe, script, "MY_ENV/u");
+        assertEquals(List.of("/usr/bin/env", "ELECTRON_RUN_AS_NODE=1", "WSLENV=ELECTRON_RUN_AS_NODE/w:MY_ENV/u",
+                exe.toString(), script), cli);
+        var probe = VscodeProfile.command(cli, profile, "--list-extensions");
+        var open = VscodeProfile.command(cli, profile, "--folder-uri", "vscode-remote://ssh-remote+dev/home");
+        assertEquals(probe.subList(0, probe.size() - 1), open.subList(0, open.size() - 2));
+        assertEquals(profile, probe.get(probe.size() - 2));
+    }
+
+    @Test
     void editorReceivesTheSelectedProfileAsOneArgument() {
         var path = "C:\\Users\\Test User\\isx";
         assertEquals(List.of("code", "--user-data-dir", path, "--folder-uri", "uri"),
-                VscodeProfile.command("code", path, "--folder-uri", "uri"));
+                VscodeProfile.command(List.of("code"), path, "--folder-uri", "uri"));
         assertEquals(List.of("code", "--folder-uri", "uri"),
-                VscodeProfile.command("code", "", "--folder-uri", "uri"));
+                VscodeProfile.command(List.of("code"), "", "--folder-uri", "uri"));
     }
 
     @Test
