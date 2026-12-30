@@ -209,6 +209,36 @@ class HostFileTest {
         assertTrue(Files.exists(fresh), "one another process may still be writing is left alone");
     }
 
+    /** A killed isx left config.yaml's copy, credentials and all: the next write of the file deletes it (#3650). */
+    @Test
+    void aWriteDeletesTheStaleCopiesAKilledOneLeft() throws Exception {
+        var file = Files.writeString(dir.resolve("config.yaml"), "old");
+        var twoHoursAgo = FileTime.fromMillis(System.currentTimeMillis() - 7_200_000L);
+        var stale = Files.writeString(dir.resolve(".config.yaml.1.tmp"), "a credential");
+        var fresh = Files.writeString(dir.resolve(".config.yaml.2.tmp"), "being written");
+        var another = Files.writeString(dir.resolve(".mcp.yaml.1.tmp"), "another file's");
+        for (var old : List.of(stale, another)) Files.setLastModifiedTime(old, twoHoursAgo);
+
+        HostFile.at(file).durable().followingLinks().ownerOnly().replace("new");
+
+        assertEquals("new", Files.readString(file));
+        assertFalse(Files.exists(stale), "the killed write's copy is still there");
+        assertTrue(Files.exists(fresh), "one another process may still be writing is left alone");
+        assertTrue(Files.exists(another), "another file's copy is left to that file's own write");
+    }
+
+    /** What cannot be deleted is left for the next write, and never fails this one. */
+    @Test
+    void aStaleCopyThatCannotGoDoesNotFailTheWrite() throws Exception {
+        var file = dir.resolve("config.yaml");
+        var stuck = Files.createDirectories(dir.resolve(".config.yaml.1.tmp/inside")).getParent();
+        Files.setLastModifiedTime(stuck, FileTime.fromMillis(System.currentTimeMillis() - 7_200_000L));
+
+        HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace("new");
+
+        assertEquals("new", Files.readString(file));
+    }
+
     @Test
     void aNameThatWouldBeAGlobPatternRemovesOnlyItsOwnCopies() throws Exception {
         for (var name : List.of("a[b", "a{b", "a*", "a?")) {

@@ -15,7 +15,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,13 +140,8 @@ public class SkillsCache {
             return previous.substring(newline + 1);
         }
         Files.createDirectories(root);
-        var tmp = Files.createTempFile(root, ".tree-", ".tmp");
-        try {
-            Files.writeString(tmp, response.headers().firstValue("ETag").orElse("") + "\n" + snapshot);
-            Files.move(tmp, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            HostFile.delete(tmp).madeHere().ifPresent();
-        }
+        HostFile.at(cached).remadeWhenLost().notFollowingLinks().ownerOnly()
+                .replace(response.headers().firstValue("ETag").orElse("") + "\n" + snapshot);
         return snapshot;
     }
 

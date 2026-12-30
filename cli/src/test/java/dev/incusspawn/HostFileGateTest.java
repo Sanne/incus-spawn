@@ -71,7 +71,6 @@ class HostFileGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/LocalSkills.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", STAGING),
-            Map.entry("common/src/main/java/dev/incusspawn/tool/SkillsCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolSetup.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/util/HostLock.java", LOCK),
             Map.entry("common/src/main/java/dev/incusspawn/util/RollingLog.java", LOG),
@@ -81,6 +80,67 @@ class HostFileGateTest {
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/EventLog.java", LOG),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ManifestCache.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/VerifiedArtifactStore.java", CACHE));
+
+    /**
+     * A temporary file or directory made in a directory the caller names. One whose first argument is
+     * a literal prefix is in the system's temporary directory, which the system cleans.
+     */
+    static final Pattern MAKES_A_TEMPORARY = Pattern.compile(
+            "\\bFiles\\s*\\.\\s*createTemp(?:File|Directory)\\s*\\(\\s*(?!\")");
+
+    /**
+     * Who may make a temporary file or directory of its own, each with what deletes it after isx
+     * was killed. The same leftover was fixed four times, a place at a time (#3650).
+     */
+    static final Map<String, String> TEMPORARIES = Map.ofEntries(
+            Map.entry("cli/src/main/java/dev/incusspawn/command/ConfigBackup.java",
+                    "nothing, on purpose: it holds the credentials, so it is not hidden and the person deletes it"),
+            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/ZmxSocketForward.java",
+                    "the system: it is in the runtime directory or /tmp"),
+            Map.entry("common/src/main/java/dev/incusspawn/proxy/HostRouteSecret.java",
+                    "nothing: an empty file, there only while its owner is read"),
+            Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java",
+                    "removeStaleStaging, before the next key is made"),
+            Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java",
+                    "sweep, at the cache's next use"),
+            Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java",
+                    "isx clean cache: at most one pack's skill, of text"),
+            Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java",
+                    "the system: it is in the system's temporary directory"),
+            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ArtifactCacheHandler.java",
+                    "deleteTrash, at the proxy's next start: the directory it is in goes whole"),
+            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/CacheTemps.java",
+                    "its sweep, which takes the names from the same list"),
+            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ConfirmedCacheStore.java",
+                    "evict, by the ending every one of them has"));
+
+    @Test
+    void aTemporaryFileSaysWhatDeletesItAfterAKill() throws IOException {
+        var made = new java.util.TreeSet<String>();
+        for (var source : RawOutputGateTest.sources("src/main/java").entrySet()) {
+            if (!source.getKey().equals(HELPER)
+                    && !RawOutputGateTest.lines(MAKES_A_TEMPORARY, RawOutputGateTest.blank(source.getValue())).isEmpty()) {
+                made.add(source.getKey());
+            }
+        }
+        assertEquals(String.join("\n", new java.util.TreeSet<>(TEMPORARIES.keySet())), String.join("\n", made),
+                "write the file through HostFile.at(file), whose next write deletes what a killed one left;"
+                        + " code that cannot goes in TEMPORARIES with what deletes its leftovers, and one that no longer"
+                        + " makes any is dropped from it");
+    }
+
+    @Test
+    void theGateSeesATemporaryMadeInANamedDirectory() {
+        var source = """
+                Files.createTempFile(dir, ".x-", ".tmp");
+                java.nio.file.Files.createTempDirectory(target.getParent(),
+                        ".staging-");
+                Files.createTempDirectory("isx-doctor-");
+                // Files.createTempFile(dir, "in a comment", null)
+                """;
+        assertEquals(List.of(1, 2),
+                RawOutputGateTest.lines(MAKES_A_TEMPORARY, RawOutputGateTest.blank(source)));
+    }
 
     @Test
     void hostFilesAreWrittenThroughHostFile() throws IOException {

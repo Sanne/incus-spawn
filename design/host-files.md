@@ -20,11 +20,25 @@ The second says what a link at the name means.
 `notFollowingLinks()` never follows one and makes no directory, for a directory isx does not trust, such as a project's `.incus-spawn/`.
 The third is the mode: `ownerOnly()` (0600), `readable()` (0644) or `executable()` (0755).
 The temporary file is named after the target, with a digest of its name in place of its end when the name is too long to take a temporary file's ending, so any name of up to 255 bytes, the most Linux and macOS file systems take, can be written.
-`HostFile.removeLeftovers` finds a crash's temporary files by that literal name, never by a pattern built from it, so it never deletes another file's.
+A crash's temporary files are found by that literal name, never by a pattern built from it, so another file's are never deleted.
 The temporary file is created 0600 and widened to the chosen mode before a byte is written, so the umask never narrows it and no reader ever sees a wider mode than the caller chose.
 The last says how the file lands: `replace` renames over what is there, and `createOnce` links the file into place with `link(2)`, which never replaces, so the first of two writers wins.
 The content is a string, bytes or a stream `HostFile` opens, never a path the caller writes to, so the gate can tell a write through the API from one beside it.
 The one exception is `createOnceFrom`, for content another program writes, such as the archive `tar` makes: `HostFile` gives the caller's scratch file beside the target its mode, syncs it and links it into place itself, so the content is never on the disk twice.
+
+**Each write deletes what a killed one left of the same file.**
+A process killed between making the temporary file and renaming it leaves that file, such as a copy of `config.yaml` with its credentials.
+That was fixed one place at a time, four times, until `HostFile` did it for every file (#3650).
+Only a copy older than `HostFile.STALE_COPY` goes, since another process may be writing a younger one.
+A copy that cannot be deleted never fails the write, and the next write tries again.
+A caller still asks for it itself in three cases.
+One whose lock covers every writer takes copies of any age (`removeLeftovers`).
+A host route's secret and the private cache's key are not made while a copy cannot go (`removeStaleLeftovers`).
+The SSH key's copies go even when only its public key is derived again.
+What it gives up: a listing of the file's directory at each write (docs/dev/PERFORMANCE-NOTES.md "Sweeping a killed write's copies at each HostFile write"), a copy that stays until its file is written again, and any copy in a directory that is itself a link, which is not swept.
+Code that makes temporary files without `HostFile`, such as a cache's downloads, sweeps its own, since when one is abandoned differs: a free lock, a dead process, an age.
+`HostFileGateTest` lists each such file with what deletes its leftovers, so a new one has to answer that.
+The alternative, one helper that sweeps every kind, would have needed all those rules as options, for callers that each use one.
 
 **A file isx makes again takes `remadeWhenLost().notFollowingLinks().ownerOnly()`.**
 These are isx's own small state and cache files, such as the overview's kept guest reads, the merged session summaries, the AI Help account that last answered, the disk hint's stamp, the terminal theme marker and the skill pack's list.
@@ -69,7 +83,6 @@ So each is synced and renamed into place whole: the unit and the plists are `rea
 The script for root is `readable()` too, since it is run with `sudo sh`, and durable even though init writes it again, because root must never run one cut off in the middle of a command.
 The helper is written only when nothing is at its name, and then with `replace` rather than `createOnce`, so the directory beside isx needs no hard links.
 Two inits writing it at once write the same bytes, so the race `createOnce` would close costs nothing.
-A crash's copies of the unit, the start script, the plists and the herdr, Rex and hc records, which nothing else would remove, are removed before the next write once they are older than `HostFile.STALE_COPY`, since not every read that decides on a rewrite holds the proxy's lock.
 The init marker, without which the proxy does not start, and the records of what isx added to herdr, Rex and hc take `durable().notFollowingLinks().ownerOnly()`, as the records above do.
 The VM's pid file, the launcher's `Info.plist`, the skew warning's stamp and the data disk's reset date take `remadeWhenLost()`: a power loss also ends the VM a pid names, and the others are compared or written again.
 The appliance's version stamps are durable, because their directory's sync also keeps the renames that put the disk or kernel they name in place, whose content is synced before its rename.
@@ -100,7 +113,6 @@ A certificate left without its key is replaced only once the new key has landed,
 A certificate over another key than the one beside it, as a crash between the two steps leaves, is issued again over the key there.
 A CA key isx reads but cannot use is kept, and the error names the `rm` that makes a new CA: only the person can decide to make every template's CA stale.
 A certificate isx reads but cannot parse beside a usable key is kept too, as a corrupt CA always was, and the error names the `rm -f` after which isx issues it again over the same key.
-That lock may degrade, so a crash's copies are removed only once older than `HostFile.STALE_COPY`.
 What it gives up: a new certificate has a new fingerprint, so an instance stamped with the old one reads as built against another CA, as it did when the whole CA was made again.
 
 **Root-owned host files are renamed into place by root.**

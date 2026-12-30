@@ -1107,13 +1107,6 @@ public class CertificateAuthority {
     }
 
     private static boolean createOnce(Path path, String content) throws IOException {
-        // A crash after the link leaves a second name for the file, the CA's private key included;
-        // only an old one is taken, since a lock that degraded lets another maker run beside this one
-        try {
-            HostFile.removeStaleLeftovers(path);
-        } catch (IOException e) {
-            // Left for a later run
-        }
         return HostFile.at(path).durable().followingLinks().ownerOnly().createOnce(content);
     }
 

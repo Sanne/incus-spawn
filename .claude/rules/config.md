@@ -20,6 +20,7 @@ paths:
   `base-image-pin.yaml` holds no secret but is written the same way, since a truncated pin does not parse.
 - Before making again a file others rely on (the CA, the SSH key, a host route secret, `config.yaml`), hold proof it is gone: `HostFile.isAbsent` or `readIfPresent` answering empty, or a read that succeeded and showed it broken; never `!Files.exists`, which also answers false when it cannot tell.
   Throw or warn with the `HostFile.Failure` as it is, never with advice worded by hand (design/host-files.md).
+- A temporary file made without `HostFile` is listed in `HostFileGateTest.TEMPORARIES` with what deletes it after isx was killed (design/host-files.md "Host files go through HostFile").
 - A host file is deleted through `HostFile.delete(path)`, never `Files.delete*` or `FileTrees` (`HostFileDeleteGateTest`).
   A file isx cannot make again, such as the SSH key, takes `because(why, HostFile.look(path))` with the look taken where isx decided, even inside isx's own directories, so one put in its place since stays.
   `insideOwnDirectory()` is for the rest of isx's configuration, cache, state and data directories, `under(root)` for an entry of a directory the class keeps, such as a cache's or a store's root, and `madeHere()` only for a file the same code made (design/host-files.md "A delete says why the path is isx's").
