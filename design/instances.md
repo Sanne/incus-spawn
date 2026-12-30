@@ -800,6 +800,16 @@ user.incus-spawn.static-ip=10.166.11.2       # (branches only, assigned at creat
 user.incus-spawn.host-resources=[...]        # (JSON, when host-resources declared)
 ```
 
+**What a branch keeps of its source** (#3884): Incus copies every key and device, so what was chosen for the source alone, or is only true of it, stays on the branch unless isx takes it off.
+That was forgotten for the `--inbox` directory (#3858), for the parent and the age (#3894), and for the mark of a stop or delete under way, which left the branch busy for good.
+`BranchKeepsOnlyListedKeysTest` therefore branches a source that has every key of `Metadata`, and fails for each one the branch keeps that the test does not list with its reason.
+It checks a finished branch and one interrupted right after its copy.
+A declaration beside each key was rejected: it would only say what a copy does, while the test looks at what one did, and it would change some sixty constants.
+A copy rule on each `HostShare` was rejected too.
+The copy request can mask a device but not remove it, and GUI's devices are written before the branch is configured, so one shared rule would need an exception for each device it is about.
+This gives up the devices: the test does not see one that has no key beside it.
+KVM, GUI and the inbox each have such a key, so a new option like them is met by its key.
+
 **Metadata outside the fingerprint**: `default-action` does not change the image, so it is left out of `definition-sha` and editing it does not make a template outdated.
 Its stamp (`user.incus-spawn.default-action`, which `ActionResolver` falls back to when a layer of the YAML chain is gone and no layer on disk sets one) was then only ever written by a rebuild, and diverged silently from the YAML (#284).
 So every `isx build` that returns, successfully or with a failed template build, ends with `syncDefaultActions()`: one `GET /1.0/instances?recursion=1` covers every existing template, and a stamp is written only where it differs from the definition chain.
