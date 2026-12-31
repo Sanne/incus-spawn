@@ -64,8 +64,11 @@ files:
               IFS= read -r WAYLAND_DISPLAY
               IFS= read -r DISPLAY
               IFS= read -r DBUS_SESSION_BUS_ADDRESS
+              IFS= read -r XDG_SESSION_TYPE
+              IFS= read -r XDG_CURRENT_DESKTOP
           } < "$dir/labwc-env"
           export WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+          export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
           exec -- "$@"
       fi
       exec wldk -s desktop "$@" -- env WLR_BACKENDS=wayland WLR_RENDERER=pixman \
@@ -77,7 +80,8 @@ files:
       set -eu
       dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP
       dir=$XDG_RUNTIME_DIR/wldk/desktop
-      printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" > "$dir/labwc-env.tmp"
+      printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" \
+        "$XDG_SESSION_TYPE" "$XDG_CURRENT_DESKTOP" > "$dir/labwc-env.tmp"
       mv "$dir/labwc-env.tmp" "$dir/labwc-env"
       exec foot
 

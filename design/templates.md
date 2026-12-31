@@ -734,7 +734,8 @@ The pixman renderer works without a GPU.
 The branch must not have a host Wayland profile because the shell in foot would restore the host display.
 The private D-Bus session starts before labwc, so its activation environment must switch to the inner displays before the first application starts.
 The session bus also needs labwc’s desktop name so the portal can select its backend.
-The labwc startup script publishes only the inner display names and session bus address in the private session directory.
+The labwc startup script records the inner displays, session bus address, session type and desktop name in the private session directory.
+The last two let applications such as Chromium choose Wayland from a second shell just as they would inside foot.
 The launcher reads them as data and passes the command and its arguments directly to `exec`.
 
 ## YAML tools vs a full plugin system (Packer, Ansible, etc.)

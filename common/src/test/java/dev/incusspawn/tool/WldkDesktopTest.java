@@ -48,12 +48,12 @@ class WldkDesktopTest {
     void aSecondShellUsesTheWindowManagersDisplaysAndPreservesArguments() throws Exception {
         var dir = Files.createDirectories(runtime.resolve("wldk/desktop"));
         Files.writeString(dir.resolve("pid"), "123\n");
-        Files.writeString(dir.resolve("labwc-env"), "wayland-7\n:3\nunix:path=/tmp/bus\n");
+        Files.writeString(dir.resolve("labwc-env"), "wayland-7\n:3\nunix:path=/tmp/bus\nwayland\nlabwc:wlroots\n");
         var result = launch("--exec", "bash", "-c",
-                "printf '%s\\n' \"$WAYLAND_DISPLAY\" \"$DISPLAY\" \"$DBUS_SESSION_BUS_ADDRESS\" \"$@\"",
+                "printf '%s\\n' \"$WAYLAND_DISPLAY\" \"$DISPLAY\" \"$DBUS_SESSION_BUS_ADDRESS\" \"$XDG_SESSION_TYPE\" \"$XDG_CURRENT_DESKTOP\" \"$@\"",
                 "app", "two words", "$(echo expanded)");
         assertEquals(0, result.code(), result.out().stderr().forParsing());
-        assertEquals("wayland-7\n:3\nunix:path=/tmp/bus\ntwo words\n$(echo expanded)\n",
+        assertEquals("wayland-7\n:3\nunix:path=/tmp/bus\nwayland\nlabwc:wlroots\ntwo words\n$(echo expanded)\n",
                 result.out().stdout().forParsing());
     }
 
@@ -68,6 +68,7 @@ class WldkDesktopTest {
         Files.createDirectories(runtime.resolve("wldk/desktop"));
         var result = run("/usr/local/lib/isx/wldk-start", """
                 export XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-7 DISPLAY=:3 DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/bus
+                export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=labwc:wlroots
                 dbus-update-activation-environment() { echo "$*"; }
                 """);
         assertEquals(0, result.code(), result.out().stderr().forParsing());
