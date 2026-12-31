@@ -11,19 +11,17 @@ import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.proxy.GoogleAccounts;
 
 import dev.incusspawn.proxy.ProxyConfig;
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
-import dev.incusspawn.util.StallLimited;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -694,12 +692,11 @@ public class AiHelpClient {
                 .uri(URI.create("https://api.anthropic.com/v1/messages"))
                 .header("Content-Type", "application/json")
                 .header("anthropic-version", "2023-06-01")
-                .timeout(limits.timeout())
                 .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
 
         builder.header("x-api-key", account.getApiKey());
 
-        return processTurn(sendStream(builder.build()), onChunk);
+        return processTurn(sendStream(builder, limits.timeout()), onChunk);
     }
 
     private static StreamEnd streamVertex(String question, List<String> systemBlocks, String model,
@@ -727,11 +724,9 @@ public class AiHelpClient {
                 .uri(URI.create(uri))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + gcpToken)
-                .timeout(limits.timeout())
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
 
-        return processTurn(sendStream(request), onChunk);
+        return processTurn(sendStream(request, limits.timeout()), onChunk);
     }
 
     private static StreamEnd streamOpenAI(String question, String systemPrompt, String model,
@@ -754,10 +749,8 @@ public class AiHelpClient {
                 .uri(URI.create("https://api.openai.com/v1/responses"))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
-                .timeout(timeout)
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
-                .build();
-        return processOpenAiResponsesTurn(sendStream(request), onChunk);
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
+        return processOpenAiResponsesTurn(sendStream(request, timeout), onChunk);
     }
 
     /** An OpenAI Responses API request for a multi-turn tool-calling conversation (with reasoning enabled). */
@@ -832,11 +825,9 @@ public class AiHelpClient {
                 .uri(URI.create("https://api.openai.com/v1/chat/completions"))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
-                .timeout(timeout)
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
 
-        return processOpenAiStream(sendStream(request), onChunk);
+        return processOpenAiStream(sendStream(request, timeout), onChunk);
     }
 
     /** A Chat Completions request for one question, at {@link #EFFORT}. */
@@ -889,10 +880,8 @@ public class AiHelpClient {
                         + ":streamGenerateContent?alt=sse"))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
-                .timeout(limits.timeout())
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
-                .build();
-        return processGeminiTurn(sendStream(request), onChunk);
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
+        return processGeminiTurn(sendStream(request, limits.timeout()), onChunk);
     }
 
     private static StreamEnd streamGemini(JqObject body, String model, String apiKey, Duration timeout,
@@ -902,10 +891,8 @@ public class AiHelpClient {
                         + ":streamGenerateContent?alt=sse"))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
-                .timeout(timeout)
-                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()))
-                .build();
-        return processGeminiStream(sendStream(request), onChunk);
+                .POST(HttpRequest.BodyPublishers.ofString(body.toJsonString()));
+        return processGeminiStream(sendStream(request, timeout), onChunk);
     }
 
     /** A {@code generateContent} request for one question, {@code systemBlocks} as the system instruction's parts. */
@@ -1404,44 +1391,20 @@ public class AiHelpClient {
     /** The most of an error's body read: a provider's error is a few hundred bytes of JSON. */
     private static final int MAX_ERROR_BYTES = 64 * 1024;
 
-    /**
-     * The answer's body. The request's timeout ends once the headers arrive, so the body is read
-     * through {@link StallLimited}, which allows each wait for more of it the same time.
-     */
-    static InputStream sendStream(HttpRequest request) throws IOException {
+    /** The answer's body as it arrives; {@code limit} is how long the provider may be silent at a time. */
+    static InputStream sendStream(HttpRequest.Builder request, Duration limit) throws IOException {
         try {
-            var response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
-            var body = new StallLimited(response.body(), request.timeout().orElse(HELP.timeout()), "The AI provider");
-            if (response.statusCode() >= 400) {
-                try (body) {
-                    var bytes = errorBody(body);
-                    throw new ApiError(response.statusCode(), describeError(response.statusCode(), bytes),
-                            new String(bytes, StandardCharsets.UTF_8).contains("API_KEY_INVALID"));
-                }
+            var answer = BoundedHttp.send(client(), request, limit, "The AI provider");
+            if (answer.status() < 400) return answer.stream();
+            try (answer) {
+                // Reported even when the body stalls: the status says whether the account or its key failed
+                var bytes = answer.arrived(MAX_ERROR_BYTES);
+                throw new ApiError(answer.status(), describeError(answer.status(), bytes),
+                        new String(bytes, StandardCharsets.UTF_8).contains("API_KEY_INVALID"));
             }
-            return body;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
         }
-    }
-
-    /**
-     * What arrived of an error's body, at most {@link #MAX_ERROR_BYTES}. A body that stalls or
-     * breaks off ends there: the status is known, and says whether the account or its key failed.
-     */
-    private static byte[] errorBody(InputStream body) {
-        var arrived = new ByteArrayOutputStream();
-        var buffer = new byte[8192];
-        try {
-            int n;
-            while (arrived.size() < MAX_ERROR_BYTES
-                    && (n = body.read(buffer, 0, Math.min(buffer.length, MAX_ERROR_BYTES - arrived.size()))) >= 0) {
-                arrived.write(buffer, 0, n);
-            }
-        } catch (IOException ignored) {
-            // The status and what arrived before are reported
-        }
-        return arrived.toByteArray();
     }
 }

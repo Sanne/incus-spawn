@@ -7,17 +7,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A response body whose read fails when nothing arrives within {@code limit} (#3622): an HTTP
+ * {@link BoundedHttp}'s response body, whose read fails when nothing arrives within {@code limit} (#3622): an HTTP
  * request's own timeout ends once the headers arrive. Only the wait for the server counts, never
  * the time the caller takes between two reads.
  */
-public final class StallLimited extends InputStream {
+final class StallLimited extends InputStream {
     private final InputStream body;
     private final Duration limit;
     private final String server;
 
     /** {@code server} names who went silent, as the start of the error's sentence. */
-    public StallLimited(InputStream body, Duration limit, String server) {
+    StallLimited(InputStream body, Duration limit, String server) {
         this.body = body;
         this.limit = limit;
         this.server = server;

@@ -459,7 +459,7 @@ class AiHelpClientTest {
     void anAnswerThatStallsMidwayFailsInsteadOfWaitingForever() throws Exception {
         answering(200, "data: {}\n", request -> {
             var failure = assertThrows(IOException.class, () -> {
-                try (var answer = AiHelpClient.sendStream(request)) {
+                try (var answer = AiHelpClient.sendStream(request, Duration.ofSeconds(2))) {
                     answer.readAllBytes();
                 }
             });
@@ -471,7 +471,7 @@ class AiHelpClientTest {
     @Test
     void anErrorIsReportedFromTheStartOfABodyThatDoesNotEnd() throws Exception {
         answering(500, "x".repeat(1024 * 1024), request -> {
-            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request));
+            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request, Duration.ofSeconds(2)));
             assertEquals(500, failure.status());
         });
     }
@@ -479,14 +479,14 @@ class AiHelpClientTest {
     @Test
     void anErrorWhoseBodyStallsKeepsItsStatus() throws Exception {
         answering(401, "bad key", request -> {
-            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request));
+            var failure = assertThrows(AiHelpClient.ApiError.class, () -> AiHelpClient.sendStream(request, Duration.ofSeconds(2)));
             assertTrue(failure.refusesKey(), failure.toString());
             assertTrue(failure.getMessage().contains("bad key"), failure.toString());
         });
     }
 
     /** Runs {@code check} on a request, limited to 2 s, that is answered with {@code start} and then with silence. */
-    private static void answering(int status, String start, ThrowingConsumer<HttpRequest> check) throws Exception {
+    private static void answering(int status, String start, ThrowingConsumer<HttpRequest.Builder> check) throws Exception {
         var done = new CountDownLatch(1);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setExecutor(task -> Thread.ofVirtual().start(task));
@@ -502,8 +502,7 @@ class AiHelpClientTest {
         });
         server.start();
         try {
-            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"))
-                    .timeout(Duration.ofSeconds(2)).build();
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
             assertTimeoutPreemptively(Duration.ofSeconds(10), () -> check.accept(request));
         } finally {
             done.countDown();

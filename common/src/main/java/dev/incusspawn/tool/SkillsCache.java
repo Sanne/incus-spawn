@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.HostFile;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
@@ -12,7 +13,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 
 /** Discovery and host-side caching of skills from an unpinned catalog. */
 public class SkillsCache {
+    private static final Duration REQUEST_LIMIT = Duration.ofSeconds(15);
     private static final String API = "https://api.github.com";
     private static final Pattern MARKER = Pattern.compile("(?:skills/(?:[^/]+/)?)?([^/]+)/SKILL\\.md");
     private final Path cacheDir;
@@ -109,16 +110,17 @@ public class SkillsCache {
         var request = request(repo, "/git/ref/heads/" + branch);
         var newline = previous == null ? -1 : previous.indexOf('\n');
         if (newline > 0) request.header("If-None-Match", previous.substring(0, newline));
-        HttpResponse<byte[]> response;
+        String etag;
         String snapshot;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() == 304 && previous != null) return previous.substring(newline + 1);
-            if (response.statusCode() == 404) return null;
-            requireSuccess(response, repo);
             io.hyperfoil.tools.jjq.value.JqValue ref;
-            try {
-                ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
+            try (var answer = BoundedHttp.send(http, request, REQUEST_LIMIT, "GitHub")) {
+                if (answer.status() == 304 && previous != null) return previous.substring(newline + 1);
+                if (answer.status() == 404) return null;
+                requireSuccess(answer.status(), repo);
+                etag = answer.header("ETag").orElse("");
+                var name = "GitHub's ref for " + branch;
+                ref = Jjq.parseForeign(answer.body(PinnedSkills.MAX_TREE_BYTES, name), name).path("object");
             } catch (IllegalArgumentException e) {
                 // Malformed or not UTF-8: a failed refresh like any other, so a cached tree still serves
                 throw new IOException(e.getMessage(), e);
@@ -127,12 +129,13 @@ public class SkillsCache {
             if (!"commit".equals(ref.pathText("type", "")) || PinnedSkills.commitProblem(commit) != null) {
                 throw new IOException("Invalid branch commit for " + repo);
             }
-            var tree = http.send(request(repo, "/git/trees/" + commit + "?recursive=1").build(),
-                    HttpResponse.BodyHandlers.ofByteArray());
-            requireSuccess(tree, "tree for " + commit);
-            // Decoded strictly, as the ref is parsed: invalid UTF-8 is refused, never read as U+FFFD
-            snapshot = commit + "\n" + java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-                    .decode(java.nio.ByteBuffer.wrap(tree.body()));
+            try (var tree = BoundedHttp.send(http, request(repo, "/git/trees/" + commit + "?recursive=1"),
+                    REQUEST_LIMIT, "GitHub")) {
+                requireSuccess(tree.status(), "tree for " + commit);
+                // Decoded strictly, as the ref is parsed: invalid UTF-8 is refused, never read as U+FFFD
+                snapshot = commit + "\n" + java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(
+                        java.nio.ByteBuffer.wrap(tree.body(PinnedSkills.MAX_TREE_BYTES, "GitHub's tree of " + repo)));
+            }
         } catch (IOException e) {
             if (previous == null) throw e;
             BuildOutput.warn(format("Could not refresh %s on %s, so the build uses its cached tree.", line(repo), line(branch)),
@@ -141,12 +144,11 @@ public class SkillsCache {
         }
         Files.createDirectories(root);
         HostFile.at(cached).remadeWhenLost().notFollowingLinks().ownerOnly()
-                .replace(response.headers().firstValue("ETag").orElse("") + "\n" + snapshot);
+                .replace(etag + "\n" + snapshot);
         return snapshot;
     }
 
-    private static void requireSuccess(HttpResponse<?> response, String resource) throws IOException {
-        int status = response.statusCode();
+    private static void requireSuccess(int status, String resource) throws IOException {
         if (status == 200) return;
         String reason = switch (status) {
             case 403 -> "access denied or GitHub rate limit reached";
@@ -158,7 +160,7 @@ public class SkillsCache {
 
     private HttpRequest.Builder request(String repo, String path) {
         var request = HttpRequest.newBuilder(URI.create(api + "/repos/" + repo + path))
-                .timeout(Duration.ofSeconds(15)).header("Accept", "application/vnd.github+json");
+                .header("Accept", "application/vnd.github+json");
         var token = Environment.strippedEnv("GITHUB_TOKEN");
         if (api.equals(API) && !token.isBlank()) request.header("Authorization", "Bearer " + token);
         return request;

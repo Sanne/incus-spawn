@@ -1,6 +1,8 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.BoundedHttp;
+import dev.incusspawn.util.BoundedRead;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
@@ -13,7 +15,6 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -494,9 +495,8 @@ public class ChatGptSignIn implements AutoCloseable {
                 + "&redirect_uri=" + url(redirectUri)
                 + "&code_verifier=" + url(codeVerifier);
         var request = HttpRequest.newBuilder(URI.create(issuer + "/oauth/token"))
-                .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+                .POST(HttpRequest.BodyPublishers.ofString(form));
         var response = send(request);
         if (response.statusCode() != 200) {
             throw new IOException("OpenAI's auth server refused the sign-in's code exchange: HTTP "
@@ -535,18 +535,19 @@ public class ChatGptSignIn implements AutoCloseable {
 
     private Answer post(String url, String json) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+                .POST(HttpRequest.BodyPublishers.ofString(json));
         return send(request);
     }
 
     /** Sends {@code request} and reads at most {@link #MAX_ANSWER_BYTES} of its answer, never buffering more. */
-    private Answer send(HttpRequest request) throws IOException, InterruptedException {
-        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        try (var in = response.body()) {
-            var body = in.readNBytes(MAX_ANSWER_BYTES + 1);
-            return new Answer(response.statusCode(), body.length > MAX_ANSWER_BYTES ? null : body);
+    private Answer send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        try (var answer = BoundedHttp.send(client, request, REQUEST_TIMEOUT, "OpenAI's auth server")) {
+            try {
+                return new Answer(answer.status(), answer.body(MAX_ANSWER_BYTES, "its answer"));
+            } catch (BoundedRead.TooLargeException e) {
+                return new Answer(answer.status(), null);
+            }
         }
     }
 

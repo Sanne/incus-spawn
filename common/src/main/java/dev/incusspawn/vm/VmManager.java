@@ -7,6 +7,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.HostFile;
@@ -24,7 +25,6 @@ import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -358,11 +358,11 @@ public final class VmManager {
                 .build()) {
             var request = HttpRequest.newBuilder()
                     .uri(URI.create("https://github.com/Sanne/incus-spawn/releases/latest"))
-                    .timeout(Duration.ofSeconds(10))
-                    .method("HEAD", HttpRequest.BodyPublishers.noBody())
-                    .build();
-            var response = client.send(request, HttpResponse.BodyHandlers.discarding());
-            var location = response.headers().firstValue("location").orElse(null);
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody());
+            String location;
+            try (var answer = BoundedHttp.send(client, request, Duration.ofSeconds(10), "GitHub")) {
+                location = answer.header("location").orElse(null);
+            }
             if (location != null && location.contains("/tag/v")) {
                 var tag = location.substring(location.lastIndexOf("/tag/v") + 6);
                 if (!tag.isBlank()) return tag;

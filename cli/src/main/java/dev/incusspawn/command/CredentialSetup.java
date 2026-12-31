@@ -26,6 +26,7 @@ import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
@@ -36,7 +37,6 @@ import dev.incusspawn.Platform;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -81,6 +81,11 @@ class CredentialSetup {
     // first and at most 128 characters, as a host sign-in session's directory needs (SessionNames).
     private static final Pattern ACCOUNT_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,127}");
     private static final Pattern ENTRY_NUMBER = Pattern.compile("#?\\s*(\\d+)");
+
+    /** How long a service asked about a credential may be silent, before it answers and while it does. */
+    private static final Duration CHECK_LIMIT = Duration.ofSeconds(10);
+    /** The most of such an answer isx reads: each is a few KiB. */
+    private static final int MAX_ANSWER_BYTES = 1024 * 1024;
 
     private HttpClient httpClient;
     /** What {@link #toolsOf} loads from, and for which search paths. */
@@ -1589,21 +1594,24 @@ class CredentialSetup {
                     .header(headerName, headerValue)
                     .header("Content-Type", "application/json")
                     .header("anthropic-version", "2023-06-01")
-                    .timeout(Duration.ofSeconds(10))
-                    .POST(HttpRequest.BodyPublishers.ofString("{}"))
-                    .build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    .POST(HttpRequest.BodyPublishers.ofString("{}"));
+            int status;
+            byte[] body;
+            try (var answer = BoundedHttp.send(client, request, CHECK_LIMIT, "Anthropic")) {
+                status = answer.status();
+                body = answer.arrived(MAX_ANSWER_BYTES);
+            }
 
-            return switch (response.statusCode()) {
+            return switch (status) {
                 case 400 -> new AuthResult(true, label + " verified.");
                 case 401 -> new AuthResult(false, "Anthropic rejected it (HTTP 401): it may be expired or mistyped."
-                        + apiErrorSuffix(response.body()));
+                        + apiErrorSuffix(body));
                 case 403 -> new AuthResult(true, label + " accepted (HTTP 403). It may have restricted permissions.");
                 // Overloaded, rate-limited or failing: the service did not judge the credential
-                case 429, 500, 502, 503, 504, 529 -> AuthResult.unchecked("Anthropic answered HTTP " + response.statusCode()
-                        + ", so it could not check the " + label.toLowerCase(java.util.Locale.ROOT) + "." + apiErrorSuffix(response.body()));
-                default -> new AuthResult(false, "Anthropic answered HTTP " + response.statusCode() + ", so the "
-                        + label.toLowerCase(java.util.Locale.ROOT) + " may be invalid." + apiErrorSuffix(response.body()));
+                case 429, 500, 502, 503, 504, 529 -> AuthResult.unchecked("Anthropic answered HTTP " + status
+                        + ", so it could not check the " + label.toLowerCase(java.util.Locale.ROOT) + "." + apiErrorSuffix(body));
+                default -> new AuthResult(false, "Anthropic answered HTTP " + status + ", so the "
+                        + label.toLowerCase(java.util.Locale.ROOT) + " may be invalid." + apiErrorSuffix(body));
             };
         } catch (Exception e) {
             return AuthResult.unchecked("isx could not reach api.anthropic.com: " + e.getMessage());
@@ -1620,22 +1628,21 @@ class CredentialSetup {
      */
     AuthResult checkSecret(SecretCheck.Request check) {
         var host = check.host();
-        HttpRequest request;
+        HttpRequest.Builder request;
         try {
             request = HttpRequest.newBuilder()
                     .uri(check.uri())
                     .header(check.header(), check.value())
-                    .timeout(Duration.ofSeconds(10))
-                    .GET()
-                    .build();
+                    .GET();
         } catch (IllegalArgumentException e) {
             // A pasted curly quote or line break: no request, and no service, could take this key
             return new AuthResult(false, "It holds a character a request header cannot carry, such as a curly quote.");
         }
         try {
             // The client follows no redirect, so the key goes to the declared host alone
-            var response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
-            return judgeCheck(host, response.statusCode(), response.body());
+            try (var answer = BoundedHttp.send(getHttpClient(), request, CHECK_LIMIT, host)) {
+                return judgeCheck(host, answer.status(), answer.arrived(MAX_ANSWER_BYTES));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return AuthResult.unchecked("isx could not reach " + OutputFormat.oneLine(host) + ": interrupted");
@@ -1796,12 +1803,13 @@ class CredentialSetup {
                     .uri(URI.create(url))
                     .header("Authorization", "Bearer " + accessToken)
                     .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(10))
-                    .POST(HttpRequest.BodyPublishers.ofString("{}"))
-                    .build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString("{}"));
+            int status;
+            try (var answer = BoundedHttp.send(client, request, CHECK_LIMIT, "Vertex AI")) {
+                status = answer.status();
+            }
 
-            return switch (response.statusCode()) {
+            return switch (status) {
                 case 400, 404 -> new AuthResult(true,
                         "Vertex AI verified (region: " + region + ", project: " + projectId + ").");
                 case 401 -> new AuthResult(false,
@@ -1811,9 +1819,9 @@ class CredentialSetup {
                         + " for project '" + projectId + "' and your account has the required permissions.");
                 // Rate-limited or failing: Vertex AI did not judge the settings
                 case 429, 500, 502, 503, 504 -> AuthResult.unchecked(
-                        "Vertex AI answered HTTP " + response.statusCode() + ", so it could not check them.");
+                        "Vertex AI answered HTTP " + status + ", so it could not check them.");
                 default -> new AuthResult(false,
-                        "Unexpected Vertex AI response (HTTP " + response.statusCode() + ").");
+                        "Unexpected Vertex AI response (HTTP " + status + ").");
             };
         } catch (Exception e) {
             return AuthResult.unchecked("isx could not reach Vertex AI: " + e.getMessage());
@@ -3045,6 +3053,21 @@ class CredentialSetup {
         GitHubRejected(String message) { super(message); }
     }
 
+    /** Fails unless GitHub accepted the token: {@link GitHubRejected} when it judged it, else any other failure. */
+    private static void requireAccepted(BoundedHttp.Answer answer) throws java.io.IOException {
+        // GitHub answers a rate limit with 403 and x-ratelimit-remaining: 0 as well as with 429
+        var rateLimited = answer.status() == 403
+                && (answer.header("x-ratelimit-remaining").map("0"::equals).orElse(false)
+                    || answer.header("retry-after").isPresent());
+        if (answer.status() == 429 || rateLimited || answer.status() >= 500) {
+            // GitHub did not judge the token: unreached, so it may be saved unverified
+            throw new java.io.IOException("GitHub answered HTTP " + answer.status());
+        }
+        if (answer.status() != 200) {
+            throw new GitHubRejected("GitHub rejected it (HTTP " + answer.status() + "): it may be expired or mistyped.");
+        }
+    }
+
     /** Reads the token's account from GitHub; tests answer it instead. */
     GitHubUser fetchGitHubUser(String token) throws Exception {
         var client = getHttpClient();
@@ -3052,20 +3075,12 @@ class CredentialSetup {
                 .uri(URI.create("https://api.github.com/user"))
                 .header("Authorization", "token " + token)
                 .header("Accept", "application/vnd.github+json")
-                .GET().build();
-        var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        // GitHub answers a rate limit with 403 and x-ratelimit-remaining: 0 as well as with 429
-        var rateLimited = response.statusCode() == 403
-                && (response.headers().firstValue("x-ratelimit-remaining").map("0"::equals).orElse(false)
-                    || response.headers().firstValue("retry-after").isPresent());
-        if (response.statusCode() == 429 || rateLimited || response.statusCode() >= 500) {
-            // GitHub did not judge the token: unreached, so it may be saved unverified
-            throw new java.io.IOException("GitHub answered HTTP " + response.statusCode());
+                .GET();
+        JqValue json;
+        try (var answer = BoundedHttp.send(client, request, CHECK_LIMIT, "GitHub")) {
+            requireAccepted(answer);
+            json = Jjq.parseForeign(answer.body(MAX_ANSWER_BYTES, "GitHub's user"), "GitHub's user");
         }
-        if (response.statusCode() != 200) {
-            throw new GitHubRejected("GitHub rejected it (HTTP " + response.statusCode() + "): it may be expired or mistyped.");
-        }
-        var json = Jjq.parseForeign(response.body(), "GitHub's user");
         var login = json.pathText("login", null);
         var id = json.path("id").asLong(0);
         // The primary address, which the email question names; the public one only when the list is unreadable
@@ -3121,10 +3136,13 @@ class CredentialSetup {
                     .uri(URI.create("https://api.github.com/user/emails"))
                     .header("Authorization", "token " + token)
                     .header("Accept", "application/vnd.github+json")
-                    .GET().build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() != 200) return null;
-            var parsed = parseGitHubEmails(response.body());
+                    .GET();
+            byte[] list;
+            try (var answer = BoundedHttp.send(client, request, CHECK_LIMIT, "GitHub")) {
+                if (answer.status() != 200) return null;
+                list = answer.body(MAX_ANSWER_BYTES, "GitHub's email list");
+            }
+            var parsed = parseGitHubEmails(list);
             if (parsed == null) return null;
             if (parsed.primary() != null) return parsed.primary();
             return parsed.verified().stream().filter(e -> !e.endsWith("@users.noreply.github.com")).findFirst().orElse(null);
