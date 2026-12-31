@@ -2,8 +2,8 @@ package dev.incusspawn.baseimage;
 
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.Environment;
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.BoundedRead;
-import dev.incusspawn.util.StallLimited;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -109,15 +108,13 @@ public final class BaseImageReleases {
     static final int MAX_MANIFEST_BYTES = 256 * 1024;
 
     public List<Release> fetchReleases() throws IOException {
-        var response = send(githubRequest(releasesApi)
-                .timeout(limit)
-                .build(), HttpResponse.BodyHandlers.ofInputStream());
-        try (var body = response.body()) {
-            if (response.statusCode() != 200) {
-                throw new IOException("GitHub API returned " + response.statusCode());
+        try (var answer = BoundedHttp.send(client(), githubRequest(releasesApi), limit, "GitHub")) {
+            if (answer.status() != 200) {
+                throw new IOException("GitHub API returned " + answer.status());
             }
-            return parseReleases(BoundedRead.readAll(new StallLimited(body, limit, "GitHub"), MAX_RELEASES_BYTES,
-                    "GitHub's release list"));
+            return parseReleases(answer.body(MAX_RELEASES_BYTES, "GitHub's release list"));
+        } catch (InterruptedException e) {
+            throw interrupted(e);
         }
     }
 
@@ -186,13 +183,11 @@ public final class BaseImageReleases {
         } catch (IllegalArgumentException e) {
             throw new IOException("not a URL: " + url, e);
         }
-        var response = send(HttpRequest.newBuilder(uri)
-                .timeout(limit)
-                .GET().build(), HttpResponse.BodyHandlers.ofInputStream());
-        try (var body = response.body()) {
-            if (response.statusCode() != 200) return null;
-            return new String(BoundedRead.readAll(new StallLimited(body, limit, uri.getHost()), MAX_MANIFEST_BYTES, "it"),
-                    StandardCharsets.UTF_8);
+        try (var answer = BoundedHttp.send(client(), HttpRequest.newBuilder(uri), limit, uri.getHost())) {
+            if (answer.status() != 200) return null;
+            return new String(answer.body(MAX_MANIFEST_BYTES, "it"), StandardCharsets.UTF_8);
+        } catch (InterruptedException e) {
+            throw interrupted(e);
         }
     }
 
@@ -294,13 +289,9 @@ public final class BaseImageReleases {
         return url.substring(url.lastIndexOf('/') + 1);
     }
 
-    private <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> body) throws IOException {
-        try {
-            return client().send(request, body);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Request interrupted", e);
-        }
+    private static IOException interrupted(InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return new IOException("Request interrupted", e);
     }
 
     private static HttpRequest.Builder githubRequest(String url) {

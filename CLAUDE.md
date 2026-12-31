@@ -508,6 +508,10 @@ Its staged builder makes the time limit, the input and the output each a choice,
 Its first stage is `within(limit)` or `unbounded(why)`, with no default, since root in an instance can make any command isx runs there never end.
 `GuestExecGateTest` fails a call of `IncusClient`'s older exec entry points anywhere else (design/host-processes.md "Guest commands take a time limit too").
 
+**An HTTP request of isx's own goes through `BoundedHttp`** (#3642).
+`HttpRequest.timeout` ends once the headers arrive, so a server silent after them held the command for good.
+`BoundedHttpGateTest` fails a `BodyHandler`, a `BodySubscriber` or `sendAsync` anywhere else; a file that cannot use it goes in its `EXEMPT` with why (design/host-processes.md "isx's own HTTP requests limit the wait for the body").
+
 **isx writes and reads its own host files through `HostFile`** (#3114).
 Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.
 A read answers empty only when the file is absent, and code that makes again a file others rely on must hold that proof first.

@@ -8,18 +8,15 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.EventLogReader;
 import dev.incusspawn.proxy.EventLogReader.PullRequest;
 import dev.incusspawn.tool.GhSetup;
-import dev.incusspawn.util.BoundedRead;
-import dev.incusspawn.util.StallLimited;
+import dev.incusspawn.util.BoundedHttp;
 import dev.incusspawn.util.SystemTrust;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -280,20 +277,14 @@ public final class PullRequestStates {
                 var request = HttpRequest.newBuilder(endpoint)
                         .header("Authorization", "Bearer " + token)
                         .header("Content-Type", "application/json")
-                        .timeout(limit)
-                        .POST(HttpRequest.BodyPublishers.ofString(body(pulls)))
-                        .build();
-                HttpResponse<InputStream> response;
-                try {
-                    response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                        .POST(HttpRequest.BodyPublishers.ofString(body(pulls)));
+                try (var answer = BoundedHttp.send(client, request, limit, "GitHub")) {
+                    if (answer.status() != 200) throw new IOException("GitHub answered HTTP " + answer.status());
+                    return parse(pulls, Jjq.parseForeign(answer.body(MAX_RESPONSE_BYTES, "GitHub's answer"),
+                            "GitHub's answer"));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");
-                }
-                try (var in = new StallLimited(response.body(), limit, "GitHub")) {
-                    if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
-                    return parse(pulls, Jjq.parseForeign(BoundedRead.readAll(in, MAX_RESPONSE_BYTES, "GitHub's answer"),
-                            "GitHub's answer"));
                 }
             }
 

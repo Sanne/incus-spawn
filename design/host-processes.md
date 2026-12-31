@@ -145,6 +145,23 @@ An exempt file is not read at all, so a guest command added to one is not caught
 A `Container` has one limit for every command, not one per command: a re-derive whose step must wait longer than the others raises the limit of them all.
 A limit bounds how long isx waits, not what the guest keeps running: a command the guest's root moved out of the exec's reach outlives the kill.
 
+## isx's own HTTP requests limit the wait for the body
+
+`HttpRequest.timeout` looks like a limit on a request, but the JDK ends it once the response headers arrive.
+A server that went silent after them held the command until a person interrupted it, with `BodyHandlers.ofString()` and `ofByteArray()` too, since `HttpClient.send` then waits for the body itself (#3642).
+This was fixed one site at a time in downloads, AI answers and GitHub's answers (#2417, #3622, #3693), and ten other requests still had it.
+
+**`BoundedHttp` (`common/util`) sends every such request.**
+`send` takes the limit as an argument, so a request without one does not compile.
+The limit is how long the server may take to answer, and then how long it may send nothing while the body is read.
+`body` reads a whole answer up to a size the caller gives, `arrived` reads what came of an error's body, so a stall there does not lose the status, and `stream` is for an answer read as it comes.
+`BoundedHttpGateTest` fails a `BodyHandler`, a `BodySubscriber` or `sendAsync` anywhere but in `BoundedHttp` and the files its `EXEMPT` map names, each with why.
+
+**The limit is on silence, not on the whole exchange.**
+A long answer over a slow connection is not a fault, and a limit on the whole would fail it.
+This gives up a time limit on a server that keeps sending in small parts; the size limit ends that only once enough has arrived.
+A connection made through `HttpURLConnection`, as the proxy health check's is, sets its own read timeout, and the gate does not see it.
+
 ## A guest command Incus could not attach is run again
 
 Right after a container starts, Incus sometimes fails to attach a command to it (#3414).

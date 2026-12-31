@@ -824,10 +824,9 @@ Its model is `ai-help-gemini` in `models.yaml`, Gemini Helium, which steps up to
 This is the one place isx calls a model API on its own behalf; everywhere else (`ProxyCredentials`, `ClaudeSetup`, `PiSetup`) credentials are only forwarded into instances.
 Because providers answer errors with varying usefulness, `describeError()` reports the HTTP status, the error `type` and the `request_id` alongside the message.
 **An answer that stops arriving fails** (#3622).
-The JDK's request timeout ends once the response headers arrive, so a connection that died silently after them was waited on forever, and in the TUI no other session summary was merged until a restart.
-`AiHelpClient.sendStream` therefore gives each wait for more of the body the request's own limit, and closes the body when it passes.
-The limit is on silence and not on the whole answer, since a long answer that keeps arriving is not a fault.
-This gives up a bound on an answer that arrives forever in small parts, and fails a model that thinks silently for longer than the limit.
+A connection that died silently after the response headers was waited on forever, and in the TUI no other session summary was merged until a restart.
+`AiHelpClient.sendStream` therefore sends through `BoundedHttp` (design/host-processes.md "isx's own HTTP requests limit the wait for the body").
+This fails a model that thinks silently for longer than the limit.
 A stream that ends in a refusal, at `max_tokens` or at the context window reads like a finished answer, so `processStream()` returns a note saying which (`StreamEnd`).
 The note is isx's word, not the model's, so it never joins the answer: `isx ask` warns with it on stderr, keeping stdout to what the model wrote, and the TUI shows it under the answer in the warning colour.
 Every answer also carries `AiHelpClient.DISCLAIMER`, that it is AI-generated and to check it against the docs, by the same rule: `isx ask` prints it as a note on stderr, and the TUI shows it in the footer below the answer, outside its scrolling.

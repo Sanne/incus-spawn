@@ -4,6 +4,8 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.BoundedHttp;
+import dev.incusspawn.util.BoundedRead;
 import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
@@ -12,7 +14,6 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -53,6 +54,8 @@ public final class PinnedSkills {
     /** The marker of a pack whose every skill was fetched: its names, one per line. */
     private static final String ALL_MARKER = ".all";
     private static final long MAX_FILE_BYTES = 8L << 20;
+    /** The most of one answer of GitHub's API isx reads: a tree is the longest, and GitHub cuts one at 7 MB. */
+    static final int MAX_TREE_BYTES = 32 * 1024 * 1024;
     static final long MAX_PACK_BYTES = 64L << 20;
     private static final int MAX_TAG_HOPS = 5;
 
@@ -328,31 +331,32 @@ public final class PinnedSkills {
     }
 
     private JqValue getJson(String url, HttpClient http, String what) throws IOException, InterruptedException {
-        var builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15))
+        var builder = HttpRequest.newBuilder(URI.create(url))
                 .header("Accept", "application/vnd.github+json");
         // The host's token goes to GitHub's API alone, never to another base a test points at.
         var token = GITHUB_API.equals(apiBase) ? Environment.strippedEnv("GITHUB_TOKEN") : "";
         if (!token.isBlank()) builder.header("Authorization", "Bearer " + token);
-        var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
-        if (response.statusCode() == 404) throw new IOException("GitHub has no " + what);
-        if (response.statusCode() != 200) {
-            throw new IOException("Could not read " + what + " from GitHub (HTTP " + response.statusCode() + ")");
+        try (var answer = BoundedHttp.send(http, builder, Duration.ofSeconds(15), "GitHub")) {
+            if (answer.status() == 404) throw new IOException("GitHub has no " + what);
+            if (answer.status() != 200) {
+                throw new IOException("Could not read " + what + " from GitHub (HTTP " + answer.status() + ")");
+            }
+            var name = "GitHub's answer for " + what;
+            return Jjq.parseForeign(answer.body(MAX_TREE_BYTES, name), name);
         }
-        return Jjq.parseForeign(response.body(), "GitHub's answer for " + what);
     }
 
     /** The body of {@code url}, read no further than {@code size} bytes, the size the commit's tree gives the file. */
     private static byte[] getBytes(String url, HttpClient http, String what, long size)
             throws IOException, InterruptedException {
-        var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        try (var body = response.body()) {
-            if (response.statusCode() != 200) {
-                throw new IOException("Could not download " + what + " (HTTP " + response.statusCode() + ")");
+        var uri = URI.create(url);
+        try (var answer = BoundedHttp.send(http, HttpRequest.newBuilder(uri), Duration.ofSeconds(30), uri.getHost())) {
+            if (answer.status() != 200) {
+                throw new IOException("Could not download " + what + " (HTTP " + answer.status() + ")");
             }
-            var bytes = body.readNBytes((int) Math.min(size, MAX_FILE_BYTES) + 1);
-            if (bytes.length > size) throw new IOException(what + " is larger than the commit's tree says");
-            return bytes;
+            return answer.body((int) Math.min(size, MAX_FILE_BYTES), what);
+        } catch (BoundedRead.TooLargeException e) {
+            throw new IOException(what + " is larger than the commit's tree says", e);
         }
     }
 
