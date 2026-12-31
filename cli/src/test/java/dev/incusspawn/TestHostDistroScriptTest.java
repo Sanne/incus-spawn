@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * (#2278). When the instance's only failures are such 429s, the host asks Maven Central itself,
  * without the proxy: a 429 there too is the runner being throttled, a warning, while an answer
  * there means only the proxied request was refused, a failure.
+ *
+ * <p>Its proxy-only phase accepts a failed branch only on WSL's kernel, and only for the missing
+ * nftables bridge family.
  */
 class TestHostDistroScriptTest {
 
@@ -172,6 +175,65 @@ class TestHostDistroScriptTest {
         assertTrue(hostDistro.waitFor(30, TimeUnit.SECONDS) && instance.waitFor(30, TimeUnit.SECONDS));
         assertEquals("75", fromHostDistro);
         assertEquals(fromHostDistro, fromInstance);
+    }
+
+    private static final String WSL_KERNEL = "6.18.58.1-microsoft-standard-WSL2";
+    /** What Incus answered on the Fedora and on the Ubuntu WSL image. */
+    private static final String FEDORA_NIC_ERROR = "Error: Operation failed: Failed to start device \"eth0\": "
+            + "Failed to create table \"bridge\": Failed to run: nft create table bridge incus: exit status 1 "
+            + "(Error: Could not process rule: Operation not supported";
+    private static final String UBUNTU_NIC_ERROR = "Error: Operation failed: Failed to start device \"eth0\": "
+            + "Failed adding bridge filter rules for instance device \"host-distro-proxy-only.eth0\" (bridge): "
+            + "Failed apply nftables config: Failed to run: nft -f -: exit status 1 "
+            + "(/dev/stdin:2:1-2: Error: Could not process rule: Operation not supported";
+
+    @Test
+    void onWslAProxyOnlyBranchThatFailsOnItsNicPasses() throws Exception {
+        for (var error : new String[] {FEDORA_NIC_ERROR, UBUNTU_NIC_ERROR}) {
+            var result = proxyOnlyWithoutBridgeNftables(WSL_KERNEL, error);
+            assertEquals(0, result.exitCode, result.output);
+            assertFalse(result.output.contains("full proxy-only test"), result.output);
+        }
+    }
+
+    @Test
+    void onWslAProxyOnlyBranchThatFailsForAnotherReasonFails() throws Exception {
+        var result = proxyOnlyWithoutBridgeNftables(WSL_KERNEL, "Unknown option: --proxy-only");
+        assertEquals(1, result.exitCode, result.output);
+    }
+
+    @Test
+    void anotherKernelWithoutTheBridgeFamilyStillRunsTheFullProxyOnlyTest() throws Exception {
+        var result = proxyOnlyWithoutBridgeNftables("6.17.1-arch1-1", FEDORA_NIC_ERROR);
+        assertEquals(3, result.exitCode, result.output);
+        assertTrue(result.output.contains("full proxy-only test"), result.output);
+    }
+
+    /**
+     * Runs the proxy-only phase on a kernel without the nftables bridge family, where isx branch
+     * fails with {@code isxError} and test-proxy-only.sh exits 3.
+     */
+    private static Result proxyOnlyWithoutBridgeNftables(String kernel, String isxError) throws Exception {
+        var scripts = Files.createTempDirectory("host-distro");
+        Files.writeString(scripts.resolve("test-proxy-only.sh"), "echo 'full proxy-only test'; exit 3\n");
+        var builder = new ProcessBuilder("bash", "--norc", "--noprofile", "-c", """
+                source "$1"
+                HERE=$2
+                has_nic_acls() { return 0; }
+                uname() { echo "$KERNEL"; }
+                sudo() { "$@"; }
+                nft() { echo 'Error: Could not process rule: Operation not supported' >&2; return 1; }
+                incus() { :; }
+                isx() { echo "$ISX_ERROR" >&2; return 1; }
+                proxy_only
+                """, "test", SCRIPT.toString(), scripts.toString())
+                .redirectErrorStream(true);
+        builder.environment().put("KERNEL", kernel);
+        builder.environment().put("ISX_ERROR", isxError);
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the script hung:\n" + output);
+        return new Result(process.exitValue(), output);
     }
 
     private Result instanceChecks(int guestExit, String controlPath) throws Exception {

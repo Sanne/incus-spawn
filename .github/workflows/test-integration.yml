@@ -2096,6 +2096,164 @@ jobs:
         if: always()
         run: scripts/distro-vm.sh stop "$VM"
 
+  # isx inside WSL2, as a person on Windows installs it: the distribution `wsl --install` gives
+  # them, on a GitHub-hosted Windows runner, with test-host-distro.sh's phases, one per wsl.exe
+  # session as host-distro runs one per ssh login. Then WSL stops the distribution under a
+  # running instance and starts it again, which no Linux host does (test-host-wsl.sh).
+  host-wsl:
+    needs: [build-native-cli, build-native-proxy]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    name: host-wsl (${{ matrix.shape }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shape: fedora
+            image: FEDORA_WSL
+          - shape: ubuntu
+            image: UBUNTU_WSL
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SHAPE: ${{ matrix.shape }}
+      DISTRO: isx-host
+      # wsl.exe prints UTF-16 without it
+      WSL_UTF8: 1
+    steps:
+      # The scripts run in WSL, which reads no CRLF
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait before retrying the checkout
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The pins are in scripts/wsl-images.env, beside host-distro's in distro-images.env
+      - name: Read the pinned WSL image
+        shell: bash
+        run: sed -n 's/^${{ matrix.image }}_\(IMAGE_[A-Z0-9_]*=.*\)$/\1/p' scripts/wsl-images.env >> "$GITHUB_ENV"
+
+      - name: Restore the WSL image
+        id: wsl_image_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/wsl-image/image.wsl
+          key: wsl-image-${{ env.IMAGE_SHA256 }}
+
+      # Checked against its pin whether it was cached or downloaded
+      - name: Download the WSL image
+        shell: bash
+        run: bash .github/scripts/net-retry.sh fetch_pinned "$IMAGE_URL" "$IMAGE_SHA256" "$HOME/.cache/wsl-image/image.wsl"
+
+      # Only main saves: every branch reads main's entry
+      - name: Cache the WSL image
+        if: github.ref == 'refs/heads/main' && steps.wsl_image_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/wsl-image/image.wsl
+          key: ${{ steps.wsl_image_cache.outputs.cache-primary-key }}
+
+      - name: Download CLI native binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: isx-native-cli
+          path: native-cli/
+
+      - name: Download proxy native binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: isx-native-proxy
+          path: native-proxy/
+
+      # The runner's own WSL and kernel, as its image has them; the distribution from the pinned file
+      - name: Install the distribution
+        run: |
+          wsl --version
+          wsl --install --from-file "$HOME\.cache\wsl-image\image.wsl" --name $env:DISTRO --no-launch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl --list --verbose
+          wsl -d $env:DISTRO -u root --exec uname -r
+
+      - name: Set up the user and isx
+        run: wsl -d $env:DISTRO -u root --cd $env:GITHUB_WORKSPACE --exec bash .github/scripts/test-host-wsl.sh setup
+
+      # WSL stops a distribution once its last wsl.exe session ends. A person's open terminal keeps
+      # theirs running; this session does it between the steps, until the restart test ends it.
+      - name: Keep the distribution running
+        run: |
+          $holder = Start-Process wsl.exe -ArgumentList '-d', $env:DISTRO, '-u', 'tester', '--exec', 'sleep', 'infinity' -WindowStyle Hidden -PassThru
+          $holder.Id | Out-File holder.pid
+          wsl -d $env:DISTRO -u tester --exec systemctl is-system-running --wait
+          wsl -d $env:DISTRO -u tester --exec id
+
+      # No reboot between them, as host-distro has: no package here replaces the running kernel, which is WSL's
+      - name: Prepare the host
+        run: |
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh prepare $env:SHAPE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh firewall $env:SHAPE
+
+      # Without sg (Ubuntu 26.04), init stops for a new login after adding the user to incus-admin:
+      # the next wsl.exe session is that login
+      - name: isx init
+        run: |
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh init
+          if ($LASTEXITCODE -eq 75) {
+            "::notice::isx init continues in a new login"
+            wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh init
+          }
+          exit $LASTEXITCODE
+
+      - name: Check the host after isx init
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh host-checks $env:SHAPE
+
+      - name: Install the proxy service
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh proxy
+
+      # The base image comes from its release: a cache entry a Linux job saved does not restore on Windows
+      - name: Build tpl-minimal
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh build
+
+      - name: Test a branch through the bridge
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh instance
+
+      - name: Test isx shell
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh shell
+
+      # WSL's kernel has no nftables bridge family, so a proxy-only branch must fail and leave nothing behind
+      - name: Test proxy-only branches
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh proxy-only
+
+      - name: Test stop, start and destroy
+        run: wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-distro.sh lifecycle
+
+      # What closing the last terminal, 'wsl --shutdown' or a Windows restart does to a person's instances
+      - name: Stop the distribution under a running instance and start it again
+        run: |
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-wsl.sh before-stop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Stop-Process -Id (Get-Content holder.pid) -Force
+          wsl --terminate $env:DISTRO
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-wsl.sh after-restart
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          wsl -d $env:DISTRO -u tester --cd /home/tester --exec bash isx-test/test-host-wsl.sh logs
+          exit 0
+
   # Regression: isx init must produce a working setup on a machine where a pool exists but
   # the default profile is empty. This can happen when a pool was created manually (or by a
   # previous isx version) without 'incus admin init'. The isx-integration-tests jobs let
@@ -2228,7 +2386,7 @@ jobs:
   # CiSelectionWorkflowTest holds its lists to the jobs and the outputs they run on.
   ci-result:
     if: ${{ always() && (github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork) }}
-    needs: [changes, linux-route, unit-tests, mac-route, unit-tests-macos, unit-tests-macos-fallback, upstream-engine-steps, kernel-mac-gate-steps, uber-jar-smoke, cancel-on-unit-failure, build-native-cli, build-native-proxy, build_appliance, launcher-linux, launcher-macos, launcher-macos-fallback, integration-tests, macos-role, isx-integration-tests-native, host-distro, fresh-daemon-init]
+    needs: [changes, linux-route, unit-tests, mac-route, unit-tests-macos, unit-tests-macos-fallback, upstream-engine-steps, kernel-mac-gate-steps, uber-jar-smoke, cancel-on-unit-failure, build-native-cli, build-native-proxy, build_appliance, launcher-linux, launcher-macos, launcher-macos-fallback, integration-tests, macos-role, isx-integration-tests-native, host-distro, host-wsl, fresh-daemon-init]
     runs-on: ubuntu-26.04
     timeout-minutes: 16
     steps:
@@ -2253,7 +2411,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           UNIT_JOBS: unit-tests upstream-engine-steps kernel-mac-gate-steps
-          FULL_JOBS: unit-tests-macos launcher-macos uber-jar-smoke build-native-cli build-native-proxy build_appliance launcher-linux integration-tests macos-role isx-integration-tests-native host-distro fresh-daemon-init
+          FULL_JOBS: unit-tests-macos launcher-macos uber-jar-smoke build-native-cli build-native-proxy build_appliance launcher-linux integration-tests macos-role isx-integration-tests-native host-distro host-wsl fresh-daemon-init
           FALLBACKS: unit-tests-macos-fallback:unit-tests-macos launcher-macos-fallback:launcher-macos
           OTHER_JOBS: linux-route mac-route cancel-on-unit-failure
         run: .github/scripts/ci-result.sh

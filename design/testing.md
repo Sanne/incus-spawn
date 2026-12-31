@@ -323,6 +323,15 @@ They run on every PR, beside the native job, since host-setup code is spread acr
 Reverting #1936's line-anchored `COMMIT` lookup fails both `-ufw` legs at "ufw still loads after isx init", and `arch` not at all, which is why it is a separate leg.
 The Arch leg found at once that isx init needed `which`, which Arch's base system does not ship; host commands are now found on the `PATH` in-process (`HostPath.find`).
 
+A WSL2 distribution on Windows is such a host too, with a kernel no Linux distribution ships: Microsoft's, which has btrfs, KVM and nftables but no nftables bridge family.
+GitHub's `windows-2025` runner has WSL2, free for a public repository, so two `host-wsl` jobs install Fedora's and Ubuntu's own WSL images there and run the same phases.
+The first runs found three things the `host-distro` legs never show.
+WSL stops a distribution when its last `wsl.exe` session ends, whatever runs in it, so the job also stops it under a running instance and checks that the proxy service and the instance come back.
+Incus cannot restrict a NIC without the bridge family, so a proxy-only branch fails there, and the job checks only that it fails for that reason and leaves nothing behind.
+Incus cannot enforce IP spoofing protection there either, so isx warns and runs every instance without it (#3931).
+Ubuntu 24.04's WSL image is not a leg: its Incus 6.0.0 could not start the build's container on that kernel, while 26.04's Incus could.
+The runner is Windows Server and has no desktop session, so the job says nothing of a window drawn through WSLg, of a VM started with `--kvm`, or of sleep and resume; those need a person's Windows machine.
+
 **Live tests** (`sg incus-admin -c "mvn test"`, requires Incus daemon + cached test image):
 - `IncusApiLiveTest` — REST protocol against real Incus: all endpoints, exec capture/stream, device ops, copy, launch, logs
 - `IncusClientSmokeTest` — high-level API: pollUntilReady, shellExec, execBidirectional, execPty, runAsUser, copy, filePush, filePushRecursive (directory placement + permission preservation), login PATH
