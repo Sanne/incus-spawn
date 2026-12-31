@@ -135,11 +135,20 @@ It gives up catching a false reason, which is left to review.
 `IncusClient.execProbe` takes its limit already, and the gate does not count it.
 
 **A second gate keeps awk out of guest commands** (#3473).
-The Fedora base image has no `awk`, and a command that uses one fails quietly: a check warns falsely, or a figure goes missing.
+The Fedora container base image has no `awk`, and a command that uses one fails quietly: a check warns falsely, or a figure goes missing.
 That was fixed twice, each time after a user met it (#3396, #3445), since no unit test runs a guest's shell.
+The VM base image has one, but only because `cloud-utils-growpart` requires `gawk`, and isx runs the same guest commands in both.
 `GuestAwkGateTest` fails any string literal or resource of the three modules that names `awk`, `gawk`, `mawk` or `nawk`, rather than follow each exec call to its script, which is often a constant in another file.
 So a script that runs on the host fails it too, and its file goes in the test's `EXEMPT` with why, as does a tool that installs awk itself.
 An exempt file is not read at all, so a guest command added to one is not caught.
+
+The gate does not read the repository's own scripts, such as those in `bench/` and `.github/scripts/` (#3914).
+They run `awk` on the host in most of their uses, often in the same line as a guest command, and reach the guest through helpers each script names for itself.
+A check would have to follow shell quoting and those helpers, or exempt most of the files and so not read them.
+Only maintainers and CI run these scripts, so a breach costs a measurement or a failed job, never a user's instance.
+The rule for a script that runs in a container is kept by hand: the guest prints what it read and the host does the arithmetic, or the script checks for `awk` in the guest before it starts, as `bench/vm-thrash.sh` does.
+This gives up catching the next one in `mvn test`.
+`bench/vm-boot.sh`, `bench/vm-disk-bus.sh` and `bench/vm-disk-cache.sh` run only on VMs, and use the VM image's `awk`.
 
 **What it gives up.**
 A `Container` has one limit for every command, not one per command: a re-derive whose step must wait longer than the others raises the limit of them all.
