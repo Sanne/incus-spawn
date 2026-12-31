@@ -27,6 +27,8 @@ class TuiPurposeTest {
 
     private TuiRunner runner;
     private FakeIncusDaemon daemon;
+    /** More stamps on {@code ws}. */
+    private Map<String, String> extra = Map.of();
 
     @AfterEach
     void close() {
@@ -40,6 +42,7 @@ class TuiPurposeTest {
                 Metadata.PROFILE, "tpl-minimal"));
         if (purposed) ws.put(Metadata.PURPOSE, "waiting on review");
         if (owned) ws.put(Metadata.OWNER, "orca");
+        ws.putAll(extra);
         daemon = new FakeIncusDaemon()
                 .instance("ws", "container", "Stopped", ws)
                 .instance("mine", "container", "Running", Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal",
@@ -79,6 +82,16 @@ class TuiPurposeTest {
         var screen = screen(tui(120, true, false), 120);
         assertTrue(screen.lines().anyMatch(l -> l.contains("NAME") && l.contains("PURPOSE")), screen);
         assertTrue(screen.lines().anyMatch(l -> l.contains(" ws ") && l.contains("waiting on review")), screen);
+    }
+
+    /** An agent's purpose (#3895) is in PURPOSE, and OWNER says who holds the instance. */
+    @Test
+    void anAgentsPurposeShowsTheColumnToo() throws Exception {
+        extra = Map.of(Metadata.MCP_OWNER, "alice", Metadata.MCP_PURPOSE, "#3 fix",
+                Metadata.MCP_SESSION, "instance:coord:0123456789abcdef0123456789abcdef");
+        var screen = screen(tui(140, false, false), 140);
+        assertTrue(screen.lines().anyMatch(l -> l.contains("OWNER") && l.contains("PURPOSE")), screen);
+        assertTrue(screen.lines().anyMatch(l -> l.matches(".* ws .*nobody \\(was coord\\) +#3 fix.*")), screen);
     }
 
     @Test

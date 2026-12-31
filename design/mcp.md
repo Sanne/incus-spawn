@@ -135,8 +135,18 @@ Every tool that names an instance checks the session's registry *and* the stamp 
 It does not read anything beyond the listing it is given.
 A process session's liveness is a local `/proc` read, and a coordinator instance's is whether that instance is in the same listing with the same grant, so the state costs `isx list` no request of its own.
 The TUI shows it in the table's `OWNER` column, which appears only when some instance has an owner and the table is wide enough, and in the detail pane.
+`OWNER` says who has the instance and how it stands, the holder first, and `PURPOSE` what it is for (#3895).
+It used to show the state and the purpose, which did not say which coordinator an instance belonged to.
+The session stamp stays on an orphaned or a kept instance, so the cell still names who had it, also after that coordinator was destroyed.
+A coordinator is shown by its instance's name.
+A session on the host is shown by its MCP client, "on this computer" and the pid of its `isx mcp` process, since `claude-code` alone could as well be one running in an instance (Sanne on #3895).
+That pid is labelled as `isx mcp`'s: the client's own pid is not shown, because `sg` can be the parent process that `mcp-client-pid` records.
+A session that no longer holds the instance is shown without a pid, which by then names no process or another one.
+The session's directory can hold a user name, so it stays in the detail pane, and no output shows the coordinator's grant.
+What this gives up is width: the cell for a session on the host is long, and in the TUI other columns make room for it.
+A separate state column would be easier to scan, but it takes width that the TUI does not have.
 An orphan a sweep stopped as dormant (#1028) is still `orphaned` there, as in `list_instances`; the detail pane says when it was stopped and that `dormant-grace-hours` in `mcp.yaml`, not the orphan grace, comes next.
-`isx list --format=plain|json` gains `mcp_state` and `mcp_purpose` at the end, and its table gains an `OWNER` column only when some instance has an owner, an `isx mcp` session or an external `--owner`.
+`isx list --format=plain|json` has `mcp_state`, `mcp_purpose`, `mcp_holder` and `mcp_holder_client`, and its table gains an `OWNER` column only when some instance has an owner, an `isx mcp` session or an external `--owner`.
 Human output flattens control characters in these stamps: `isx mcp` refuses them in a purpose, but `incus config set` does not.
 
 **Orphans are quarantined, not reaped.**
@@ -914,7 +924,7 @@ A plain `isx destroy` of an owned instance asks, and refuses without a terminal 
 `drivers:` is a raw section like `host-routes:`, and an entry isx cannot read does not grant any permission.
 
 **Who owns what is one column.**
-`isx list` has one `OWNER` column, into which `isx mcp`'s standing folds (`mcp held: <purpose>`) beside a tool's name, and its formats append `owner` and `owner_id`.
+`isx list` has one `OWNER` column, into which `isx mcp`'s standing folds (`<holder> (held)`) beside a tool's name, and its formats append `owner` and `owner_id`.
 The TUI's instance table shows the same `OWNER` column from a 100-column terminal (`MainScreen.OWNER_COLUMN_MIN_WIDTH`) and leaves it out when narrower; the instance details show the owner either way (Sanne's decision).
 The width dates from when columns shared the table by minimum widths and the column clipped the others; it remains so that a narrower table keeps RUNTIME, IP, DISK and PARENT before it shows an owner.
 Each row carries the owner cell, and the table draws as many cells as it has columns, so the choice is made per frame, on a resize too, with no rebuild.
@@ -924,6 +934,7 @@ A person's purpose for an instance (#2239) is `user.incus-spawn.purpose`, a key 
 `isx branch --purpose` stamps it on the copy request, and `isx purpose <name> [text|--clear]` changes it on a running or a stopped instance with one metadata write.
 It is an ownership key, so no copy inherits it, and no template definition can set one: it is an instance-only concern (Sanne on #2239).
 It is untrusted text: one line of at most 200 characters on write, and `oneLine` when shown, cut to 60 characters in the `PURPOSE` table column, which appears only when an instance has one.
+That column, in `isx overview` too, shows the agent's `mcp-purpose` when the person gave none (#3895); the two stay separate fields.
 `isx list`'s formats append `purpose`, and the TUI's instance details show it.
 The TUI's instance table has the same `PURPOSE` column, only when an instance has one and from 118 inner columns (`MainScreen.PURPOSE_COLUMN_MIN_WIDTH`), or from 108 (`PURPOSE_ALONE_MIN_WIDTH`) when no `OWNER` column takes room beside it.
 A narrower table leaves it out, and the details still show it.

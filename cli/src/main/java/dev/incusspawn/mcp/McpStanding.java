@@ -22,15 +22,15 @@ import java.util.function.Predicate;
  * pays no further Incus request.
  *
  * @param purpose       what the agent said the instance is for, or null
- * @param holder        who holds it, as a person reads it ({@link SessionId#describe}), or null
- *                      when it is not held or the stamp names nobody
+ * @param holder        who holds it, or for an orphaned or kept instance who held it last; null
+ *                      when the stamp names nobody
  * @param client        the MCP client of the session that made or adopted it, or null
  * @param cwd           where that session runs, or null
  * @param orphanedSince when it became an orphan, or null when that is not known yet
  * @param dormantSince  when a sweep stopped the orphan as dormant (#1028), or null; only while it
  *                      is stopped, as {@code list_instances} reports {@code dormant_since}
  */
-public record McpStanding(State state, String purpose, String holder, String client, String cwd,
+public record McpStanding(State state, String purpose, Holder holder, String client, String cwd,
                           Instant orphanedSince, Instant dormantSince) {
 
     public enum State {
@@ -39,6 +39,18 @@ public record McpStanding(State state, String purpose, String holder, String cli
         /** The value {@code isx list --format=plain|json} prints: part of its contract. */
         public String label() {
             return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /**
+     * The session a stamp names, without its grant, which no output may show (#3895).
+     *
+     * @param instance the coordinator instance, or null for an {@code isx mcp} process on this computer
+     * @param label    {@link SessionId#describe}: the {@code mcp_holder} of {@code isx list --format=plain|json}
+     */
+    public record Holder(String instance, String label) {
+        static Holder of(SessionId session) {
+            return new Holder(session.instance(), session.describe());
         }
     }
 
@@ -84,7 +96,7 @@ public record McpStanding(State state, String purpose, String holder, String cli
                 : Orphans.orphaned(config, session, alive) ? State.ORPHANED : State.HELD;
         // An unreadable session stamp counts as held, but names nobody.
         return new McpStanding(state, nonBlank(config.get(Metadata.MCP_PURPOSE)),
-                state == State.HELD ? session.map(SessionId::describe).orElse(null) : null,
+                session.map(Holder::of).orElse(null),
                 nonBlank(config.get(Metadata.MCP_CLIENT)), nonBlank(config.get(Metadata.MCP_CWD)),
                 state == State.ORPHANED ? Orphans.orphanedSince(config) : null,
                 state == State.ORPHANED ? Orphans.dormantNow(config) : null);

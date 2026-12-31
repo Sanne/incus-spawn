@@ -477,7 +477,9 @@ With text, it replaces the purpose, on a running or a stopped instance, and does
 The text is one line of at most 200 characters.
 
 `isx branch --purpose "<text>"` sets it when the instance is made.
-`isx list` shows it in a PURPOSE column of the table, and in a `purpose` field after the others in `plain` and `json`.
+`isx list` shows it in a PURPOSE column of the table, and in a `purpose` field in `plain` and `json`.
+
+For an instance without one that an `isx mcp` session made, the column shows what the agent said it is for.
 The TUI shows it in the instance details and in a PURPOSE column of the instance list, from a 120-column terminal (110 when no instance has an owner).
 
 In the TUI, F6 on an instance opens a dialog that edits its name and its purpose, and `p` opens the same dialog at the purpose.
@@ -1612,7 +1614,7 @@ For a clean log, redirect both streams or set `NO_COLOR=1`.
 
 ### Fields of `isx list`
 
-`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client`, `purpose`, `workshop_session` and `rex_tailscale_url`, in that order.
+`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client`, `purpose`, `workshop_session`, `rex_tailscale_url`, `mcp_holder` and `mcp_holder_client`, in that order.
 `mcp_state` and `mcp_purpose` are `null` (`-`) unless an [`isx mcp`](MCP.md#delegating-from-an-agent-on-your-host-mcp) session made the instance.
 `mcp_purpose` is then what the agent said the instance is for, or `null`, and `mcp_state` is one of:
 
@@ -1622,13 +1624,20 @@ For a clean log, redirect both streams or set `NO_COLOR=1`.
 | `orphaned` | Its session ended and nobody has adopted it yet |
 | `kept` | An agent handed it to you with `keep_instance` |
 
+`mcp_holder` is the session that holds the instance, or held it last when `mcp_state` is `orphaned` or `kept`.
+It is `isx instance <name>` for a [coordinator](MCP.md#a-coordinator-in-an-instance), and `isx mcp pid <pid>` for a session on your computer.
+The pid is that of the `isx mcp` process, which has ended when its session has.
+
+`mcp_holder` is `null` when isx cannot tell which session it was.
+`mcp_holder_client` is the name that session's MCP client gave, such as `claude-code`, or `null`.
+
 `base_image` is the base image release the instance was built from, such as `fedora-44-20261001`.
 It is `null` when Incus recorded none, as for an instance built from an image of your own.
 A fix in a base image reaches only instances built after it, and `isx doctor` names the ones a rebuild would move to a newer release.
 
 `purpose` is what a person wrote with `isx branch --purpose` or `isx purpose`, or `null`.
 `owner` and `owner_id` are the external tool that controls the instance and its handle for it, as `isx branch --owner` and `--owner-id` stamped them, or `null`.
-The table shows the owner in its `OWNER` column, beside how an `isx mcp` session holds its instances.
+The table shows the owner in its `OWNER` column, which also says who holds an instance that [`isx mcp` made](MCP.md#names-and-the-owner-column).
 
 `mcp_client` is `true` for a [coordinator](MCP.md#a-coordinator-in-an-instance), an instance that may drive isx over MCP.
 What it may control depends on its template's definition, which `isx list` does not read; the TUI's instance details show it.
