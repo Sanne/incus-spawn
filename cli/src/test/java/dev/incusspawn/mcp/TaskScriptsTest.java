@@ -47,6 +47,8 @@ class TaskScriptsTest {
     /** Spelled out, not {@code TASKS_DIR}: a script that names the directory another way is left as it is. */
     private static final String GUEST_TASKS = "/home/agentuser/.isx-mcp/tasks";
     private static final Pattern CARRIED_SCRIPT = Pattern.compile("echo ([A-Za-z0-9+/=]+) \\| base64 -d");
+    /** The marker with a task's ID, not yet followed by this test's home. */
+    private static final Pattern TASK_MARKER = Pattern.compile(TaskScripts.TASK_ENV + "=[a-z0-9-]+(?![a-z0-9.-])");
 
     @TempDir
     Path home;
@@ -131,14 +133,25 @@ class TaskScriptsTest {
 
     /**
      * {@code script} with the instance's task directory, an absolute path, moved under this test's
-     * home, in the run script a launch carries as base64 too.
+     * home, and its tasks marked as this test's ({@link #marker}), in the run script a launch
+     * carries as base64 too.
      */
     private String here(String script) {
-        var tasks = home.resolve(".isx-mcp/tasks").toString();
-        return CARRIED_SCRIPT.matcher(script).replaceAll(m -> Matcher.quoteReplacement("echo " + TaskScripts.b64(
-                        new String(Base64.getDecoder().decode(m.group(1)), StandardCharsets.UTF_8)
-                                .replace(GUEST_TASKS, tasks)) + " | base64 -d"))
-                .replace(GUEST_TASKS, tasks);
+        return moved(CARRIED_SCRIPT.matcher(script).replaceAll(m -> Matcher.quoteReplacement("echo " + TaskScripts.b64(
+                moved(new String(Base64.getDecoder().decode(m.group(1)), StandardCharsets.UTF_8))) + " | base64 -d")));
+    }
+
+    private String moved(String script) {
+        return TASK_MARKER.matcher(script.replace(GUEST_TASKS, home.resolve(".isx-mcp/tasks").toString()))
+                .replaceAll(m -> Matcher.quoteReplacement(marker(m.group())));
+    }
+
+    /**
+     * {@code id} as {@link #here} marks the task's processes. A cancel signals every process on the
+     * machine with its task's marker: with the bare ID, one test run kills the tasks of another (#3916).
+     */
+    private String marker(String id) {
+        return id + "." + home.getFileName();
     }
 
     /** {@code script}, looking for tasks in a home where none ever ran. */
@@ -209,7 +222,7 @@ class TaskScriptsTest {
         assertTrue(args.contains("--append-system-prompt You are a delegate"), args);
         assertFalse(args.contains("--max-turns"), "no turn limit: " + args);
         assertTrue(args.contains("--permission-mode bypassPermissions"), args);
-        assertEquals("t1-abc", Files.readString(home.resolve("task-env")).strip(), "the run marks what it starts");
+        assertEquals(marker("t1-abc"), Files.readString(home.resolve("task-env")).strip(), "the run marks what it starts");
         assertFalse(args.contains("--resume"), args);
 
         // The diff covers the untracked file and the uncommitted edit, against the recorded base.
@@ -1453,7 +1466,7 @@ class TaskScriptsTest {
         Files.writeString(d.resolve("current"), "1 sshd.service\n");
         // The task's processes are still swept, whatever current says.
         var pb = new ProcessBuilder("sleep", "30");
-        pb.environment().put(TaskScripts.TASK_ENV, id);
+        pb.environment().put(TaskScripts.TASK_ENV, marker(id));
         var running = pb.start();
         try {
             sh(script, "");
