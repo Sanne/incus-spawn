@@ -58,7 +58,7 @@ password, with a test. Report back with what changed.
 ```
 
 The host agent creates a machine from `tpl-agent`, starts the agent inside it with your instruction, and follows the task.
-The machine is named `mcp-agent-<hint>-<suffix>`, and `isx list` shows it with `mcp held` in its `OWNER` column.
+The machine is named `mcp-agent-<hint>-<suffix>`, and `isx list` shows it as `held` in its `OWNER` column.
 The agent inside runs with full access to its machine and no approval prompts, since the machine is the boundary.
 
 You can give several tasks at once, and each gets a machine of its own.

@@ -135,7 +135,7 @@ A failed existence check lets the action proceed rather than blocking the UI.
 A purpose is one metadata write on a running or a stopped one (empty text unsets it), and none when unchanged; only a new name asks to stop a running instance (`CONFIRM_STOP_FOR_RENAME`), after both fields passed their checks, and Esc there writes neither.
 F3's details always show a Purpose row, `-` when unset, so a person finds where it goes.
 The branch dialog's Purpose field, right after the name, goes to the copy request as `Metadata.PURPOSE` in `extraConfig`.
-The instance table's PURPOSE column (`MainScreen.PURPOSE_COLUMN_MIN_WIDTH`, 118, or `PURPOSE_ALONE_MIN_WIDTH`, 108, when OWNER is not shown) is drawn only when some instance has a purpose, from the eighth cell of each row, `ListCommand.purposeCell`.
+The instance table's PURPOSE column (`MainScreen.PURPOSE_COLUMN_MIN_WIDTH`, 118, or `PURPOSE_ALONE_MIN_WIDTH`, 108, when OWNER is not shown) is drawn only when some instance has a purpose, a person's or its agent's, from the eighth cell of each row, `ListCommand.purposeCell`.
 `Tui.buildRowData` always makes eight cells and `MainScreen` keeps those of the columns it draws.
 Neither table has a STATUS column: the state glyph is before the name, in its state's colour (`Tui.stateGlyph`), and a dimmed word follows the name only for an operation under way or a status neither running nor stopped (`Tui.unusualState`).
 NAME is measured with the word of a lasting state (`error`, `frozen`) and without an operation's (`Tui.nameCellWidth`), so an operation starting moves no column; NAME reserves spare room for the longest operation word after the widest name (`Tui.OPERATION_WORD`), which leaves no column out.

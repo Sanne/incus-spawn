@@ -347,14 +347,14 @@ public final class InstanceDetailView {
     public static List<DetailRow> mcpDetailRows(McpStanding mcp) {
         var rows = new ArrayList<DetailRow>();
         if (mcp == null) return rows;
+        var holder = holderDetail(mcp);
         switch (mcp.state()) {
-            case HELD -> rows.add(new DetailRow("MCP:",
-                    "held by " + (mcp.holder() == null ? "an isx mcp session" : mcp.holder())
-                            + (mcp.client() == null ? "" : " (" + OutputFormat.oneLine(mcp.client()) + ")")));
+            case HELD -> rows.add(new DetailRow("MCP:", "held by " + (holder == null ? "an unknown isx mcp session" : holder)));
             case ORPHANED -> {
                 rows.add(new DetailRow("MCP:", "orphaned"
                         + (mcp.orphanedSince() == null ? "" : " since " + mcp.orphanedSince())
                         + (mcp.dormantSince() == null ? "" : ", stopped as dormant since " + mcp.dormantSince())));
+                if (holder != null) rows.add(new DetailRow(null, "last held by " + holder));
                 if (mcp.dormantSince() == null) {
                     rows.add(new DetailRow(null, "its session ended: another session may adopt it, or destroys it"));
                     rows.add(new DetailRow(null, "after 'orphan-grace-hours' in mcp.yaml unless someone is working in it"));
@@ -364,13 +364,20 @@ public final class InstanceDetailView {
                 }
             }
             case KEPT -> {
-                rows.add(new DetailRow("MCP:", "kept"));
+                rows.add(new DetailRow("MCP:", "kept" + (holder == null ? "" : " by " + holder)));
                 rows.add(new DetailRow(null, "an agent handed it to you: sessions do not adopt or destroy it"));
             }
         }
         if (mcp.purpose() != null) rows.add(new DetailRow("  Purpose:", OutputFormat.oneLine(mcp.purpose())));
         if (mcp.cwd() != null) rows.add(new DetailRow("  Session cwd:", OutputFormat.oneLine(mcp.cwd())));
         return rows;
+    }
+
+    /** The OWNER cell's holder, with the agent that ran in a coordinator instance; null when nobody is named. */
+    private static String holderDetail(McpStanding mcp) {
+        var text = dev.incusspawn.command.ListCommand.holderText(mcp);
+        if (text == null || mcp.holder().instance() == null) return text;
+        return "instance " + text + (mcp.client() == null ? "" : " (" + OutputFormat.oneLine(mcp.client()) + " in it)");
     }
 
     /**

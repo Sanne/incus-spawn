@@ -231,8 +231,19 @@ Instances are named `mcp-<template>-<hint>-<suffix>`.
 The hint is the `name_hint` an agent gave `create_instance` or `delegate`, such as `870-impl`; a `delegate` call without a hint gets `task`.
 Do not give your own instances `mcp-*` names.
 
-`isx list` adds an `OWNER` column when there are any, showing each instance's state and purpose (`mcp held: #870 implement`, `mcp orphaned`, `mcp kept: spike`).
-The TUI shows the same in an instance's details (F3), with who holds it.
+`isx list` and the TUI's instance table say in an `OWNER` column who has such an instance:
+
+| `OWNER` | Who has the instance |
+|---------|----------------------|
+| `isx-coordinator-1 (held)` | The agent in the instance `isx-coordinator-1`, a [coordinator](#a-coordinator-in-an-instance) |
+| `claude-code on this computer, isx mcp pid 4242 (held)` | Claude Code running on your computer, not in an instance; 4242 is the `isx mcp` process it started |
+| `nobody (was isx-coordinator-1)` | An [orphan](#orphans-and-adoption), and who held it last |
+| `you (kept by isx-coordinator-1)` | You: the agent there handed it to you with `keep_instance` |
+| `unknown (held)` | A session isx cannot identify |
+
+On a Mac, the column says `on this Mac`.
+The `PURPOSE` column shows what the agent said the instance is for, unless you gave it [a purpose of your own](CLI.md#isx-purpose).
+A terminal too narrow for these columns leaves them out of the TUI's table, and the instance's details (F3) show both.
 
 ### Joining a delegate's conversation
 

@@ -449,7 +449,7 @@ It is stamped on the instance by the copy request (`mcp-idempotency-key`) and wr
 Instances belong to the host user and are held by one session (`<pid>-<start>`), stamped by the copy request itself and checked on every tool call.
 A session ending releases them as orphans, which a later session can `adopt_instance` (tasks included) and which are destroyed only after `orphan-grace-hours` in `mcp.yaml` with nobody in them (#898).
 One kept only for a delegate that shows no activity is stopped instead, and destroyed after `dormant-grace-hours` in `mcp.yaml` unless adopted (#1028).
-A person sees the same: `isx list` (`mcp_state`, `mcp_purpose`) and the TUI's instance details say which instances a session made, what for, and whether they are held, orphaned or kept (`McpStanding`, from the listing alone, #1053).
+A person sees the same: `isx list` (`mcp_state`, `mcp_purpose`, `mcp_holder`) and the TUI's instance details say which instances a session made, what for, who holds or last held them, and whether they are held, orphaned or kept (`McpStanding`, from the listing alone, #1053).
 `exec` has no default time limit (cancel kills the process tree).
 Background commands and `delegate` (Claude Code, Codex, Pi, opencode or Antigravity CLI inside the instance) run as systemd units in the guest.
 A task a person's agent holds stays `attached` until that agent exits or `reclaim_task` (`isx shell --task --take` for a person) ends it with SIGHUP, never because time passed (#1995).

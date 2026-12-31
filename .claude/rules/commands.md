@@ -100,7 +100,7 @@ The readiness probe prints the guest's host keys (`HostKeys.GUEST_SCRIPT`), `wai
 `isx branch --format=plain` stays the name alone; its new fields are in `json` only (`BranchCommand.record(name, owner, ownerId, reach)`).
 `isx destroy --owner` (`DestroyCommand.destroyOwned`) fails closed on `drivers:` (`Drivers`, config.yaml only), then deletes through `deleteHeldIf` on the owner stamps; a missing instance is success.
 A plain destroy of an owned instance goes through `confirmDestructive`.
-`isx list`'s `OWNER` column (`ListCommand.ownerCell`) folds in `isx mcp`'s standing; `owner`/`owner_id` are appended to its formats.
+`isx list`'s `OWNER` column (`ListCommand.ownerCell`) folds in `isx mcp`'s standing, the holder first and never its grant (#3895); `owner`/`owner_id` are appended to its formats.
 The TUI's instance table shows the same column only when some instance is owned and the panel is at least `MainScreen.OWNER_COLUMN_MIN_WIDTH` wide (`TuiOwnerColumnTest`); the instance details always show the owner (`InstanceDetailView.ownerDetailRows`).
 `integrations/orca/isx-orca-recipe` is Orca's recipe contract over these commands, in bash and `jq`; `OrcaRecipeScriptTest` runs it against a stand-in `isx` and pins the exact `isx` command lines it runs and the result it prints from a recorded `isx branch --format=json` output.
 The stand-in does not check that isx accepts those flags or still prints those fields, so a change to either must update the script and the recorded output together.
@@ -124,7 +124,7 @@ A column that needs live state (`recursion=2`) would make every listing wait for
 Templates are excluded by the `base` type, never by the `tpl-` prefix (which is why `BranchFlow` stamps `clone` in the copy request: a half-made branch must not pass for a template).
 The prefix is only a convention: `isx doctor` reads the type too, and `isx templates new`/`edit` use a name as given (design/templates.md).
 Its request count is pinned.
-Its fields are `name`, `status`, `ipv4`, `parent`, `runtime`, `created`, `mcp_state`, `mcp_purpose` (#1053: `McpStanding`, `null` for an instance no `isx mcp` session made), `base_image` (#1657: `BaseImageAge.tag`, the `image.incus-spawn.tag` Incus copied from the image); `docs/CLI.md`'s "Scripting isx" lists them.
+Its fields are `name`, `status`, `ipv4`, `parent`, `runtime`, `created`, `mcp_state`, `mcp_purpose` (#1053: `McpStanding`, `null` for an instance no `isx mcp` session made), `base_image` (#1657: `BaseImageAge.tag`, the `image.incus-spawn.tag` Incus copied from the image) and those added since; `docs/CLI.md`'s "Scripting isx" lists them.
 Every query command has it, plus `isx branch` (the new name alone).
 `isx templates` adds build state and staleness from `TemplateStaleness`, the same judgement as the TUI's `! △ ↑` marks and `isx build --out-of-sync` (`Staleness.outOfSync()` says which count), so a change to what counts as stale goes there, never into one caller.
 `isx templates new --from` and `isx templates validate` share the edit loop's check, `TemplateValidator.validate(yaml, location, known)`, whose `TemplateFinding`s carry the field at fault and whose `TemplateReach` lists what the definition reaches beyond its instance (#2076); a new template check goes there, so all three report it, and a new way a definition reaches the host goes in `TemplateReach`.

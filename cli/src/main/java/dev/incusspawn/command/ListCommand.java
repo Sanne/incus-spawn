@@ -8,6 +8,7 @@ import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.mcp.McpStanding;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.util.TerminalText;
@@ -198,6 +199,9 @@ public class ListCommand extends BaseCommand {
             // #3394: where the host owner's other devices reach its Rex over Tailscale
             record.put("rex_tailscale_url", i.metadata() == null ? null
                     : dev.incusspawn.lifecycle.RexIntegration.tailscaleUrl(i.metadata().path("config"), bridge).orElse(null));
+            // #3895: the session that holds it, or held it last, and that session's client; never its grant
+            record.put("mcp_holder", i.mcp() == null || i.mcp().holder() == null ? null : i.mcp().holder().label());
+            record.put("mcp_holder_client", i.mcp() == null ? null : i.mcp().client());
             records.add(record);
         }
         return records;
@@ -228,28 +232,59 @@ public class ListCommand extends BaseCommand {
     /** The most of a purpose the table shows, so one long stamp does not push the rest off the line. */
     static final int PURPOSE_CELL_MAX = 60;
 
-    /** What a person wrote the instance is for, in one line and cut to {@link #PURPOSE_CELL_MAX}; the full text is in plain and json. */
+    /** The most of an MCP client's name the table shows: the client chooses it. */
+    static final int CLIENT_CELL_MAX = 30;
+
+    /**
+     * What the instance is for, in one line and cut to {@link #PURPOSE_CELL_MAX}: what a person
+     * wrote, else what the agent that made it said. The full texts are two fields in plain and json.
+     */
     public static String purposeCell(InstanceInfo entry) {
-        if (entry.purpose() == null) return "-";
-        var text = OutputFormat.oneLine(entry.purpose());
-        return text.codePointCount(0, text.length()) <= PURPOSE_CELL_MAX ? text : text.substring(0, text.offsetByCodePoints(0, PURPOSE_CELL_MAX - 1)) + "…";
+        var purpose = entry.purpose() != null ? entry.purpose() : entry.mcp() == null ? null : entry.mcp().purpose();
+        return purpose == null ? "-" : cut(purpose, PURPOSE_CELL_MAX);
+    }
+
+    /** {@code value} in one line of at most {@code max} characters. */
+    private static String cut(String value, int max) {
+        var text = OutputFormat.oneLine(value);
+        return text.codePointCount(0, text.length()) <= max ? text : text.substring(0, text.offsetByCodePoints(0, max - 1)) + "…";
     }
 
     /**
-     * Who controls the instance: {@code mcp held: #870 implement} for an isx mcp instance, how it
-     * stands and what it is for, {@code workshop} for an {@code isx workshop} instance, or the external
-     * tool's name ({@code orca}). A stamp is shown
-     * through {@link OutputFormat#oneLine}: isx refuses control characters in both, but a stamp
-     * can be set by hand, escape sequence and all.
+     * Who has the instance: for an isx mcp instance its holder and how it stands
+     * ({@code isx-coordinator-1 (held)}), {@code workshop} for an {@code isx workshop} instance, or the
+     * external tool's name ({@code orca}). A stamp is shown through {@link OutputFormat#oneLine}: isx
+     * refuses control characters in it, but a stamp can be set by hand, escape sequence and all.
      */
     public static String ownerCell(InstanceInfo entry) {
         var mcp = entry.mcp();
         if (mcp != null) {
-            return Metadata.OWNER_MCP + " " + mcp.state().label()
-                    + (mcp.purpose() == null ? "" : ": " + OutputFormat.oneLine(mcp.purpose()));
+            var holder = holderText(mcp);
+            return switch (mcp.state()) {
+                case HELD -> (holder == null ? "unknown" : holder) + " (held)";
+                // Only a readable stamp makes an orphan (Orphans.orphaned), so it names somebody
+                case ORPHANED -> "nobody (was " + holder + ")";
+                case KEPT -> "you" + (holder == null ? " (kept)" : " (kept by " + holder + ")");
+            };
         }
         if (entry.workshopSession() != null) return WORKSHOP_OWNER;
         return entry.owner() == null ? "-" : OutputFormat.oneLine(entry.owner());
+    }
+
+    /**
+     * Who holds an isx mcp instance, or held it last, as a person reads it; null when its stamp names
+     * nobody. A coordinator instance is its name. A session on this computer is its MCP client and
+     * where that runs, since an agent of the same name may run in an instance too (Sanne on #3895).
+     * The pid is the {@code isx mcp} process's, so it is labelled as that, and it is shown only while
+     * that process holds the instance: afterwards it names nothing, or another process.
+     */
+    public static String holderText(McpStanding mcp) {
+        if (mcp.holder() == null) return null;
+        if (mcp.holder().instance() != null) return mcp.holder().instance();
+        var held = mcp.state() == McpStanding.State.HELD;
+        var here = " on " + Platform.thisComputer();
+        if (mcp.client() == null) return held ? mcp.holder().label() + here : "isx mcp" + here;
+        return cut(mcp.client(), CLIENT_CELL_MAX) + here + (held ? ", " + mcp.holder().label() : "");
     }
 
     /** What the OWNER column says of an {@code isx workshop} instance (#3337). */
