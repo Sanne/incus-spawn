@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class TuiOwnerColumnTest {
 
     private TuiRunner runner;
+    /** The workshop session {@code ws} serves, or none. */
+    private String workshop = "";
 
     @AfterEach
     void close() {
@@ -42,7 +44,8 @@ class TuiOwnerColumnTest {
                 .shutdownHook(false).noTick().build());
         var daemon = new FakeIncusDaemon()
                 .instance("ws", "container", "Stopped", Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal",
-                        Metadata.PROFILE, "tpl-minimal", Metadata.OWNER, owned ? "orca" : "", Metadata.OWNER_ID, owned ? "rt-1" : ""))
+                        Metadata.PROFILE, "tpl-minimal", Metadata.OWNER, owned ? "orca" : "", Metadata.OWNER_ID, owned ? "rt-1" : "",
+                        Metadata.WORKSHOP_SESSION, workshop))
                 .instance("mine", "container", "Stopped", Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal",
                         Metadata.PROFILE, "tpl-minimal"));
         var tui = new Tui() {
@@ -103,6 +106,15 @@ class TuiOwnerColumnTest {
         var wide = screen(tui(100), 100);
         assertTrue(wide.lines().anyMatch(l -> l.contains("NAME") && l.contains("OWNER")), wide);
         assertTrue(rowOf(wide, "ws").contains("tpl-minimal ") && rowOf(wide, "ws").contains("orca"), wide);
+    }
+
+    /** A workshop instance alone shows the column, as in {@code isx list} (#3337). */
+    @Test
+    void aWorkshopInstanceShowsTheColumn() throws Exception {
+        workshop = Metadata.newWorkshopSession();
+        var screen = screen(tui(140, false), 140);
+        assertTrue(screen.lines().anyMatch(l -> l.contains("NAME") && l.contains("OWNER")), screen);
+        assertTrue(rowOf(screen, "ws").contains("workshop"), screen);
     }
 
     /** Nothing owned, nothing to show: the column stays hidden on a wide terminal too. */
