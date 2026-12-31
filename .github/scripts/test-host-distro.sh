@@ -360,7 +360,7 @@ proxy_only() {
     fi
     if on_wsl_kernel && lacks_bridge_nftables; then
         # isx finds out from Incus when the instance starts, and removes the copy; it does not yet
-        # refuse in its own words before creating anything
+        # refuse in its own words before creating anything (#3923)
         echo "  This kernel ($(uname -r)) has no nftables bridge family, so Incus cannot restrict a NIC"
         check "a proxy-only branch fails on the NIC's rules, and leaves nothing behind" fails_without_bridge_nftables
         finish

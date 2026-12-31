@@ -14,7 +14,6 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TEST_USER=tester
-INSTANCE=host-wsl
 # In /run, which a distribution that was stopped starts without
 MARKER=/run/isx-host-wsl-running
 
@@ -47,6 +46,8 @@ setup() {
 load_checks() {
     # shellcheck source=SCRIPTDIR/test-host-distro.sh
     source "$HERE/test-host-distro.sh"
+    # Its phases' instance is destroyed by now; this one is the restart test's own
+    INSTANCE=host-wsl
 }
 
 before_stop() {
