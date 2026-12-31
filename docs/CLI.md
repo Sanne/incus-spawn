@@ -428,6 +428,13 @@ To install the packages at build time instead, add the [`vnc` tool](TOOLS.md#vnc
 
 Airgapped and proxy-only instances must already have the packages, even with `--install`.
 You can start an application from another shell in the instance with `DISPLAY=:98`.
+On a branch made with `--gui`, use the desktop's xterm or clear the host Wayland settings in that other shell first:
+
+```sh
+unset WAYLAND_DISPLAY GDK_BACKEND QT_QPA_PLATFORM SDL_VIDEODRIVER
+unset MOZ_ENABLE_WAYLAND ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE
+export DISPLAY=:98
+```
 
 On your Mac, open the printed `vnc://127.0.0.1:PORT` address in Screen Sharing.
 Press `c` in the terminal to copy the temporary password, then paste it in the viewer.

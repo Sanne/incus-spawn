@@ -93,7 +93,6 @@ class VncDesktop {
                 .captureEnds().orThrow().exitCode() == 0)) {
             throw new IOException("Could not start the desktop. Check journalctl -u isx-vnc in the instance.");
         }
-        BuildOutput.note("Run applications with DISPLAY=:98 in the instance.");
     }
 
     // A listener needs only nc. Never try to replace another server or a busy X display.

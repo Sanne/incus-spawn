@@ -46,6 +46,11 @@ public class VncCommand extends BaseCommand {
         boolean start = desktop.needsStart(metadata, prompts, install);
         try (var listener = listen();
              var password = VncPassword.prepare(incus, name, prompts, setPassword, start ? desktop : null)) {
+            if (start && "true".equals(metadata.path("config").pathText(Metadata.GUI_ENABLED, ""))) {
+                BuildOutput.note("Use the desktop's xterm. In another shell, clear the Wayland settings before using DISPLAY=:98.");
+            } else if (start) {
+                BuildOutput.note("Run applications with DISPLAY=:98 in the instance.");
+            }
             BuildOutput.results().println(format("vnc://127.0.0.1:%s", number(listener.getLocalPort())));
             BuildOutput.note("Open this address in Screen Sharing. Press Ctrl+C here to stop sharing the connection.");
             while (true) {

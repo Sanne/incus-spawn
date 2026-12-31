@@ -35,8 +35,7 @@ isx runs on Linux and macOS, on your own devices, with no cloud service to sign 
 Agents are the main use, not the only one.
 The same disposable machines are ideal for triaging untrusted patches, reproducing bug reports and testing on a clean system.
 
-Built with [Quarkus](https://quarkus.io/) and [Tamboui](https://tamboui.dev/), powered by [Incus](https://linuxcontainers.org/incus/) system containers.
-Written in Java, compiled to native binaries with [GraalVM](https://www.graalvm.org/).
+Written in Java with [Quarkus](https://quarkus.io/) and [Tamboui](https://tamboui.dev/), compiled to native binaries with [GraalVM](https://www.graalvm.org/) and powered by [Incus](https://linuxcontainers.org/incus/) system containers.
 isx was formerly known as incus-spawn.
 
 ## Quick Start

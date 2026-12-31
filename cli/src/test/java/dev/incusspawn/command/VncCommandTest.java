@@ -176,6 +176,26 @@ class VncCommandTest {
     }
 
     @Test
+    void failedFrameWriteClosesTheViewerButDrainsTheRestOfTheFrame() throws IOException {
+        try (var listener = VncCommand.listen();
+             var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+             var peer = listener.accept()) {
+            var gate = new VncHandshake(peer);
+            var input = gate.fromViewer();
+            gate.write(VERSION);
+            client.getOutputStream().write(VERSION);
+            assertArrayEquals(VERSION, input.readNBytes(12));
+            gate.write(new byte[]{1, 2});
+            client.getOutputStream().write(2);
+            assertEquals(2, input.read());
+            peer.shutdownOutput(); // deterministically fail the next frame write
+            gate.write(new byte[8192]);
+            assertTrue(peer.isClosed());
+            gate.write(new byte[8192]);
+        }
+    }
+
+    @Test
     void screenSharingRepliesWith33AndSendsNoSelectionByte() throws IOException {
         try (var listener = VncCommand.listen();
              var client = new Socket(listener.getInetAddress(), listener.getLocalPort());

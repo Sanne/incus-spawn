@@ -55,12 +55,14 @@ final class VncHandshake extends OutputStream {
                     (version ? banner : offer).countDown();
                 }
             }
-            if (len > 0) out.write(bytes, off, len);
+            if (len > 0 && !viewer.isClosed()) out.write(bytes, off, len);
         } catch (IOException e) {
             viewer.close();
             banner.countDown();
             offer.countDown();
-            throw e;
+            // After negotiation, keep draining nc even if a frame outlives the viewer.
+            // Otherwise a full output pipe prevents nc from exiting and blocks the next viewer.
+            if (!ready) throw e;
         }
     }
 
