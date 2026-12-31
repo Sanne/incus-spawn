@@ -2,6 +2,8 @@
 # End-to-end test of isx on a host that is a distribution as a user installs it (#1972): Arch,
 # with and without ufw, and Ubuntu with ufw. It runs inside the guest scripts/distro-vm.sh boots,
 # as the guest's user, one phase per ssh login, so each phase gets the groups a new login gets.
+# The host-wsl jobs run the same phases in a WSL2 distribution, Fedora or Ubuntu, of a Windows
+# runner, one phase per wsl.exe session (test-host-wsl.sh has what only WSL needs).
 #
 # What it covers is what a user runs: isx init installing Incus from the distribution's own
 # repository and configuring the host firewall, the host still passing traffic afterwards (the
@@ -11,6 +13,7 @@
 #
 # Usage (in the guest, with isx and isx-proxy on PATH and this directory's scripts beside it):
 #   test-host-distro.sh prepare <shape>   # shape: arch, arch-ufw or ubuntu-ufw; reboot after it
+#                                         # (in WSL: fedora or ubuntu, and no reboot)
 #   test-host-distro.sh firewall <shape>  # enables ufw on the -ufw shapes
 #   test-host-distro.sh init              # exits 75 when only a new login can finish it
 #   test-host-distro.sh host-checks <shape>
@@ -81,7 +84,11 @@ prepare() {
             sudo mkdir -p /etc/needrestart/conf.d
             echo "\$nrconf{restart} = 'a';" | sudo tee /etc/needrestart/conf.d/isx-ci.conf >/dev/null
             sudo apt-get update -qq
-            sudo apt-get install -y -qq jq ufw
+            sudo apt-get install -y -qq jq
+            if wants_ufw "$shape"; then sudo apt-get install -y -qq ufw; fi
+            ;;
+        fedora)
+            retry_download_outage sudo dnf install -y -q jq
             ;;
         *) echo "unsupported distribution: $(distro)" >&2; return 1 ;;
     esac
@@ -305,16 +312,42 @@ shell() {
 # The Incus API extension a bridged NIC's ACL needs (Incus 6.9, or 6.0.4 on the LTS line); Ubuntu 24.04 ships 6.0.0
 has_nic_acls() { incus query /1.0 | jq -e '.api_extensions | index("network_bridge_acl_devices")' >/dev/null; }
 
-# Without NIC ACLs a proxy-only branch cannot be restricted: it must be refused, saying why, before
-# anything is created (#1979).
-refused_without_nic_acls() {
-    local name=host-distro-proxy-only rc=0 out
+# Incus restricts a bridged NIC with nftables rules of the bridge family. The kernel WSL2 ships is
+# built without it (NF_TABLES_BRIDGE), and creating such a table says so. A host with no nft has
+# not been found lacking.
+lacks_bridge_nftables() {
+    command -v nft >/dev/null || return 1
+    local out
+    if out=$(sudo nft add table bridge isx_ci_probe 2>&1); then
+        sudo nft delete table bridge isx_ci_probe
+        return 1
+    fi
+    grep -qi 'not supported' <<<"$out"
+}
+
+# Microsoft's kernel, the only one allowed to lack the bridge family: a distribution's kernel
+# without it has lost proxy-only, which test-proxy-only.sh must report.
+on_wsl_kernel() { [[ $(uname -r) == *[Mm]icrosoft* ]]; }
+
+# A proxy-only branch that cannot be restricted must fail, say why in the pattern's words, and
+# leave no instance behind.
+proxy_only_branch_fails_cleanly() {
+    local pattern=$1 name=host-distro-proxy-only rc=0 out
     out=$(isx branch "$name" --from tpl-minimal --proxy-only </dev/null 2>&1) || rc=$?
     echo "$out"
     local left
     left=$(incus list "^$name\$" -c n -f csv)
     incus delete -f "$name" >/dev/null 2>&1 || true
-    [ "$rc" -ne 0 ] && [ -z "$left" ] && grep -q network_bridge_acl_devices <<<"$out"
+    [ "$rc" -ne 0 ] && [ -z "$left" ] && grep -q "$pattern" <<<"$out"
+}
+
+# Without NIC ACLs a proxy-only branch cannot be restricted: it must be refused, saying why, before
+# anything is created (#1979).
+refused_without_nic_acls() { proxy_only_branch_fails_cleanly network_bridge_acl_devices; }
+
+# Incus's own words, whichever nft command it tried first, until #3923 gives isx its own.
+fails_without_bridge_nftables() {
+    proxy_only_branch_fails_cleanly 'Failed to start device "eth0".*nft.*Operation not supported'
 }
 
 proxy_only() {
@@ -322,6 +355,14 @@ proxy_only() {
     if ! has_nic_acls; then
         echo "  This Incus ($(incus version | sed -n 's/^Server version: //p')) has no ACLs on bridged NICs"
         check "a proxy-only branch is refused, and leaves nothing behind" refused_without_nic_acls
+        finish
+        return
+    fi
+    if on_wsl_kernel && lacks_bridge_nftables; then
+        # isx finds out from Incus when the instance starts, and removes the copy; it does not yet
+        # refuse in its own words before creating anything
+        echo "  This kernel ($(uname -r)) has no nftables bridge family, so Incus cannot restrict a NIC"
+        check "a proxy-only branch fails on the NIC's rules, and leaves nothing behind" fails_without_bridge_nftables
         finish
         return
     fi

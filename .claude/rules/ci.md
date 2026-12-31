@@ -14,6 +14,8 @@ paths:
   - "scripts/check-platform-role.sh"
   # host-distro's guest harness (#1972, #2148).
   - "scripts/distro-vm*.sh"
+  # host-wsl's image pins.
+  - "scripts/wsl-images.env"
   - "appliance/test-macos-role.sh"
   # The macOS launcher's Swift package: launcher-linux builds its relay into the bridge that
   # integration-tests and macos-role reach the appliance through (#2031).
@@ -121,6 +123,20 @@ Key jobs:
   Arch's `pacman -Syu` brings the image current, so its pin ages well until the mirror drops the dated directory.
   `test-instance.sh --core` skips GitHub's interception (no credential there) and stops after section 6b; sourcing `test-host-distro.sh` defines its functions without running a phase, which `TestHostDistroScriptTest` uses; `test-proxy-only.sh` takes `PROXY_ONLY_VM_TEMPLATE` (empty skips the VM) and `PROXY_ONLY_PROBE_URL`.
   Run inside an isx instance, `DISTRO_VM_TRUST=<its CA>` adds that instance's proxy CA to the guest's trust store.
+- **`host-wsl (fedora)`, `host-wsl (ubuntu)`**: isx inside WSL2, as a person on Windows installs it (design/testing.md "Hosts as users install them").
+  Each runs on `windows-2025`, a free runner whose WSL2 and kernel are the image's own, and installs its distribution's WSL image with `wsl --install --from-file`, left as published.
+  It runs the phases of `test-host-distro.sh` as host-distro does, one per `wsl.exe` session, with the native binaries from `build-native-*`.
+  It has no reboot, and no ufw shape.
+  WSL's kernel has no nftables bridge family, so there the proxy-only phase only checks that a `--proxy-only` branch fails with Incus's error about the NIC and leaves nothing behind (`lacks_bridge_nftables`).
+  On any other kernel a missing bridge family fails the phase (`on_wsl_kernel`).
+  `test-host-wsl.sh` holds what only WSL needs: `setup` adds the user `tester`, every script of `.github/scripts/` and isx, and `before-stop` and `after-restart` stand on either side of a `wsl --terminate` under a running instance.
+  After it the instance and the proxy service must be back by themselves, and `isx start`, `isx shell`, NAT and `isx doctor` must work.
+  WSL stops a distribution once its last `wsl.exe` session ends, so a hidden `sleep infinity` session holds it between the steps, as a person's open terminal does.
+  Images are pinned in `scripts/wsl-images.env` by URL and the publisher's SHA-256, downloaded with `fetch_pinned` and cached by that checksum; `HostWslWorkflowTest` checks the pins, the cache and the artifacts.
+  No upstream watch item moves these pins, so a bump is by hand, each sum from the publisher's signed sums file, which the env file's header names.
+  Ubuntu moves a point release's directory to `old-releases.ubuntu.com` once it is superseded, and the pin then fails to download once the cache entry is gone.
+  The isx base image is downloaded on every run: a cache entry a Linux job saved does not restore on Windows.
+  It starts no VM and opens no window, so `--kvm`, `--gui` and the VS Code setup are not covered.
 - **`fresh-daemon-init`**: verifies `isx init` on a daemon that has never been initialized
 
 **Site previews** (#2180): `preview.yml` builds a PR's site on `pull_request`, a fork's included, with no secret, and uploads `_site` as `site-preview`.
