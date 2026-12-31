@@ -5837,7 +5837,7 @@ public class Tui {
         templatesOutOfSync = outOfSync;
     }
 
-    /** Whether any instance is owned, by an isx mcp session or another tool (#1720): then the table may show OWNER. */
+    /** Whether any instance is owned, by an isx mcp session, a workshop or another tool (#1720): then the table may show OWNER. */
     volatile boolean anyOwner;
 
     /** Whether any instance has a purpose, a person's (#2239) or its agent's (#3895): then the table may show PURPOSE. */
@@ -5850,7 +5850,8 @@ public class Tui {
         // column reflow, as a search narrows the list (review of #1820)
         anyPurpose = (allEntries != null ? allEntries : entries).stream()
                 .anyMatch(e -> e.purpose() != null || e.mcp() != null && e.mcp().purpose() != null);
-        anyOwner = (allEntries != null ? allEntries : entries).stream().anyMatch(e -> e.mcp() != null || e.owner() != null);
+        anyOwner = (allEntries != null ? allEntries : entries).stream()
+                .anyMatch(e -> e.mcp() != null || e.owner() != null || e.workshopSession() != null);
 
         // Sort: running first, then stopped, alphabetically within each group
         var sorted = new ArrayList<>(entries);
