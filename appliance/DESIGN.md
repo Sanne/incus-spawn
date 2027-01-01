@@ -184,9 +184,10 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 When the instances together need more memory than the VM has, the kernel used to page out the VM's own daemons along with the builds.
 Incus then stopped answering for minutes, so a person could not list, enter or stop the instance that caused it (#3564, seen in #3562).
 The protection below keeps Incus answering, but it does not cover the instance's own processes, which are still swapped out.
-**A clean `isx stop` of that instance got worse**: on a Mac overloaded by many processes, it worked in 3 of 3 runs on the last appliance without the protection, and in none of 4 on the first with it.
-That appliance also has a newer kernel, so the cause is not established (#3902, docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
-The way out is then `isx stop --force`, which does not ask the guest (design/instances.md "Stopping at once: `isx stop --force`").
+**A clean `isx stop` of that instance first got worse**: on a Mac overloaded by many processes, it worked on the last appliance without the protection and in no run on v0.6.7, the first with it, whose kernel is newer too (#3902).
+With the thrash guard below it worked in 3 of 3 runs, in 2 to 4 s.
+When the instances also write to the disk all the time, it can still fail.
+The way out is then `isx stop --force`, which does not ask the guest and never failed in these runs (design/instances.md "Stopping at once: `isx stop --force`", docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
 
 `rcS` now moves itself into the cgroup `isx-system/daemons` and gives itself an OOM score of -1000 before it starts anything.
 Every daemon it starts inherits both: `qemu-ga`, `chronyd`, `dbus-daemon`, `lxcfs`, `incusd`, the control agent's `socat` with each `isx-agent` it runs, and the vsock forwarder, one that the agent restarts included.

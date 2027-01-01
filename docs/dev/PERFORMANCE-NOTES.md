@@ -3372,6 +3372,28 @@ The 60 s of timing began once all of them held their memory, 91 to 183 s after t
 - `isx stop` worked in 6 of 6 runs before (9 to 28 s) and in none of 5 after, without writers (#3902).
 - No listing or ping failed, and the kernel killed no process.
 
+**With the thrash guard, and a forced stop.**
+Measured 2027-01-01 with isx 0.6.7+260 (native) on the same Mac, VM and load, three runs each.
+"v0.6.7" has the memory protection only; "main" is the appliance built from a6aa3bb05, which also has the thrash guard (#3583) and `incusd`'s OOM score of -1000 (#3565).
+The guard kills processes on purpose, so main's overload is somewhat lighter.
+`isx stop --force` was timed only after a plain stop that failed:
+
+| | v0.6.7 | main | v0.6.7, `WRITERS=100` | main, `WRITERS=100` |
+|---|---|---|---|---|
+| Listing, median of each run | 455 to 528 ms | 136 to 171 ms | 458 to 1456 ms | 59 to 286 ms |
+| Listing, slowest | 1.0 s | 0.3 s | 3.0 s | 0.7 s |
+| `isx branch` | 1.5, 2.1, 2.8 s | 1.1, 1.2, 1.9 s | 44, 49, 95 s | 75 s, 105 s, one failed |
+| `isx exec` | 4 to 27 s | 4 to 6 s | 67 to 140 s | 80 to 142 s |
+| `isx stop` | failed 3 of 3 | 2.2, 3.9, 4.1 s | failed 3 of 3 | 30 s, two failed |
+| `isx stop --force` | 1.7, 1.8, 2.0 s | not needed | 13, 14, 23 s | 64 s; in the other run the guest had just stopped |
+| Processes killed | 0 | 1, 2 and 14 of 308 | 0 | 1, 3 and 3 of 508 |
+
+- **On main a plain `isx stop` works again** in this overload without writers, and the forced stop never failed on either appliance.
+- Every process killed was one of the overload's `bash` processes, never `incusd`. No listing or ping failed.
+- **With constant disk writes, all that touches the disk stays slow on both appliances**: neither change is about the disk.
+  The `isx branch` that failed gave up after 31 s, when Incus had not answered its request to create the instance.
+  Three runs with such a spread do not tell the two appliances apart there.
+
 The memory of `isx-system` on the same VM, on v0.6.7:
 
 | State | `memory.current` | of it, anonymous | of it, file cache |
