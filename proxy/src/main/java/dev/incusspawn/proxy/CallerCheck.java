@@ -197,6 +197,26 @@ final class CallerCheck {
     }
 
     /**
+     * Whether a request's {@code target} names a host other than {@code domain}, the one it is
+     * routed by. In absolute form ({@code GET https://host/path}) a server takes the host from the
+     * target and ignores {@code Host}, as Google does, so relayed as written such a request
+     * reaches a host the proxy never judged. A target in no form a client sends a server counts too.
+     */
+    static boolean targetsAnotherHost(String target, String domain) {
+        if (target.startsWith("/") || target.equals("*")) return false;
+        var scheme = target.indexOf("://");
+        if (scheme < 0 || !(target.regionMatches(true, 0, "https", 0, scheme) || target.regionMatches(true, 0, "http", 0, scheme))) {
+            return true;
+        }
+        var end = scheme + 3;
+        while (end < target.length() && "/?#".indexOf(target.charAt(end)) < 0) end++;
+        // Compared whole but for the port, so user info (host:443@other) is no way past it
+        var authority = target.substring(scheme + 3, end);
+        if (authority.endsWith(":443")) authority = authority.substring(0, authority.length() - 4);
+        return !domain.equals(hostName(authority));
+    }
+
+    /**
      * {@code name} as every route matches it: lowercased, less its trailing dots, or null when
      * nothing is left. DNS reads {@code CHATGPT.COM} and {@code chatgpt.com.} as {@code chatgpt.com},
      * and a resolver may read {@code chatgpt.com..} so too, so a name spelled any of these ways must

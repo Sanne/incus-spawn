@@ -123,53 +123,86 @@ public class AntigravitySetup implements ToolSetup {
     /** What tells it not to update itself, read at every start. */
     static final String DISABLE_AUTO_UPDATE = "AGY_CLI_DISABLE_AUTO_UPDATE";
 
-    /** Where {@code agy} keeps its Google sign-in when it has no keyring, as no instance has. */
+    /**
+     * Where {@code agy} keeps its Google sign-in when it has no keyring, as no instance has:
+     * the unified sign-in's file, since 1.5.30 (#3805).
+     */
+    public static final String UNIFIED_TOKEN_PATH = CLI_DIR + "/antigravity-oauth-token-unified";
+    /** Where earlier releases keep it, and where later ones look when the flag it checks is missing. */
     public static final String TOKEN_PATH = CLI_DIR + "/antigravity-oauth-token";
+    /**
+     * The empty files that make {@code agy} read {@link #UNIFIED_TOKEN_PATH}. It checks the first
+     * when it goes straight to files, over SSH or without a D-Bus session bus, and the second when
+     * there is a bus to ask for a keyring; an instance is entered either way, so it needs both.
+     */
+    static final List<String> UNIFIED_FLAGS = List.of(UNIFIED_TOKEN_PATH + "-session", HOME + "/.gemini/antigravity-unified-session");
 
-    /** Removes the token file when it holds isx look-alikes; a real token stays. Exits 0 when there is nothing to remove. */
-    public static final String REMOVE_LOOK_ALIKES = "if [ -f " + TOKEN_PATH + " ] && grep -q '" + ProofToken.MARKER + "' "
-            + TOKEN_PATH + " 2>/dev/null; then rm -f " + TOKEN_PATH + "; fi";
+    /**
+     * Removes each token file that holds isx look-alikes, and the flags once there is no unified
+     * token file for them; a real token stays. Exits 0 when there is nothing to remove.
+     */
+    public static final String REMOVE_LOOK_ALIKES = "for f in " + UNIFIED_TOKEN_PATH + " " + TOKEN_PATH
+            + "; do if [ -f $f ] && grep -q '" + ProofToken.MARKER + "' $f 2>/dev/null; then rm -f $f; fi; done; "
+            + "if [ ! -e " + UNIFIED_TOKEN_PATH + " ]; then rm -f " + String.join(" ", UNIFIED_FLAGS) + "; fi";
 
     /**
      * The login script of the Google sign-in mode (#2443, the #1108 pattern): {@code agy} reads its
-     * sign-in from a file, so each login derives that file from {@code GEMINI_API_KEY}'s proof. A
-     * missing file is seeded with the proof's look-alikes and an expiry in the past, so agy's first
+     * sign-in from a file, so each login derives that file from {@code GEMINI_API_KEY}'s proof. The
+     * file the installed release reads, {@link #UNIFIED_TOKEN_PATH} or before 1.5.30 {@link #TOKEN_PATH}, is
+     * seeded when it is missing, with the proof's look-alikes and an expiry in the past, so agy's first
      * request is a refresh the proxy answers from the host's session, or refuses when the account
      * has not signed in, which makes agy ask for the sign-in. Seeded only where agy is configured
      * (its directory exists: the build makes agentuser's, and agy's {@code /logout} removes the
      * file alone), so root's login shell leaves no stray file. A file holding isx look-alikes of
      * another digest (an earlier start, a copy, a reset, or the digest the proxy minted for the run
-     * that signed in) is brought to this login's. A file holding a real token is left alone.
+     * that signed in) is brought to this login's, whichever of the two it is. A file holding a real token is left alone. While the unified file holds look-alikes,
+     * a missing one of {@link #UNIFIED_FLAGS} is made, or agy would not read it.
      */
     public static final String LOGIN_SCRIPT_PATH = "/etc/profile.d/isx-zz-antigravity.sh";
     static final String LOGIN_SCRIPT = """
             # isx: Antigravity CLI's Google sign-in stays on the host (#2443). Its token file holds
             # look-alikes carrying this instance's gemini proof; keep them current with GEMINI_API_KEY.
+            # agy reads the unified file only beside a flag file, one of two depending on D-Bus (#3805);
+            # before 1.5.30 it reads the older file alone, so the one the installed agy reads is seeded.
             case "${GEMINI_API_KEY:-}" in
               gemini-isx_*)
                 isx_agy_digest=${GEMINI_API_KEY#gemini-isx_}
-                isx_agy_token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+                isx_agy_dir="$HOME/.gemini/antigravity-cli"
+                isx_agy_unified="$isx_agy_dir/antigravity-oauth-token-unified"
+                isx_agy_seed="$isx_agy_unified"
+                for isx_agy_old in @INSTALL_DIR@/1.5.[12][0-9]/antigravity; do
+                  if [ "$isx_agy_old" -ef @COMMAND@ ]; then isx_agy_seed="$isx_agy_dir/antigravity-oauth-token"; fi
+                done
                 case "$isx_agy_digest" in
                   *[!0-9a-f]*|'') ;;
                   *)
-                    if [ ! -e "$isx_agy_token" ] && [ -d "${isx_agy_token%/*}" ]; then
-                      (umask 077 && printf '%s\n' "{\\"token\\":{\\"access_token\\":\\"ya29.isx_$isx_agy_digest\\",\\"token_type\\":\\"Bearer\\",\\"refresh_token\\":\\"1//isx_$isx_agy_digest\\",\\"expiry\\":\\"1970-01-01T00:00:00Z\\",\\"expires_in\\":0},\\"auth_method\\":\\"consumer\\",\\"id_token_email\\":\\"\\"}" > "$isx_agy_token") 2>/dev/null
-                    elif grep -q 'isx_' "$isx_agy_token" 2>/dev/null && ! grep -q "isx_$isx_agy_digest" "$isx_agy_token"; then
-                      # No sed -i: BSD sed reads the next word as its backup suffix, so the edit is a copy
-                      isx_agy_tmp="$isx_agy_token.isx-$$"
-                      if (umask 077 && sed -E "s/isx_[0-9a-f]{@DIGEST_HEX_CHARS@}/isx_$isx_agy_digest/g" "$isx_agy_token" > "$isx_agy_tmp") 2>/dev/null \
-                          && mv -f "$isx_agy_tmp" "$isx_agy_token" 2>/dev/null; then
-                        :
-                      else
-                        rm -f "$isx_agy_tmp" 2>/dev/null
-                      fi
+                    if [ ! -e "$isx_agy_seed" ] && [ -d "$isx_agy_dir" ]; then
+                      (umask 077 && printf '%s\n' "{\\"token\\":{\\"access_token\\":\\"ya29.isx_$isx_agy_digest\\",\\"token_type\\":\\"Bearer\\",\\"refresh_token\\":\\"1//isx_$isx_agy_digest\\",\\"expiry\\":\\"1970-01-01T00:00:00Z\\",\\"expires_in\\":0},\\"auth_method\\":\\"consumer\\",\\"unified\\":true,\\"id_token_email\\":\\"\\"}" > "$isx_agy_seed") 2>/dev/null
                     fi
+                    for isx_agy_token in "$isx_agy_unified" "$isx_agy_dir/antigravity-oauth-token"; do
+                      if [ -e "$isx_agy_token" ] && grep -q 'isx_' "$isx_agy_token" 2>/dev/null && ! grep -q "isx_$isx_agy_digest" "$isx_agy_token"; then
+                        # No sed -i: BSD sed reads the next word as its backup suffix, so the edit is a copy
+                        isx_agy_tmp="$isx_agy_token.isx-$$"
+                        if (umask 077 && sed -E "s/isx_[0-9a-f]{@DIGEST_HEX_CHARS@}/isx_$isx_agy_digest/g" "$isx_agy_token" > "$isx_agy_tmp") 2>/dev/null \
+                            && mv -f "$isx_agy_tmp" "$isx_agy_token" 2>/dev/null; then
+                          :
+                        else
+                          rm -f "$isx_agy_tmp" 2>/dev/null
+                        fi
+                      fi
+                    done
+                    for isx_agy_flag in "$isx_agy_unified-session" "$HOME/.gemini/antigravity-unified-session"; do
+                      if [ ! -e "$isx_agy_flag" ] && grep -q 'isx_' "$isx_agy_unified" 2>/dev/null; then
+                        (umask 077 && : > "$isx_agy_flag") 2>/dev/null
+                      fi
+                    done
                     ;;
                 esac
-                unset isx_agy_digest isx_agy_token isx_agy_tmp
+                unset isx_agy_digest isx_agy_dir isx_agy_unified isx_agy_seed isx_agy_old isx_agy_token isx_agy_tmp isx_agy_flag
                 ;;
             esac
-            """.replace("@DIGEST_HEX_CHARS@", String.valueOf(GooglePlaceholders.DIGEST_HEX_CHARS));
+            """.replace("@DIGEST_HEX_CHARS@", String.valueOf(GooglePlaceholders.DIGEST_HEX_CHARS))
+            .replace("@INSTALL_DIR@", INSTALL_DIR).replace("@COMMAND@", COMMAND);
 
     @Override
     public String name() { return "antigravity"; }

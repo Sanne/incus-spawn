@@ -439,7 +439,7 @@ Google's tokens stay on the host, in `~/.config/incus-spawn/gemini/<account>/ses
 The instance holds look-alikes starting with `ya29.isx_` and `1//isx_`, which Google refuses.
 The proxy puts the real token in each request to Google.
 
-To check, run `cat ~/.gemini/antigravity-cli/antigravity-oauth-token` in the instance.
+To check, run `cat ~/.gemini/antigravity-cli/antigravity-oauth-token*` in the instance.
 A token without `isx_` in it is a real one, so report it.
 
 The code you paste is the one secret that passes through the instance, and the proxy spends it within seconds.
@@ -448,6 +448,11 @@ A `--proxy-only` instance reaches Google only through the proxy, so sign in from
 
 Sign in only from an instance on the Google account.
 On Linux, the proxy does not keep a sign-in made on an API key account, so Google's real tokens would stay in that instance.
+
+An instance on a Google account can use no other Google login.
+The proxy refuses one, such as `gcloud auth login`, because it would put Google's real tokens in the instance.
+To use one, first move the instance to an API key account, as below.
+On macOS, it refuses these logins in every instance while one on a Google account runs.
 
 #### Changing an instance's account
 
@@ -463,6 +468,8 @@ If that refusal repeats after a restart, rebuild the template.
 Every instance on that account shares the session, and a sign-in again from any of them replaces it.
 `isx account list` shows which Google account is signed in.
 In `agy`, `/logout` forgets the sign-in in that instance only, and the next login shell signs it back in.
+
+`agy` offers only your personal plans, since the proxy does not send its lookup of business plans to Google.
 
 This integration was built against a recording of what `agy` sends, not against a Google account.
 Treat it as experimental and report what you see.

@@ -1654,6 +1654,13 @@ public class MitmProxy {
                 sendError(clientReq.response(), 502, "Unknown domain");
                 return;
             }
+            // Before every route that relays; host routes and isx mcp judge the target themselves
+            if (!hostRoute && !mcp && CallerCheck.targetsAnotherHost(clientReq.uri(), domain)) {
+                ProxyLog.warn("Refusing request to " + domain + " for " + describeCaller(address)
+                        + ": its target names another host");
+                CallerCheck.refuse(clientReq, 400, "the request's target names a host other than " + domain);
+                return;
+            }
 
             if (hostRoute) {
                 // First, by Host or SNI: neither half of a route's connection reaches credentials
@@ -2131,7 +2138,8 @@ public class MitmProxy {
             var mcp = McpBridge.claims(handshake) || ProxyConfig.MCP_DOMAIN.equals(domain);
             var routes = configState.hostRoutes();
             var hostOrMcp = mcp || HostRouteRelay.claims(routes, handshake) || HostRouteRelay.claimsName(routes, domain);
-            if (!hostOrMcp && domain != null && chatGpt.handles(domain)) {
+            var strayTarget = !hostOrMcp && domain != null && CallerCheck.targetsAnotherHost(handshake.uri(), domain);
+            if (!strayTarget && !hostOrMcp && domain != null && chatGpt.handles(domain)) {
                 // ChatGPT's own route (#1332): it rejects a claimed handshake itself, or relays it
                 var byProof = caller == null && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());
                 var chatGptFlow = byProof ? apiActivity.proofFlow(trafficDomain(domain)) : trafficFlow(caller, domain);
@@ -2149,7 +2157,13 @@ public class MitmProxy {
                 }
                 return;
             }
-            if (!hostOrMcp && domain != null && googleAuth.handles(domain)) {
+            if (strayTarget) {
+                // As routeRequest refuses it: relayed, it would reach a host the proxy never judged
+                ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describeCaller(address)
+                        + ": its target names another host");
+                flowRef.set(trafficFlow(caller, domain));
+                decidedStatus = 400;
+            } else if (!hostOrMcp && domain != null && googleAuth.handles(domain)) {
                 // Google sign-ins (#2443) are served over HTTP alone, and agy opens no WebSocket:
                 // relayed, one could carry a look-alike anywhere, in its query as in a header.
                 // Counted as its caller's, as every other refused handshake is

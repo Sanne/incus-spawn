@@ -30,7 +30,7 @@ class GooglePlaceholdersTest {
     @Test
     void theTokenResponseHoldsTheRealTokensTimeLeftAndEmailAndNoneOfTheirValues() {
         var now = System.currentTimeMillis() / 1000;
-        var real = new GoogleSessionStore.Tokens("ya29.real-secret", "1//real-secret", now + 1000, "user@example.invalid");
+        var real = new GoogleSessionStore.Tokens("ya29.real-secret", "1//real-secret", now + 1000, "user@example.invalid", GoogleAccounts.LEGACY_CLIENT_ID);
         var response = GooglePlaceholders.tokenResponse(real, DIGEST, "openid email");
         assertFalse(response.contains("real-secret"));
         var json = JqValues.parseStrict(response);
@@ -46,7 +46,7 @@ class GooglePlaceholdersTest {
         assertTrue(header.contains("\"alg\":\"none\""), header);
         assertTrue(idToken.endsWith("."), "unsigned: an empty signature segment");
 
-        var expired = GooglePlaceholders.tokenResponse(new GoogleSessionStore.Tokens("a", "r", now - 10, ""), DIGEST, "");
+        var expired = GooglePlaceholders.tokenResponse(new GoogleSessionStore.Tokens("a", "r", now - 10, "", GoogleAccounts.LEGACY_CLIENT_ID), DIGEST, "");
         assertEquals(0, JqValues.parseStrict(expired).path("expires_in").asLong(-1));
         assertFalse(expired.contains("scope"));
         assertEquals("", GooglePlaceholders.emailOf(JqValues.parseStrict(expired).pathText("id_token", "")));

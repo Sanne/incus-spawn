@@ -553,6 +553,36 @@ That instance still lacks `/etc/profile.d/isx-zz-antigravity.sh`, so after a pro
 `incus config get <template> user.incus-spawn.account-identity.gemini` prints `google` or `api-key`.
 In a new instance on a Google account, `~/.gemini/antigravity-cli/settings.json` has no `modelProvider`, and `/etc/profile.d/isx-zz-antigravity.sh` exists.
 
+## Antigravity CLI 1.5.30 or later signed in to Google before isx kept its sign-in
+
+### Why it matters
+
+Before issue 3805, isx did not know the OAuth client Antigravity CLI signs in with since 1.5.30.
+On a `gemini` account of `type: google`, that sign-in left Google's real tokens in the instance, and every new instance asked for its own.
+A newer isx does not remove a real token from an instance that has one.
+
+### How to tell
+
+In an instance on such an account:
+
+```shell
+grep -L isx_ ~/.gemini/antigravity-cli/antigravity-oauth-token*   # a token file it names holds a real token
+```
+
+The empty `antigravity-oauth-token-unified-session` is listed too and holds nothing.
+
+### What to change
+
+Rebuild each template that has the `antigravity` tool with `isx build <template>`, and branch new instances from it.
+Destroy the affected instances, or run `/logout` in their `agy` and stop using `agy` there.
+Do not sign in again from an instance built before the change: it keeps the old login script, which does not update the new token file.
+Its `agy` would stop working after a day, or as soon as the proxy restarts.
+Then remove Antigravity's access at <https://myaccount.google.com/connections>, which ends every token it issued, and sign in once from a new instance.
+
+### How to verify
+
+After one sign-in, `agy` in a second new instance opens signed in, and the token files of both hold `isx_`.
+
 ## Container templates built before the noatime mount hook
 
 ### Why it matters

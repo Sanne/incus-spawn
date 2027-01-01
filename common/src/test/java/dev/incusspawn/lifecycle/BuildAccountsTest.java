@@ -150,15 +150,25 @@ class BuildAccountsTest {
 
         GuestShell.run(home, Map.of(), "sh", "-c", script); // no token file: nothing to do, and no failure
 
-        var token = home.resolve(".gemini/antigravity-cli/antigravity-oauth-token");
-        Files.createDirectories(token.getParent());
+        var dir = Files.createDirectories(home.resolve(".gemini/antigravity-cli"));
+        var flags = List.of(dir.resolve("antigravity-oauth-token-unified-session"), home.resolve(".gemini/antigravity-unified-session"));
+        for (var token : List.of(dir.resolve("antigravity-oauth-token"), dir.resolve("antigravity-oauth-token-unified"))) {
+            clearsLookAlikesAlone(home, script, token, flags);
+        }
+    }
+
+    private static void clearsLookAlikesAlone(Path home, String script, Path token, List<Path> flags) throws Exception {
+        for (var flag : flags) Files.writeString(flag, "");
         var real = "{\"token\":{\"access_token\":\"ya29.a-real-token\",\"refresh_token\":\"1//a-real-token\"}}";
         Files.writeString(token, real);
         GuestShell.run(home, Map.of(), "sh", "-c", script);
         assertEquals(real, Files.readString(token), "a real sign-in is kept");
+        var unified = token.endsWith("antigravity-oauth-token-unified");
+        for (var flag : flags) assertEquals(unified, Files.exists(flag), "agy still reads the sign-in that is kept: " + token);
 
         Files.writeString(token, "{\"token\":{\"access_token\":\"ya29.isx_0123456789abcdef0123456789abcdef\"}}");
         GuestShell.run(home, Map.of(), "sh", "-c", script);
         assertFalse(Files.exists(token), "the build's look-alikes are removed");
+        for (var flag : flags) assertFalse(Files.exists(flag), "a flag for no token file would hide an older one");
     }
 }

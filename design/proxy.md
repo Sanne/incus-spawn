@@ -1351,40 +1351,69 @@ The real directories are checked unchanged, and a proxy that was running is star
 Antigravity CLI's personal plans (AI Pro, AI Ultra) pay only for a Google sign-in, and its API key mode is slower and billed to the key (#2443).
 The sign-in is an OAuth session, which must stay on the host like every credential, so a `gemini` account of `type: google` holds it there (`GoogleSessionStore`, `~/.config/incus-spawn/gemini/<account>/session.json`) and the proxy turns the guest's look-alikes into it (`GoogleAuthRoute`).
 This follows the ChatGPT design above, with three differences, each because of how `agy` and Google behave.
-It was built from a probe of agy 1.5.12 against a stub of Google's endpoints, not against Google: the probe recorded the sign-in's code exchange, the refresh, every backend call of a session and where agy keeps its token.
+It was built from probes of agy releases from 1.5.12 to 1.6.4 against a stub of Google's endpoints, not against Google: they recorded the sign-in's code exchange, the refresh, every backend call of a session and where agy keeps its token.
 
 **The sign-in happens in the instance, and isx holds no client credentials.**
 agy signs in with a PKCE flow whose browser step ends at `https://antigravity.google/oauth-callback`; without a browser it prints the URL and takes the code the page shows.
 The user opens the URL on the host, signs in, pastes the code into agy, and agy exchanges it at `oauth2.googleapis.com/token` with its own client id and client secret.
 The proxy relays that exchange as sent for an instance whose `gemini` account is a Google one, keeps Google's answer as the account's session (a sign-in again replaces it), and answers the guest with look-alikes.
-An exchange of agy's client id from such an instance in a form isx does not recognise is refused, never relayed: relayed, Google's real tokens would land in the guest, which the account exists to prevent.
+An exchange of one of agy's client ids from such an instance in a form isx does not recognise is refused, never relayed: relayed, Google's real tokens would land in the guest, which the account exists to prevent.
 For the same reason a token request over 64 KiB is answered 413, never relayed unread: a token request is never that large, and relaying it would be the one request a Google-account instance could pad past every check.
 The proxy judges an exchange only by reading it as agy sends it: a form body, posted to `/token` as written.
-So a POST to the token host that it cannot read that way is refused (400) for an instance on a Google account, never relayed.
-That covers a JSON or otherwise non-form body, a charset other than UTF-8, a form that repeats a key, a `Content-Encoding`, a query on `/token`, and any path other than `/token` or `/revoke`, since Google also answers `//token` and `/%74oken`.
-Any of them could carry agy's code exchange past the check, and Google's real tokens would land in the guest.
+So a token request that it cannot read that way is refused (400) for an instance on a Google account, never relayed.
+That covers a JSON or otherwise non-form body, a charset other than UTF-8, a form that repeats a key, a `Content-Encoding`, a query on a token path, a method other than `POST` with `X-HTTP-Method-Override`, and any path that is not the token path as written, since Google also answers `//token` and `/%74oken`.
+Any of them could carry a code exchange past the check, and Google's real tokens would land in the guest.
 A revocation in such a shape could carry the instance's look-alike, and with it its proof, to Google.
 For any other caller, such as an instance on an API key account, the same request is relayed untouched, since its sign-in and its other Google calls (`/tokeninfo`, `/device/code`) are its own (`GoogleAuthRoute.refuseForGoogleCaller`).
-The caller is decided as for an exchange, with the macOS window below, so on macOS such a request from an instance that is not in an open window is refused too.
-**What this gives up:** on macOS, while a Google account is configured, an API key instance's token requests in those shapes fail, as its own agy sign-in does.
 So isx never holds Google's client secret, and the official binary is the OAuth client.
 **Alternatives:** a host-side sign-in in `isx init` with agy's client id and secret embedded in isx, as third-party tools do: the cleanest flow, but Google's credentials in isx's source and a token exchange isx makes in agy's name.
 Reading agy's token from the host's keyring after a sign-in on the host: a keyring format isx would have to follow, and a host that may have no agy.
 **What this gives up:** the one-time authorization code passes through the guest.
 It is spent by the proxy's exchange within seconds, and a `--proxy-only` instance can send it nowhere else; in full network mode a hostile process that caught the user's paste could exchange it directly, so sign in from a `--proxy-only` instance when that matters.
 On macOS the address names no instance, so the exchange carries nothing that says which instance sent it.
-There the proxy keeps a sign-in only for the one instance that proved itself and was told to sign in within the last 15 minutes: agy's first request on the seeded token file is a refresh carrying the instance's proof, refused with "no Google session yet" when the account has none, and that refusal is what opens the window.
+There the proxy keeps a sign-in only for the one instance that proved itself and was told to sign in within the last 15 minutes.
+agy's first request on the seeded token file is a refresh carrying the instance's proof, and refusing it with an answer to sign in is what opens the window (`GoogleAuthRoute.toldToSignIn`).
+That happens in two cases: the account has no session, or its session belongs to agy's other OAuth client and its token no longer works (below).
 The window holds only while that instance runs as the same incarnation on the same Google account, so a sign-in after the instance was recreated or moved to another account is refused rather than kept as the session of the account it was told about.
 An exchange no such instance asked for, or that two asked for at once, is refused, never relayed: relayed, the real tokens would land in whichever instance sent it, and on macOS an API-key instance's own sign-in and a Google-account instance's look the same.
 So on macOS an instance on an API key account cannot sign agy in to Google through the proxy while a Google account is configured, and a Google-account instance that signed out in agy signs in again from a new login shell, whose script seeds the file that makes agy ask first.
 **Accepted, and documented rather than closed (Sanne, #2448):** while that instance's window is open, the proxy cannot tell its exchange from another instance's on the Mac, so a sign-in another instance completes in those minutes is kept as the account's session.
-It takes the user's own browser sign-in to complete, so what can happen is that the session becomes the identity the user signed in as from another box, never that a guest obtains a token; the user pages say to sign in from one instance at a time.
+That other sign-in may be the user's own from another box, or one a hostile instance completes with a Google account of its own, and every instance on the account then works as that identity.
+No guest obtains a token by it; the user pages say to sign in from one instance at a time.
+That decision was about an account with no session; the other case is described with the second client below.
+
+**Since 1.5.30 agy signs in with a second OAuth client, and its scopes are a closed list (#3805).**
+Its "unified" sign-in asks the browser for one broad scope, `flexible-api`, and every token request after that names the scopes it wants.
+The proxy knew the older client alone and relayed the new one's exchange, so Google's real tokens landed in the instance and every new instance asked for a sign-in.
+It now keeps the sign-in of both (`GoogleAuthRoute.KEPT_CLIENT_IDS`).
+The refresh token of that sign-in can mint any scope Google granted it, and the token it brings is shared by every instance on the account.
+So a request is served only when its scopes are exactly a set agy was seen to ask for, and refused otherwise: fewer would break agy in the other instances, and others would reach what agy does not use.
+**What this gives up:** a release of agy that asks for another set cannot sign in or refresh until isx lists it, and agy's own two sets differ by one scope (`aicode`), so whichever instance refreshes decides whether the shared token has it.
+**Alternative rejected:** relaying the scopes as sent, since a guest writes them.
+The code exchange answers with a token that only names the user, and agy refreshes at once for the one the backend takes.
+The session keeps the first as expired, so that refresh goes to Google instead of being answered with a token the backend refuses.
+Google refreshes a token only for the client it was issued to, so the session records its client; one kept before that is the older client's.
+An instance with the other client is answered from the session while its token works, then told to sign in again, without asking Google, whose refusal would read as the end of a session that still works.
+The proxy reads the session once more before it says so, since the session's own client may have renewed it in the meantime.
+**What this gives up:** instances with agy from before and after the change, on one account, take the session from each other about once an hour, until the older templates are rebuilt.
+On macOS that refusal also opens the 15-minute sign-in window described above, although the session's own client could still renew it.
+It takes a refresh by the other client, older or newer, once the session's token has expired or the backend has refused it, and while no renewal is running.
+agy refreshes by itself, so nobody has to ask: an instance left running with the other client can open the window about once an hour, each time no agy of the session's own client renewed the token first.
+A sign-in that any instance on the Mac completes in that window replaces a session that still works, and every instance on the account then works as the identity that signed in.
+When several instances ask this way, their windows are open together and every sign-in is refused until only one is left.
+On Linux there is no window, since the address names the instance that signs in.
 
 **The look-alikes carry the instance's `gemini` proof, not a session-bound proof.**
 The access placeholder is `ya29.isx_<digest>` and the refresh placeholder `1//isx_<digest>`, with the digest the instance's `GEMINI_API_KEY` already carries (`GooglePlaceholders`, `ProofToken.derive`).
 So the session belongs to the account as an API key does: a copy or a reset gets new look-alikes by the mechanism every proof uses, and a sign-in again does not cut earlier proofs off, since the host decides what the account's session is.
-agy keeps its token in the OS keyring, and without one, as no instance has, in `~/.gemini/antigravity-cli/antigravity-oauth-token`; the login script `/etc/profile.d/isx-zz-antigravity.sh` derives that file from the variable (the #1108 pattern).
-A missing file is seeded with the look-alikes and an expiry in the past, in a home agy is configured in (its directory exists; agy's `/logout` removes the file alone), so agy's first request is a refresh: answered from the session, or refused with a message when the account has not signed in, which makes agy show its sign-in.
+agy keeps its token in the OS keyring, and without one, as no instance has, in `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (before 1.5.30, `antigravity-oauth-token`); the login script `/etc/profile.d/isx-zz-antigravity.sh` derives that file from the variable (the #1108 pattern).
+agy reads that file only beside an empty flag file, and which one depends on how it was started: `antigravity-oauth-token-unified-session` next to it over SSH or without a D-Bus session bus, and `~/.gemini/antigravity-unified-session` when there is a bus to ask for a keyring.
+Without the flag it looks for the older file and asks for a sign-in, so the script makes both while the token file holds look-alikes.
+agy before 1.5.30 reads the older file alone, and an instance built with it can still be moved to a Google account, so the script seeds the file the installed release reads.
+It seeds no other, since a later agy falls back to the older file when its flag is gone.
+The seed is marked `unified` in either file, which makes 1.5.27 to 1.5.29 refresh as the newer client, so they can renew a session a current agy signed in to; earlier ones ignore the mark and are served while the session's token works.
+**What this gives up:** 1.5.27 to 1.5.29 sign in as the older client, so a new instance with one of them cannot renew a session such an agy signed in to, and asks for a sign-in once its token has expired.
+A missing token file is seeded with the look-alikes and an expiry in the past, in a home agy is configured in (its directory exists; agy's `/logout` removes the file alone), so agy's first request is a refresh: answered from the session, or refused with a message when the account has not signed in, which makes agy show its sign-in.
 The proxy holds no credential seed, so at the exchange it cannot mint the instance's proof: it mints a digest for that run, honoured from memory for a day, and the next login's script replaces it with the proof.
 The digest is bound to the run that signed in: that instance, its incarnation and its Google account, on Linux and macOS alike.
 Where the registry names the address that signed in, the caller must be at that address; on macOS, where only a proof identifies a caller, that instance must still be running.
@@ -1404,14 +1433,54 @@ The look-alikes' `expires_in` is the real token's, so agy refreshes when the hos
 The id token the guest gets is unsigned and holds the email alone, which agy shows in its header and checks no signature on.
 A guest's `/logout` deletes its file and sends nothing; a revocation naming a placeholder is answered locally, so the host session never ends from a guest.
 
+**Every other Google sign-in is refused on a Google account (#2715).**
+An instance on a Google account is there to hold no Google token, but any program in it can sign in with another OAuth client: `gcloud auth login`, or a business or Workforce sign-in of the Antigravity app.
+Relayed, that sign-in puts Google's real tokens in the guest, so the proxy refuses it with a 403 that says why and how to move the instance off the account.
+Google issues tokens at more than one host, and the proxy judges a `POST` at each.
+A request of any other method counts as a `POST` when it carries `X-HTTP-Method-Override`, since Google runs it as the method that header names.
+The requests judged are:
+
+- `oauth2.googleapis.com`: every one.
+  `/device/code`, which starts a device sign-in, is refused there rather than after the user has typed the code.
+- `www.googleapis.com`: only those under `/oauth2/`, however the path is spelled (`GoogleAuthRoute.isUnderOauth2`), since Drive, Cloud Storage and other APIs are on that host too.
+- `sts.googleapis.com`: every one but `/v1/token`, where Workload Identity Federation exchanges a credential the guest already holds, and `/v1/introspect`.
+  `gcloud auth login --cred-file` asks the second whose the token it just got is, and fails without an answer; it issues no token.
+
+A target in absolute form, such as `POST https://oauth2.googleapis.com/token` sent to `www.googleapis.com`, is refused (400) when it names another host than the request is routed by, since Google serves the host in the target.
+`MitmProxy.routeRequest` checks this for every intercepted host and every caller, Google's or not: relayed, such a request also took a `--proxy-only` instance to hosts isx does not intercept.
+
+The proxy keeps a list of the grants it lets through, not of those it refuses, so a grant Google adds is refused until somebody has judged it (`GoogleAuthRoute.Grant`).
+A refresh of the guest's own token, `jwt-bearer` and `token-exchange` are relayed: each spends a secret the guest already has.
+A code exchange is kept only at `oauth2.googleapis.com/token` and only for the clients in `KEPT_CLIENT_IDS`, so agy's own exchange sent to another host is refused too.
+A look-alike refresh token sent to another host is refused (400) for every caller, and a look-alike bearer is taken only at the hosts that serve it.
+An instance pinned to a `gemini` account that is missing or incomplete is refused as well, since that account may have been a Google one.
+
+On macOS the address does not say which instance sent the request.
+There a sign-in isx does not keep, or a token request it cannot read, is refused while any running instance uses a Google account (or an unusable pin), and relayed otherwise.
+Before relaying one the proxy lists the instances again, since `isx start` does not tell it about a new one.
+When the instances cannot be listed it refuses (403), on Linux too for an address it does not know.
+An instance it knows to be on a key account is refused as well after a failed listing, agy's own sign-in included, since that instance may have moved to a Google account since the listing before.
+**What this gives up:** on an instance that uses a Google account, no other Google login works, and a Google account that is the default covers every instance with no pin of its own.
+On macOS one running instance on a Google account stops those logins in all of them.
+A `POST` to `/oauth2/v*/tokeninfo` on `www.googleapis.com` is refused in the same instances, though it issues no token, since every `POST` under `/oauth2/` there is judged.
+Google's generated clients send that `POST`, so a script that checks its own token with one gets a 400.
+An instance whose pinned account was removed cannot refresh a Google login of its own either, until it is given another account.
+**What still passes:** Google's deprecated token endpoint at `accounts.google.com` and any Google token host isx does not know are not intercepted, so a sign-in there still puts real tokens in the guest in full network mode.
+Intercepting `accounts.google.com` would open it to every `--proxy-only` instance, which cannot reach it today, and put the browser's sign-in pages behind the proxy, for an endpoint that agy, the Antigravity app and current `gcloud` do not use.
+`sts.googleapis.com` does become reachable from every `--proxy-only` instance while a Google account is configured.
+
 **The host is the boundary at the backend, not a method list.**
 A proven request to `daily-cloudcode-pa.googleapis.com` or `cloudcode-pa.googleapis.com` is relayed with the session's token when its path is `/v1internal:<method>` or `/v1internal/<resource>`, with one `Authorization`, a `Host` that is the TLS name and a target no server decodes into another path.
 Only a 401 from those two hosts marks the session's token refused; userinfo judges nothing.
 agy calls dozens of `/v1internal` methods in one session (`loadCodeAssist`, `fetchAvailableModels`, `retrieveUserQuotaSummary`, `listExperiments`, `cascadeNuxes`, `streamGenerateContent` and more) and a release adds some, and every one reaches the user's own Antigravity data.
 The session's token has the `cloud-platform` scope, which reaches far more than Code Assist, so what matters is that the proxy sends it to these hosts and `GET /oauth2/v2/userinfo` on `www.googleapis.com` and nowhere else.
 **Alternative rejected:** ChatGPT's exact method list, which would break agy at each release for no gain here.
-Every WebSocket upgrade to the four hosts is refused (403), never relayed: agy opens none, and one relayed could carry a look-alike in its query or any header, so the instance's proof would reach Google.
-Everything else to the four hosts is relayed untouched, except the token requests the proxy cannot read, refused for a Google-account instance as described above; interception is per host while any Google account exists (`GoogleAccounts.enabledBy`, shared with the CLI's DNS writers through `ToolProxyResolver.handlerDomains`).
+While it signs in, agy also asks `businessaicode.googleapis.com` for the account's business plans, with its look-alike.
+The proxy intercepts that host and refuses such a request, so the look-alike and the proof in it do not reach Google there, and agy goes on with the personal plans.
+**What this gives up:** agy lists no business plan for an instance on a Google account, as before, when Google refused the look-alike; serving them would send the session's token to one more host.
+A `--proxy-only` instance can also reach that host with a credential of its own while a Google account is configured, as it can the others.
+Every WebSocket upgrade to the intercepted hosts is refused (403), never relayed: agy opens none, and one relayed could carry a look-alike in its query or any header, so the instance's proof would reach Google.
+Everything else to these hosts is relayed untouched, except the token requests refused as described above; interception is per host while any Google account exists (`GoogleAccounts.enabledBy`, shared with the CLI's DNS writers through `ToolProxyResolver.handlerDomains`).
 
 **The build derives the mode from the account.**
 For a Google account the build leaves `modelProvider` out of agy's settings, since agy exits on `modelProvider: gemini` with no key, and installs the login script; for an API key account it writes `modelProvider: gemini` and removes both.
@@ -1439,7 +1508,7 @@ A WebSocket upgrade with such a proof gets a bare 403 instead, since `routeWebSo
 On a host whose `openai` accounts are all ChatGPT ones, or whose `gemini` accounts are all Google ones, the request is not intercepted, so it goes to the provider with the guest's proof and comes back as an invalid key (#2495).
 A quota refusal on a real key, such as an instance pinned to the wrong key account, is Google's own answer and is relayed as it is: nothing in it says the account was the wrong one.
 
-**Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of the four hosts with the requests the probe recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, an exchange in JSON, gzip, a query or a non-canonical path refused for a Google-account instance, and a key account's JSON exchange and `POST /tokeninfo` relayed untouched, the macOS window and its refusals, a window closed by recreating the instance or moving it to another account, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals of the session and of one instance's own request, the local revocation, a minted digest forgotten by a restart, and one refused once its instance is recreated, moved to another account, or presented from an address no instance owns on Linux.
+**Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of these hosts with the requests the probes recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, an exchange in JSON, gzip, a query or a non-canonical path refused for a Google-account instance, and a key account's JSON exchange and `POST /tokeninfo` relayed untouched, every sign-in isx does not keep refused at each token host and relayed on a key account, other Google APIs and the allowed grants relayed, an unusable pin and a failed listing refused, the macOS rule for each, the macOS window and its refusals, a window closed by recreating the instance or moving it to another account, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals of the session and of one instance's own request, the local revocation, a minted digest forgotten by a restart, and one refused once its instance is recreated, moved to another account, or presented from an address no instance owns on Linux.
 `AntigravitySetupTest` runs the login script in a shell against each state of the token file.
 `AntigravityAccountModeTest` goes through the lookups a build, a branch and `isx account set` use, and `CredentialProofProxyTest` holds the refusal of a key request on a Google or a ChatGPT account.
 Nothing here was tried against Google or a real Antigravity plan, and the integration is experimental until it is.
@@ -1469,15 +1538,14 @@ On Linux the refusal is a 400 at the redirect check, or a 403 while the proxy ha
 On macOS it is a 403 when no instance or several asked to sign in moments before, since the proxy cannot tell which instance sent it.
 When exactly one other instance is in its sign-in window, the exchange is held to that one and refused with the 400 at the redirect check.
 The app's window on that instance then stays signed out after a personal sign-in, and no Google token reaches the guest from it.
-A business or Workforce sign-in on that instance is a known gap, tracked in #2715: `GoogleAuthRoute` relays an exchange with another client id untouched, and `sts.googleapis.com` is not one of its hosts.
-Until #2715 is fixed, Google's real tokens from such a sign-in land in the guest even on a Google account.
+A business or Workforce sign-in on that instance is refused too, as every sign-in isx does not keep is (#2715, "Every other Google sign-in is refused on a Google account" above).
 On an instance whose `gemini` account is an API key, every sign-in is relayed untouched, as agy's own is, so Google's real tokens land in the instance's keyring or files, by the user's own choice in that box.
 
 **What supporting it would take.**
 `GoogleAuthRoute` could keep the loopback exchange of the personal client as it keeps agy's pasted one, and answer with look-alikes that the server stores itself.
 The server's backend calls would then need the same host boundary as agy's, which is untested for this server.
 Its token store would need a login script like `/etc/profile.d/isx-zz-antigravity.sh`, and its file location is not documented.
-Business and Workforce sign-ins would stay unsupported, as they are for agy, and would have to be refused on a Google account rather than relayed.
+Business and Workforce sign-ins would stay unsupported and refused, as they are for agy.
 A server with credential import would bypass all of this, so supporting the app would also mean refusing or disabling that import, for which no setting is known.
 **Decision:** not built: as shipped, the app's server holds the sign-in in the instance, and a credential import would bypass the proxy entirely.
 The user pages keep saying the desktop app is not supported.
@@ -1498,7 +1566,7 @@ A started instance's placeholders are proof tokens (`gho_isx_<digest>`, see desi
 | Pi Gemini on Vertex | Placeholder `AIzaplaceholder` in `GOOGLE_CLOUD_API_KEY` (claude namespace) | Pi's `google-vertex` provider sends Vertex's express form to `aiplatform.googleapis.com`; the proxy moves it into the Vertex account's project and region and injects the host's gcloud Bearer token. Only Gemini model calls are served, with only the body fields Pi sends |
 | OpenAI API key | Placeholder `sk-placeholder` in `OPENAI_API_KEY` (and, for `codex`, copied into `~/.codex/auth.json` at login) | Proxy replaces `Authorization: Bearer` header with real key for `api.openai.com`. Used by `codex` and by `pi` with `provider: openai` |
 | GitHub token | Placeholder `gho_placeholder` in `GH_TOKEN` | Proxy replaces `Authorization` header with real token for GitHub domains (Basic auth for `github.com` git HTTP, Bearer for API) |
-| Google sign-in (Antigravity CLI) | `ya29.isx_<digest>` and `1//isx_<digest>` in `~/.gemini/antigravity-cli/antigravity-oauth-token`, written by a login script from `GEMINI_API_KEY` | The proxy relays a proven request to the Code Assist hosts and userinfo with the session's access token, and a refresh with its refresh token; the session comes from a sign-in agy made through the proxy (#2443) |
+| Google sign-in (Antigravity CLI) | `ya29.isx_<digest>` and `1//isx_<digest>` in `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (before agy 1.5.30, `antigravity-oauth-token`), written by a login script from `GEMINI_API_KEY` | The proxy relays a proven request to the Code Assist hosts and userinfo with the session's access token, and a refresh with its refresh token; the session comes from a sign-in agy made through the proxy (#2443) |
 
 **A placeholder is read when the tool runs, never fixed at build time (#1108).**
 The placeholders become stable per-instance proofs derived from the credential seed, which the proxy checks before it injects anything (#1107, #1100).
@@ -1517,7 +1585,7 @@ What each tool reads, checked against its source or binary:
 | Pi | `ANTHROPIC_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, after a stored `~/.pi/agent/auth.json` that isx never writes | Nothing more |
 | opencode | `OPENCODE_ANTHROPIC_API_KEY` or `GEMINI_API_KEY` through its settings' `{env:...}` reference for its `anthropic` and `google` providers (the `google` one would read only `GOOGLE_GENERATIVE_AI_API_KEY` from the environment), or `OPENAI_API_KEY` for its `openai` provider | Nothing more |
 | Bob | `BOBSHELL_API_KEY`, copied into `BOB_API_KEY`; nothing stored | Nothing more |
-| Antigravity CLI, Google sign-in | `~/.gemini/antigravity-cli/antigravity-oauth-token`, its file store when there is no keyring (probed: no instance has one) | `/etc/profile.d/isx-zz-antigravity.sh` seeds the file with look-alikes carrying the proof in `GEMINI_API_KEY`, and brings look-alikes of another digest to it; a real token is left alone |
+| Antigravity CLI, Google sign-in | `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, its file store when there is no keyring (probed: no instance has one), read only beside a flag file, `antigravity-oauth-token-unified-session` next to it or `~/.gemini/antigravity-unified-session`; before agy 1.5.30, `antigravity-oauth-token` with no flag | `/etc/profile.d/isx-zz-antigravity.sh` seeds the file the installed agy reads with look-alikes carrying the proof in `GEMINI_API_KEY`, makes both flag files, and brings look-alikes of another digest to it; a real token is left alone |
 | YAML tools with a `proxy:` entry | Whatever the author wrote | The loader warns when a tool's `files:` or build steps hold the value of one of its own variables named as a credential, if that value is no path, URL or phrase (`ToolDefValidator.embeddedTokens`): read the variable when the tool runs |
 
 The two login scripts are named `isx-zz-*` so they sort after every other `isx-*.sh` in `/etc/profile.d`, and see the values a start exports rather than the build's.
