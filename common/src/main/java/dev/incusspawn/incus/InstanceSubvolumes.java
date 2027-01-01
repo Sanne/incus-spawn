@@ -203,6 +203,8 @@ public final class InstanceSubvolumes {
         // can share this one's name (containers/tpl-isx/rootfs/…/storage-pools/cow/containers/…).
         for (int i = 0; i < catIdx - 2; i++) {
             if (parts[i].equals("storage-pools") || Kind.fromDir(parts[i]) != null) return null;
+            // Incus snapshots the subvolumes nested in an instance with it, such a guest's pool included
+            if (parts[i].endsWith("-snapshots") && POOL_CATEGORIES.contains(parts[i])) return null;
         }
         return new String[]{category, name};
     }
