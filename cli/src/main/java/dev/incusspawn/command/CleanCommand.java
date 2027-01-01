@@ -71,6 +71,78 @@ public class CleanCommand extends BaseCommand {
         return String.format("%.1f GB", bytes / (1024.0 * 1024 * 1024));
     }
 
+    /** One top-level bucket inside {@code ~/.cache/incus-spawn/} (or loose files directly under it). */
+    public record HostCacheBucket(String name, Path path, long bytes, int files, boolean loose) {}
+
+    /**
+     * Measure {@code ~/.cache/incus-spawn/} split by top-level subdirectory, skipping lock files
+     * and anything {@link KeptPaths} preserves. Returns an empty list when the cache holds nothing
+     * reclaimable.
+     */
+    public static List<HostCacheBucket> scanHostCaches() {
+        return scanHostCaches(Environment.cacheDir());
+    }
+
+    /** {@link #scanHostCaches()} for a given cache root, for tests. */
+    public static List<HostCacheBucket> scanHostCaches(Path cacheRoot) {
+        if (!Files.isDirectory(cacheRoot)) return List.of();
+        var keep = new java.util.LinkedHashSet<>(KeptPaths.paths(KeptPaths.in(List.of(cacheRoot))));
+        keep.addAll(LockFiles.in(List.of(cacheRoot)));
+        var buckets = new ArrayList<HostCacheBucket>();
+        long looseBytes = 0;
+        int looseFiles = 0;
+        try (var stream = Files.list(cacheRoot)) {
+            for (var child : stream.toList()) {
+                if (keep.contains(child)) continue;
+                if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                    var info = measure(child, keep);
+                    if (info != null && info.files() > 0) {
+                        buckets.add(new HostCacheBucket(child.getFileName().toString(), child,
+                                info.size(), info.files(), false));
+                    }
+                } else if (Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        looseBytes += Files.size(child);
+                        looseFiles++;
+                    } catch (IOException ignored) {}
+                }
+            }
+        } catch (IOException ignored) {
+            return List.of();
+        }
+        buckets.sort((a, b) -> Long.compare(b.bytes(), a.bytes()));
+        if (looseFiles > 0) {
+            buckets.add(new HostCacheBucket("other files", cacheRoot, looseBytes, looseFiles, true));
+        }
+        return List.copyOf(buckets);
+    }
+
+    /**
+     * Delete either the whole host cache ({@code ~/.cache/incus-spawn/}) or one direct subdirectory
+     * inside it, preserving lock files and refusing while a build holds the cache.
+     */
+    public static void cleanHostCache(Path target) throws IOException {
+        // The guards below know the cache by this very path, so only the comparison is normalized
+        var cacheRoot = Environment.cacheDir();
+        var normalized = target.normalize();
+        boolean whole = normalized.equals(cacheRoot.normalize());
+        if (!whole && (!cacheRoot.normalize().equals(normalized.getParent()) || Files.isSymbolicLink(normalized))) {
+            throw new IllegalArgumentException("Not a host cache path: " + target);
+        }
+        if (whole && Files.isSymbolicLink(cacheRoot)) {
+            // Deleting the link frees nothing, and the directory it leads to may hold files that are not isx's
+            throw new IllegalStateException("it is a link to another directory. Clean the caches listed under it one at a time.");
+        }
+        CacheUse.refuseWhileInUse(List.of(cacheRoot));
+        var keep = new java.util.LinkedHashSet<>(KeptPaths.paths(KeptPaths.in(List.of(cacheRoot))));
+        keep.addAll(LockFiles.in(List.of(cacheRoot)));
+        if (whole) {
+            LockFiles.deleteAround(cacheRoot, keep);
+        } else {
+            dev.incusspawn.util.HostFile.delete(cacheRoot.resolve(normalized.getFileName())).insideOwnDirectory().treeGivingOwnerWrite(keep);
+        }
+    }
+
     record DirInfo(Path path, long size, int files) {}
 
     /** What deleting {@code dirs} frees, leaving {@code keep} and what lies under each out of the count. */
@@ -600,7 +672,7 @@ public class CleanCommand extends BaseCommand {
         }
     }
 
-    static long totalSize(List<IncusClient.ImageInfo> images) {
+    public static long totalSize(List<IncusClient.ImageInfo> images) {
         return images.stream().mapToLong(IncusClient.ImageInfo::size).sum();
     }
 
@@ -710,7 +782,7 @@ public class CleanCommand extends BaseCommand {
      * download it again, so, like the DNF cache, they are only removed on request. An image
      * behind a template's alias that has no URL to fetch it again is in neither list.
      */
-    record ImageScan(List<IncusClient.ImageInfo> unused, List<IncusClient.ImageInfo> base) {}
+    public record ImageScan(List<IncusClient.ImageInfo> unused, List<IncusClient.ImageInfo> base) {}
 
     static ImageScan classifyImages(List<IncusClient.ImageInfo> images, Collection<ImageDef> defs) {
         var knownAliases = new HashSet<String>();
@@ -738,7 +810,7 @@ public class CleanCommand extends BaseCommand {
         return new ImageScan(unused, base);
     }
 
-    static ImageScan scanImages(IncusClient incus) {
+    public static ImageScan scanImages(IncusClient incus) {
         return classifyImages(incus.listImages(), ImageDef.loadAll().values());
     }
 

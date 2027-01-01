@@ -167,7 +167,7 @@ case "$verb" in
         mount="$POOL_MOUNT_PREFIX/$arg"
         btrfs qgroup show -re --raw $sync_flag "$mount" 2>/dev/null || true
         echo "---ISX-SUBVOL---"
-        btrfs subvolume list "$mount" 2>/dev/null || true
+        btrfs subvolume list -u -q "$mount" 2>/dev/null || true
         ;;
     disk-free)
         # "<free> <total> <reserve>" in bytes, for the disk that holds Incus's database and pools

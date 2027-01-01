@@ -102,7 +102,7 @@ public final class PoolSpace {
      * absolute path that is neither a loop file nor a device. A zfs dataset or an LVM volume group
      * names no path, and is a disk of its own.
      */
-    static boolean sharesHostDisk(java.util.Map<String, String> config) {
+    public static boolean sharesHostDisk(java.util.Map<String, String> config) {
         var source = config.getOrDefault("source", "");
         if (source.isEmpty()) return true;
         return source.startsWith("/") && !isLoopFile(config) && !source.startsWith("/dev/");

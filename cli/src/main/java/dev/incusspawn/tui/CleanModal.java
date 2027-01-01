@@ -50,6 +50,10 @@ final class CleanModal {
 
     private CleanCommand.CleanResult cleanResult;
 
+    private String title = " Pool cleanup ";
+
+    private String cleaning = "Cleaning the storage pool";
+
     CleanModal(ModalRenderer modal, TuiTheme theme, CleanCommand.CleanScan scan) {
         this.modal = modal;
         this.theme = theme;
@@ -59,6 +63,23 @@ final class CleanModal {
         cleanBaseImagesCheck = new CheckboxState(false);
         cleanDnfCheck = new CheckboxState(false);
         cleanFieldIndex = cleanConfirmFirstActionableIndex();
+    }
+
+    /** The dialog for a clean of one row of the Storage tab, confirmed there: it says that it runs, and what it did. */
+    static CleanModal ofOne(ModalRenderer modal, TuiTheme theme, StorageModel.RowKind row) {
+        var dialog = new CleanModal(modal, theme, new CleanCommand.CleanScan(null, null, List.of(), List.of(), List.of(), false));
+        dialog.cleanImagesCheck.setChecked(row == StorageModel.RowKind.UNUSED_IMAGES);
+        dialog.cleanBaseImagesCheck.setChecked(row == StorageModel.RowKind.BASE_IMAGES);
+        dialog.cleanDnfCheck.setChecked(row == StorageModel.RowKind.DNF_CACHE);
+        return dialog;
+    }
+
+    /** The dialog for a clean of host caches, which only says that it runs: the status line says what it did. */
+    static CleanModal ofHostCache(ModalRenderer modal, TuiTheme theme) {
+        var dialog = ofOne(modal, theme, StorageModel.RowKind.HOST_CACHE_ROOT);
+        dialog.title = " Host cache cleanup ";
+        dialog.cleaning = "Cleaning the host caches";
+        return dialog;
     }
 
     /** Cleans what is checked, and keeps the result for {@link #renderCleanResultModal}; null when there is no CoW pool. */
@@ -241,7 +262,7 @@ final class CleanModal {
         var modalArea = ModalRenderer.centerRect(screen, 54, height);
         var block = Block.builder()
                 .borders(Borders.ALL).borderType(BorderType.ROUNDED)
-                .title(modal.styledTitle(" Pool cleanup ", modal.border()))
+                .title(modal.styledTitle(title, modal.border()))
                 .borderStyle(Style.EMPTY.fg(modal.border()))
                 .style(Style.EMPTY.bg(modal.bg()))
                 .padding(dev.tamboui.layout.Padding.horizontal(1))
@@ -257,7 +278,7 @@ final class CleanModal {
                 .split(renderDialog(frame, screen, 5));
         frame.renderWidget(Paragraph.from(Line.from(
                 Span.styled(modal.spinner() + " ", Style.EMPTY.fg(theme.statusWarning()).bg(modal.bg())),
-                Span.styled("Cleaning the storage pool", Style.EMPTY.fg(modal.fg()).bg(modal.bg())))), rows.get(0));
+                Span.styled(cleaning, Style.EMPTY.fg(modal.fg()).bg(modal.bg())))), rows.get(0));
         var hintSpans = new ArrayList<Span>();
         modal.addKey(hintSpans, "Ctrl+C", "Quit isx");
         frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(2));

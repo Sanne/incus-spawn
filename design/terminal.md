@@ -879,9 +879,9 @@ Without a terminal there is nothing to wait on and no TUI to cover anything, so 
 
 ## The main screen's tabs
 
-The main screen has four tabs: Overview, Templates, Instances and Work.
+The main screen has five tabs: Overview, Templates, Instances, Work and Storage.
 Overview is the screen as it was before tabs: templates above, instances below.
-Templates and Instances each give one list the whole height, and Work is the instance list with columns of its own and a preview of the selected instance ("The overview of what each instance did").
+Templates and Instances each give one list the whole height, Work is the instance list with columns of its own and a preview of the selected instance ("The overview of what each instance did"), and Storage shows the copy-on-write lineage tree, pool buckets and host caches (design/storage.md "The Storage tab: lineage tree, ghost parents, orphans and caches").
 
 **Why tabs.**
 The stacked screen was designed for short lists.

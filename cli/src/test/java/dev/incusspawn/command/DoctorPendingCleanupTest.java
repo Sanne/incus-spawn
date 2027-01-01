@@ -20,7 +20,7 @@ class DoctorPendingCleanupTest {
     @Test
     void aBacklogUnderFullAccountingIsANoteThatSaysWhatItCostsAndHowToWait() {
         var finding = DoctorCommand.pendingCleanupFinding("cow",
-                new BtrfsUsage.PendingCleanup(20, 20 * 2_916_741_120L), false).orElseThrow();
+                new BtrfsUsage.PendingCleanup(20, 20 * 2_916_741_120L, 20 * 53_248L), false).orElseThrow();
 
         assertEquals(DoctorCommand.Status.NOTE, finding.status());
         assertFalse(finding.status().isProblem(), "it clears on its own, so it must not fail doctor");
@@ -31,7 +31,7 @@ class DoctorPendingCleanupTest {
 
     @Test
     void onMacOsItNamesNoHostCommand() {
-        var finding = DoctorCommand.pendingCleanupFinding("cow", new BtrfsUsage.PendingCleanup(1, 1L << 30), true)
+        var finding = DoctorCommand.pendingCleanupFinding("cow", new BtrfsUsage.PendingCleanup(1, 1L << 30, 1L << 20), true)
                 .orElseThrow();
         assertFalse(finding.detail().contains("sudo"), finding.detail());
     }

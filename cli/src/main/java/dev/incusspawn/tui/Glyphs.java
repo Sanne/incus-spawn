@@ -33,6 +33,8 @@ final class Glyphs {
     static final String LINK = "┃";
     /** Something the person should look at. */
     static final String WARNING = "⚠";
+    /** A deleted parent ("ghost") or a template with no definition. */
+    static final String GHOST = "◌";
 
     /** The logo, three rows of box drawing: the one decoration the TUI has. {@link Logo} holds it, for the first run's welcome too. */
     static final String[] LOGO = Logo.ROWS;

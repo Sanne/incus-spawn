@@ -1,0 +1,40 @@
+ isx   1.2.3                                                            Storage ━━━━━━────────────────────  23%  14G/60G
+ Overview   Templates 1   Instances 0   Work   Storage                                                  ←/→ Switch view
+ Storage pool (cow)  14G / 60G (23%) ───────────────────────────────────────────────────────────────────────────────────
+   ITEM                                     DISK  NOTE
+ ▸ tpl-minimal                             ~129M  12 min ago
+   └─ tpl-isx-base                         ~2.8G  9 min ago
+      ├─ tpl-isx-claude                    ~350M  8 min ago
+      │  └─ ● isx-fresh                    ~136K  3 min ago
+      └─ ⚠ stray-orphan                    ~400M  orphan — run 'isx doctor' to remove
+   ◌ tpl-isx-claude (previous build)       ~3.1G  shared by 2 instances (~6.5G total)
+   ├─ ● isx-claude-1                       ~224M  1 week ago
+   └─ ○ isx-claude-2                       ~3.2G  4 days ago
+   Cached base images                      ~160M  1 image (re-downloadable)
+   DNF build cache                         ~1.1G  shared across template builds
+   Appliance reserve                        1.0G  freed by a VM restart if the disk is full
+   Metadata & other                        ~1.6G  btrfs metadata, Incus database, shared blocks
+ ── Host caches (outside pool) ────────────────────────────────────────────────────────────────────────────────────────
+   ~/.cache/incus-spawn                     970M  2 caches, 48 files
+   ├─ registry                              820M  OCI container image blobs (42 files)
+   └─ downloads                             150M  tool installers & base images (6 files)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ tpl-minimal  12 min ago  c Pool cleanup
+ F1 Info   F2 Shell   F3 Details   F4 Branch…   F5 Build…   F6 Edit…   F7 Stop   F8 Destroy…   F9 Actions   F10 Quit

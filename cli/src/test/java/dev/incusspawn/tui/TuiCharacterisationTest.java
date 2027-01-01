@@ -174,6 +174,7 @@ class TuiCharacterisationTest {
         tui.dialogReader = Runnable::run;
         tui.overviewExecutor = threads("isx-overview");
         tui.overviewMergeExecutor = threads("isx-merge");
+        tui.storageExecutor = threads("isx-storage");
         tui.useDefinitions(defs, new ToolDefLoader(List.of()), List.of());
         tui.startSession(daemon.client(), new BackgroundTaskManager(threads("isx-task")), new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
@@ -303,9 +304,9 @@ class TuiCharacterisationTest {
         var tui = tui();
         press(tui, LEFT);
         assertEquals(Tui.View.OVERVIEW, tui.view);
-        press(tui, RIGHT, RIGHT, RIGHT, RIGHT);
-        assertEquals(Tui.View.WORK, tui.view);
-        press(tui, KeyEvent.ofChar('h'), KeyEvent.ofChar('h'), KeyEvent.ofChar('h'));
+        press(tui, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT);
+        assertEquals(Tui.View.STORAGE, tui.view);
+        press(tui, KeyEvent.ofChar('h'), KeyEvent.ofChar('h'), KeyEvent.ofChar('h'), KeyEvent.ofChar('h'));
         assertEquals(Tui.View.OVERVIEW, tui.view, "h and l are Left and Right");
         press(tui, KeyEvent.ofChar('l'));
         assertEquals(Tui.View.TEMPLATES, tui.view);

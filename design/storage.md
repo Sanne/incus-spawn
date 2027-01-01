@@ -265,6 +265,62 @@ The data disk is deliberately separate from the root disk and survives root-disk
 The resize verifies the pool total actually grew after reboot and warns if the running appliance predates the auto-resize step (the image grew but the filesystem didn't).
 The critical-fill TUI warning names both remedies — `C` to reclaim, `isx vm resize` to expand.
 
+### The Storage tab: lineage tree, ghost parents, orphans and caches
+
+Summing the Templates and Instances panels often falls short of the storage gauge.
+Rebuilding a template replaces its subvolume, while older instances branched from the previous build still share that deleted template's extents.
+Because several instances share those extents, none of their exclusive sizes count them, so gigabytes float in the pool total with no row to explain them.
+Custom volumes such as the shared DNF cache, cached images, the appliance's 1 GiB reserve, orphaned subvolumes and btrfs metadata also sit outside those two tables.
+
+The TUI's **Storage** tab (`StorageModel`, `StorageScanner`, `StorageView`) reconciles the pool total in one copy-on-write lineage tree and keeps host caches (`~/.cache/incus-spawn/`) in a separate section below so host disk never mixes into the pool budget.
+On btrfs, `BtrfsUsage.probeDetailed` reads `btrfs qgroup show -re --raw` and `btrfs subvolume list -u -q` (both in `isx-agent`'s `btrfs-usage` verb and in the Linux sudoers rule, falling back to plain `btrfs subvolume list` when an existing host has not re-run `isx init`).
+Each subvolume carries its `uuid` and the `parent_uuid` of the snapshot it was cloned from, which survives after the parent is deleted.
+
+When live subvolumes share a `parent_uuid` that matches no live subvolume and no unpacked image, `StorageModel` synthesizes a ghost node (`◌`) above them and names it from their `user.incus-spawn.parent` stamp (`<name> (previous build)` when a newer template or instance has that name, `<name> (deleted)` otherwise).
+Without `-u -q` (older sudoers, older appliance, or non-btrfs), it synthesizes the same ghost nodes from `user.incus-spawn.parent`, creation timestamps and inherited `disk-referenced` stamps.
+Those stamps name the parent's build only on a branch: a template's or a project's are its own.
+So when one of those was made from a deleted build too, all that came from that parent's deleted builds share one ghost, since nothing tells whether they hold the same one.
+`F8` then refuses, since that template or project may keep the build.
+What the estimate can get wrong is which deleted build a row came from.
+Two deleted builds of one parent can show as one, whose size is then that of one of them, and the rest falls under `Metadata & other`.
+The branches of an instance keep its old name when it is renamed, so it then looks like a deleted one: that ghost reads `<name> (deleted or renamed)`, and `F8` offers its branches without promising a total.
+A build time or a stamp that is missing can also leave a row under the live parent or count a deleted build's data on the wrong row.
+On a btrfs pool the tab then says that the tree is estimated and names the command that makes it exact: `isx init` on Linux, `isx vm restart` on macOS.
+`INIT_VERSION` is not raised for it, although the estimate can be far off: the tab says that it is one and how to replace it, and only this tab needs the new rule.
+A template or an instance whose root disk is on another pool is listed with that pool's name and no size, since destroying it frees nothing here.
+An unknown parent is not always a deleted one.
+`isx update-all` replaces a template with a copy of itself, and restoring an Incus snapshot replaces an instance with a copy of that snapshot, so either then names its own earlier version as its parent.
+Incus's `created_at` is later than the build's `created` stamp only on an updated template, and a snapshot's UUID leads to its instance.
+Such a row stays under its live parent, unless that parent was rebuilt since.
+Any other row goes under a ghost only when the parent its stamp names was replaced after the row was made.
+
+When two or more children pin a ghost, its shared weight is estimated from `rfer - excl` across leaf children (falling back to the inherited `disk-referenced` stamp).
+That also holds what something else keeps, which is subtracted (`StorageModel.relateGhost`): the `rfer` of the nearest live ancestor not rebuilt since, the ghost of an ancestor that was rebuilt, and the base image a rebuilt root template still shares.
+An image unpacked after the ghost's children were made (its btrfs subvolume ID is higher) is a newer one they do not share, so it is not subtracted.
+So when a template and its parent were both rebuilt, the old parent's data is counted once, on the old parent's ghost.
+Only children without branches, snapshots or an earlier version of their own give that estimate when there are any, since the others share what they wrote themselves too.
+A sole surviving child already counts the deleted parent, so the ghost shows `-`, unless a younger ghost or the child's snapshots hold the parent as well: then it is in no exclusive bytes, and the ghost's row shows it.
+Two ghosts can also hold a deleted ancestor that has no ghost itself.
+When the rows then exceed the pool's usage, the excess is taken off those ghosts, and their totals are not shown.
+
+`F8` on a ghost is there to free the deleted parent, so it offers the instances that hold it only when destroying them all does that.
+A template, an orphan, a project's template, a build's working copy or a younger ghost that stays would keep the parent, so `F8` then destroys nothing and names what keeps it.
+What that gives up: such instances can be destroyed only one at a time, on their own rows.
+
+Orphaned btrfs subvolumes (`InstanceSubvolumes`) and failed builds appear in the same tree under their matching live or ghost parent (or at the root when none matches), with their own `excl` size.
+Images and the DNF cache have rows only on a copy-on-write pool, since isx cleans them only there.
+Below the tree sit unused images, cached base images (their compressed files count only where Incus keeps them on the pool's filesystem, and the note gives their size otherwise), the DNF cache volume (with its btrfs `rfer`), snapshots, pending deletions (`<under deletion>`, by their exclusive bytes, since the referenced ones include what they shared), the macOS appliance reserve (`VmDisk.reserveBytes`) and the remaining pool delta (`Other files on host filesystem` on a Linux shared-host btrfs subvolume pool via `PoolSpace.sharesHostDisk`, and `Metadata & other` otherwise).
+All reads run off the UI thread, when entering the tab, after a reload (`r`) is on screen and after a live refresh.
+A live refresh keeps the last measurement of the host caches, since an Incus event does not change them and walking them reads every cached file's size.
+Every clean started here holds the screen as the `c` dialog does (design/terminal.md), so this TUI starts no build from an image, or with a download, that is being deleted.
+A host cache's own check for a build that uses it runs once, before the delete, so it does not see a build that another isx starts later.
+What this gives up: btrfs records only the immediate `parent_uuid`, so how ghosts relate is read from the template definitions, and the ghost's shared figure remains an estimate (`~`).
+Exact figures would need a slow extent walk.
+When an ancestor has several deleted builds, nothing tells which one a ghost was built from, so the largest is subtracted.
+A root template that was updated in place no longer names the image it was built from, so the ghost of its previous build counts an image both share again.
+On a pool that shares the host's filesystem, its usage proves nothing, so two ghosts that may hold the same deleted ancestor can count it twice, and neither shows a total.
+A template rebuilt between a ghost's build and its first child looks like the ghost's ancestor, so that ghost shows too little, and the rest falls under `Metadata & other`.
+
 ### A full disk is refused before it happens (#2555)
 
 A full pool is worse than a failed write.

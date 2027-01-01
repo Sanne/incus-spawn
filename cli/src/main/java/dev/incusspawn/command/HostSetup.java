@@ -1880,6 +1880,7 @@ class HostSetup {
                 btrfsPath + " qgroup show -re --raw " + mount,
                 btrfsPath + " qgroup show -re --raw --sync " + mount,
                 btrfsPath + " subvolume list " + mount,
+                btrfsPath + " subvolume list -u -q " + mount,
                 btrfsPath + " quota rescan " + mount,
                 btrfsPath + " subvolume sync " + mount,
                 btrfsPath + " quota rescan -W " + mount);

@@ -120,6 +120,63 @@ class BtrfsUsageTest {
     }
 
     @Test
+    void parseDetailedExtractsUuidsCustomVolumesImagesSnapshotsAndPending() {
+        var qgroup = """
+                Qgroupid         Referenced        Exclusive
+                --------         ----------        ---------
+                0/256            135000000            16384
+                0/257           3000000000         20000000
+                0/258           3500000000        230000000
+                0/259           1200000000       1200000000
+                0/260            135000000            16384
+                0/261            100000000         50000000
+                0/999            400000000        400000000   <under deletion>
+                """;
+        var subvols = """
+                ID 256 gen 10 top level 5 parent_uuid aaa0-img uuid uuu1-min path storage-pools/cow/containers/tpl-minimal
+                ID 257 gen 11 top level 5 parent_uuid uuu1-min uuid uuu2-base path storage-pools/cow/containers/tpl-isx-base
+                ID 258 gen 12 top level 5 parent_uuid uuu-deleted uuid uuu3-inst path storage-pools/cow/containers/isx-claude-1
+                ID 259 gen 13 top level 5 parent_uuid - uuid uuu4-dnf path storage-pools/cow/custom/default_dnf-cache
+                ID 260 gen 14 top level 5 parent_uuid - uuid aaa0-img path storage-pools/cow/images/deadbeef
+                ID 261 gen 15 top level 5 parent_uuid uuu2-base uuid uuu5-snap path storage-pools/cow/containers-snapshots/tpl-isx-base/snap0
+                ID 262 gen 16 top level 256 parent_uuid - uuid uuu6-nested path storage-pools/cow/containers/tpl-minimal/var/lib/incus/storage-pools/cow/containers/nested
+                """;
+        var snap = BtrfsUsage.parseDetailed(qgroup, subvols, "cow");
+        assertTrue(snap.hasUuids());
+        assertEquals(3, snap.instances().size());
+        assertEquals("uuu1-min", snap.instances().get(0).uuid());
+        assertEquals("aaa0-img", snap.instances().get(0).parentUuid());
+        assertEquals("uuu-deleted", snap.instances().get(2).parentUuid());
+        assertEquals(3_500_000_000L, snap.instances().get(2).referencedBytes());
+        assertEquals(230_000_000L, snap.instances().get(2).exclusiveBytes());
+
+        assertEquals(1, snap.customVolumes().size());
+        assertEquals("default_dnf-cache", snap.customVolumes().get(0).name());
+        assertEquals("", snap.customVolumes().get(0).parentUuid());
+        assertEquals(1_200_000_000L, snap.customVolumes().get(0).referencedBytes());
+
+        assertEquals(1, snap.images().size());
+        assertEquals("aaa0-img", snap.images().get(0).uuid());
+
+        assertEquals(1, snap.snapshots().size());
+        assertEquals("tpl-isx-base/snap0", snap.snapshots().get(0).name());
+
+        assertEquals(1, snap.pendingCleanup().subvolumes());
+        assertEquals(400_000_000L, snap.pendingCleanup().referencedBytes());
+    }
+
+    @Test
+    void parseDetailedFallsBackGracefullyWithoutUuids() {
+        var snap = BtrfsUsage.parseDetailed(QGROUP, SUBVOLS, "cow");
+        assertFalse(snap.hasUuids());
+        assertEquals(3, snap.instances().size());
+        assertEquals("", snap.instances().get(0).uuid());
+        assertEquals("", snap.instances().get(0).parentUuid());
+        assertEquals(1, snap.images().size());
+        assertEquals(1, snap.snapshots().size());
+    }
+
+    @Test
     void quotaOffIsNotUntrusted() {
         // Quotas disabled: nothing to repair, and the rfer probe fails on its own (the pre-existing
         // "no stamp" path). Only a positively-inconsistent, enabled pool counts as untrusted.
@@ -256,7 +313,7 @@ class BtrfsUsageTest {
 
     @Test
     void countsOnlyTheQgroupsOfSubvolumesStillBeingFreed() {
-        assertEquals(new BtrfsUsage.PendingCleanup(3, 3 * 2916741120L),
+        assertEquals(new BtrfsUsage.PendingCleanup(3, 3 * 2916741120L, 2 * 53248 + 16384),
                 BtrfsUsage.parsePendingCleanup(QGROUP_UNDER_DELETION));
     }
 
