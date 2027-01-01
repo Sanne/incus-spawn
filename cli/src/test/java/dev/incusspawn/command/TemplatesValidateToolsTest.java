@@ -113,6 +113,79 @@ class TemplatesValidateToolsTest {
         }
     }
 
+    private static Path stored(String file, String yaml) throws Exception {
+        return Files.writeString(Files.createDirectories(ImageDef.userImagesDir()).resolve(file), yaml);
+    }
+
+    /** The build refuses two files of one name in a directory, so neither is valid (#3832). */
+    @Test
+    void aNameAnotherFileOfTheDirectoryDeclaresIsAnError() throws Exception {
+        var one = stored("x.yaml", template());
+        var copy = stored("x-copy.yaml", template());
+        // As a dotfiles checkout is: the file a person names is the one the directory links to
+        var linked = Files.createSymbolicLink(dir.resolve("linked.yaml"), one);
+        for (var target : List.of(one.toString(), copy.toString(), linked.toString(), "tpl-x")) {
+            var run = validateTarget(target);
+            assertEquals(1, run.exit(), target);
+            assertEquals(1, run.findings().size(), run.findings().toString());
+            for (var file : List.of(one, copy)) {
+                assertTrue(run.findings().getFirst().contains(file.toString()), run.findings().toString());
+            }
+        }
+        // A file no layer reads may take the name
+        assertEquals(new Run(0, List.of()), validate(template()));
+    }
+
+    /** Only the load sees a cycle: each file is a good template on its own (#3832). */
+    @Test
+    void aParentCycleIsAnError() throws Exception {
+        var a = stored("a.yaml", "name: tpl-a\nparent: tpl-b\n");
+        stored("b.yaml", "name: tpl-b\nparent: tpl-a\n");
+        var run = validateTarget(a.toString());
+        assertEquals(1, run.exit(), run.findings().toString());
+        assertTrue(run.findings().stream().anyMatch(f -> f.startsWith("error ") && f.contains("tpl-a") && f.contains("b.yaml")),
+                run.findings().toString());
+    }
+
+    /** A cycle is a fault apart from the text's own, so both are reported (#3832). */
+    @Test
+    void aParentCycleIsReportedBesideAnErrorOfTheText() throws Exception {
+        var a = stored("a.yaml", "name: tpl-a\nparent: tpl-b\nhost-resources:\n  - path: /x\n");
+        stored("b.yaml", "name: tpl-b\nparent: tpl-a\n");
+        var errors = validateTarget(a.toString()).findings().stream().filter(f -> f.startsWith("error ")).toList();
+        assertEquals(2, errors.size(), errors.toString());
+        assertTrue(errors.stream().anyMatch(f -> f.contains("no 'source'")), errors.toString());
+        assertTrue(errors.stream().anyMatch(f -> f.contains("parent cycle")), errors.toString());
+    }
+
+    /** A fault the check reports is not a warning of the load too; another file's still is (#3832). */
+    @Test
+    void theLoadWarnsOnlyOfOtherFiles() throws Exception {
+        var x = stored("x.yaml", template());
+        stored("x-copy.yaml", template());
+        var a = stored("a.yaml", "name: tpl-a\nparent: tpl-b\n");
+        stored("b.yaml", "name: tpl-b\nparent: tpl-a\n");
+        var conflict = "Name conflict";
+        var cycle = "parent cycle";
+        for (var target : List.of(x, a)) {
+            var cmd = new TemplatesCommand.Validate();
+            cmd.target = target.toString();
+            var out = RecordingOutput.during(() -> cmd.doExecute());
+            var warned = out.events(RecordingOutput.Kind.WARN_ASIDE).stream().map(RecordingOutput.Event::msg).toList();
+            assertEquals(target == a, warned.stream().anyMatch(w -> w.contains(conflict)), warned.toString());
+            assertEquals(target == x, warned.stream().anyMatch(w -> w.contains(cycle)), warned.toString());
+            assertEquals(1, out.events(RecordingOutput.Kind.ERROR).size(), out.events().toString());
+        }
+    }
+
+    /** What the check of the text already reports is not said again in the loader's words (#3832). */
+    @Test
+    void aFileTheLoaderRefusesForItsTextIsReportedOnce() throws Exception {
+        var run = validateTarget(stored("x.yaml", "name: tpl-x\nparent: tpl-minimal\npackages: [\n").toString());
+        assertEquals(1, run.exit());
+        assertEquals(1, run.findings().size(), run.findings().toString());
+    }
+
     @Test
     void anUnknownToolIsAWarningOnItsEntry() throws Exception {
         // Not an error: a template may be saved before its tools are defined; the build refuses it

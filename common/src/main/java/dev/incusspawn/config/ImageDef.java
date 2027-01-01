@@ -1245,16 +1245,18 @@ public class ImageDef extends DefinitionOrigin {
         try {
             pin = BaseImagePin.read(file);
         } catch (IOException e) {
-            warnings.accept(YamlErrors.friendly(name, e));
-            defs.parseFailed(file.toAbsolutePath().normalize());
+            var reason = YamlErrors.friendly(name, e);
+            warnings.accept(reason);
+            defs.parseFailed(file.toAbsolutePath().normalize(), null, reason);
             return;
         }
         pin.unknownKeyWarnings().forEach(w -> warnings.accept(name + ": " + w));
         var problem = pin.problem();
         if (problem != null) {
-            warnings.accept(name + ": " + problem + "; the base image pin is ignored, and isx build refuses until it is fixed"
-                    + " (or removed with 'isx update-base --latest')");
-            defs.parseFailed(file.toAbsolutePath().normalize());
+            var reason = name + ": " + problem + "; the base image pin is ignored, and isx build refuses until it is fixed"
+                    + " (or removed with 'isx update-base --latest')";
+            warnings.accept(reason);
+            defs.parseFailed(file.toAbsolutePath().normalize(), null, reason);
             return;
         }
         var def = defs.defs().get(BaseImagePin.TEMPLATE);
@@ -1291,8 +1293,9 @@ public class ImageDef extends DefinitionOrigin {
         for (var cycle : cycles) {
             var files = cycle.stream().map(defs::getSource).distinct()
                     .map(OutputFormat::oneLine).toList();
-            warnings.accept(cycleText(cycle) + " (" + String.join(", ", files) + ")" + LayeredDefinitions.REFUSED);
-            cycle.forEach(defs::refuse);
+            var reason = cycleText(cycle) + " (" + String.join(", ", files) + ")" + LayeredDefinitions.REFUSED;
+            warnings.accept(reason);
+            cycle.forEach(name -> defs.refuse(name, reason));
         }
     }
 
@@ -1348,15 +1351,18 @@ public class ImageDef extends DefinitionOrigin {
                     if (def == null) def = new ImageDef(); // a document of just `~`: no name either
                     def.setSource(source.toString());
                     def.setProjectRoot(projectRoot);
-                    if (validate(def, path.getFileName().toString(), warnings)) {
+                    var refused = refusal(def, path.getFileName().toString(), warnings);
+                    if (refused == null) {
                         defs.put(def.getName(), def, source);
                     } else {
                         // Like an unparsable file, it may have meant to replace a lower layer's.
-                        defs.parseFailed(source);
+                        warnings.accept(refused);
+                        defs.parseFailed(source, def.getName(), refused);
                     }
                 } catch (IOException e) {
-                    warnings.accept(YamlErrors.friendly(path.getFileName().toString(), e));
-                    defs.parseFailed(path.toAbsolutePath().normalize());
+                    var reason = YamlErrors.friendly(path.getFileName().toString(), e);
+                    warnings.accept(reason);
+                    defs.parseFailed(path.toAbsolutePath().normalize(), null, reason);
                 }
             }
         } catch (IOException e) {
@@ -1365,34 +1371,29 @@ public class ImageDef extends DefinitionOrigin {
         defs.endDirectory();
     }
 
-    /** False when {@code def} cannot be a template at all, which it has then warned about. */
-    private static boolean validate(ImageDef def, String source, Consumer<String> warnings) {
+    /** Why {@code def} cannot be a template at all, or null; {@code warnings} gets what does not refuse it. */
+    private static String refusal(ImageDef def, String source, Consumer<String> warnings) {
         var file = OutputFormat.oneLine(source);
         // First: a misspelled key may be why the definition is refused below ('nmae:').
         def.unknownKeyWarnings().forEach(w -> warnings.accept(file + ": " + w));
         if (def.getProjectRoot() != null && def.getCoordinator() != null) warnings.accept(file + ": " + PROJECT_LOCAL_COORDINATOR);
         if (def.getName() == null) {
-            warnings.accept(file + ": no 'name:'; it is skipped, and isx build refuses until it is fixed");
-            return false;
+            return file + ": no 'name:'" + LayeredDefinitions.REFUSED;
         }
         var invalidName = notAnInstanceName("template name", def.getName());
         if (invalidName == null && !def.isRoot()) invalidName = notAnInstanceName("parent", def.getParent());
         if (invalidName != null) {
-            warnings.accept(file + ": " + invalidName + LayeredDefinitions.REFUSED);
-            return false;
+            return file + ": " + invalidName + LayeredDefinitions.REFUSED;
         }
         for (var repo : def.getRepos()) {
             var problem = repoProblem(repo, def.getProjectRoot() != null);
-            if (problem != null) {
-                warnings.accept(file + ": " + problem + LayeredDefinitions.REFUSED);
-                return false;
-            }
+            if (problem != null) return file + ": " + problem + LayeredDefinitions.REFUSED;
         }
         if (def.getDefaultAction() != null && def.getDefaultAction().isBlank()) {
             warnings.accept(file + ": 'default-action' is blank; remove it or set a valid tool reference");
             def.setDefaultAction(null);
         }
-        return true;
+        return null;
     }
 
     /**
@@ -1491,7 +1492,7 @@ public class ImageDef extends DefinitionOrigin {
     /**
      * Built-in {@code images/*.yaml} templates, parsed and validated once at image-build time in
      * native binaries. Held in a nested class so every static field of {@link ImageDef} is
-     * initialized before {@link #validate} runs.
+     * initialized before {@link #refusal} runs.
      */
     private static final class Builtins {
         // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
@@ -1508,11 +1509,10 @@ public class ImageDef extends DefinitionOrigin {
                     throw new IllegalStateException("Built-in image resource missing: " + RESOURCE_DIR + filename);
                 }
                 def.setSource("built-in");
-                if (!validate(def, filename, msg -> {
+                var refused = refusal(def, filename, msg -> {
                     throw new IllegalStateException("Invalid built-in image " + filename + ": " + msg);
-                })) {
-                    throw new IllegalStateException("Built-in image refused: " + filename);
-                }
+                });
+                if (refused != null) throw new IllegalStateException("Built-in image refused: " + refused);
                 list.add(new Builtin(filename, def));
             }
             return List.copyOf(list);

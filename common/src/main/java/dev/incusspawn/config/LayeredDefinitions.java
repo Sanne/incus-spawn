@@ -51,6 +51,32 @@ public final class LayeredDefinitions<T> {
                     + " files in " + OutputFormat.oneLine(String.valueOf(files.get(0).getParent()))
                     + " — rename all but one or fix their 'name:'.";
         }
+
+        /** What is wrong and that isx build refuses for it, on one line: a check's finding on any of the files. */
+        public String refusal() {
+            return "Multiple " + kind + " files declare name '" + OutputFormat.oneLine(name) + "' in the same directory: "
+                    + String.join(", ", files.stream().map(f -> OutputFormat.oneLine(f.toString())).toList())
+                    + "; isx build refuses until only one of them has that name";
+        }
+    }
+
+    /**
+     * A file the load skipped: {@code name} is the one it declares, or null when that is not
+     * known; {@code reason} is the warning the loader gave. {@code amongFiles} says that the file's
+     * own text is not at fault, only how it goes with the others: a parent cycle.
+     */
+    public record LoadFailure(Path file, String name, String reason, boolean amongFiles) {
+        /** The name the file gives, else its file name without the extension, which is the convention. */
+        public String likelyName() {
+            if (name != null) return name;
+            var fileName = file.getFileName().toString();
+            return fileName.substring(0, fileName.lastIndexOf('.'));
+        }
+
+        /** Why the file did not load, and that the build refuses until it is fixed, on one line. */
+        public String refusal() {
+            return LayeredDefinitions.refusal(reason);
+        }
     }
 
     /** A later resolution layer replaced an earlier definition of the same name. */
@@ -63,7 +89,7 @@ public final class LayeredDefinitions<T> {
     private final Map<String, String> sources = new LinkedHashMap<>();
     private final List<NameConflict> conflicts = new ArrayList<>();
     private final List<LayerOverride> overrides = new ArrayList<>();
-    private final List<Path> parseFailures = new ArrayList<>();
+    private final List<LoadFailure> loadFailures = new ArrayList<>();
     // Files seen in the directory currently being scanned, keyed by declared name.
     private Map<String, List<Path>> currentDir;
 
@@ -135,13 +161,20 @@ public final class LayeredDefinitions<T> {
     /** What a warning about a definition refused at load ends with, for images and tools alike. */
     public static final String REFUSED = "; it is skipped, and isx build refuses until it is fixed";
 
+    /** {@code reason}, a loader's warning that it skipped a file, on one line that ends with {@link #REFUSED}. */
+    public static String refusal(String reason) {
+        var said = OutputFormat.oneLine(reason);
+        return said.endsWith(REFUSED) ? said : said + REFUSED;
+    }
+
     /**
      * Record a file that could not be parsed, or was refused once parsed. Its {@code name:} is
      * unknown or unusable, so it may have defined anything: a build target, one of its parents,
-     * or an override of a lower layer.
+     * or an override of a lower layer. {@code name} is the one it declares, if known, and
+     * {@code reason} the warning its loader gives.
      */
-    public void parseFailed(Path source) {
-        parseFailures.add(source);
+    public void parseFailed(Path source, String name, String reason) {
+        loadFailures.add(new LoadFailure(source, name, reason, false));
     }
 
     /**
@@ -149,11 +182,13 @@ public final class LayeredDefinitions<T> {
      * recorded as refused, so isx build refuses too; a built-in has no file to fix. Nor is it
      * reported as overriding anything any more.
      */
-    public void refuse(String name) {
+    public void refuse(String name, String reason) {
         defs.remove(name);
         overrides.removeIf(o -> o.name().equals(name));
         var source = sources.remove(name);
-        if (source != null && !"built-in".equals(source)) parseFailed(Path.of(source));
+        if (source != null && !"built-in".equals(source)) {
+            loadFailures.add(new LoadFailure(Path.of(source), name, reason, true));
+        }
     }
 
     /** Mutable resolved map (callers such as tool fallbacks add to it deliberately). */
@@ -168,7 +203,55 @@ public final class LayeredDefinitions<T> {
     public List<NameConflict> conflicts() { return List.copyOf(conflicts); }
 
     /** Immutable snapshot of files that failed to parse and were skipped. */
-    public List<Path> parseFailures() { return List.copyOf(parseFailures); }
+    public List<Path> parseFailures() { return loadFailures.stream().map(LoadFailure::file).toList(); }
+
+    /** The files {@link #parseFailures()} lists, each with why it was skipped. */
+    public List<LoadFailure> loadFailures() { return List.copyOf(loadFailures); }
+
+    /**
+     * Why {@code isx build} refuses because of {@code file}, one line each; empty when the load took
+     * it, or never read it. So a check of one file gives this load's answer, not one of its own
+     * (#3832). {@code hasOwnErrors} says that the check already found the file's text at fault: a
+     * fault the load found in that text is then left out, as the same one in other words.
+     */
+    public List<String> refusals(Path file, boolean hasOwnErrors) {
+        var refusals = new ArrayList<String>();
+        for (var conflict : conflicts) {
+            if (conflict.files().stream().anyMatch(f -> sameFile(f, file))) refusals.add(conflict.refusal());
+        }
+        for (var failure : loadFailures) {
+            if ((failure.amongFiles() || !hasOwnErrors) && sameFile(failure.file(), file)) refusals.add(failure.refusal());
+        }
+        // A directory that two layers name is read, and refused, twice
+        return refusals.stream().distinct().toList();
+    }
+
+    /**
+     * {@code warnings}, which this load gave, without those on why it refused one of {@code files}:
+     * for a check of these files, which reports that as an error ({@link #refusals}).
+     */
+    public List<String> warningsBesides(List<Path> files, List<String> warnings) {
+        var rest = new ArrayList<>(warnings);
+        // One each: a file of the same name in another directory may have the same warning
+        for (var file : files) {
+            for (var conflict : conflicts) {
+                if (conflict.files().stream().anyMatch(f -> sameFile(f, file))) rest.remove(conflict.shortMessage());
+            }
+            for (var failure : loadFailures) {
+                if (sameFile(failure.file(), file)) rest.remove(failure.reason());
+            }
+        }
+        return rest;
+    }
+
+    /** Whether the two paths lead to one file, through links too; false when either cannot be looked at. */
+    private static boolean sameFile(Path a, Path b) {
+        try {
+            return Files.isSameFile(a, b);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
 
     /**
      * Where the definition the kept {@code name} replaced from an earlier layer lives, or null if
@@ -190,12 +273,7 @@ public final class LayeredDefinitions<T> {
         if (known == null || "built-in".equals(known)) return false;
         if (source.toString().equals(known)) return true;
         // Ordinary overrides have another file name; only a repeat needs the file system asked
-        if (!source.getFileName().equals(Path.of(known).getFileName())) return false;
-        try {
-            return Files.isSameFile(source, Path.of(known));
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
+        return source.getFileName().equals(Path.of(known).getFileName()) && sameFile(source, Path.of(known));
     }
 
     /** Immutable snapshot of cross-layer overrides (read-only diagnostics). */

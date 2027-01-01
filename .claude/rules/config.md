@@ -132,7 +132,8 @@ Two files declaring the same `name:` *within a single directory* (usually a copy
 The TUI stays resilient (surfaces the conflict as a status warning but still lists templates).
 `isx doctor` reports both conflicts (warnings) and cross-layer overrides (informational -- this explains the "built image doesn't match the file I'm editing" confusion).
 Plain `ImageDef.loadAll()` still returns the resolved map (last-writer-wins) and emits a one-line conflict warning via its warnings consumer, so existing callers are unaffected.
-Files that fail to parse are recorded too (`LayeredDefinitions.parseFailures()`, `ToolDefLoader.parseFailures()`).
+Files that fail to parse are recorded too, with the reason (`LayeredDefinitions.parseFailures()` and `loadFailures()`, the same on `ToolDefLoader`).
+A loader that refuses a file records it with `parseFailed` or `refuse`, since `isx build` and both `validate` commands learn of it only there (`LayeredDefinitions.refusals`, #3832).
 So are image definitions refused at load because their `name:` or `parent:` is not a valid Incus instance name (`InstanceName`).
 So are image definitions on a parent cycle (#1443), found once every layer is loaded since an override can close one: one warning names the cycle and its files, and every template on it is dropped (`LayeredDefinitions.refuse`), so no chain walk (`ImageDef.ancestors`, `inheritTypes`) can loop.
 So are tool definitions refused at load because a credential namespace they name is not an identifier (`ToolDefValidator.invalidNamespace`).

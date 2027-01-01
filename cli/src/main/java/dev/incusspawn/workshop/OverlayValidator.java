@@ -1011,16 +1011,14 @@ public final class OverlayValidator {
                 + ", so isx build refuses this template on " + String.join(" and ", missing)));
     }
 
-    private static boolean consumeFailedFile(List<ToolDefLoader.LoadFailure> failures, String tool,
+    private static boolean consumeFailedFile(List<LayeredDefinitions.LoadFailure> failures, String tool,
                                              String field, List<TemplateFinding> findings) {
         var found = false;
         for (var it = failures.iterator(); it.hasNext(); ) {
             var failure = it.next();
             if (!failure.likelyName().equals(tool)) continue;
             it.remove();
-            var reason = OutputFormat.oneLine(failure.reason());
-            var msg = reason.endsWith(LayeredDefinitions.REFUSED) ? reason : reason + LayeredDefinitions.REFUSED;
-            findings.add(TemplateFinding.error(field, msg));
+            findings.add(TemplateFinding.error(field, failure.refusal()));
             found = true;
         }
         return found;

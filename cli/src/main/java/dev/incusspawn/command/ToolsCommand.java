@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.LayeredDefinitions;
 import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SchemaModeline;
@@ -615,7 +616,9 @@ public class ToolsCommand extends BaseCommand {
         protected CommandResult doExecute() throws Exception {
             var outputFormat = OutputFormat.parse(format);
             // Read now, not the process's cached tools, so a file just written counts
-            var loader = new ToolDefLoader(SpawnConfig.load().getSearchPaths());
+            var loader = new ToolDefLoader(SpawnConfig.load().getSearchPaths()).withoutReportingWarnings();
+            // The files checked, whose faults are reported as errors and not as the load's warnings too
+            List<Path> checked = List.of();
             var findings = new ArrayList<Finding>();
             String name = null;
             String path;
@@ -627,12 +630,15 @@ public class ToolsCommand extends BaseCommand {
             }
             if (file != null && Files.exists(file) && !Files.isDirectory(file)) {
                 path = file.toString();
+                checked = List.of(file);
                 name = checkFile(file, loader, findings);
+                addRefusals(file, loader, findings);
             } else {
                 var tool = loader.allToolSetups().get(target);
                 var failures = loader.loadFailures().stream()
                         .filter(f -> f.likelyName().equals(target)).toList();
                 if (tool == null && failures.isEmpty()) {
+                    TemplatesCommand.passOn(loader.warnings());
                     BuildOutput.error(format("No tool or file named '%s'.", TerminalText.line(target)),
                             literal("Run 'isx tools list' to see the tools."));
                     return CommandResult.valueOf(1);
@@ -641,6 +647,7 @@ public class ToolsCommand extends BaseCommand {
                     // Files of this name the loader skipped, every one, since the build refuses on each;
                     // the tool listed, if any, is another layer's
                     path = failures.getFirst().file().toString();
+                    checked = failures.stream().map(LayeredDefinitions.LoadFailure::file).toList();
                     for (var failure : failures) name = checkLoaded(failure.file(), loader, findings);
                 } else {
                     path = loader.getSource(target);
@@ -653,6 +660,7 @@ public class ToolsCommand extends BaseCommand {
                     // A tool in isx's own code has no definition to check
                 }
             }
+            TemplatesCommand.passOn(loader.warningsBesides(checked));
             return report(outputFormat, name, path, findings, literal("Tool is valid"));
         }
 
@@ -740,10 +748,25 @@ public class ToolsCommand extends BaseCommand {
 
         /**
          * {@link #checkFile} for a file {@code loader} found, confined as the loader confines it: a
-         * search path may be a project's {@code .incus-spawn/}, whose files are then trusted.
+         * search path may be a project's {@code .incus-spawn/}, whose files are then trusted. What
+         * the load refused the file for is added ({@link #addRefusals}).
          */
         private static String checkLoaded(Path file, ToolDefLoader loader, List<Finding> findings) {
-            return checkRead(file, () -> DefinitionFiles.readLoaded(file, ToolDefLoader.projectToolsDir()), loader, findings);
+            var own = new ArrayList<Finding>();
+            var name = checkRead(file, () -> DefinitionFiles.readLoaded(file, ToolDefLoader.projectToolsDir()), loader, own);
+            addRefusals(file, loader, own);
+            findings.addAll(own);
+            return name;
+        }
+
+        /**
+         * Adds why {@code isx build} refuses because of {@code file}, as {@code loader} loaded it, to
+         * what the check of the file's own text found (#3832). Only {@code validate} asks: a tool
+         * being written is checked on its text alone.
+         */
+        static void addRefusals(Path file, ToolDefLoader loader, List<Finding> findings) {
+            loader.refusals(file, findings.stream().anyMatch(Finding::error))
+                    .forEach(r -> findings.add(new Finding(true, r)));
         }
 
         private interface Read {

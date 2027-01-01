@@ -729,7 +729,7 @@ class WorkshopLaunchTest {
         var dir = Files.createDirectories(tmp.resolve("project/.incus-spawn/images"));
         var broken = Files.writeString(dir.resolve("proj.yaml"), "name: tpl-proj\npackages: [\n");
         var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
-        layers.parseFailed(broken);
+        layers.parseFailed(broken, null, "does not load");
 
         assertEquals(broken, WorkshopLaunch.projectFile(layers, dir, "tpl-proj"));
         assertNull(WorkshopLaunch.projectFile(layers, dir, "tpl-other"));
@@ -743,7 +743,7 @@ class WorkshopLaunchTest {
         var outside = Files.writeString(tmp.resolve("outside.yaml"), "name: tpl-outside\n");
         var link = Files.createSymbolicLink(dir.resolve("tpl-link.yaml"), outside);
         var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
-        layers.parseFailed(link);
+        layers.parseFailed(link, null, "does not load");
 
         assertNull(WorkshopLaunch.projectFile(layers, dir, "tpl-outside"));
         assertEquals(link, WorkshopLaunch.projectFile(layers, dir, "tpl-link"));
@@ -756,7 +756,7 @@ class WorkshopLaunchTest {
         var fifo = dir.resolve("tpl-hang.yaml");
         Subprocess.probe(List.of("mkfifo", fifo.toString())).run().orThrow(IllegalStateException::new);
         var layers = new dev.incusspawn.config.LayeredDefinitions<ImageDef>("image");
-        layers.parseFailed(fifo);
+        layers.parseFailed(fifo, null, "does not load");
 
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             assertEquals(fifo, WorkshopLaunch.projectFile(layers, dir, "tpl-hang"));
