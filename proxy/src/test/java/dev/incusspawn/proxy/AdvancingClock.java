@@ -7,6 +7,7 @@ import io.vertx.core.Vertx;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -113,10 +114,14 @@ final class AdvancingClock implements ProxyClock {
      * Moves time forward by {@code by}, and fires every timer then due, earliest first.
      * A timer the code cancelled, or that fired already, is not fired again: Vert.x's
      * {@code cancelTimer} answers whether it was still pending.
+     * Returns once those timers' handlers have run (#3947): a handler still running when the next
+     * advance came could read the time before it and set its next timer after it, late by that whole
+     * advance. Called on a Vert.x context it does not wait, since a handler may need that same thread.
      */
     void advance(Duration by) {
         offsetNanos.addAndGet(by.toNanos());
         var now = nanoTime();
+        var fired = new ArrayList<CompletableFuture<Void>>();
         pending.entrySet().stream()
                 .filter(e -> e.getValue().dueNanos() - now <= 0)
                 .sorted(Comparator.comparingLong(e -> e.getValue().dueNanos()))
@@ -125,9 +130,19 @@ final class AdvancingClock implements ProxyClock {
                     var id = e.getKey();
                     var timer = e.getValue();
                     if (pending.remove(id, timer) && timer.vertx().cancelTimer(id)) {
-                        timer.context().runOnContext(v -> timer.handler().handle(id));
+                        var ran = new CompletableFuture<Void>();
+                        fired.add(ran);
+                        timer.context().runOnContext(v -> {
+                            try {
+                                timer.handler().handle(id);
+                            } finally {
+                                ran.complete(null);
+                            }
+                        });
                     }
                 });
+        if (Vertx.currentContext() != null) return;
+        CompletableFuture.allOf(fired.toArray(CompletableFuture[]::new)).orTimeout(10, TimeUnit.SECONDS).join();
     }
 
     /** Whether {@code timer} asked for {@code delay}, or up to a second less, as a wait counted from an earlier start does. */
