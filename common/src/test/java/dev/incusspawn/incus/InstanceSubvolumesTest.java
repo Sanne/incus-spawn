@@ -74,6 +74,21 @@ class InstanceSubvolumesTest {
     }
 
     @Test
+    void aSnapshotOfAGuestRunningItsOwnIncusDoesNotReportItsInstances() {
+        // A loop-backed pool: no storage-pools directory above the snapshot tells it from the guest's own pool
+        var nested = "containers-snapshots/tpl-isx/snap0/rootfs/var/lib/incus/storage-pools/cow/";
+        var listing = """
+                ID 328 gen 90 top level 5 path containers/tpl-isx
+                ID 329 gen 91 top level 5 path containers-snapshots/tpl-isx/snap0
+                ID 500 gen 91 top level 329 path %1$scontainers/inner
+                ID 501 gen 91 top level 329 path %1$scustom/default_dnf-cache
+                """.formatted(nested);
+        assertEquals(Set.of(ct("tpl-isx")), InstanceSubvolumes.parse(listing, "cow"));
+        assertEquals(List.of("tpl-isx", "tpl-isx/snap0"),
+                InstanceSubvolumes.parsePoolEntries(listing, "cow").stream().map(InstanceSubvolumes.RawEntry::name).toList());
+    }
+
+    @Test
     void comparesDiskWithRecords() {
         var onDisk = Set.of(ct("tpl-minimal"), ct("dev-1"), ct("proj_web"), ct("tpl-isx"));
         var volumes = Set.of(ct("dev-1"), ct("proj_web"), ct("tpl-isx-rebuilding"));
