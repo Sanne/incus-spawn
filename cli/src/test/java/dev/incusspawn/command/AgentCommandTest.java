@@ -77,6 +77,17 @@ class AgentCommandTest {
     }
 
     @Test
+    void aWarningPutsNothingOnStdout() throws Exception {
+        IsolatedHome.seed("preferred-agent: nope\n");
+        var command = new AgentCommand();
+        command.fields = "agent";
+        command.format = "plain";
+        var run = StdoutAndStderr.of(() -> command.run(ToolDefLoader.CDI_TOOLS, List::of));
+        assertEquals(AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().map(a -> a.name()).toList(), run.stdout().lines().toList());
+        assertTrue(run.stderr().contains("'nope'") && run.stderr().contains("isx agent none"), run.stderr());
+    }
+
+    @Test
     void fieldsAreForTheList() {
         var command = new AgentCommand();
         command.agent = "claude";

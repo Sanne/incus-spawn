@@ -129,7 +129,7 @@ public class WorkshopCommand extends BaseCommand {
             try {
                 return RuntimeServices.incus().listJsonConfig();
             } catch (RuntimeException e) {
-                BuildOutput.warn(format("Incus did not say which workshop instances exist: %s", TerminalText.lines(failure(e))));
+                BuildOutput.warnAside(format("Incus did not say which workshop instances exist: %s", TerminalText.lines(failure(e))));
                 return null;
             }
         }

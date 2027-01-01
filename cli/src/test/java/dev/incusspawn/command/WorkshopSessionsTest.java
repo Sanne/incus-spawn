@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
@@ -319,6 +320,21 @@ class WorkshopSessionsTest {
         command.fields = "session,proposals";
         command.format = "plain";
         assertEquals(List.of(KEPT + "\t1"), RecordingOutput.during(command::doExecute).resultLines());
+    }
+
+    /** No Incus answers a test, and one session's file is broken: both are said on stderr alone. */
+    @Test
+    void aWarningPutsNothingOnStdout() throws Exception {
+        store = new StagingStore();
+        session(KEPT, false);
+        session(GONE, false);
+        Files.writeString(Environment.stagingDir().resolve(GONE).resolve("manifest.json"), "{");
+        var command = new WorkshopCommand.ListSub();
+        command.fields = "session,state";
+        command.format = "plain";
+        var run = StdoutAndStderr.of(command::doExecute);
+        assertEquals(KEPT + "\tunknown\n", run.stdout());
+        assertTrue(run.stderr().contains("Incus did not say") && run.stderr().contains("could not be read"), run.stderr());
     }
 
     /** An instance given the name since is another session's: the first one's is gone. */

@@ -80,7 +80,7 @@ final class WorkshopSessions {
             try {
                 manifest = store.load(id).orElse(null);
             } catch (IOException | RuntimeException e) {
-                BuildOutput.warn(format("Workshop session %s could not be read: %s", line(StagingStore.shortId(id)),
+                BuildOutput.warnAside(format("Workshop session %s could not be read: %s", line(StagingStore.shortId(id)),
                         TerminalText.lines(WorkshopReview.messageOf(e))));
                 continue;
             }
