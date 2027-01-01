@@ -29,7 +29,8 @@
 #   INCUS_SOCKET, AGENT_SOCKET  default to isx's own on a Mac; no agent is timed when its socket is missing
 #   ISX           the isx to time (default isx; empty to leave isx out)
 #
-# It deletes the containers it made (isx-overload-*).
+# It deletes the containers it made (isx-overload-*). When it is killed before it can, they stay, but
+# their processes end by themselves (LOAD_LIMIT below).
 
 set -euo pipefail
 
@@ -47,6 +48,13 @@ LARGE=3
 SMALL_MB=38
 WRITERS="${WRITERS:-0}"
 SAMPLE_EVERY="${SAMPLE_EVERY:-10}"
+FILL_LIMIT=600
+REQUEST_LIMIT=300
+# Seconds after which each process of the overload ends by itself, since nothing else stops them when
+# this script is killed (#3939). It covers the whole run: filling the memory, the timed window with a
+# last request that began just before its end, and half an hour for the isx commands, which took up to
+# about six minutes together (docs/dev/PERFORMANCE-NOTES.md).
+LOAD_LIMIT=$((FILL_LIMIT + RUN + REQUEST_LIMIT + 1800))
 WORK=$(mktemp -d)
 
 for c in $HOGS $NEW; do
@@ -81,8 +89,8 @@ sample() {
     began=$(now)
     if "$@" < /dev/null > /dev/null 2>&1; then echo $(($(now) - began)) >> "$out"; else echo failed >> "$out"; fi
 }
-listing() { curl -fsS --max-time 300 --unix-socket "$INCUS_SOCKET" 'http://incus/1.0/instances?recursion=2'; }
-ping_agent() { [ "$("$HERE/../appliance/agent-call.pl" "$AGENT" ping 300)" = ok ]; }
+listing() { curl -fsS --max-time "$REQUEST_LIMIT" --unix-socket "$INCUS_SOCKET" 'http://incus/1.0/instances?recursion=2'; }
+ping_agent() { [ "$("$HERE/../appliance/agent-call.pl" "$AGENT" ping "$REQUEST_LIMIT")" = ok ]; }
 
 # Samples both every $2 seconds, side by side so that neither waits for the other, for $1 seconds.
 watch_for() {
@@ -139,24 +147,24 @@ watch_for 5 0.5
 report "at rest"
 
 # Runs in the guest, in one session per container, since each session takes memory in Incus itself.
-# A process fills an array with blocks of 256 KB, then reads and rewrites random ones for good; 2 MB
-# are left for bash itself (measured: with blocks of 1 MB it took 6). The session prints "full" for
-# each process that filled its array, and "ended" for each that ended, which only a kill makes them
-# do, each with its PID (wait -p needs bash 5.1). The writers write random bytes, since the pool
-# compresses zeros to almost nothing.
+# A process fills an array with blocks of 256 KB, then reads and rewrites random ones until the limit;
+# 2 MB are left for bash itself (measured: with blocks of 1 MB it took 6). The session prints "full"
+# for each process that filled its array, and "ended" for each that ended, which before the limit only
+# a kill makes them do, each with its PID (wait -p needs bash 5.1). The writers write random bytes,
+# since the pool compresses zeros to almost nothing.
 # shellcheck disable=SC2016 # expanded by the guest's bash
 HOG='
 export LC_ALL=C
-large=$1 large_mb=$2 small=$3 small_mb=$4 writers=$5
+large=$1 large_mb=$2 small=$3 small_mb=$4 writers=$5 limit=$6
 printf -v block "%262138s" x
 hold() {
     local n=$(($1 > 2 ? ($1 - 2) * 4 : 1)) i k
     local -a a
     for ((i = 0; i < n; i++)); do a[i]=$block$i; done
     echo "full $BASHPID"
-    while :; do k=$((RANDOM % n)); a[k]=${a[k]:1}y; done
+    while ((SECONDS < limit)); do k=$((RANDOM % n)); a[k]=${a[k]:1}y; done
 }
-write() { while :; do dd if=/dev/urandom of="/var/tmp/isx-overload-$1" bs=1M count=64 conv=fsync 2> /dev/null || sleep 1; done; }
+write() { while ((SECONDS < limit)); do dd if=/dev/urandom of="/var/tmp/isx-overload-$1" bs=1M count=64 conv=fsync 2> /dev/null || sleep 1; done; }
 for ((j = 0; j < large; j++)); do hold "$large_mb" & done
 for ((j = 0; j < small; j++)); do hold "$small_mb" & done
 for ((j = 0; j < writers; j++)); do write "$j" & echo "writer $!"; done
@@ -165,7 +173,7 @@ for ((j = 0; j < large + small + writers; j++)); do wait -n -p pid; echo "ended 
 SESSIONS=""
 for c in $HOGS; do
     : > "$WORK/load-$c"
-    incus exec "$c" -- bash -c "$HOG" hog $LARGE $LARGE_MB $SMALL $SMALL_MB "$WRITERS" < /dev/null > "$WORK/load-$c" 2> "$WORK/errors-$c" &
+    incus exec "$c" -- bash -c "$HOG" hog $LARGE $LARGE_MB $SMALL $SMALL_MB "$WRITERS" "$LOAD_LIMIT" < /dev/null > "$WORK/load-$c" 2> "$WORK/errors-$c" &
     SESSIONS="$SESSIONS $c:$!"
 done
 # Until every process holds its memory there is no overload to time.
@@ -180,8 +188,8 @@ HOLDERS=$((2 * (LARGE + SMALL)))
 began=$(date +%s)
 while [ "$(settled)" -lt "$HOLDERS" ]; do
     for s in $SESSIONS; do kill -0 "${s#*:}" 2> /dev/null || break 2; done
-    if [ $(($(date +%s) - began)) -ge 600 ]; then
-        echo "WARNING: only $(count full) of $HOLDERS processes hold their memory after 600 s, so the figures below are not of a full overload" >&2
+    if [ $(($(date +%s) - began)) -ge "$FILL_LIMIT" ]; then
+        echo "WARNING: only $(count full) of $HOLDERS processes hold their memory after $FILL_LIMIT s, so the figures below are not of a full overload" >&2
         break
     fi
     sleep 1
@@ -203,4 +211,7 @@ if [ -n "$ISX" ]; then
     timed "$ISX" stop isx-overload-a
     # The way out that a failed stop names, while the overload still runs (#3902).
     if grep -q failed "$WORK/one"; then timed "$ISX" stop --force isx-overload-a; fi
+    if [ $(($(date +%s) - began)) -ge "$LOAD_LIMIT" ]; then
+        echo "WARNING: the overload ended by itself after $LOAD_LIMIT s, before the last isx command did, so the isx times above are not all of an overloaded VM" >&2
+    fi
 fi
