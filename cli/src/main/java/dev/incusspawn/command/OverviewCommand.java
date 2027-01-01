@@ -218,7 +218,7 @@ public class OverviewCommand extends BaseCommand {
                 Thread.currentThread().interrupt();
                 return new Reading(log, work, Map.of());
             } catch (java.util.concurrent.ExecutionException e) {
-                failed.accept("Could not ask GitHub whether pull requests were merged: " + e.getCause().getMessage());
+                failed.accept("Could not ask GitHub whether pull requests were merged: " + failure(e.getCause()));
                 return new Reading(log, work, Map.of());
             }
         }
