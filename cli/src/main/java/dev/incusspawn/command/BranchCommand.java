@@ -320,7 +320,7 @@ public class BranchCommand extends BaseCommand {
             SshKeyManager.ensureKeyPairExists();
             return true;
         } catch (RuntimeException e) {
-            BuildOutput.warn(format("isx could not make its SSH key, so the ssh_ fields are null: %s", lines(e.getMessage())));
+            BuildOutput.warnAside(format("isx could not make its SSH key, so the ssh_ fields are null: %s", lines(e.getMessage())));
             return false;
         }
     }
