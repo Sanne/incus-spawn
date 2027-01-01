@@ -6,10 +6,10 @@ mask_services: [tmp.mount]
 image: fedora-45-base
 image_url: https://github.com/Sanne/incus-spawn-images/releases/download/{tag}/fedora-45-{arch}.tar.xz
 vm_image_url: https://github.com/Sanne/incus-spawn-images/releases/download/{tag}/fedora-45-{arch}-vm-direct.tar.xz
-image_tag: fedora-45-20261221
+image_tag: fedora-45-20270101
 image_sha256:
-  x86_64: 12c1b9d268551b7c5af34c19f18dab5e1fca8e4e2a274e47aaa2b615e5fe2ec2
-  aarch64: 8747db433e949e5b441bdb0534ce478a0a418040d9c1bd5f4b40b9beadb615e7
+  x86_64: a4cf5e7bd44672ce40b0fa56c62ca0ed074c3af7f5667ffcfab318f909841420
+  aarch64: a04459c2135d917074258b6f777a851f698f72d7c605f134e93b80b481eeb882
 vm_image_sha256:
-  x86_64: 52dd99fdccc32b21ee382e4358300a8028e141d9ed722df055199d12a6328d1c
-  aarch64: 0619762ab3caf224d1a9c6442cf7a28d8e0406c2b02de0cdebf37b3bae7be257
+  x86_64: 5f1bc6a98d4d1f5915e1a72c3a0f4c047917fa14ff759985e6e1afd84040ac67
+  aarch64: 47f1507511ad0598340199584e766ba16db630313fc5b6e8e4ea7a082b21c859
