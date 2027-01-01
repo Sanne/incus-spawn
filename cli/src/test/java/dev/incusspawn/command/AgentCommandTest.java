@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,7 +21,7 @@ class AgentCommandTest {
         var command = new AgentCommand();
         command.agent = agent;
         int[] code = new int[1];
-        RecordingOutput.during(() -> code[0] = command.run(ToolDefLoader.CDI_TOOLS, List.of()));
+        RecordingOutput.during(() -> code[0] = command.run(ToolDefLoader.CDI_TOOLS, List::of));
         return code[0];
     }
 
@@ -45,7 +46,7 @@ class AgentCommandTest {
         java.nio.file.Files.createDirectories(file.getParent());
         var broken = "claude: [unclosed\n";
         java.nio.file.Files.writeString(file, broken);
-        assertThrows(IllegalStateException.class, () -> new AgentCommand() {{ agent = "codex"; }}.run(ToolDefLoader.CDI_TOOLS, List.of()));
+        assertThrows(IllegalStateException.class, () -> new AgentCommand() {{ agent = "codex"; }}.run(ToolDefLoader.CDI_TOOLS, List::of));
         assertEquals(broken, java.nio.file.Files.readString(file));
     }
 
@@ -60,10 +61,27 @@ class AgentCommandTest {
     void theListSaysWhatIsPreferredAndWhatTheHostHas() {
         var found = new HostAgentProbe.HostAgent("claude", true, HostAgentProbe.Kind.SUBSCRIPTION, null, null, null, null, "~/.claude.json");
         var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
-        var record = AgentCommand.record(claude, "claude", List.of(found));
-        assertEquals("claude", record.get("agent"));
-        assertEquals("Claude Code", record.get("title"));
-        assertEquals(true, record.get("preferred"));
-        assertEquals("signed in with a subscription (~/.claude.json)", record.get("on_host"));
+        var records = AgentCommand.SCHEMA.select(OutputFormat.JSON, null)
+                .records(List.of(new AgentCommand.Row(claude, "claude", List.of(found))));
+        assertEquals("{agent=claude, title=Claude Code, preferred=true, on_host=signed in with a subscription (~/.claude.json)}",
+                records.getFirst().toString(), "the fields scripts read, in order");
+    }
+
+    @Test
+    void theHostIsReadOnlyForAListThatShowsIt() {
+        var command = new AgentCommand();
+        command.fields = "agent,title";
+        command.format = "plain";
+        var output = RecordingOutput.during(() -> command.run(ToolDefLoader.CDI_TOOLS, () -> fail("no field shows the host")));
+        assertTrue(output.resultLines().contains("claude\tClaude Code"), output.resultLines().toString());
+    }
+
+    @Test
+    void fieldsAreForTheList() {
+        var command = new AgentCommand();
+        command.agent = "claude";
+        command.fields = "agent";
+        assertThrows(IllegalArgumentException.class, () -> command.run(ToolDefLoader.CDI_TOOLS, List::of));
+        assertNull(SpawnConfig.load().getPreferredAgent());
     }
 }

@@ -290,7 +290,7 @@ class WorkshopSessionsTest {
         stage(GONE);
         openElsewhere(OPEN);
 
-        var records = WorkshopSessions.records(WorkshopSessions.list(store, listing()));
+        var records = WorkshopSessions.SCHEMA.select(OutputFormat.JSON, null).records(WorkshopSessions.list(store, listing()));
 
         assertEquals(List.of("session", "instance", "state", "instance_status", "proposals", "read_requests", "created", "updated"),
                 List.copyOf(records.getFirst().keySet()));
@@ -303,6 +303,22 @@ class WorkshopSessionsTest {
         var out = new ByteArrayOutputStream();
         OutputFormat.JSON.print(new PrintStream(out, true, StandardCharsets.UTF_8), records);
         assertTrue(out.toString(StandardCharsets.UTF_8).contains("\"session\" : \"" + KEPT + "\""), out.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aListOfWhatTheHostKnowsDoesNotAskIncus() throws Exception {
+        store = new StagingStore();
+        session(KEPT, false);
+        stage(KEPT);
+        var command = new WorkshopCommand.ListSub() {
+            @Override
+            JqValue listing() {
+                return fail("no printed field comes from Incus");
+            }
+        };
+        command.fields = "session,proposals";
+        command.format = "plain";
+        assertEquals(List.of(KEPT + "\t1"), RecordingOutput.during(command::doExecute).resultLines());
     }
 
     /** An instance given the name since is another session's: the first one's is gone. */
