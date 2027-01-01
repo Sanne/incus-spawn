@@ -713,6 +713,31 @@ It gives up an exact limit while the archive unpacks: what `tar` writes between 
 It also refuses a legitimate tool above a limit.
 Such a tool downloads and unpacks its archive in a `run` step, inside the instance, which works in a container and in a VM alike.
 
+## A desktop over the terminal
+
+The optional `wldk` tool uses the shell's existing terminal stream for both Kitty graphics and input.
+Unlike `--gui`, it needs no device or socket from the host, so a branch can run it airgapped.
+The upstream project ships no release binaries yet.
+Cargo builds a fixed revision with its lockfile as the instance user, not root.
+The upstream watch does not track this commit.
+Until upstream publishes releases, update the revision by hand after checking the new lockfile and testing both kinds of window in an airgapped branch.
+The tool uses two DNF transactions without weak dependencies so it does not pull in optional drivers or change how other tools install packages.
+It installs the desktop first, then compares installed package names and architectures before and after adding the compiler tools.
+Ignoring versions keeps upgrades to existing packages out of the removal list.
+After discarding the private Cargo cache, it asks RPM to erase only the additions in one dependency-checked transaction.
+DNF removal could also take packages from the parent template.
+
+wldk presents one virtual monitor.
+Nesting labwc on that monitor gives dialogs and other windows a window manager, and Xwayland runs beside native Wayland clients.
+The pixman renderer works without a GPU.
+`wldk env` names the outer monitor, so a second shell using that display would bypass the window manager.
+The branch must not have a host Wayland profile because the shell in foot would restore the host display.
+The private D-Bus session starts before labwc, so its activation environment must switch to the inner displays before the first application starts.
+The session bus also needs labwc’s desktop name so the portal can select its backend.
+The labwc startup script records the inner displays, session bus address, session type and desktop name in the private session directory.
+The last two let applications such as Chromium choose Wayland from a second shell just as they would inside foot.
+The launcher reads them as data and passes the command and its arguments directly to `exec`.
+
 ## YAML tools vs a full plugin system (Packer, Ansible, etc.)
 We evaluated Packer (null builder + shell provisioner) and Ansible but rejected both.
 Packer's null builder is just indirection over what Java already does, and Ansible adds a Python dependency and playbook complexity for what amounts to "install some packages and run some scripts."

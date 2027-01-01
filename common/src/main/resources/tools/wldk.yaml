@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: wldk
+description: Wayland and X11 desktop in a terminal that supports Kitty graphics
+
+run:
+  - |
+    set -euo pipefail
+    dnf install -y --setopt=install_weak_deps=False \
+      labwc dbus-daemon dbus-tools foot dejavu-sans-mono-fonts \
+      xorg-x11-server-Xwayland xkbcomp xkeyboard-config
+
+    # Keep everything the template and the desktop already had, even across upgrades.
+    export LC_ALL=C
+    state=$(mktemp -d)
+    trap 'rm -rf "$state"' EXIT
+    installed() { rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u; }
+    installed > "$state/before"
+    dnf install -y --setopt=install_weak_deps=False \
+      cargo gcc pkgconf-pkg-config libxkbcommon-devel pixman-devel
+    installed > "$state/after"
+    comm -13 "$state/before" "$state/after" > "$state/added"
+
+    runuser -u agentuser -- bash -e <<'BUILD'
+    cd "$HOME"
+    CARGO_HOME=$(mktemp -d)
+    export CARGO_HOME
+    trap 'rm -rf "$CARGO_HOME"' EXIT
+    cargo install --locked --root "$HOME/.local" --jobs 4 --git https://github.com/lebr0nli/wldk \
+      --rev eb4baf09cf8612e76da1a87c31843a29b2480872 wldk
+    BUILD
+
+    # One checked transaction: unlike dnf remove, rpm cannot pull in other removals.
+    set --
+    while IFS= read -r package; do set -- "$@" "$package"; done < "$state/added"
+    if (( $# )); then rpm -e -- "$@"; fi
+
+files:
+  - path: /usr/local/bin/wldk-desktop
+    mode: "755"
+    content: |
+      #!/bin/bash
+      set -eu
+      # A shell in foot would source this profile and send windows to the host.
+      if [[ -s /etc/profile.d/wayland.sh ]]; then
+          echo 'The host display is enabled. Use a branch made with --no-gui for wldk-desktop.' >&2
+          exit 1
+      fi
+      if [[ ${1:-} == --exec ]]; then
+          shift
+          if (( $# == 0 )); then
+              echo 'Usage: wldk-desktop --exec command [args...]' >&2
+              exit 2
+          fi
+          runtime=$(wldk env -s desktop)
+          runtime=${runtime%%$'\n'*}
+          export XDG_RUNTIME_DIR=${runtime#XDG_RUNTIME_DIR=}
+          # wldk reports the outer display. Applications need labwc's inner displays.
+          dir=$XDG_RUNTIME_DIR/wldk/desktop
+          if [[ ! -f $dir/labwc-env || $dir/labwc-env -ot $dir/pid ]]; then
+              echo 'The desktop is not ready. Wait for the terminal to open.' >&2
+              exit 1
+          fi
+          {
+              IFS= read -r WAYLAND_DISPLAY
+              IFS= read -r DISPLAY
+              IFS= read -r DBUS_SESSION_BUS_ADDRESS
+              IFS= read -r XDG_SESSION_TYPE
+              IFS= read -r XDG_CURRENT_DESKTOP
+          } < "$dir/labwc-env"
+          export WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+          export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+          exec -- "$@"
+      fi
+      exec wldk -s desktop "$@" -- env WLR_BACKENDS=wayland WLR_RENDERER=pixman \
+          dbus-run-session labwc -s /usr/local/lib/isx/wldk-start
+  - path: /usr/local/lib/isx/wldk-start
+    mode: "755"
+    content: |
+      #!/bin/bash
+      set -eu
+      dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP
+      dir=$XDG_RUNTIME_DIR/wldk/desktop
+      printf '%s\n' "$WAYLAND_DISPLAY" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" \
+        "$XDG_SESSION_TYPE" "$XDG_CURRENT_DESKTOP" > "$dir/labwc-env.tmp"
+      mv "$dir/labwc-env.tmp" "$dir/labwc-env"
+      exec foot
+
+verify: >-
+  command -v wldk-desktop && command -v labwc && command -v foot &&
+  command -v Xwayland && command -v dbus-run-session &&
+  command -v dbus-update-activation-environment && wldk --help >/dev/null
