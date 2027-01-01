@@ -448,6 +448,8 @@ In the proxy that clock is `ProxyClock`, held by `Upstream.clock` and read by th
 It gives a monotonic reading, the wall clock and the timers, since a backoff on the event loop is a timer.
 A test gives the proxy an `AdvancingClock` (proxy tests), which runs with the system clock until the test calls `advance`.
 That adds to every later monotonic reading and fires at once each timer then due, on the context that set it.
+Called from the test's own thread, it returns once their handlers have run, so the next `advance` does not fall between such a handler's read of the time and the timer it sets from it (#3947).
+Called on a Vert.x context, as `advancePastTimerWhile` does, it does not wait, since a handler may need that same thread.
 Its wall clock stays real, since the caches' confirmation times are file times that `VerifiedArtifactStore` compares with the real time.
 `advancePastTimer` first waits until the code has set a timer of the expected length, so the test advances only once the code is waiting.
 Where the code's state can still change by itself, `advancePastTimerWhile` moves the clock on the code's own event loop and only while that state holds, so the move never falls in a gap that lasts milliseconds in real time (#3918).
