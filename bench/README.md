@@ -739,6 +739,10 @@ WRITERS=100 bench/vm-overload.sh tpl-minimal       # a busy disk too: isx stop m
 SAMPLE_EVERY=0.5 bench/vm-overload.sh tpl-minimal  # more samples, but asking this often keeps Incus in memory
 ```
 
+It deletes its two containers, `isx-overload-a` and `isx-overload-b`, when it ends. If it is killed
+before it can, their load ends by itself about 45 minutes after it began (`LOAD_LIMIT` in the
+script); the containers stay until you delete them.
+
 ## The Mac's VM Out of Memory (`vm-thrash.sh`)
 
 Overloads the appliance VM's memory at several values of its thrash guard (`min_ttl_ms`, #3565,
