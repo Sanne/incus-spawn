@@ -118,7 +118,7 @@ public final class PullRequestStates {
                     }
                 } catch (IOException | RuntimeException e) {
                     // The message is the client's or GitHub's, which never holds the token sent
-                    failed.accept("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
+                    failed.accept("Could not ask GitHub whether pull requests were merged: " + BaseCommand.failure(e));
                 }
                 states.forEach((pull, state) -> {
                     if (state == State.MERGED) settled.mergeByHash(tokenHash, pull);

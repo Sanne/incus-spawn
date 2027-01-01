@@ -4753,7 +4753,7 @@ public class Tui {
                                 pullsAskedFor = asking;
                             }
                         } catch (RuntimeException e) {
-                            if (overviewReads.get() == read) warnOnce("github", "Could not ask GitHub whether pull requests were merged: " + e.getMessage());
+                            if (overviewReads.get() == read) warnOnce("github", "Could not ask GitHub whether pull requests were merged: " + BaseCommand.failure(e));
                         }
                     } finally {
                         if (later != null) joinQuietly(later);
