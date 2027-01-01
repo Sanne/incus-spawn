@@ -86,9 +86,12 @@ class TuiCharacterisationTest {
 
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
-    /** Minutes before now, as a creation stamp; half an hour from a unit boundary, so its age is stable. */
+    /** The one instant every stamp counts from: read per stamp, a parent made a second later looked rebuilt (#3945). */
+    private static final LocalDateTime NOW = LocalDateTime.now();
+
+    /** Minutes before {@link #NOW}, as a creation stamp; half an hour from a unit boundary, so its age is stable. */
     private static String ago(long minutes) {
-        return LocalDateTime.now().minusMinutes(minutes).format(STAMP);
+        return NOW.minusMinutes(minutes).format(STAMP);
     }
 
     private static ImageDef def(String name, String parent, String description) {
