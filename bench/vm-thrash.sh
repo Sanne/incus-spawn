@@ -21,7 +21,8 @@
 #   SECONDS_PER_RUN  how long each overload lasts (default 60)
 #   OVERCOMMIT       percent of the VM's RAM the two hold together (default 130)
 #
-# It puts the VM's own value back at the end, and deletes the containers it made (isx-thrash-*).
+# It puts the VM's own value back at the end, and deletes the containers it made (isx-thrash-*). When
+# it is killed before it can, neither happens, but the overload ends by itself (LOAD_LIMIT below).
 
 set -eu
 
@@ -32,6 +33,9 @@ shift
 RUN="${SECONDS_PER_RUN:-60}"
 OVERCOMMIT="${OVERCOMMIT:-130}"
 WORKERS=3
+# Seconds after which each process of an overload ends by itself, since nothing else stops them when
+# this script is killed: the run, and half an hour for a request to Incus that stalls past its end.
+LOAD_LIMIT=$((RUN + 1800))
 CTL=isx-thrash-ctl
 TICK=isx-thrash-tick
 HOGS="isx-thrash-a isx-thrash-b"
@@ -81,12 +85,13 @@ if [ $((EACH_MB * 2 * WORKERS)) -ge $((RAM_MB + SWAP_MB)) ]; then
 fi
 echo "VM with $RAM_MB MB of RAM; 2 containers x $WORKERS processes x $EACH_MB MB; $RUN s a run; min_ttl_ms was $OLD"
 
-# Fills an array to $EACH_MB (about 1 KB an element), then rewrites random elements for good.
+# Fills an array to $EACH_MB (about 1 KB an element), then rewrites random elements until the
+# limit (systime is in gawk, mawk and BusyBox awk).
 # exec, so that the process the kernel kills is awk and not a shell around it.
-HOG='exec awk -v n='$((EACH_MB * 1000))' "BEGIN {
-    srand(); s = sprintf(\"%900s\", \"x\")
+HOG='exec awk -v limit='$LOAD_LIMIT' -v n='$((EACH_MB * 1000))' "BEGIN {
+    end = systime() + limit; srand(); s = sprintf(\"%900s\", \"x\")
     for (i = 0; i < n; i++) a[i] = s i
-    while (1) { k = int(rand() * n); a[k] = substr(a[k], 2) \"y\" }
+    while (systime() < end) { k = int(rand() * n); a[k] = substr(a[k], 2) \"y\" }
 }"'
 counter() { guest $CTL "awk '/^oom_kill / {print \$2}' /proc/vmstat"; }
 # Microseconds in which every runnable task waited for memory, since boot.

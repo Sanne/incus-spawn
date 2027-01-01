@@ -755,7 +755,9 @@ docs/dev/PERFORMANCE-NOTES.md "The Mac's VM out of memory, under emulation", and
 
 **It stalls the VM, and the kernel may kill a process of any instance in it.** Run it on a Mac whose
 instances you can lose. It changes the guard with plain `incus`, through a privileged container, and
-puts it back at the end. The template it copies needs `awk`, which `tpl-minimal` lacks: build one
+puts it back at the end. If it is killed before it can, the guard keeps the value of that run and its
+containers stay, but their load ends by itself about half an hour after the run would have
+(`LOAD_LIMIT` in the script). The template it copies needs `awk`, which `tpl-minimal` lacks: build one
 with `gawk` in its packages, here `tpl-gawk`:
 
 ```shell
