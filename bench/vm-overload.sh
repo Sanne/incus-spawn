@@ -19,8 +19,9 @@
 #   HOLD_MB       what the two containers hold together (default 200% of the VM's RAM, or 90% of its
 #                 RAM and swap when that is less)
 #   WRITERS       processes in each container that also write and fsync 64 MB files in a loop, for a
-#                 busy disk too (default 0). Each needs 64 MB of the pool. With 100, isx stop
-#                 failed on every appliance measured, and isx branch took up to two minutes
+#                 busy disk too (default 0). Each needs 64 MB of the pool. With 100, a plain
+#                 isx stop mostly failed and isx branch took up to two minutes, on every
+#                 appliance measured
 #   SAMPLE_EVERY  seconds between two listings, and between two pings, under the overload (default
 #                 10). Frequent ones keep Incus's own memory from being swapped out, which hides most
 #                 of what an appliance's protection gives (docs/dev/PERFORMANCE-NOTES.md "The
