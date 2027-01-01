@@ -251,7 +251,11 @@ public class TemplatesCommand extends BaseCommand {
 
         /** The editor and where it asks to re-edit, which a test replaces. */
         Editor editor = TemplatesCommand::launchEditor;
-        Supplier<Prompts> reEdit = Prompts::terminal;
+        Supplier<Prompts> reEdit = TemplatesCommand::reEditPrompts;
+        /** Told of the template once it has no error: prints it, or for the TUI keeps it off the terminal. */
+        public OnValid onValid = sayValid(BuildOutput.terminal());
+        /** Whether this edit made a new override of a built-in, and left it valid. */
+        public boolean createdOverride;
 
         @Override
         public CommandResult doExecute() throws Exception {
@@ -304,7 +308,9 @@ public class TemplatesCommand extends BaseCommand {
                 editPath = Path.of(def.getSource());
             }
 
-            return editLoop(editPath, name, isBuiltinCopy, editor, reEdit) ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+            var valid = editLoop(editPath, name, isBuiltinCopy, editor, reEdit, onValid);
+            createdOverride = valid && isBuiltinCopy;
+            return valid ? CommandResult.SUCCESS : CommandResult.valueOf(1);
         }
 
         /** The name the file at {@code path} defines, or null when it cannot be read or names none. */
@@ -472,7 +478,7 @@ public class TemplatesCommand extends BaseCommand {
             if (outputFormat != OutputFormat.TABLE) {
                 printCheck(outputFormat, result.name(), target, valid, written, check, result.reach());
             } else {
-                reportCheck(check, result.reach(), BuildOutput.bound());
+                reportCheck(result.name(), check, result.reach(), BuildOutput.bound());
                 if (written) {
                     BuildOutput.step(format("Created %s", line(target)));
                     BuildOutput.note(format("Build it with 'isx build %s'", line(templateName)));
@@ -545,7 +551,7 @@ public class TemplatesCommand extends BaseCommand {
             if (outputFormat != OutputFormat.TABLE) {
                 printCheck(outputFormat, result.name(), location, valid, false, findings, result.reach());
             } else {
-                reportCheck(findings, result.reach(), BuildOutput.bound());
+                reportCheck(result.name(), findings, result.reach(), BuildOutput.bound());
             }
             return valid ? CommandResult.SUCCESS : CommandResult.valueOf(1);
         }
@@ -599,6 +605,12 @@ public class TemplatesCommand extends BaseCommand {
      * name: {@link #toolFindings} and {@link #credentialFindings}, over one read of the tools.
      */
     static List<TemplateFinding> hostFindings(ImageDefSource definition, Map<String, ImageDef> defs) {
+        var config = SpawnConfig.load();
+        return hostFindings(definition, defs, config, new ToolDefLoader(config.getSearchPaths()));
+    }
+
+    private static List<TemplateFinding> hostFindings(ImageDefSource definition, Map<String, ImageDef> defs,
+                                                      SpawnConfig config, ToolDefLoader tools) {
         ImageDef def;
         try {
             def = definition.read();
@@ -606,8 +618,6 @@ public class TemplatesCommand extends BaseCommand {
             // The check that came first read it, so this is a file changed in between
             return List.of(TemplateFinding.error(null, "Could not read the definition again: " + e.getMessage()));
         }
-        var config = SpawnConfig.load();
-        var tools = new ToolDefLoader(config.getSearchPaths());
         var findings = new ArrayList<TemplateFinding>();
         try {
             findings.addAll(toolFindings(def, tools, RuntimeServices.toolSetups()));
@@ -724,7 +734,11 @@ public class TemplatesCommand extends BaseCommand {
 
     /** Why a tool file did not load, and that the build refuses until it is fixed. */
     private static String refusal(ToolDefLoader.LoadFailure failure) {
-        var reason = OutputFormat.oneLine(failure.reason());
+        return refusal(failure.reason());
+    }
+
+    private static String refusal(String loaded) {
+        var reason = OutputFormat.oneLine(loaded);
         var refused = dev.incusspawn.config.LayeredDefinitions.REFUSED;
         return reason.endsWith(refused) ? reason : reason + refused;
     }
@@ -851,8 +865,9 @@ public class TemplatesCommand extends BaseCommand {
      * The check for a person: each finding as the editor reports it, then what the definition
      * reaches beyond its instance, which the person reviews.
      */
-    static boolean reportCheck(List<TemplateFinding> findings, List<TemplateReach> reach, Output out) {
-        var valid = reportFindings(findings, out);
+    static boolean reportCheck(String name, List<TemplateFinding> findings, List<TemplateReach> reach, Output out) {
+        var valid = reportFindings(findings, out,
+                warnings -> sayValid(name, warnings.stream().map(TemplateFinding::message).toList(), out));
         if (!reach.isEmpty()) {
             out.warn(literal("It reaches beyond its instance; review before building:"),
                     reach.stream().map(r -> format("%s: %s", line(r.field()), line(r.detail()))).toArray(TerminalText[]::new));
@@ -860,16 +875,40 @@ public class TemplatesCommand extends BaseCommand {
         return valid;
     }
 
-    /** Errors, then warnings, or that it is valid; whether it has no error. */
-    private static boolean reportFindings(List<TemplateFinding> findings, Output out) {
+    /**
+     * A warning about a template its edit left valid: {@code message} as said right after the edit,
+     * and {@code inLog} as said among warnings about other things, where it names what it is about.
+     */
+    public record ValidWarning(String message, String inLog) {}
+
+    /** Told of a template whose check found no error: its name, and the warnings found, often none. */
+    @FunctionalInterface
+    public interface OnValid {
+        void accept(String name, List<ValidWarning> warnings);
+    }
+
+    private static OnValid sayValid(Output out) {
+        return (name, warnings) -> sayValid(name, warnings.stream().map(ValidWarning::message).toList(), out);
+    }
+
+    /** Prints the warnings on {@code out}, or that the template is valid: by name, so the line makes sense away from its command. */
+    private static void sayValid(String name, List<String> warnings, Output out) {
+        warnings.forEach(w -> out.warn(line(w)));
+        if (warnings.isEmpty()) out.ok(format("%s is valid", line(name)));
+    }
+
+    /** Errors, then warnings, on {@code out}; with no error, {@code onValid} is told instead. Whether it has no error. */
+    private static boolean reportFindings(List<TemplateFinding> findings, Output out,
+                                          java.util.function.Consumer<List<TemplateFinding>> onValid) {
         var errors = findings.stream().filter(TemplateFinding::isError).toList();
         var warnings = findings.stream().filter(f -> !f.isError()).toList();
+        if (errors.isEmpty()) {
+            onValid.accept(warnings);
+            return true;
+        }
         errors.forEach(e -> out.error(TerminalText.lines(e.message())));
         warnings.forEach(w -> out.warn(line(w.message())));
-        if (errors.isEmpty() && warnings.isEmpty()) {
-            out.ok("Template is valid");
-        }
-        return errors.isEmpty();
+        return false;
     }
 
     /**
@@ -1028,29 +1067,78 @@ public class TemplatesCommand extends BaseCommand {
      * <p>
      * {@code loadWarnings} are what loading {@code defs} reported. Those about this file that the
      * report states again, such as an ignored key, are left to the report, so a key added in this
-     * edit is named once; every other one is passed on to {@link Warnings}. They are matched as
-     * text, on the {@code <file name>: } prefix {@code ImageDef} gives them: both sides take an
+     * edit is named once; every other one is passed on to {@link Warnings}, or for a file with an
+     * error shown on {@code out} when it is about that file. They are matched as text, on the {@code <file name>: } prefix {@code ImageDef} gives them: both sides take an
      * ignored key's warning from {@code ImageDef.unknownKeyWarnings()}.
      */
     static boolean validateAndReport(Path file, Map<String, ImageDef> defs, List<String> loadWarnings, Output out) {
+        return validateAndReport(file, defs, loadWarnings, out, sayValid(out));
+    }
+
+    /** The same, with {@code onValid} told of a template with no error, in place of {@code out}. */
+    private static boolean validateAndReport(Path file, Map<String, ImageDef> defs, List<String> loadWarnings, Output out,
+                                             OnValid onValid) {
         var result = TemplateValidator.validate(file, defs);
+        var findings = new ArrayList<>(result.findings());
+        var loaded = new ArrayList<>(loadWarnings);
+        if (!result.hasErrors()) {
+            var config = SpawnConfig.load();
+            var tools = new ToolDefLoader(config.getSearchPaths());
+            findings.addAll(hostFindings(() -> ImageDef.parseFile(file), defs, config, tools));
+            // With an error nothing reads them, and the tools may be what could not be loaded
+            if (findings.stream().noneMatch(TemplateFinding::isError)) loaded.addAll(tools.warnings());
+        }
+        // The host's tools may refuse a file its own check passed, and that is edited again too
+        var invalid = findings.stream().anyMatch(TemplateFinding::isError);
         var ownPrefix = OutputFormat.oneLine(file.getFileName().toString()) + ": ";
         for (var warning : loadWarnings) {
             var own = warning.startsWith(ownPrefix) ? warning.substring(ownPrefix.length()) : null;
-            // A refusal the loader warned about is the check's error too (a repo it skips the file for)
-            var reported = own != null && (result.warnings().contains(own)
-                    || own.endsWith(dev.incusspawn.config.LayeredDefinitions.REFUSED)
-                    && result.errors().contains(own.substring(0, own.length() - dev.incusspawn.config.LayeredDefinitions.REFUSED.length())));
-            if (!reported) Warnings.warn(TerminalText.lines(warning));
+            // The loader words a refusal its own way, such as a missing name, but the check has an
+            // error for each of them (ImageDef.repoProblem)
+            var refused = own != null && own.endsWith(dev.incusspawn.config.LayeredDefinitions.REFUSED) && result.hasErrors();
+            if (refused || result.findings().stream().anyMatch(f -> saysTheSame(warning, ownPrefix, f))) continue;
+            // Beside the errors, not in the TUI's log, which would keep it once the file is fixed
+            if (own != null && invalid) out.warn(TerminalText.lines(warning));
+            else Warnings.warn(TerminalText.lines(warning));
         }
-        var findings = new ArrayList<>(result.findings());
-        if (!result.hasErrors()) findings.addAll(hostFindings(() -> ImageDef.parseFile(file), defs));
-        return reportFindings(findings, out);
+        return reportFindings(findings, out, warnings -> onValid.accept(result.name(), warnings.stream()
+                .map(w -> new ValidWarning(w.message(), inLog(result.name(), w, ownPrefix, loaded))).toList()));
+    }
+
+    /**
+     * {@code warning} for a log: in the words of {@code loaded}, the loaders' warnings, when one says
+     * the same, since the TUI's next load logs those and a log merges only identical texts; else
+     * with the template's name before it, once.
+     */
+    private static String inLog(String name, TemplateFinding warning, String ownPrefix, List<String> loaded) {
+        var message = OutputFormat.oneLine(warning.message());
+        return loaded.stream().filter(l -> saysTheSame(l, ownPrefix, warning)).findFirst()
+                .orElse(message.startsWith(name + ": ") ? message : name + ": " + message);
+    }
+
+    /** Whether {@code loaded}, a loader's warning, is what {@code finding} says of the file {@code ownPrefix} names, or of a tool file. */
+    private static boolean saysTheSame(String loaded, String ownPrefix, TemplateFinding finding) {
+        var message = finding.message();
+        return loaded.equals(message) || loaded.equals(ownPrefix + message) || refusal(loaded).equals(message);
     }
 
     /** Edits {@code file} until it is valid or the user stops; whether it ended valid. */
-    public static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy) {
-        return editLoop(file, originalName, isBuiltinCopy, TemplatesCommand::launchEditor, Prompts::terminal);
+    static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy) {
+        return editLoop(file, originalName, isBuiltinCopy, TemplatesCommand::launchEditor, TemplatesCommand::reEditPrompts);
+    }
+
+    /**
+     * {@link #editLoop} for the TUI, which draws over the terminal once the file is valid:
+     * {@code onValid} is told of the template and its warnings, and the terminal gets nothing,
+     * since a line there would only be seen above the output of a later action.
+     */
+    public static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy, OnValid onValid) {
+        return editLoop(file, originalName, isBuiltinCopy, TemplatesCommand::launchEditor, TemplatesCommand::reEditPrompts, onValid);
+    }
+
+    /** The terminal to ask "Re-edit?" on, under the findings it is about, even when the TUI has bound its log. */
+    private static Prompts reEditPrompts() {
+        return Prompts.shownOn(BuildOutput.terminal(), Prompts.terminal());
     }
 
     /** How a pass of {@link #editLoop} edits the file: the user's editor, or a test's. */
@@ -1062,6 +1150,11 @@ public class TemplatesCommand extends BaseCommand {
     /** {@link #editLoop} with its editor and where it asks to re-edit, which a test supplies. */
     static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy, Editor editor,
                             java.util.function.Supplier<Prompts> reEdit) {
+        return editLoop(file, originalName, isBuiltinCopy, editor, reEdit, sayValid(BuildOutput.terminal()));
+    }
+
+    private static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy, Editor editor,
+                                    java.util.function.Supplier<Prompts> reEdit, OnValid onValid) {
         // What the built-in was copied as: only that is removed when editing stops, never an edit
         var copy = isBuiltinCopy ? readOrNull(file) : null;
         while (true) {
@@ -1086,7 +1179,7 @@ public class TemplatesCommand extends BaseCommand {
             var defs = ImageDef.loadAll(loadWarnings::add);
             // On the terminal alone: they are read at the re-edit prompt, and the TUI, which lends
             // the terminal to this loop, would keep every pass's findings, fixed ones included
-            boolean valid = validateAndReport(file, defs, loadWarnings, BuildOutput.terminal());
+            boolean valid = validateAndReport(file, defs, loadWarnings, BuildOutput.terminal(), onValid);
 
             if (valid && originalName != null) {
                 checkNameChange(file, originalName, isBuiltinCopy);

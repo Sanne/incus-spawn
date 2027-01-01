@@ -427,7 +427,7 @@ public class Tui {
         }
         returning = new Return(instance, rows, row, listed);
     }
-    private String returnToTemplate;
+    String returnToTemplate;
 
     private static final int PAGE_SIZE = 10;
 
@@ -941,6 +941,30 @@ public class Tui {
         else statusLine.fail(message);
     }
 
+    /**
+     * An edit left the template {@code name} valid: that row is selected on return, whatever the
+     * template was called before the edit, and {@code warnings} go to the warning log, in the
+     * loader's words where it has any, since the reload on return logs those too.
+     */
+    void endedValid(String name, List<TemplatesCommand.ValidWarning> warnings) {
+        returnToTemplate = name;
+        warnings.forEach(w -> drawing.warn(lines(w.inLog())));
+    }
+
+    /**
+     * Says that the edited template {@code name} is valid, unless the edit raised a warning, such as
+     * a missing credential or a changed name: the line is left free to announce that instead.
+     * An override the edit created is said either way; a warning is then announced after the next key.
+     */
+    void announceValidEdit(String name, boolean createdOverride) {
+        var override = " now overrides the built-in, and isx upgrades will not update it";
+        if (!warningLog.hasUnannounced()) {
+            sayOnReturn(true, name + " is valid" + (createdOverride ? "; it" + override : ""));
+        } else if (createdOverride) {
+            sayOnReturn(true, name + override);
+        }
+    }
+
     /** The TUI has closed: warnings nobody opened the dialog for must not vanish with it. */
     private void printUnreadWarnings() {
         for (var entry : warningLog.unreadEntries()) {
@@ -1079,13 +1103,15 @@ public class Tui {
                     }
                     case NEW_TEMPLATE -> {
                         returnToTemplate = pendingActionTarget.name();
-                        try {
+                        // What the edit reports goes to the warning log alone, as for EDIT_TEMPLATE
+                        try (var logged = BuildOutput.bind(drawing)) {
                             var parent = newTemplate.parent();
                             var dir = newTemplate.locationDir();
                             var targetPath = TemplatesCommand.createTemplateFile(pendingActionTarget.name(), parent, dir);
-                            var valid = TemplatesCommand.editLoop(targetPath, pendingActionTarget.name(), false);
+                            var valid = TemplatesCommand.editLoop(targetPath, pendingActionTarget.name(), false,
+                                    this::endedValid);
                             // Not valid when the file was left broken, or the editor never started
-                            sayOnReturn(valid, "Created template " + pendingActionTarget.name()
+                            sayOnReturn(valid, "Created template " + returnToTemplate
                                     + (valid ? "" : ", but its edit did not end with a valid file"));
                         } catch (Exception e) {
                             sayOnReturn(false, "Failed to create template: " + e.getMessage());
@@ -1093,12 +1119,20 @@ public class Tui {
                     }
                     case EDIT_TEMPLATE -> {
                         returnToTemplate = pendingActionTarget.name();
-                        try {
+                        // The TUI draws over the terminal as soon as the edit ends, so a warning printed there
+                        // would be seen only above a later action's output: they go to the log alone.
+                        // Only the findings a "Re-edit?" question is about are on the terminal.
+                        try (var logged = BuildOutput.bind(drawing)) {
                             var editCmd = new TemplatesCommand.Edit();
                             editCmd.name = pendingActionTarget.name();
+                            editCmd.onValid = this::endedValid;
                             // The edit loop ends invalid when the editor could not start or the file was left broken
                             if (editCmd.doExecute().getResultValue() != 0) {
                                 sayOnReturn(false, "Editing template " + pendingActionTarget.name() + " did not end with a valid file");
+                            } else {
+                                // Renamed in the editor, it overrides nothing, which a warning says
+                                announceValidEdit(returnToTemplate, editCmd.createdOverride
+                                        && returnToTemplate.equals(pendingActionTarget.name()));
                             }
                         } catch (Exception e) { sayOnReturn(false, "Failed to edit the template: " + e.getMessage()); }
                     }

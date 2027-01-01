@@ -81,6 +81,38 @@ class TemplatesEditReportTest {
     }
 
     @Test
+    void aFileThatDoesNotParseIsTheChecksErrorAndSaidOnce() throws Exception {
+        // In the TUI the load's warning went to the warning log too, which still showed it once the file was fixed
+        var images = Files.createDirectories(Environment.configDir().resolve("images"));
+        var file = Files.writeString(images.resolve("broken.yaml"), "name: [broken\nparent: tpl-minimal\n");
+        var loadWarnings = new ArrayList<String>();
+        var defs = ImageDef.loadAll(loadWarnings::add);
+        assertTrue(loadWarnings.stream().anyMatch(w -> w.startsWith("broken.yaml")), loadWarnings.toString());
+        var passedOn = new ArrayList<String>();
+        var report = new RecordingOutput();
+
+        try (var ignored = BuildOutput.bind(Output.diagnosticsTo(passedOn::add))) {
+            assertFalse(TemplatesCommand.validateAndReport(file, defs, loadWarnings, report));
+        }
+
+        assertEquals(1, report.events(RecordingOutput.Kind.ERROR).size());
+        assertFalse(passedOn.stream().anyMatch(w -> w.startsWith("broken.yaml")), passedOn.toString());
+    }
+
+    @Test
+    void theReEditQuestionIsShownWhileTheWarningLogIsBound() {
+        var terminal = new RecordingOutput();
+        var prompts = Prompts.shownOn(terminal, ScriptedPrompts.lines("maybe", "n"));
+
+        try (var ignored = BuildOutput.bind(Output.diagnosticsTo(w -> {}))) {
+            assertFalse(BaseCommand.askYesNo(prompts, "Re-edit?", true));
+        }
+
+        assertTrue(terminal.lines().stream().anyMatch(l -> l.contains("Re-edit? (Y/n)")), terminal.toString());
+        assertTrue(terminal.lines().stream().anyMatch(l -> l.contains("Please answer y or n.")), terminal.toString());
+    }
+
+    @Test
     void aMissingCredentialIsAWarningAfterAnEditToo() throws Exception {
         // #2163: the editor reports what --from and validate report, so a template made in the
         // editor says before its build that isx branch will refuse it

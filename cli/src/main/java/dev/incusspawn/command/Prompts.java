@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Headless;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalStreams;
 import dev.incusspawn.util.TerminalText;
 
@@ -197,6 +198,35 @@ public interface Prompts {
     default char[] askSecret(String question) {
         show(question);
         return readPassword();
+    }
+
+    /**
+     * These prompts with what they show on {@code out}, whatever output is bound: for a question
+     * asked while the bound one is a log, which would drop it. Null stays null.
+     */
+    static Prompts shownOn(Output out, Prompts prompts) {
+        if (prompts == null) return null;
+        return new Prompts() {
+            @Override
+            public void show(TerminalText question) {
+                out.prompt(question);
+            }
+
+            @Override
+            public void say(TerminalText line) {
+                out.step(line);
+            }
+
+            @Override
+            public String readLine() {
+                return prompts.readLine();
+            }
+
+            @Override
+            public char[] readPassword() {
+                return prompts.readPassword();
+            }
+        };
     }
 
     static Prompts of(Console console) {

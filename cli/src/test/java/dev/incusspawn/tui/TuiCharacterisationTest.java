@@ -233,6 +233,34 @@ class TuiCharacterisationTest {
         snapshot("main-templates", tui());
     }
 
+    /** What an edit warns of goes to the warning log, and "is valid" must not keep it off the status line. */
+    @Test
+    void aValidEditIsAnnouncedUnlessItRaisedAWarning() {
+        var tui = tui();
+        tui.endedValid("tpl-b", List.of(new dev.incusspawn.command.TemplatesCommand.ValidWarning("Unknown parent.", "tpl-b: Unknown parent.")));
+        assertEquals("tpl-b", tui.returnToTemplate, "the name in the file, which the edit may have changed");
+        assertEquals("tpl-b: Unknown parent.", tui.warningLog.entries().getLast().message());
+        tui.announceValidEdit("tpl-b", false);
+        assertNull(tui.statusMessage());
+        tui.warningLog.takeUnannounced();
+        tui.announceValidEdit("tpl-b", false);
+        assertEquals("tpl-b is valid", tui.statusMessage());
+    }
+
+    /** The edit's own notes are not on the terminal any more, so the line says it, even beside a warning. */
+    @Test
+    void anEditThatCreatedAnOverrideSaysSoBesideAWarningToo() {
+        var tui = tui();
+        tui.announceValidEdit("tpl-java", true);
+        assertEquals("tpl-java is valid; it now overrides the built-in, and isx upgrades will not update it", tui.statusMessage());
+
+        var warned = tui();
+        warned.endedValid("tpl-java", List.of(new dev.incusspawn.command.TemplatesCommand.ValidWarning("w", "tpl-java: w")));
+        warned.announceValidEdit("tpl-java", true);
+        assertEquals("tpl-java now overrides the built-in, and isx upgrades will not update it", warned.statusMessage());
+        assertTrue(warned.warningLog.hasUnannounced(), "announced once a key frees the line");
+    }
+
     @Test
     void mainScreenInstancesFocused() {
         var tui = tui();
