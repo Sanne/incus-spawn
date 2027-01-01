@@ -166,20 +166,6 @@ public class ToolDefLoader {
     // Stored definitions taken as fallbacks from a template a project's own definitions built.
     private final Set<String> projectFallbacks = java.util.Collections.synchronizedSet(new HashSet<>());
     private volatile List<String> warnings = List.of();
-    private volatile List<LoadFailure> loadFailures = List.of();
-
-    /**
-     * A tool file the loader skipped: {@code name} is the one it declares, or null when it
-     * declares none or does not parse; {@code reason} is the warning the loader gave.
-     */
-    public record LoadFailure(Path file, String name, String reason) {
-        /** The name the file gives, else its file name without the extension, which is the convention. */
-        public String likelyName() {
-            if (name != null) return name;
-            var fileName = file.getFileName().toString();
-            return fileName.substring(0, fileName.lastIndexOf('.'));
-        }
-    }
 
     /** A loader that reads its search paths from {@code config.yaml} when it first loads. */
     public ToolDefLoader() {}
@@ -279,8 +265,7 @@ public class ToolDefLoader {
     public record Snapshot(
             LayeredDefinitions<YamlToolSetup> defs,
             Map<String, YamlToolSetup> beforeProject,
-            List<String> warnings,
-            List<LoadFailure> loadFailures) {}
+            List<String> warnings) {}
 
     /**
      * Discard cached definitions so the next access re-reads tool YAML from disk.
@@ -309,7 +294,6 @@ public class ToolDefLoader {
     public synchronized void publish(Snapshot snapshot) {
         this.beforeProject = snapshot.beforeProject();
         this.warnings = snapshot.warnings();
-        this.loadFailures = snapshot.loadFailures();
         this.projectFallbacks.clear();
         this.published = snapshot.defs();
     }
@@ -325,9 +309,18 @@ public class ToolDefLoader {
     }
 
     /** Every tool file the last load skipped, with why: the files {@link #parseFailures()} lists. */
-    public List<LoadFailure> loadFailures() {
-        load();
-        return List.copyOf(loadFailures);
+    public List<LayeredDefinitions.LoadFailure> loadFailures() {
+        return load().loadFailures();
+    }
+
+    /** {@link LayeredDefinitions#refusals} of the last load: why {@code isx build} refuses because of {@code file}. */
+    public List<String> refusals(Path file, boolean hasOwnErrors) {
+        return load().refusals(file, hasOwnErrors);
+    }
+
+    /** {@link #warnings()} without those on why the load refused one of {@code files} ({@link LayeredDefinitions#warningsBesides}). */
+    public List<String> warningsBesides(List<Path> files) {
+        return load().warningsBesides(files, warnings);
     }
 
     /** Files that could not be read during the last load, as one message each. */
@@ -487,7 +480,6 @@ public class ToolDefLoader {
                 var snapshot = readSnapshot();
                 beforeProject = snapshot.beforeProject();
                 warnings = snapshot.warnings();
-                loadFailures = snapshot.loadFailures();
                 if (reportWarnings) warnings.forEach(w -> Warnings.warn(lines(w)));
                 published = snapshot.defs();
             }
@@ -498,14 +490,13 @@ public class ToolDefLoader {
     private Snapshot readSnapshot() {
         var loaded = new LayeredDefinitions<YamlToolSetup>("tool");
         var loadedWarnings = new ArrayList<String>();
-        var loadedFailures = new ArrayList<LoadFailure>();
         Map<String, YamlToolSetup> loadedBeforeProject = null;
         // Built-ins are parsed once at class-init (image-build time) with unique names by
         // construction, so no conflict/override tracking or runtime YAML parsing is needed here.
         BUILTIN_SETUPS.forEach(loaded::putBuiltin);
         SCANS.incrementAndGet();
         var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
-        userAndSearchPathToolDirs(paths).forEach(dir -> loadFromDirectory(dir, null, loaded, loadedWarnings, loadedFailures));
+        userAndSearchPathToolDirs(paths).forEach(dir -> loadFromDirectory(dir, null, loaded, loadedWarnings));
         if (!staged.isEmpty()) {
             loaded.beginDirectory();
             new java.util.TreeMap<>(staged).forEach((name, s) ->
@@ -515,13 +506,13 @@ public class ToolDefLoader {
         if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
             loadedBeforeProject = Map.copyOf(loaded.defs());
             loadFromDirectory(projectToolsDir, dev.incusspawn.config.DefinitionFiles.projectRootOf(projectToolsDir),
-                    loaded, loadedWarnings, loadedFailures);
+                    loaded, loadedWarnings);
         }
-        return new Snapshot(loaded, loadedBeforeProject, List.copyOf(loadedWarnings), List.copyOf(loadedFailures));
+        return new Snapshot(loaded, loadedBeforeProject, List.copyOf(loadedWarnings));
     }
 
     private void loadFromDirectory(Path dir, Path confineToRoot, LayeredDefinitions<YamlToolSetup> loaded,
-                                   List<String> loadedWarnings, List<LoadFailure> loadedFailures) {
+                                   List<String> loadedWarnings) {
         if (!Files.isDirectory(dir)) return;
         loaded.beginDirectory();
         try (var stream = Files.list(dir)) {
@@ -541,7 +532,7 @@ public class ToolDefLoader {
                         var source = path.toAbsolutePath().normalize();
                         var refused = ToolDefValidator.refusal(def);
                         if (refused != null) {
-                            failed(loaded, loadedWarnings, loadedFailures, path, def.getName(),
+                            failed(loaded, loadedWarnings, path, def.getName(),
                                     file + ": " + refused + LayeredDefinitions.REFUSED);
                             continue;
                         }
@@ -549,12 +540,12 @@ public class ToolDefLoader {
                         loadedWarnings.addAll(ToolDefValidator.lingersThroughLoginctl(def));
                         loaded.put(def.getName(), new YamlToolSetup(def), source);
                     } else {
-                        failed(loaded, loadedWarnings, loadedFailures, path, null,
+                        failed(loaded, loadedWarnings, path, null,
                                 file + ": " + (def.getName() == null ? "no 'name:'" : "a blank 'name:'")
                                         + LayeredDefinitions.REFUSED);
                     }
                 } catch (IOException e) {
-                    failed(loaded, loadedWarnings, loadedFailures, path, null,
+                    failed(loaded, loadedWarnings, path, null,
                             YamlErrors.friendly(path.getFileName().toString(), e));
                 }
             }
@@ -569,10 +560,9 @@ public class ToolDefLoader {
      * have meant to replace a lower layer's tool, so {@code isx build} refuses until it is fixed.
      */
     private static void failed(LayeredDefinitions<YamlToolSetup> loaded, List<String> loadedWarnings,
-                               List<LoadFailure> loadedFailures, Path path, String name, String reason) {
+                               Path path, String name, String reason) {
         var source = path.toAbsolutePath().normalize();
         loadedWarnings.add(reason);
-        loadedFailures.add(new LoadFailure(source, name, reason));
-        loaded.parseFailed(source);
+        loaded.parseFailed(source, name, reason);
     }
 }

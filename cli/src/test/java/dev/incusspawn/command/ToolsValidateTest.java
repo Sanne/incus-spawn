@@ -99,6 +99,38 @@ class ToolsValidateTest {
         assertEquals(1, validate("nonesuch", null).exit());
     }
 
+    /** The build refuses two files of one name in a directory, so neither is valid (#3832). */
+    @Test
+    void aNameAnotherFileOfTheDirectoryDeclaresIsAnError() throws Exception {
+        var tools = Files.createDirectories(Environment.configDir().resolve("tools"));
+        var one = Files.writeString(tools.resolve("mine.yaml"), "name: mine\n");
+        var copy = Files.writeString(tools.resolve("mine-copy.yaml"), "name: mine\n");
+        for (var target : List.of(one.toString(), copy.toString(), "mine")) {
+            var run = validate(target, "json");
+            assertEquals(1, run.exit(), target);
+            assertEquals(1, run.findings().size(), run.findings().toString());
+            for (var file : List.of(one, copy)) {
+                assertTrue(run.findings().getFirst().contains(file.toString()), run.findings().toString());
+            }
+        }
+        // A file of another layer may take the name
+        assertEquals(0, validate(file("name: mine\n").toString(), "json").exit());
+    }
+
+    /** A fault the check reports is not a warning of the load too; another file's still is (#3832). */
+    @Test
+    void theLoadWarnsOnlyOfOtherFiles() throws Exception {
+        var tools = Files.createDirectories(Environment.configDir().resolve("tools"));
+        var mine = Files.writeString(tools.resolve("mine.yaml"), "name: mine\ndownloads: [\n");
+        Files.writeString(tools.resolve("other.yaml"), "name: other\ndownloads: [\n");
+        for (var target : List.of(mine.toString(), "mine")) {
+            var warned = validate(target, null).out().events(RecordingOutput.Kind.WARN_ASIDE).stream()
+                    .map(RecordingOutput.Event::msg).toList();
+            assertEquals(1, warned.size(), warned.toString());
+            assertTrue(warned.getFirst().contains("other.yaml"), warned.toString());
+        }
+    }
+
     private static Path fifo(Path file) {
         Subprocess.probe(List.of("mkfifo", file.toString())).run().orThrow(IllegalStateException::new);
         return file;

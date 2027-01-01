@@ -55,6 +55,14 @@ A tool file the loader skipped (`ToolDefLoader.loadFailures`) is an error on the
 One that names none of the template's tools is a warning on `tools`: the build still refuses, but fixing this template does not help, and the edit loop would otherwise never end valid.
 A tool behind a feature not enabled, a dependency cycle and an overridden parameter stay warnings, as the build gives them.
 `isx tools validate <file|name>` is the same check for one tool file, so a repository of tools can check a file no template uses yet: `ToolDefValidator.validate`, its `embeddedTokens` warnings, and a warning for each `requires` entry isx does not know, which may be defined later.
+Both `validate` commands, and `isx validate` for these two kinds, also ask the load they already made why it refused the file they check (`LayeredDefinitions.refusals`, #3832).
+The check of the text had been corrected several times for passing what the build refuses, each time by repeating one more of the loader's decisions.
+A name that two files of a directory declare, and a parent cycle, cannot be seen in one file's text at all.
+So the collector keeps each refused file with its reason (`LoadFailure`), and a refusal a loader gains later fails `validate` with no code there.
+The load's own warning of that fault is then left out (`warningsBesides`), so one fault does not read as two; its warnings about other files are still printed.
+Only `validate` asks, since the edit loop and `--from` check text that is not yet, or only just, among the definitions.
+An unknown tool and a missing parent stay warnings.
+It gives up two things: a CI job that passed on such a file now fails, and a file outside every layer is checked on its text alone, since no load read it.
 Until then, `ToolDefValidator` ran only in tests, and the loader refuses only what would make a tool something other than it declares, so a download with no `url` reached the build.
 The check refuses a repo the loader would skip the whole file for (`ImageDef.repoProblem`, one rule for both), so `--from` never stores a template that then does not exist; the edit loop, which used to call such a file valid beside the load's warning, now reports it once, as an error.
 The check also lists what the definition's own fields reach beyond its instance (`TemplateReach`: a `file://` base image, a child's too since a change of machine type builds it from scratch, `type: kvm`, host resources, `host-source` repos, `gui`, account pins, coordinator control; for a project-local definition `type: kvm`, `gui` and `coordinator` are told as what they do there, the first two no branch default and the last ignored), which is what a person reviews once something else writes the templates.
@@ -244,7 +252,7 @@ But two files declaring the same `name:` *within the same directory* is always a
 `ImageDef.loadAllWithConflicts()` distinguishes the two: same-directory collisions become `NameConflict`s (listing every colliding file), cross-layer replacements become `LayerOverride`s.
 `isx build` refuses to build while any conflict exists and names the offending files; the TUI degrades to a status warning but still renders; `isx doctor` surfaces both (conflicts as warnings, overrides as informational notes).
 Both `ImageDef` and `ToolDefLoader` feed the same `LayeredDefinitions<T>` collector (`config/LayeredDefinitions.java`), which owns the per-directory collision/override bookkeeping and the `NameConflict`/`LayerOverride` record types — so the policy is defined once and applies identically to images and tools.
-The collector also records files that failed to parse (`parseFailures()`), and image definitions refused at load for their name (below).
+The collector also records files that failed to parse, and definitions refused at load (below), each with its reason (`loadFailures()`).
 Loading skips them with a warning, but `isx build` refuses while any exist.
 An unparsable file's `name:` is unknown.
 So it may have been the target, a parent, or an override.

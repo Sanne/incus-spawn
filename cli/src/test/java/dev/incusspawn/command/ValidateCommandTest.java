@@ -69,6 +69,18 @@ class ValidateCommandTest {
         assertTrue(run.findings().getFirst().contains("unknown key bogus"), run.findings().toString());
     }
 
+    /** {@code isx validate} gives the answer of the two commands it hands these files to (#3832). */
+    @Test
+    void aFileTheBuildRefusesForItsNameIsAnError() throws Exception {
+        for (var kind : List.of("images", "tools")) {
+            var layer = Files.createDirectories(dev.incusspawn.Environment.configDir().resolve(kind));
+            var yaml = "name: mine\n" + (kind.equals("images") ? "parent: tpl-minimal\n" : "");
+            Files.writeString(layer.resolve("copy.yaml"), yaml);
+            var file = Files.writeString(layer.resolve("mine.yaml"), yaml);
+            assertEquals(1, run(file.toString(), kind.equals("images") ? "template" : "tool", null).exit(), kind);
+        }
+    }
+
     @Test
     void aToolFromStdinIsChecked() throws Exception {
         var run = run("-", "tool", "name: mine\ndownloads:\n  - extract: /opt\n");

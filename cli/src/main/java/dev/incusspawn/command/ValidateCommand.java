@@ -99,12 +99,16 @@ public class ValidateCommand extends BaseCommand {
         switch (chosen) {
             case TEMPLATE -> {
                 var location = file == null ? ImageDef.userImagesDir().resolve("stdin.yaml") : file;
-                return TemplatesCommand.Validate.check(yaml, location, ImageDef.loadAll(), outputFormat);
+                var loadWarnings = new ArrayList<String>();
+                var loaded = ImageDef.loadLayers(loadWarnings::add);
+                return TemplatesCommand.Validate.check(yaml, location, file, loaded, loadWarnings, outputFormat);
             }
             case TOOL -> {
                 // Read now, not the process's cached tools, so a file just written counts
-                var loader = new ToolDefLoader(SpawnConfig.load().getSearchPaths());
+                var loader = new ToolDefLoader(SpawnConfig.load().getSearchPaths()).withoutReportingWarnings();
                 var name = ToolsCommand.Validate.checkText(yaml, fileName, loader, findings);
+                TemplatesCommand.passOn(loader.warningsBesides(file == null ? List.of() : List.of(file)));
+                if (file != null) ToolsCommand.Validate.addRefusals(file, loader, findings);
                 return ToolsCommand.Validate.report(outputFormat, name, target, findings, literal("Tool is valid"));
             }
             case CONFIG -> checkConfig(yaml, fileName, findings);

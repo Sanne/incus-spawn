@@ -11,6 +11,7 @@ import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.DefinitionFiles;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.config.LayeredDefinitions;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.TemplateFinding;
@@ -508,14 +509,19 @@ public class TemplatesCommand extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
             var outputFormat = OutputFormat.parse(format);
-            var defs = ImageDef.loadAll();
+            var loadWarnings = new ArrayList<String>();
+            var loaded = ImageDef.loadLayers(loadWarnings::add);
+            var defs = loaded.defs();
             Path location;
+            // The file checked, for what the load says of it: null for stdin and a built-in
+            Path file = null;
             String yaml;
             try {
                 // Any file but a directory: process substitution's /dev/fd/63 is a pipe
                 var path = "-".equals(target) ? null : Path.of(target);
                 if (path == null || Files.exists(path) && !Files.isDirectory(path)) {
                     yaml = readDefinition(target, stdin);
+                    file = path;
                     location = path == null ? ImageDef.userImagesDir().resolve("stdin.yaml") : path;
                 } else if (defs.containsKey(target)) {
                     var def = defs.get(target);
@@ -527,25 +533,39 @@ public class TemplatesCommand extends BaseCommand {
                         location = Path.of(filename);
                     } else {
                         location = Path.of(def.getSource());
+                        file = location;
                         // A search path may be a project's .incus-spawn/, whose files are then trusted
                         yaml = DefinitionFiles.decode(DefinitionFiles.readLoaded(location, ImageDef.projectImagesDir()));
                     }
                 } else {
+                    passOn(loadWarnings);
                     BuildOutput.error(format("No template or file named '%s'.", line(target)),
                             literal("Run 'isx templates list' to see the templates."));
                     return CommandResult.valueOf(1);
                 }
             } catch (IOException | java.nio.file.InvalidPathException e) {
+                passOn(loadWarnings);
                 BuildOutput.error(format("Could not read '%s': %s", line(target), line(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
-            return check(yaml, location, defs, outputFormat);
+            return check(yaml, location, file, loaded, loadWarnings, outputFormat);
         }
 
-        /** Checks {@code yaml}, the text of the definition at {@code location}, and prints what it found. */
-        static CommandResult check(String yaml, Path location, Map<String, ImageDef> defs, OutputFormat outputFormat) {
+        /**
+         * Checks {@code yaml}, the text of the definition at {@code location}, and prints what it
+         * found. {@code file} is the one it was read from, or null: what {@code loaded} refused it
+         * for is an error too, since {@code isx build} refuses for it (#3832), and is not said again
+         * from {@code loadWarnings}, what that load warned of.
+         */
+        static CommandResult check(String yaml, Path location, Path file, LayeredDefinitions<ImageDef> loaded,
+                                   List<String> loadWarnings, OutputFormat outputFormat) {
+            passOn(loaded.warningsBesides(file == null ? List.of() : List.of(file), loadWarnings));
+            var defs = loaded.defs();
             var result = TemplateValidator.validate(yaml, location, defs);
             var findings = new ArrayList<>(result.findings());
+            if (file != null) {
+                loaded.refusals(file, result.hasErrors()).forEach(r -> findings.add(TemplateFinding.error(null, r)));
+            }
             if (!result.hasErrors()) findings.addAll(hostFindings(() -> ImageDef.parseYaml(yaml), defs));
             var valid = findings.stream().noneMatch(TemplateFinding::isError);
             if (outputFormat != OutputFormat.TABLE) {
@@ -558,6 +578,11 @@ public class TemplatesCommand extends BaseCommand {
     }
 
     // ── the shared check and write (#2076) ──────────────────────────────────────
+
+    /** Reports what a load warned of and the check does not report itself. */
+    static void passOn(List<String> loadWarnings) {
+        loadWarnings.forEach(w -> Warnings.warn(TerminalText.lines(w)));
+    }
 
     /** A definition's text, from a file a person named or ({@code -}) stdin. */
     static String readDefinition(String from, Supplier<InputStream> stdin) throws IOException {
@@ -693,7 +718,7 @@ public class TemplatesCommand extends BaseCommand {
             }
         }
         for (var failure : failures) {
-            findings.add(TemplateFinding.warning("tools", refusal(failure)));
+            findings.add(TemplateFinding.warning("tools", failure.refusal()));
         }
         return findings;
     }
@@ -719,28 +744,17 @@ public class TemplatesCommand extends BaseCommand {
      * Takes from {@code failures} each tool file that may have defined {@code tool}, as an error on
      * {@code field}; whether there was one.
      */
-    private static boolean failedFile(List<ToolDefLoader.LoadFailure> failures, String tool, String field,
+    private static boolean failedFile(List<LayeredDefinitions.LoadFailure> failures, String tool, String field,
                                       List<TemplateFinding> findings) {
         var found = false;
         for (var it = failures.iterator(); it.hasNext(); ) {
             var failure = it.next();
             if (!failure.likelyName().equals(tool)) continue;
             it.remove();
-            findings.add(TemplateFinding.error(field, refusal(failure)));
+            findings.add(TemplateFinding.error(field, failure.refusal()));
             found = true;
         }
         return found;
-    }
-
-    /** Why a tool file did not load, and that the build refuses until it is fixed. */
-    private static String refusal(ToolDefLoader.LoadFailure failure) {
-        return refusal(failure.reason());
-    }
-
-    private static String refusal(String loaded) {
-        var reason = OutputFormat.oneLine(loaded);
-        var refused = dev.incusspawn.config.LayeredDefinitions.REFUSED;
-        return reason.endsWith(refused) ? reason : reason + refused;
     }
 
     /** Where {@link #hostFindings} reads the definition it checks. */
@@ -1095,7 +1109,7 @@ public class TemplatesCommand extends BaseCommand {
             var own = warning.startsWith(ownPrefix) ? warning.substring(ownPrefix.length()) : null;
             // The loader words a refusal its own way, such as a missing name, but the check has an
             // error for each of them (ImageDef.repoProblem)
-            var refused = own != null && own.endsWith(dev.incusspawn.config.LayeredDefinitions.REFUSED) && result.hasErrors();
+            var refused = own != null && own.endsWith(LayeredDefinitions.REFUSED) && result.hasErrors();
             if (refused || result.findings().stream().anyMatch(f -> saysTheSame(warning, ownPrefix, f))) continue;
             // Beside the errors, not in the TUI's log, which would keep it once the file is fixed
             if (own != null && invalid) out.warn(TerminalText.lines(warning));
@@ -1119,7 +1133,7 @@ public class TemplatesCommand extends BaseCommand {
     /** Whether {@code loaded}, a loader's warning, is what {@code finding} says of the file {@code ownPrefix} names, or of a tool file. */
     private static boolean saysTheSame(String loaded, String ownPrefix, TemplateFinding finding) {
         var message = finding.message();
-        return loaded.equals(message) || loaded.equals(ownPrefix + message) || refusal(loaded).equals(message);
+        return loaded.equals(message) || loaded.equals(ownPrefix + message) || LayeredDefinitions.refusal(loaded).equals(message);
     }
 
     /** Edits {@code file} until it is valid or the user stops; whether it ended valid. */

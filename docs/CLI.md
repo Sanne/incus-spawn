@@ -776,6 +776,13 @@ Check a template definition without storing or building it.
 It takes a file, `-` for stdin, or the name of a template you have.
 It runs the same check as `isx templates new --from` and exits 1 when the definition has an error.
 
+It also exits 1 when `isx build` refuses because of that file, and gives the reason.
+That covers two files in one directory with the same `name:`, and templates that name each other as `parent`.
+isx knows this only of a file in a directory it reads definitions from, such as one on your `searchPaths`.
+
+Earlier versions called such a file valid, so a CI job that passes today may fail after an upgrade.
+Rename or remove one of the files, or correct the `parent`.
+
 The check resolves each entry under `tools` as `isx build` does, with the tools it requires.
 Parameters the tool refuses and errors in the tool files it uses are errors on that entry.
 
@@ -886,6 +893,9 @@ Check a tool definition without building it.
 It takes a tool file, or the name of a tool you have.
 A tool file that does not parse and an entry a build would fail on are errors, and the command then exits 1.
 A required tool isx does not know is a warning, since you may define it later.
+
+Two tool files in one directory with the same `name:` are an error too, when isx reads that directory, since `isx build` refuses them.
+Earlier versions called such a file valid, so a CI job that passes today may fail after an upgrade.
 
 ```shell
 isx tools validate <file-or-name>
