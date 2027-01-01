@@ -3,6 +3,8 @@ package dev.incusspawn.command;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.OutputSchema;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.StagingStore;
@@ -17,10 +19,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.function.Supplier;
 
 import static dev.incusspawn.util.TerminalText.format;
@@ -270,24 +270,35 @@ final class WorkshopSessions {
         }
     }
 
+    /** The fields of {@code isx workshop list}, in order: add to the end, never rename. */
+    static final OutputSchema<Session> SCHEMA = OutputSchema.<Session>builder()
+            .field("session", Session::id).hidden()
+            .field("instance", Session::instance, s -> s.instance() == null ? StagingStore.shortId(s.id()) : s.instance())
+            .field("state", s -> s.state().name().toLowerCase(Locale.ROOT), WorkshopSessions::stateCell)
+            .field("instance_status", Session::status).hidden()
+            .field("proposals", Session::proposals).right()
+            .field("read_requests", Session::readRequests).right()
+            .field("created", s -> time(s.manifest().metadata().createdAt()), s -> age(s.manifest().metadata().createdAt())).hidden()
+            .field("updated", s -> time(s.manifest().metadata().updatedAt()), s -> age(s.manifest().metadata().updatedAt()))
+            .build();
+
+    private static Report.Cell stateCell(Session session) {
+        var tone = switch (session.state()) {
+            case OPEN -> Report.Tone.GOOD;
+            case KEPT, UNKNOWN -> Report.Tone.TEXT;
+            case GONE -> Report.Tone.QUIET;
+        };
+        return Report.cell(session.state().label
+                + (session.state() == State.KEPT && session.status() != null ? ", " + session.status() : ""), tone);
+    }
+
+    private static String age(Instant instant) {
+        return Metadata.ageDescription(LocalDateTime.ofInstant(instant, ZoneId.systemDefault()).toString());
+    }
+
     /** The {@code table} format. */
     static void printTable(PrintStream out, List<Session> sessions) {
-        var table = Report.table("INSTANCE", "STATE", "PROPOSALS", "READ REQUESTS", "CHANGED")
-                .right("PROPOSALS", "READ REQUESTS");
-        for (var session : sessions) {
-            var tone = switch (session.state()) {
-                case OPEN -> Report.Tone.GOOD;
-                case KEPT, UNKNOWN -> Report.Tone.TEXT;
-                case GONE -> Report.Tone.QUIET;
-            };
-            var state = session.state().label
-                    + (session.state() == State.KEPT && session.status() != null ? ", " + session.status() : "");
-            table.row(session.instance() == null ? StagingStore.shortId(session.id()) : session.instance(),
-                    Report.cell(state, tone), session.proposals(), session.readRequests(),
-                    Metadata.ageDescription(LocalDateTime.ofInstant(
-                            session.manifest().metadata().updatedAt(), ZoneId.systemDefault()).toString()));
-        }
-        table.print(out);
+        SCHEMA.select(OutputFormat.TABLE, null).print(out, sessions);
     }
 
     /** What to do with the sessions a table showed, as far as it applies to them. */
@@ -303,23 +314,5 @@ final class WorkshopSessions {
     /** {@code instant} as every query command prints a time: to the second, with the host's offset. */
     private static String time(Instant instant) {
         return instant.truncatedTo(ChronoUnit.SECONDS).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
-    }
-
-    /** The fields of {@code isx workshop list --format=plain|json}, in order: add to the end, never rename. */
-    static List<Map<String, Object>> records(List<Session> sessions) {
-        var records = new ArrayList<Map<String, Object>>();
-        for (var session : sessions) {
-            var record = new LinkedHashMap<String, Object>();
-            record.put("session", session.id());
-            record.put("instance", session.instance());
-            record.put("state", session.state().name().toLowerCase(Locale.ROOT));
-            record.put("instance_status", session.status());
-            record.put("proposals", session.proposals());
-            record.put("read_requests", session.readRequests());
-            record.put("created", time(session.manifest().metadata().createdAt()));
-            record.put("updated", time(session.manifest().metadata().updatedAt()));
-            records.add(record);
-        }
-        return records;
     }
 }

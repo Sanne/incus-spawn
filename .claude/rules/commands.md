@@ -4,6 +4,7 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/**"
   - "cli/src/main/java/dev/incusspawn/tui/**"
   - "common/src/main/java/dev/incusspawn/util/OutputFormat.java"
+  - "common/src/main/java/dev/incusspawn/util/OutputSchema.java"
   - "common/src/main/java/dev/incusspawn/ssh/**"
   - "integrations/**"
 ---
@@ -108,6 +109,9 @@ The stand-in does not check that isx accepts those flags or still prints those f
 **Output for scripts goes through `OutputFormat`.**
 A query command offers `--format=table|plain|json` (#1036) by parsing `--format` with `OutputFormat.parse` (`OutputFormat.resolve` where there is also a `--plain`), building each result once as an ordered `Map<String, Object>` (a `LinkedHashMap`; maps need no native reflection registration) in a package-private `record(s)` method, and handing it to `format.print`/`printOne`.
 `table` stays the command's own human output.
+A listing, one row per thing with a column per field, declares its fields once in an `OutputSchema` instead (`AgentCommand.SCHEMA`), which prints all three formats and gives the command `--fields` (#3938).
+Call `SCHEMA.select(format, fields)` before gathering anything, and skip a source that `selection.includes(...)` says no printed field needs.
+`OutputSchemaGateTest` lists the commands not on it yet, and the two that stay off it.
 `plain`/`json` are a contract: fields are added at the end, never renamed, removed or reordered, so a field change needs a golden test update that says so (`ListCommandOutputTest`).
 They carry no header, padding, colour, glyph or prose, no results is empty output (or `[]`), and diagnostics go to stderr.
 Times are ISO-8601 with offset (`Metadata.createdIso` for a `created` stamp: a legacy date-only stamp stays a date, an unreadable one is `null`), an unreadable Incus listing is an `IncusException` (exit 1), never an empty list, a command line aesh cannot parse exits 2 (the exit-code table in `docs/CLI.md`, "Scripting isx"; `ExitCodeTest`), sizes bytes, absent values `null`/`-`.

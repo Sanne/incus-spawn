@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.OutputSchema;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.workshop.StagingStore;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -112,6 +113,17 @@ public class WorkshopCommand extends BaseCommand {
         @Option(name = "format", completer = Completers.Format.class, description = "Output format: table (default), plain or json")
         String format;
 
+        @Option(name = "fields", completer = Fields.class, description = Completers.Fields.HELP)
+        String fields;
+
+        /** What {@code --fields} completes. */
+        public static class Fields extends Completers.Fields {
+            @Override
+            OutputSchema<?> schema() {
+                return WorkshopSessions.SCHEMA;
+            }
+        }
+
         /** Incus's instances, or null once the warning is said: the sessions are on the host, so they are still listed. */
         JqValue listing() {
             try {
@@ -125,17 +137,21 @@ public class WorkshopCommand extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
             var outputFormat = OutputFormat.parse(format);
+            var selection = WorkshopSessions.SCHEMA.select(outputFormat, fields);
             var store = new StagingStore();
-            // Without a session there is nothing to ask Incus
+            // Without a session, or a field Incus decides, there is nothing to ask Incus
             var none = store.listSessions().isEmpty();
-            var sessions = none ? List.<WorkshopSessions.Session>of() : WorkshopSessions.list(store, listing());
+            var asksIncus = selection.includes("instance", "state", "instance_status");
+            var sessions = none ? List.<WorkshopSessions.Session>of()
+                    : WorkshopSessions.list(store, asksIncus ? listing() : null);
             if (outputFormat != OutputFormat.TABLE) {
-                outputFormat.print(BuildOutput.results(), WorkshopSessions.records(sessions));
+                selection.print(BuildOutput.results(), sessions);
             } else if (none) {
                 BuildOutput.step("There are no workshop sessions. 'isx workshop' starts one.");
             } else if (!sessions.isEmpty()) { // when none could be read, the warnings are the answer
-                WorkshopSessions.printTable(BuildOutput.results(), sessions);
-                WorkshopSessions.sayNext(sessions);
+                selection.print(BuildOutput.results(), sessions);
+                // The advice follows from how each session stands, which is unknown when Incus was not asked
+                if (asksIncus) WorkshopSessions.sayNext(sessions);
             }
             return CommandResult.SUCCESS;
         }

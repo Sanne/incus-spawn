@@ -10,6 +10,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.OutputSchema;
 import org.aesh.command.AeshCommandRuntimeBuilder;
 import org.aesh.command.Command;
 import org.aesh.command.completer.CompleterInvocation;
@@ -397,6 +398,24 @@ public final class Completers {
         @Override
         Collection<String> names(CompleterInvocation invocation) {
             return VALUES;
+        }
+    }
+
+    /**
+     * The {@code --fields} of a command with an {@link OutputSchema}: the name after the last
+     * comma, leaving out the names already there.
+     */
+    abstract static class Fields extends Names {
+        static final String HELP = "Print exactly these fields, in this order, separated by commas, instead of the default ones";
+
+        abstract OutputSchema<?> schema();
+
+        @Override
+        Collection<String> names(CompleterInvocation invocation) {
+            var typed = invocation.getGivenCompleteValue() == null ? "" : invocation.getGivenCompleteValue();
+            var before = typed.substring(0, typed.lastIndexOf(',') + 1);
+            var used = Arrays.asList(before.split(","));
+            return schema().fieldNames().stream().filter(name -> !used.contains(name)).map(name -> before + name).toList();
         }
     }
 

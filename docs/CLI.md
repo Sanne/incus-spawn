@@ -1016,7 +1016,7 @@ If the setup did not finish for another reason, for example because the host los
 List the workshop sessions on this host.
 
 ```shell
-isx workshop list [--format=<format>]
+isx workshop list [--format=<format>] [--fields=<fields>]
 ```
 
 | State | What it means |
@@ -1027,6 +1027,7 @@ isx workshop list [--format=<format>]
 | `unknown` | isx cannot tell whether the instance is there: Incus did not answer, or only an instance with another name holds the session |
 
 `--format=plain` and `--format=json` print the fields that [Scripting isx](#scripting-isx) lists.
+`--fields` [chooses which fields to print](#choosing-fields), in the table too: `isx workshop list --fields=instance,created` prints when each session started.
 
 ### `isx workshop review`
 
@@ -1112,11 +1113,12 @@ With it, the instances that follow a removed default switch to the new default w
 Show or set the coding agent you prefer, which `config.yaml` keeps as [`preferred-agent`](CONFIGURATION.md#preferred-agent).
 
 ```shell
-isx agent [<agent> | none] [--format=table|plain|json]
+isx agent [<agent> | none] [--format=table|plain|json] [--fields=<fields>]
 ```
 
 Bare `isx agent` lists the agents isx supports, marks the one you prefer, and says what it found of each on this host.
 It reads the agents' own files and changes nothing.
+`--fields` [chooses which fields to print](#choosing-fields).
 `isx agent <agent>` sets the preference, and `isx agent none` removes it.
 
 The preference changes no template.
@@ -1555,7 +1557,7 @@ The zsh, fish and PowerShell scripts mark each namespace's default account; bash
 
 Query commands print `plain` and `json` output that a script can rely on, and exit codes that say what happened.
 
-Query commands take `--format=table|plain|json`: `isx init --plan`, `isx list`, `isx overview`, `isx templates [list]`, `isx templates validate`, `isx tools list`, `isx tools show`, `isx tools validate`, `isx validate`, `isx account list`, `isx account show`, `isx proxy status`, `isx proxy activity`, `isx doctor`, `isx vm status` (macOS), `isx update-base --list` and `isx branch`.
+Query commands take `--format=table|plain|json`: `isx init --plan`, `isx list`, `isx overview`, `isx templates [list]`, `isx templates validate`, `isx tools list`, `isx tools show`, `isx tools validate`, `isx validate`, `isx account list`, `isx account show`, `isx agent`, `isx workshop list`, `isx proxy status`, `isx proxy activity`, `isx doctor`, `isx vm status` (macOS), `isx update-base --list` and `isx branch`.
 `isx templates new --from` and `isx tools new --from` take it too, for the check's findings.
 
 ### Formats
@@ -1567,6 +1569,17 @@ Query commands take `--format=table|plain|json`: `isx init --plan`, `isx list`, 
 - `json` prints an array of objects, or one object for a command about one thing (`tools show`, `proxy status`, `vm status`, `branch`).
 - Both `plain` and `json` are stable.
   Fields may be added at the end, but are never renamed, removed or reordered.
+
+### Choosing fields
+
+`isx agent` and `isx workshop list` take `--fields`, in every format.
+A field has the same name everywhere: the table writes `read_requests` as `READ REQUESTS`.
+
+`--fields` prints exactly the fields you list, in that order: `isx workshop list --fields=instance,updated` prints those two and no other.
+Without `--fields`, `plain` and `json` print every field, and the table prints the ones most people need.
+
+In a script, name the fields you read: `plain` then prints those columns alone, whatever fields a later release adds.
+An unknown name is an error that lists the names the command has.
 
 ### Values
 
