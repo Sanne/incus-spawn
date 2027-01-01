@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -20,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Skips gracefully if Incus is not reachable.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@ExtendWith(NoHostBtrfs.Lifted.class)
 class BranchAndShellIT {
 
     private static final String CONTAINER = "isx-it-" + Integer.toHexString(ThreadLocalRandom.current().nextInt() >>> 1);
