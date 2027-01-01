@@ -102,8 +102,8 @@ public class AgentCommand extends BaseCommand {
         var selection = SCHEMA.select(outputFormat, fields);
         var preferred = SpawnConfig.load().getPreferredAgent();
         if (preferred != null && !names.contains(preferred)) {
-            BuildOutput.warn(format("preferred-agent in config.yaml names '%s', which is not a coding agent isx supports.", line(preferred)),
-                    "Set one with 'isx agent <agent>', or remove it with 'isx agent none'.");
+            BuildOutput.warnAside(format("preferred-agent in config.yaml names '%s', which is not a coding agent isx supports."
+                    + " Set one with 'isx agent <agent>', or remove it with 'isx agent none'.", line(preferred)));
         }
         var found = selection.includes("on_host") ? probe.get() : List.<HostAgentProbe.HostAgent>of();
         var out = BuildOutput.results();
