@@ -24,6 +24,13 @@ import java.util.regex.Pattern;
  */
 public final class InstanceSubvolumes {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern UUID_FIELD = Pattern.compile("(?:^|\\s)uuid\\s+(\\S+)");
+    private static final Pattern PARENT_UUID_FIELD = Pattern.compile("(?:^|\\s)parent_uuid\\s+(\\S+)");
+
+    /** Top-level pool directories whose subvolumes belong to the pool itself rather than a guest. */
+    private static final Set<String> POOL_CATEGORIES = Set.of(
+            "containers", "virtual-machines", "custom", "images",
+            "containers-snapshots", "virtual-machines-snapshots");
 
     private InstanceSubvolumes() {}
 
@@ -124,21 +131,87 @@ public final class InstanceSubvolumes {
         return refs;
     }
 
-    static Ref refFromPath(String path, String pool) {
+    /** One subvolume anchored directly under a pool's top-level category directory. */
+    record RawEntry(long id, String category, String name, String uuid, String parentUuid) {}
+
+    /**
+     * Parse every pool-anchored subvolume line from {@code btrfs subvolume list [-u -q]} output,
+     * covering instances, custom volumes, unpacked images and snapshots while skipping subvolumes
+     * nested inside a guest's rootfs. {@code uuid} and {@code parentUuid} are empty strings when
+     * absent or {@code "-"}.
+     */
+    static java.util.List<RawEntry> parsePoolEntries(String subvolumeListOutput, String pool) {
+        var entries = new java.util.ArrayList<RawEntry>();
+        if (subvolumeListOutput == null || subvolumeListOutput.isEmpty()) return entries;
+        for (var line : subvolumeListOutput.split("\n")) {
+            var fields = WHITESPACE.split(line.strip(), 3);
+            var idx = line.indexOf(" path ");
+            if (fields.length < 3 || !fields[0].equals("ID") || idx < 0) continue;
+            long id;
+            try {
+                id = Long.parseLong(fields[1]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            var path = line.substring(idx + " path ".length()).strip();
+            var anchored = poolCategoryAndName(path, pool);
+            if (anchored == null) continue;
+            var meta = line.substring(0, idx);
+            var uuid = extractUuid(UUID_FIELD, meta);
+            var parentUuid = extractUuid(PARENT_UUID_FIELD, meta);
+            entries.add(new RawEntry(id, anchored[0], anchored[1], uuid, parentUuid));
+        }
+        return entries;
+    }
+
+    private static String extractUuid(Pattern pattern, String text) {
+        var m = pattern.matcher(text);
+        if (!m.find()) return "";
+        var value = m.group(1);
+        return "-".equals(value) ? "" : value;
+    }
+
+    /**
+     * Anchor {@code path} at {@code pool}: returns {@code [category, name]} when {@code path} is
+     * {@code […/storage-pools/<pool>/]<category>/<name>} (or {@code <category>/<instance>/<snap>}
+     * for snapshots) with no instance or pool directory above it; otherwise {@code null}.
+     */
+    static String[] poolCategoryAndName(String path, String pool) {
         var parts = path.split("/");
         if (parts.length < 2) return null;
-        var kind = Kind.fromDir(parts[parts.length - 2]);
-        var name = parts[parts.length - 1];
-        if (kind == null || name.isEmpty()) return null;
-        int prefix = parts.length - 2;
-        if (prefix == 0) return new Ref(kind, name);
-        if (prefix < 2 || !parts[prefix - 1].equals(pool) || !parts[prefix - 2].equals("storage-pools")) return null;
+        int catIdx;
+        String category;
+        String name;
+        if (parts.length >= 3 && parts[parts.length - 3].endsWith("-snapshots")
+                && POOL_CATEGORIES.contains(parts[parts.length - 3])) {
+            catIdx = parts.length - 3;
+            category = parts[catIdx];
+            if (parts[catIdx + 1].isEmpty() || parts[catIdx + 2].isEmpty()) return null;
+            name = parts[catIdx + 1] + "/" + parts[catIdx + 2];
+        } else if (POOL_CATEGORIES.contains(parts[parts.length - 2])
+                && !parts[parts.length - 2].endsWith("-snapshots")) {
+            catIdx = parts.length - 2;
+            category = parts[catIdx];
+            if (parts[catIdx + 1].isEmpty()) return null;
+            name = parts[catIdx + 1];
+        } else {
+            return null;
+        }
+        if (catIdx == 0) return new String[]{category, name};
+        if (catIdx < 2 || !parts[catIdx - 1].equals(pool) || !parts[catIdx - 2].equals("storage-pools")) return null;
         // Nothing above that may itself be inside an instance or another pool: a guest's own pool
         // can share this one's name (containers/tpl-isx/rootfs/…/storage-pools/cow/containers/…).
-        for (int i = 0; i < prefix - 2; i++) {
+        for (int i = 0; i < catIdx - 2; i++) {
             if (parts[i].equals("storage-pools") || Kind.fromDir(parts[i]) != null) return null;
         }
-        return new Ref(kind, name);
+        return new String[]{category, name};
+    }
+
+    static Ref refFromPath(String path, String pool) {
+        var anchored = poolCategoryAndName(path, pool);
+        if (anchored == null) return null;
+        var kind = Kind.fromDir(anchored[0]);
+        return kind == null ? null : new Ref(kind, anchored[1]);
     }
 
     /**

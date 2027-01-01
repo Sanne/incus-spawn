@@ -318,10 +318,10 @@ public class Tui {
      */
     enum Mode {
         BROWSE(false), CONFIRM_DELETE(false), CONFIRM_MARKED_STOP(false), CONFIRM_STOP_FOR_RENAME(false),
-        CONFIRM_BUILD_FOR_BRANCH(false), BUILD_MENU(true), BRANCH(true), EDIT(true), TEMPLATE_DETAIL(false),
-        INSTANCE_DETAIL(false), ACCOUNTS(false), INFO(false), ERROR(false), ACTIONS(false), NEW_TEMPLATE(true),
-        CLEAN_CONFIRM(false), CLEANING(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false), TASK_PICKER(false),
-        WORKSHOP(false);
+        CONFIRM_BUILD_FOR_BRANCH(false), CONFIRM_STORAGE_CLEAN(false), BUILD_MENU(true), BRANCH(true), EDIT(true),
+        TEMPLATE_DETAIL(false), INSTANCE_DETAIL(false), ACCOUNTS(false), INFO(false), ERROR(false), ACTIONS(false),
+        NEW_TEMPLATE(true), CLEAN_CONFIRM(false), CLEANING(false), CLEAN_RESULT(false), HELP_CHAT(true), WARNINGS(false),
+        TASK_PICKER(false), WORKSHOP(false);
 
         private final boolean ownsDigits;
 
@@ -446,7 +446,8 @@ public class Tui {
         OVERVIEW("Overview", Panel.TEMPLATES, Panel.INSTANCES),
         TEMPLATES("Templates", Panel.TEMPLATES),
         INSTANCES("Instances", Panel.INSTANCES),
-        WORK("Work", Panel.INSTANCES);
+        WORK("Work", Panel.INSTANCES),
+        STORAGE("Storage");
 
         final String label;
         private final List<Panel> panels;
@@ -464,10 +465,98 @@ public class Tui {
     /** The tab showing; every session of one TUI run keeps it. */
     View view = View.OVERVIEW;
 
+    /** The Storage tab's view state and off-thread breakdown scanner. */
+    final StorageView storageView = new StorageView();
+    private final InFlight storageRead = new InFlight();
+    private final java.util.concurrent.atomic.AtomicBoolean storageRescanNeeded = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.Executor storageExecutor = r -> Thread.ofVirtual().name("isx-storage").start(r);
+    /** Replaces the scan in tests: given the host caches to show again, or null when they are to be measured. */
+    java.util.function.Function<List<CleanCommand.HostCacheBucket>, StorageModel.Breakdown> storageReader;
+    /** Whether the next scan walks the host caches, which hold many files. An Incus event does not change them. UI thread only. */
+    private boolean hostCachesStale = true;
+    /** The host caches as the last scan gave them, or null when it could not measure them: a scan that starts before the last one is shown needs them too. */
+    private volatile List<CleanCommand.HostCacheBucket> measuredHostCaches;
+    private StorageModel.StorageRow pendingStorageClean;
+    /** Whether a failed reload emptied the rows ({@link #clearListingAfterError}) and none loaded since. UI thread only. */
+    private boolean listingCleared;
+
+    boolean storageReading() {
+        return storageRead.running();
+    }
+
+    /** Scan pool + host caches off the UI thread and publish the breakdown to {@link #storageView}. */
+    void readStorage() {
+        if (incus == null && storageReader == null) return;
+        // No rows to scan with: every instance would show as one isx does not manage. The refresh that loads them scans
+        if (listingCleared) return;
+        var custom = storageReader;
+        var tpls = allTemplateEntries != null ? List.copyOf(allTemplateEntries)
+                : templateEntries != null ? List.copyOf(templateEntries) : List.<TemplateInfo>of();
+        var insts = allEntries != null ? List.copyOf(allEntries)
+                : entries != null ? List.copyOf(entries) : List.<InstanceInfo>of();
+        var defs = imageDefs != null ? Map.copyOf(imageDefs) : Map.<String, dev.incusspawn.config.ImageDef>of();
+        var usage = poolUsage;
+        var knownCaches = hostCachesStale ? null : measuredHostCaches;
+        boolean started = storageRead.start(storageExecutor::execute, () -> {
+            try {
+                var next = custom != null ? custom.apply(knownCaches)
+                        : StorageScanner.scan(incus, tpls, insts, defs, usage, knownCaches);
+                measuredHostCaches = next == null ? null : next.hostCaches();
+                onUiThread.add(() -> {
+                    withdrawStorageFailure();
+                    storageView.update(next);
+                    if (next != null && next.poolUsage() != null) poolUsage = next.poolUsage();
+                    needsRepaint.set(true);
+                });
+            } catch (RuntimeException | Error e) {
+                var failure = ActionResult.error("Could not scan storage: " + BaseCommand.failure(e));
+                if (knownCaches == null) measuredHostCaches = null;
+                onUiThread.add(() -> {
+                    // Every refresh scans again: the same failure is said once, until a scan succeeds
+                    if (!failure.equals(storageFailure)) {
+                        withdrawStorageFailure();
+                        storageFailure = failure;
+                        statusLine.show(failure);
+                    }
+                    needsRepaint.set(true);
+                });
+            }
+        }, () -> {
+            if (storageRescanNeeded.getAndSet(false)) {
+                onUiThread.add(() -> {
+                    if (view == View.STORAGE) readStorage();
+                });
+            }
+            needsRepaint.set(true);
+        });
+        if (started) {
+            hostCachesStale = false;
+            return;
+        }
+        storageRescanNeeded.set(true);
+        // The scan may have ended before it could see that
+        if (!storageRead.running() && storageRescanNeeded.getAndSet(false)) readStorage();
+    }
+
+    /** The failed scan the status line said; null when none, or once one succeeded. UI thread only. */
+    private ActionResult storageFailure;
+
+    /** An earlier scan's failure is no longer true: no key shows it, and quitting does not print it. */
+    private void withdrawStorageFailure() {
+        if (storageFailure == null) return;
+        statusLine.withdraw(storageFailure.message()::equals);
+        storageFailure = null;
+    }
+
     /** Switch to a tab. The focus follows when the tab does not draw the focused panel. */
     void show(View target) {
         // Entering the Work tab is asking for its columns: they are read then, as on o
         if (target == View.WORK && view != View.WORK) readOverview(OverviewRead.SHOWN);
+        if (target == View.STORAGE && view != View.STORAGE) {
+            hostCachesStale = true;
+            withdrawStorageFailure();
+            readStorage();
+        }
         view = target;
         refilterIfStale();
         if (!target.panels.isEmpty() && !target.shows(focusedPanel)) focusedPanel = target.panels.get(0);
@@ -483,6 +572,12 @@ public class Tui {
             view = panel == Panel.TEMPLATES ? View.TEMPLATES : View.INSTANCES;
             refilterIfStale();
         }
+    }
+
+    /** {@link #focus} for a session that starts: the Storage tab draws neither panel, and stays. */
+    private void focusOnReturn(Panel panel) {
+        if (view == View.STORAGE) focusedPanel = panel;
+        else focus(panel);
     }
 
     /** Tab and Shift+Tab: the other panel, which in a one-panel tab is the other such tab. */
@@ -1190,6 +1285,7 @@ public class Tui {
      * shows the error can still browse and search; definitions a failed first load never set are empty.
      */
     void clearListingAfterError() {
+        listingCleared = true;
         templateEntries = List.of();
         entries = List.of();
         allTemplateEntries = List.of();
@@ -1273,7 +1369,7 @@ public class Tui {
         if (returning != null) {
             var back = returning;
             returning = null;
-            focus(Panel.INSTANCES);
+            focusOnReturn(Panel.INSTANCES);
             if (selectInstanceNamed(instanceTableState, back.name())) {
                 returnedTo = back.name();
             } else {
@@ -1289,7 +1385,16 @@ public class Tui {
             }
         } else {
             selectFirstDataRow(instanceTableState);
-            focus(Panel.TEMPLATES);
+            focusOnReturn(Panel.TEMPLATES);
+        }
+        if (view == View.STORAGE) {
+            // A build fills the host caches
+            hostCachesStale = true;
+            // A failed reload left no rows to scan with: the tab keeps its tree until a refresh succeeds
+            if (reloadError == null) {
+                withdrawStorageFailure();
+                readStorage();
+            }
         }
 
         var afterBuild = workshopAfterBuild;
@@ -1306,6 +1411,7 @@ public class Tui {
         markedInstances.retainAll(entries.stream().map(InstanceInfo::name).collect(java.util.stream.Collectors.toSet()));
         allTemplateEntries = new ArrayList<>(templateEntries);
         allEntries = new ArrayList<>(entries);
+        listingCleared = false;
         templateDetail.invalidate();
         rebuildRowData();
         // Only here, after a listing that loaded: the one a failed reload left empty forgets nothing
@@ -1405,6 +1511,7 @@ public class Tui {
             case BUILD_MENU -> handleBuildMenuEvent(key, tui);
             case CONFIRM_STOP_FOR_RENAME -> handleConfirmStopForRenameEvent(key, tui, tableState);
             case CONFIRM_BUILD_FOR_BRANCH -> handleConfirmBuildForBranchEvent(key, tui);
+            case CONFIRM_STORAGE_CLEAN -> handleConfirmStorageCleanEvent(key);
             case BRANCH -> handleBranchEvent(key, tui, tableState);
             case EDIT -> handleEditEvent(key, tableState);
             case NEW_TEMPLATE -> handleNewTemplateEvent(key, tui);
@@ -1490,6 +1597,10 @@ public class Tui {
             // An explicit reload reports definition problems again, so a warning that is still
             // true is announced again rather than silently deduplicated.
             Warnings.forgetReported(drawing);
+            // The Storage tab is scanned once this reload is on screen, since it shows the same listing
+            hostCachesStale = true;
+            // Asked for again, so a scan that still fails says so again
+            withdrawStorageFailure();
             refreshData(tableState);
             if (overviewShown()) readOverview();
             return true;
@@ -1518,7 +1629,7 @@ public class Tui {
             }, "Failed to clean the pool: ");
             return true;
         }
-        if (key.isChar('/')) {
+        if (key.isChar('/') && view != View.STORAGE) {
             activateSearch();
             return true;
         }
@@ -1536,9 +1647,268 @@ public class Tui {
             return true;
         }
 
+        if (view == View.STORAGE) {
+            return handleStorageBrowseEvent(key, tui);
+        }
         return (focusedPanel == Panel.TEMPLATES)
                 ? handleTemplateBrowseEvent(key, tui, tableState)
                 : handleInstanceBrowseEvent(key, tui, tableState);
+    }
+
+    InstanceInfo findInstance(String name) {
+        if (name == null) return null;
+        var list = allEntries != null ? allEntries : entries;
+        if (list == null) return null;
+        for (var e : list) if (name.equals(e.name())) return e;
+        return null;
+    }
+
+    private TemplateInfo findTemplate(String name) {
+        if (name == null) return null;
+        var list = allTemplateEntries != null ? allTemplateEntries : templateEntries;
+        if (list == null) return null;
+        for (var t : list) if (name.equals(t.name())) return t;
+        return null;
+    }
+
+    /** Opens the details of {@code selected}, which must be the instance table's selected row. */
+    private void openInstanceDetail(InstanceInfo selected) {
+        instanceDetail.open();
+        detailInstanceName = selected.name();
+        // Shown once their files are read, off the UI thread
+        detailAccountUses = List.of();
+        detailMcpScope = null;
+        detailRegisteredWith = List.of();
+        instanceDetail.rexTailscaleUrl = null;
+        instanceDetail.filesRead = false;
+        // This read covers an account change that ended while the details were closed
+        detailAccountsStale.set(false);
+        readDetailFiles(selected);
+        mode = Mode.INSTANCE_DETAIL;
+    }
+
+    private boolean handleStorageBrowseEvent(KeyEvent key, TuiRunner tui) {
+        if (key.isKey(KeyCode.DOWN) || key.isChar('j')) { storageView.move(1); return true; }
+        if (key.isKey(KeyCode.UP) || key.isChar('k')) { storageView.move(-1); return true; }
+        if (key.isKey(KeyCode.PAGE_DOWN)) { storageView.move(PAGE_SIZE); return true; }
+        if (key.isKey(KeyCode.PAGE_UP)) { storageView.move(-PAGE_SIZE); return true; }
+        if (key.isKey(KeyCode.HOME) || key.isChar('g')) { storageView.selectFirst(); return true; }
+        if (key.isKey(KeyCode.END) || key.isChar('G')) { storageView.selectLast(); return true; }
+
+        var row = storageView.selectedRow();
+        if (row == null) return false;
+
+        if (key.isKey(KeyCode.F3)) {
+            if (row.kind() == StorageModel.RowKind.TEMPLATE) {
+                var tpl = findTemplate(row.targetName());
+                if (tpl != null) {
+                    int idx = templateEntries.indexOf(tpl);
+                    if (idx < 0 && searchActive) {
+                        deactivateSearch();
+                        idx = templateEntries.indexOf(tpl);
+                    }
+                    if (idx >= 0) {
+                        templateTableState.select(idx);
+                        templateDetailConfig.set(null);
+                        templateDetailHostRepos.clear();
+                        templateDetailHostRepoLooking.clear();
+                        templateDetailSession++;
+                        templateDetail.open();
+                        mode = Mode.TEMPLATE_DETAIL;
+                        return true;
+                    }
+                }
+            } else if (row.kind() == StorageModel.RowKind.INSTANCE) {
+                var inst = findInstance(row.targetName());
+                if (inst != null) {
+                    // The details and their keys act on the instance table's selected row
+                    boolean selected = selectInstanceNamed(instanceTableState, inst.name());
+                    if (!selected && searchActive) {
+                        deactivateSearch();
+                        selected = selectInstanceNamed(instanceTableState, inst.name());
+                    }
+                    if (selected) {
+                        openInstanceDetail(inst);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        if (key.isKey(KeyCode.F2) && row.kind() == StorageModel.RowKind.INSTANCE) {
+            var inst = findInstance(row.targetName());
+            if (inst == null) return false;
+            if (isBusy(inst)) { statusLine.answer(busy(inst)); return true; }
+            whenPresent(inst.name(), () -> actOnInstance(key, inst, tui));
+            return true;
+        }
+
+        if (key.isKey(KeyCode.F4)) {
+            if (row.kind() == StorageModel.RowKind.TEMPLATE && row.targetName() != null) {
+                var tpl = findTemplate(row.targetName());
+                if (tpl != null && isBusy(tpl)) { statusLine.answer(busy(tpl)); return true; }
+                whenPresent(row.targetName(), () -> openBranchModal(row.targetName()));
+                return true;
+            }
+            if (row.kind() == StorageModel.RowKind.INSTANCE && row.targetName() != null) {
+                var inst = findInstance(row.targetName());
+                if (inst != null && isBusy(inst)) { statusLine.answer(busy(inst)); return true; }
+                whenPresent(row.targetName(), () -> openBranchModal(row.targetName()));
+                return true;
+            }
+            return false;
+        }
+
+        if (key.isKey(KeyCode.F7) && row.kind() == StorageModel.RowKind.INSTANCE) {
+            var inst = findInstance(row.targetName());
+            if (inst == null || !isRunning(inst)) return false;
+            if (isBusy(inst)) { statusLine.answer(busy(inst)); return true; }
+            whenPresent(inst.name(), () -> actOnInstance(key, inst, tui));
+            return true;
+        }
+
+        if (key.isKey(KeyCode.ENTER)) {
+            if (StorageView.isCleanableBucket(row)) {
+                pendingStorageClean = row;
+                mode = Mode.CONFIRM_STORAGE_CLEAN;
+                return true;
+            }
+            if (row.kind() == StorageModel.RowKind.INSTANCE) {
+                var inst = findInstance(row.targetName());
+                if (inst != null) {
+                    if (isBusy(inst)) { statusLine.answer(busy(inst)); return true; }
+                    whenPresent(inst.name(), () -> actOnInstance(key, inst, tui));
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if (isDestroyKey(key) && !key.hasShift()) {
+            switch (row.kind()) {
+                case TEMPLATE -> {
+                    var tpl = findTemplate(row.targetName());
+                    if (tpl != null && isBusy(tpl)) { statusLine.answer(busy(tpl)); return true; }
+                    whenPresent(row.targetName(), () -> openDeleteConfirm(row.targetName()));
+                    return true;
+                }
+                case INSTANCE, FAILED_BUILD -> {
+                    var inst = findInstance(row.targetName());
+                    if (inst != null && isBusy(inst)) { statusLine.answer(busy(inst)); return true; }
+                    whenPresent(row.targetName(), () -> openDeleteConfirm(row.targetName()));
+                    return true;
+                }
+                case GHOST -> {
+                    if (row.destroyNames().isEmpty()) {
+                        statusLine.answer(StorageView.keptByText(row));
+                        return true;
+                    }
+                    // One left out would keep the deleted parent, so none is destroyed
+                    var busy = row.destroyNames().stream().map(this::findInstance)
+                            .filter(i -> i != null && isBusy(i)).findFirst();
+                    if (busy.isPresent()) {
+                        statusLine.answer(busy(busy.get()));
+                        return true;
+                    }
+                    var ordered = derivedFirst(row.destroyNames());
+                    whenAllPresent(ordered, () -> {
+                        deleteConfirm = DeleteConfirm.ofSeveral(modal, ordered, DeleteConfirm.Kind.INSTANCE);
+                        mode = Mode.CONFIRM_DELETE;
+                    });
+                    return true;
+                }
+                case UNUSED_IMAGES, BASE_IMAGES, DNF_CACHE, HOST_CACHE_ROOT, HOST_CACHE_DIR -> {
+                    if (!StorageView.isCleanableBucket(row)) {
+                        statusLine.answer("Clean loose files from ~/.cache/incus-spawn.");
+                        return true;
+                    }
+                    pendingStorageClean = row;
+                    mode = Mode.CONFIRM_STORAGE_CLEAN;
+                    return true;
+                }
+                case ORPHAN -> {
+                    statusLine.answer("Orphaned subvolume is not in Incus — run 'isx doctor' to remove it.");
+                    return true;
+                }
+                default -> {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean handleConfirmStorageCleanEvent(KeyEvent key) {
+        var target = pendingStorageClean;
+        if (key.isCharIgnoreCase('y') || key.isKey(KeyCode.ENTER)) {
+            mode = Mode.BROWSE;
+            pendingStorageClean = null;
+            if (target != null) runStorageClean(target);
+            return true;
+        }
+        // Any other key cancels, as the dialog says
+        mode = Mode.BROWSE;
+        pendingStorageClean = null;
+        return true;
+    }
+
+    /**
+     * Every clean runs behind a dialog that keeps a build from starting beside it: images and the DNF
+     * cache as the {@code c} dialog cleans them ({@link #cleanPool}), and a host cache too, since its
+     * own check for a build using the cache runs only once, before the delete.
+     */
+    private void runStorageClean(StorageModel.StorageRow row) {
+        switch (row.kind()) {
+            case UNUSED_IMAGES, BASE_IMAGES, DNF_CACHE -> {
+                clean = CleanModal.ofOne(modal, theme, row.kind());
+                cleanPool(instanceTableState);
+            }
+            case HOST_CACHE_ROOT, HOST_CACHE_DIR -> cleanHostCache(row);
+            default -> {}
+        }
+    }
+
+    private void cleanHostCache(StorageModel.StorageRow row) {
+        clean = CleanModal.ofHostCache(modal, theme);
+        mode = Mode.CLEANING;
+        readForDialog(() -> {
+            Throwable failure = null;
+            try {
+                CleanCommand.cleanHostCache(row.cachePath());
+            } catch (Exception | Error e) {
+                // An Error too, or the dialog would say the clean is under way for ever
+                failure = e;
+            }
+            var failed = failure;
+            onUiThread.add(() -> {
+                mode = Mode.BROWSE;
+                if (failed == null) {
+                    setStatusMessage("Cleaned " + row.name());
+                } else {
+                    var why = failed.getMessage() != null ? failed.getMessage() : failed.toString();
+                    setFailureMessage("Failed to clean " + row.name() + ": " + why);
+                }
+                // A clean that failed may have deleted a part of it
+                hostCachesStale = true;
+                if (view == View.STORAGE) readStorage();
+            });
+            landed();
+        });
+        // A reader that ran it already, as the tests' does, shows it now
+        runUiTasks();
+    }
+
+    private String storageCleanConfirmMessage(StorageModel.StorageRow row) {
+        var size = row.totalReclaimBytes() > 0 ? " (" + row.formattedReclaim() + ")" : "";
+        return switch (row.kind()) {
+            case UNUSED_IMAGES -> "Delete all unused images" + size + "?";
+            case BASE_IMAGES -> "Delete cached base images" + size + "? The next build downloads them again.";
+            case DNF_CACHE -> "Delete the DNF build cache volume" + size + "? The next build downloads its packages again.";
+            case HOST_CACHE_ROOT -> "Delete host caches in ~/.cache/incus-spawn" + size + "? Lock files stay.";
+            case HOST_CACHE_DIR -> "Delete host cache '" + row.name() + "'" + size + "?";
+            default -> "Clean " + row.name() + "?";
+        };
     }
 
     private boolean handleTemplateBrowseEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
@@ -1713,18 +2083,7 @@ public class Tui {
 
         // F3: Show instance details (always accessible, even during operations)
         if (key.isKey(KeyCode.F3)) {
-            instanceDetail.open();
-            detailInstanceName = selected.name();
-            // Shown once their files are read, off the UI thread
-            detailAccountUses = List.of();
-            detailMcpScope = null;
-            detailRegisteredWith = List.of();
-            instanceDetail.rexTailscaleUrl = null;
-            instanceDetail.filesRead = false;
-            // This read covers an account change that ended while the details were closed
-            detailAccountsStale.set(false);
-            readDetailFiles(selected);
-            mode = Mode.INSTANCE_DETAIL;
+            openInstanceDetail(selected);
             return true;
         }
 
@@ -2631,7 +2990,8 @@ public class Tui {
             mode = Mode.BROWSE;
             if (!deleteConfirm.several().isEmpty()) {
                 if (deleteConfirm.kind() == DeleteConfirm.Kind.TEMPLATE) markedTemplates.clear();
-                else markedInstances.clear();
+                // A deleted parent's instances on the Storage tab are not the marked ones, whose marks stay
+                else deleteConfirm.several().forEach(markedInstances::remove);
                 destroyBatch(deleteConfirm.several(), deleteConfirm.kind());
             } else if ("--all".equals(target)) {
                 var allNames = new java.util.ArrayList<>(imageDefs.keySet());
@@ -2994,7 +3354,9 @@ public class Tui {
         int tabsHeight = 1;
         int available = area.height() - footerHeight - headerHeight - tabsHeight;
         int templatePanelHeight;
-        if (!view.shows(Panel.INSTANCES)) {
+        if (view == View.STORAGE) {
+            templatePanelHeight = 0;
+        } else if (!view.shows(Panel.INSTANCES)) {
             templatePanelHeight = available;
         } else if (!view.shows(Panel.TEMPLATES)) {
             templatePanelHeight = 0;
@@ -3012,8 +3374,12 @@ public class Tui {
 
         mainScreen.renderHeader(frame, chunks.get(0));
         mainScreen.renderTabs(frame, chunks.get(1));
-        if (view.shows(Panel.TEMPLATES)) mainScreen.renderTemplateTable(frame, chunks.get(2));
-        if (view.shows(Panel.INSTANCES)) mainScreen.renderInstanceTable(frame, chunks.get(3), tableState);
+        if (view == View.STORAGE) {
+            storageView.render(frame, chunks.get(3), theme, motion, storageReading());
+        } else {
+            if (view.shows(Panel.TEMPLATES)) mainScreen.renderTemplateTable(frame, chunks.get(2));
+            if (view.shows(Panel.INSTANCES)) mainScreen.renderInstanceTable(frame, chunks.get(3), tableState);
+        }
         mainScreen.renderToolbar(frame, chunks.get(4), tableState, hasStatus);
         if (mode == Mode.BROWSE) statusLine.drawn();
 
@@ -3117,6 +3483,14 @@ public class Tui {
                         " Branch from '" + branchSourceName + "' ",
                         "Template is not built yet. Build it first?", modal.border(),
                         "Build", "y/Enter");
+            }
+            case CONFIRM_STORAGE_CLEAN -> {
+                if (pendingStorageClean != null) {
+                    modal.renderConfirmModal(frame, screen,
+                            " Clean '" + pendingStorageClean.name() + "' ",
+                            storageCleanConfirmMessage(pendingStorageClean), modal.warn(),
+                            "Clean", "y/Enter");
+                }
             }
             case CONFIRM_STOP_FOR_RENAME -> {
                 modal.renderConfirmModal(frame, screen,
@@ -5422,6 +5796,7 @@ public class Tui {
         refreshSucceeded();
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
+        if (view == View.STORAGE) readStorage();
         return true;
     }
 
@@ -5627,6 +6002,7 @@ public class Tui {
         preservingSelection(tableState, () -> loader.applyLiveInstances(snapshot.instances(), snapshot.poolUsage()));
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
+        if (view == View.STORAGE) readStorage();
     }
 
     /**

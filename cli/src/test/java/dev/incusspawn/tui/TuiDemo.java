@@ -230,6 +230,40 @@ public final class TuiDemo {
                     + "State: Every delegated task ended; two pull requests wait for review.\n"
                     + "Pending: The macOS part needs the Mac Mini.";
         };
+        tui.storageReader = known -> {
+            long mib = 1024L * 1024;
+            long gib = 1024L * mib;
+            var now = LocalDateTime.now();
+            var btrfs = new dev.incusspawn.incus.BtrfsUsage.PoolSnapshot(
+                    List.of(
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(1, "containers", "tpl-minimal", "u-min", "u-img", 129 * mib, 16384),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(2, "containers", "tpl-java", "u-java", "u-min", 129 * mib + 2400 * mib, 16384),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(3, "containers", "tpl-claude", "u-claude", "u-java", 129 * mib + 2400 * mib + 350 * mib, 16384),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(4, "containers", "quarkus-42871", "u-q", "u-old-java", 2500 * mib + 900 * mib, 900 * mib),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(5, "containers", "bench-native", "u-b", "u-old-java", 2500 * mib + 420 * mib, 420 * mib),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(6, "containers", "docs-site", "u-d", "u-min", 129 * mib + 80 * mib, 80 * mib),
+                            new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(7, "containers", "stale-rebuilding", "u-orp", "u-java", 2800 * mib, 310 * mib)),
+                    List.of(new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(8, "custom", "default_dnf-cache", "u-dnf", "", 1200 * mib, 1200 * mib)),
+                    List.of(new dev.incusspawn.incus.BtrfsUsage.SubvolumeInfo(0, "images", "deadbeef", "u-img", "", 129 * mib, 16384)),
+                    List.of(), dev.incusspawn.incus.BtrfsUsage.PendingCleanup.NONE, true);
+            var cacheRoot = dev.incusspawn.Environment.cacheDir();
+            return StorageModel.build(new StorageModel.Input(
+                    "cow", tui.poolUsage, false, true,
+                    tui.allTemplateEntries != null ? tui.allTemplateEntries : tui.templateEntries,
+                    tui.allEntries != null ? tui.allEntries : tui.entries,
+                    Map.of("tpl-java", "tpl-minimal", "tpl-claude", "tpl-java"),
+                    btrfs, false,
+                    java.util.Set.of(new dev.incusspawn.incus.InstanceSubvolumes.Ref(
+                            dev.incusspawn.incus.InstanceSubvolumes.Kind.CONTAINER, "stale-rebuilding")),
+                    List.of(),
+                    List.of(new IncusClient.ImageInfo("deadbeef", 160 * mib, List.of("fedora-44"))),
+                    true, gib, cacheRoot,
+                    List.of(
+                            new dev.incusspawn.command.CleanCommand.HostCacheBucket("registry", cacheRoot.resolve("registry"), 820 * mib, 42, false),
+                            new dev.incusspawn.command.CleanCommand.HostCacheBucket("maven-verified", cacheRoot.resolve("maven-verified"), 410 * mib, 190, false),
+                            new dev.incusspawn.command.CleanCommand.HostCacheBucket("downloads", cacheRoot.resolve("downloads"), 150 * mib, 6, false)),
+                    now));
+        };
         tui.useDefinitions(defs, new ToolDefLoader(List.of()), List.of());
         while (true) {
             tui.startSession(daemon.client(), new BackgroundTaskManager(), new FlockInstanceLockManager(),

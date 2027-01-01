@@ -265,6 +265,7 @@ final class MainScreen {
             case TEMPLATES -> view.label + " " + tui.templateEntries.size();
             case INSTANCES -> view.label + " " + tui.entries.size();
             case WORK -> view.label;
+            case STORAGE -> view.label;
         };
     }
 
@@ -1301,22 +1302,45 @@ final class MainScreen {
         boolean onTemplates = tui.focusedPanel == Tui.Panel.TEMPLATES;
 
         var items = new ArrayList<KeyItem>();
-        items.add(makeKey("F1", "Info", false));
-        items.add(makeKey("F2", "Shell", !hasInstance || onTemplates));
-        items.add(makeKey("F3", "Details", onTemplates ? !hasTemplate : !hasInstance));
-        items.add(makeKey("F4", "Branch\u2026", onTemplates ? !isBuilt : !hasInstance));
-        items.add(makeKey("F5", "Build…", !hasTemplate || !onTemplates));
-        items.add(makeKey("F6", "Edit\u2026", !hasInstance || onTemplates));
-        // With marks, F7 and F8 act on the marked rows rather than the cursor's
-        // (only on a row: with none, as when the search hides them all, no key acts)
-        boolean stops = tui.markedInstances().isEmpty() ? running : hasInstance && tui.anyMarkedInstanceRunning();
-        items.add(makeKey("F7", "Stop", onTemplates || !stops));
-        items.add(makeKey("F8", "Destroy\u2026", onTemplates ? !(isBuilt || !tui.markedTemplates().isEmpty()) : !hasInstance));
-        boolean hasActions = hasInstance && !onTemplates && tui.hasActionsForInstance(selected);
-        items.add(makeKey("F9", "Actions", !hasActions));
-        items.add(makeKey("F10", "Quit", false));
+        Line contextLine;
+        if (tui.view == Tui.View.STORAGE) {
+            var row = tui.storageView.selectedRow();
+            var targetInst = row != null && row.kind() == StorageModel.RowKind.INSTANCE
+                    ? tui.findInstance(row.targetName()) : null;
+            boolean isTpl = row != null && row.kind() == StorageModel.RowKind.TEMPLATE;
+            boolean isInst = targetInst != null;
+            boolean instRunning = isInst && Tui.isRunning(targetInst);
+            boolean canDestroy = StorageView.isActionableDestroy(row);
+            boolean cleanLabel = StorageView.isCleanableBucket(row);
+            items.add(makeKey("F1", "Info", false));
+            items.add(makeKey("F2", "Shell", !isInst));
+            items.add(makeKey("F3", "Details", !isTpl && !isInst));
+            items.add(makeKey("F4", "Branch\u2026", !isTpl && !isInst));
+            items.add(makeKey("F5", "Build…", true));
+            items.add(makeKey("F6", "Edit\u2026", true));
+            items.add(makeKey("F7", "Stop", !instRunning));
+            items.add(makeKey("F8", cleanLabel ? "Clean\u2026" : "Destroy\u2026", !canDestroy));
+            items.add(makeKey("F9", "Actions", true));
+            items.add(makeKey("F10", "Quit", false));
+            contextLine = tui.storageView.buildContextLine(tui.theme);
+        } else {
+            items.add(makeKey("F1", "Info", false));
+            items.add(makeKey("F2", "Shell", !hasInstance || onTemplates));
+            items.add(makeKey("F3", "Details", onTemplates ? !hasTemplate : !hasInstance));
+            items.add(makeKey("F4", "Branch\u2026", onTemplates ? !isBuilt : !hasInstance));
+            items.add(makeKey("F5", "Build…", !hasTemplate || !onTemplates));
+            items.add(makeKey("F6", "Edit\u2026", !hasInstance || onTemplates));
+            // With marks, F7 and F8 act on the marked rows rather than the cursor's
+            // (only on a row: with none, as when the search hides them all, no key acts)
+            boolean stops = tui.markedInstances().isEmpty() ? running : hasInstance && tui.anyMarkedInstanceRunning();
+            items.add(makeKey("F7", "Stop", onTemplates || !stops));
+            items.add(makeKey("F8", "Destroy\u2026", onTemplates ? !(isBuilt || !tui.markedTemplates().isEmpty()) : !hasInstance));
+            boolean hasActions = hasInstance && !onTemplates && tui.hasActionsForInstance(selected);
+            items.add(makeKey("F9", "Actions", !hasActions));
+            items.add(makeKey("F10", "Quit", false));
 
-        var contextLine = buildContextLine(template, selected, onTemplates, contextTextWidth(area.width()));
+            contextLine = buildContextLine(template, selected, onTemplates, contextTextWidth(area.width()));
+        }
 
         // The rule that ends the last panel, where the layout left a row for it
         if (area.height() > (hasStatus ? 3 : 2)) {

@@ -161,8 +161,25 @@ public final class InstanceListing {
     public record TemplateInfo(String name, String description,
                                 String buildStatus, String runtime, String buildVersion,
                                 String definitionSha, String pendingOp, String parent, long diskUsage,
-                                long referencedBytes, String instanceMode) {
+                                long referencedBytes, String instanceMode, String incusCreated, String rootPool,
+                                long exclusiveBytes) {
         public static final String NOT_BUILT = "not built";
+
+        /** A row as the listing gives it, whose {@code diskUsage} is what Incus says only it holds: {@code exclusiveBytes} keeps that when {@link #withDiskUsage} replaces the weight. */
+        public TemplateInfo(String name, String description, String buildStatus, String runtime, String buildVersion,
+                            String definitionSha, String pendingOp, String parent, long diskUsage,
+                            long referencedBytes, String instanceMode, String incusCreated, String rootPool) {
+            this(name, description, buildStatus, runtime, buildVersion, definitionSha, pendingOp, parent, diskUsage,
+                    referencedBytes, instanceMode, incusCreated, rootPool, diskUsage);
+        }
+
+        /** A row for which neither {@code incusCreated}, when Incus made its instance, nor {@code rootPool}, the pool of its root disk, is known. */
+        public TemplateInfo(String name, String description, String buildStatus, String runtime, String buildVersion,
+                            String definitionSha, String pendingOp, String parent, long diskUsage,
+                            long referencedBytes, String instanceMode) {
+            this(name, description, buildStatus, runtime, buildVersion, definitionSha, pendingOp, parent, diskUsage,
+                    referencedBytes, instanceMode, "", "");
+        }
 
         /** Whether this template has been built (has a subvolume/stamp), vs. definition-only. */
         public boolean isBuilt() {
@@ -177,13 +194,13 @@ public final class InstanceListing {
         /** Copy with a substituted disk weight — used by the two disk-attribution models. */
         public TemplateInfo withDiskUsage(long newDiskUsage) {
             return new TemplateInfo(name, description, buildStatus, runtime, buildVersion,
-                    definitionSha, pendingOp, parent, newDiskUsage, referencedBytes, instanceMode);
+                    definitionSha, pendingOp, parent, newDiskUsage, referencedBytes, instanceMode, incusCreated, rootPool, exclusiveBytes);
         }
 
         /** Copy with a substituted referenced size — used to backfill a missing stamp live. */
         public TemplateInfo withReferencedBytes(long newReferencedBytes) {
             return new TemplateInfo(name, description, buildStatus, runtime, buildVersion,
-                    definitionSha, pendingOp, parent, diskUsage, newReferencedBytes, instanceMode);
+                    definitionSha, pendingOp, parent, diskUsage, newReferencedBytes, instanceMode, incusCreated, rootPool, exclusiveBytes);
         }
     }
 
@@ -227,6 +244,21 @@ public final class InstanceListing {
         public String workshopSession() {
             var value = stamp(Metadata.WORKSHOP_SESSION);
             return Metadata.isWorkshopSession(value) ? value : null;
+        }
+
+        /**
+         * When Incus made this instance, in the form of {@link #created}, or empty. An update of a
+         * template puts a copy in its place and keeps {@code created}, its build time, so only this
+         * says that it was replaced.
+         */
+        public String incusCreated() {
+            return metadata == null ? "" : Metadata.createdOr("", metadata.pathText("created_at", ""));
+        }
+
+        /** The storage pool its root disk is on, or empty when the listing does not say. */
+        public String rootPool() {
+            var pool = metadata == null ? null : IncusClient.rootDiskPoolFromDevices(metadata.getField("expanded_devices"));
+            return pool == null ? "" : pool;
         }
 
         /** What a person wrote it is for ({@code isx purpose}, #2239), or null. */

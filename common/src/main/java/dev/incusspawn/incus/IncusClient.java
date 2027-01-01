@@ -2826,6 +2826,12 @@ public class IncusClient {
     public Optional<InstanceSubvolumes.Scan> scanSubvolumes(String pool) {
         var listing = subvolumeLister.apply(pool);
         if (listing == null) return Optional.empty();
+        return scanSubvolumes(pool, InstanceSubvolumes.parse(listing, pool));
+    }
+
+    /** {@link #scanSubvolumes(String)} when the caller already parsed the pool's on-disk subvolumes. */
+    public Optional<InstanceSubvolumes.Scan> scanSubvolumes(String pool, Set<InstanceSubvolumes.Ref> onDisk) {
+        if (onDisk == null) return Optional.empty();
         var volumes = instanceVolumes(pool);
         var roots = instanceRoots();
         if (volumes == null || roots == null) return Optional.empty();
@@ -2834,8 +2840,7 @@ public class IncusClient {
             var kind = InstanceSubvolumes.Kind.fromApiType(r.type());
             if (kind != null && pool.equals(r.pool())) instances.add(new InstanceSubvolumes.Ref(kind, r.name()));
         }
-        return Optional.ofNullable(InstanceSubvolumes.compare(
-                pool, InstanceSubvolumes.parse(listing, pool), volumes, instances));
+        return Optional.ofNullable(InstanceSubvolumes.compare(pool, onDisk, volumes, instances));
     }
 
     /**

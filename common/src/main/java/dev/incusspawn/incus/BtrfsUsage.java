@@ -735,6 +735,113 @@ public final class BtrfsUsage {
     }
 
     /**
+     * One subvolume on a btrfs storage pool, with its snapshot lineage ({@code uuid} and
+     * {@code parentUuid}, empty when unavailable) and qgroup accounting ({@code referencedBytes} and
+     * {@code exclusiveBytes}, {@code -1} when absent).
+     */
+    public record SubvolumeInfo(long id, String category, String name, String uuid, String parentUuid,
+                                long referencedBytes, long exclusiveBytes) {
+        public boolean isInstance() {
+            return "containers".equals(category) || "virtual-machines".equals(category);
+        }
+
+        public boolean isVm() {
+            return "virtual-machines".equals(category);
+        }
+    }
+
+    /**
+     * Detailed read of a btrfs pool from one {@code qgroup show} and one {@code subvolume list}:
+     * every pool-anchored instance, custom volume, unpacked image and snapshot subvolume, plus any
+     * subvolumes still being freed by btrfs-cleaner.
+     */
+    public record PoolSnapshot(
+            List<SubvolumeInfo> instances,
+            List<SubvolumeInfo> customVolumes,
+            List<SubvolumeInfo> images,
+            List<SubvolumeInfo> snapshots,
+            PendingCleanup pendingCleanup,
+            boolean hasUuids
+    ) {
+        public static final PoolSnapshot EMPTY = new PoolSnapshot(
+                List.of(), List.of(), List.of(), List.of(), PendingCleanup.NONE, false);
+    }
+
+    /**
+     * Detailed btrfs pool read for the Storage breakdown: instances (including orphans), custom
+     * volumes (such as the DNF cache), unpacked images, snapshots, snapshot UUID lineage when
+     * permitted, and pending deletions. Returns null if the pool cannot be read. Never throws.
+     */
+    public static PoolSnapshot probeDetailed(String poolName) {
+        if (poolName == null || !isSafePoolName(poolName)) return null;
+        try {
+            if (Platform.isMacOS()) {
+                var sections = agentSections(poolName, false);
+                return sections == null ? null : parseDetailed(sections[0], sections[1], poolName);
+            }
+            var mount = POOL_MOUNT_PREFIX + poolName;
+            var qgroup = runBtrfs("qgroup", "show", "-re", "--raw", mount);
+            // Prefer -u -q for exact snapshot lineage; fall back to plain subvolume list when an
+            // existing host's sudoers rule predates the -u -q entry.
+            var subvols = runBtrfs("subvolume", "list", "-u", "-q", mount);
+            if (subvols == null) subvols = runBtrfs("subvolume", "list", mount);
+            if (subvols == null) return null;
+            return parseDetailed(qgroup == null ? "" : qgroup, subvols, poolName);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Parse {@code btrfs qgroup show -re --raw} and {@code btrfs subvolume list [-u -q]} into a
+     * {@link PoolSnapshot}. Pure parser for testing.
+     */
+    public static PoolSnapshot parseDetailed(String qgroupShowOutput, String subvolumeListOutput, String poolName) {
+        Map<Long, long[]> qgroups = new HashMap<>();
+        if (qgroupShowOutput != null) {
+            for (var line : qgroupShowOutput.split("\n")) {
+                var fields = WHITESPACE.split(line.trim());
+                if (fields.length < 3) continue;
+                var qid = fields[0];
+                if (!qid.startsWith("0/")) continue;
+                try {
+                    long subvolid = Long.parseLong(qid.substring(2));
+                    long rfer = Long.parseLong(fields[1]);
+                    long excl = Long.parseLong(fields[2]);
+                    qgroups.put(subvolid, new long[]{rfer, excl});
+                } catch (NumberFormatException ignored) {
+                    // header or unexpected row
+                }
+            }
+        }
+
+        var instances = new java.util.ArrayList<SubvolumeInfo>();
+        var customVolumes = new java.util.ArrayList<SubvolumeInfo>();
+        var images = new java.util.ArrayList<SubvolumeInfo>();
+        var snapshots = new java.util.ArrayList<SubvolumeInfo>();
+        boolean hasUuids = false;
+
+        for (var entry : InstanceSubvolumes.parsePoolEntries(subvolumeListOutput, poolName)) {
+            if (!entry.uuid().isEmpty()) hasUuids = true;
+            var sizes = qgroups.get(entry.id());
+            long rfer = sizes != null ? sizes[0] : -1;
+            long excl = sizes != null ? sizes[1] : -1;
+            var info = new SubvolumeInfo(entry.id(), entry.category(), entry.name(),
+                    entry.uuid(), entry.parentUuid(), rfer, excl);
+            switch (entry.category()) {
+                case "containers", "virtual-machines" -> instances.add(info);
+                case "custom" -> customVolumes.add(info);
+                case "images" -> images.add(info);
+                case "containers-snapshots", "virtual-machines-snapshots" -> snapshots.add(info);
+                default -> {}
+            }
+        }
+        var pending = qgroupShowOutput == null ? PendingCleanup.NONE : parsePendingCleanup(qgroupShowOutput);
+        return new PoolSnapshot(List.copyOf(instances), List.copyOf(customVolumes),
+                List.copyOf(images), List.copyOf(snapshots), pending, hasUuids);
+    }
+
+    /**
      * Join {@code btrfs qgroup show -re --raw} output (Qgroupid / Referenced / Exclusive columns)
      * with {@code btrfs subvolume list} output (ID … path …) to map each instance/template name to
      * its referenced bytes. Only the pool's top-level instance and VM subvolumes are considered, as
@@ -774,9 +881,10 @@ public final class BtrfsUsage {
      *
      * @param subvolumes how many are still waiting
      * @param referencedBytes the referenced bytes of those, as their qgroups last counted them
+     * @param exclusiveBytes the bytes only they hold, which is what freeing them gives back at least
      */
-    public record PendingCleanup(int subvolumes, long referencedBytes) {
-        public static final PendingCleanup NONE = new PendingCleanup(0, 0);
+    public record PendingCleanup(int subvolumes, long referencedBytes, long exclusiveBytes) {
+        public static final PendingCleanup NONE = new PendingCleanup(0, 0, 0);
     }
 
     /**
@@ -810,18 +918,21 @@ public final class BtrfsUsage {
     static PendingCleanup parsePendingCleanup(String qgroupShowOutput) {
         int count = 0;
         long bytes = 0;
+        long exclusive = 0;
         for (var line : qgroupShowOutput.split("\n")) {
             var trimmed = line.trim();
             if (!trimmed.startsWith("0/") || !trimmed.endsWith(UNDER_DELETION)) continue;
             var fields = WHITESPACE.split(trimmed);
             try {
-                bytes += Long.parseLong(fields[1]);
+                long referenced = Long.parseLong(fields[1]);
+                exclusive += Long.parseLong(fields[2]);
+                bytes += referenced;
                 count++;
             } catch (NumberFormatException | ArrayIndexOutOfBoundsException ignored) {
                 // unexpected format: skip
             }
         }
-        return count == 0 ? PendingCleanup.NONE : new PendingCleanup(count, bytes);
+        return count == 0 ? PendingCleanup.NONE : new PendingCleanup(count, bytes, exclusive);
     }
 
     /**

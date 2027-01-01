@@ -388,7 +388,7 @@ final class ListingLoader {
                 tui.templateEntries.add(new TemplateInfo(name, def.getDescription(),
                         match.created().isEmpty() ? "built" : match.created(), match.runtime(),
                         match.buildVersion(), match.definitionSha(), match.pendingOp(),
-                        match.parent(), match.diskUsage(), match.referencedBytes(), match.instanceMode()));
+                        match.parent(), match.diskUsage(), match.referencedBytes(), match.instanceMode(), match.incusCreated(), match.rootPool()));
                 templateNames.add(name);
                 // A live refresh brings the same stamp again: parse it only when it changed
                 var json = match.buildSourceJson();
@@ -431,7 +431,7 @@ final class ListingLoader {
             tui.templateEntries.add(new TemplateInfo(inst.name(), buildSource.descriptionFor(inst.name()),
                     inst.created().isEmpty() ? "built" : inst.created(), inst.runtime(),
                     inst.buildVersion(), inst.definitionSha(), inst.pendingOp(), inst.parent(), inst.diskUsage(),
-                    inst.referencedBytes(), inst.instanceMode()));
+                    inst.referencedBytes(), inst.instanceMode(), inst.incusCreated(), inst.rootPool()));
             templateNames.add(inst.name());
             storedNames.add(inst.name());
         }
