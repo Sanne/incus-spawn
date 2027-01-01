@@ -186,6 +186,7 @@ Incus then stopped answering for minutes, so a person could not list, enter or s
 The protection below keeps Incus answering, but it does not cover the instance's own processes, which are still swapped out.
 **A clean `isx stop` of that instance got worse**: on a Mac overloaded by many processes, it worked in 3 of 3 runs on the last appliance without the protection, and in none of 4 on the first with it.
 That appliance also has a newer kernel, so the cause is not established (#3902, docs/dev/PERFORMANCE-NOTES.md "The appliance's daemons and an overload").
+The way out is then `isx stop --force`, which does not ask the guest (design/instances.md "Stopping at once: `isx stop --force`").
 
 `rcS` now moves itself into the cgroup `isx-system/daemons` and gives itself an OOM score of -1000 before it starts anything.
 Every daemon it starts inherits both: `qemu-ga`, `chronyd`, `dbus-daemon`, `lxcfs`, `incusd`, the control agent's `socat` with each `isx-agent` it runs, and the vsock forwarder, one that the agent restarts included.
