@@ -8,6 +8,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.lifecycle.HostIntegration;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
@@ -223,6 +224,7 @@ public class DestroyCommand extends BaseCommand {
             InstanceDestroyer.refreshProxy();
             BuildOutput.stepDone();
             InstanceDestroyer.saidRemoved(removedFrom, BuildOutput.bound());
+            HostIntegration.removeDeletedAll(incus, BuildOutput.bound());
 
             block.success(format("Destroyed %s", shown));
         }
@@ -451,7 +453,10 @@ public class DestroyCommand extends BaseCommand {
                 }
             }
         }
-        if (destroyed > 0) InstanceDestroyer.refreshProxy();
+        if (destroyed > 0) {
+            InstanceDestroyer.refreshProxy();
+            HostIntegration.removeDeletedAll(incus, BuildOutput.bound());
+        }
         return new DestroyResult(destroyed, skipped, failures);
     }
 

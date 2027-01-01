@@ -126,6 +126,11 @@ class BranchHostIntegrationsTest {
     /** A host integration that reports one step, after {@link #release} when it {@link #waits}. */
     private final class Fake implements HostIntegration {
         @Override
+        public java.util.List<String> recorded() {
+            return java.util.List.of();
+        }
+
+        @Override
         public String tool() {
             return "fake";
         }

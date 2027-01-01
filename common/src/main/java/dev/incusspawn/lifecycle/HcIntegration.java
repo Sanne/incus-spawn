@@ -278,6 +278,11 @@ public final class HcIntegration implements HostIntegration {
     }
 
     @Override
+    public List<String> recorded() throws IOException {
+        return IntegrationRecord.names(records.get());
+    }
+
+    @Override
     public boolean destroyed(InstanceName name, Output out) {
         Path record;
         try {

@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
@@ -29,6 +30,19 @@ final class IntegrationRecord {
             throw HostFile.failure("write", file, e);
         }
         HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace(content);
+    }
+
+    /**
+     * The instances {@code records}, a directory of one file per instance name, holds a record of,
+     * sorted. Its other files (a lock, orphans) have dot names, which no instance can have.
+     */
+    static List<String> names(Path records) throws IOException {
+        if (!Files.isDirectory(records)) return List.of();
+        try (var files = Files.list(records)) {
+            return files.map(file -> file.getFileName().toString()).filter(InstanceName::isValid).sorted().toList();
+        } catch (java.io.UncheckedIOException e) {
+            throw e.getCause();
+        }
     }
 
     /**

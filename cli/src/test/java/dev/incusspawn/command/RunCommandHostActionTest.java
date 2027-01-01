@@ -82,6 +82,11 @@ class RunCommandHostActionTest {
 
     private record RegistersWhenAwaited(RecordingOutput said, Path registered) implements HostIntegration {
         @Override
+        public java.util.List<String> recorded() {
+            return java.util.List.of();
+        }
+
+        @Override
         public String tool() {
             return "agent";
         }

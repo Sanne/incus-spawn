@@ -5,6 +5,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.List;
@@ -272,6 +273,51 @@ public interface HostIntegration {
             if (integration.destroyed(name, out)) removedFrom.add(integration.shownName());
         }
         return List.copyOf(removedFrom);
+    }
+
+    /**
+     * The instance names this integration holds a record of, whatever the record says: what
+     * {@link #removeDeleted} compares with Incus. A read of host state only; throws when it cannot be read.
+     */
+    List<String> recorded() throws java.io.IOException;
+
+    /** {@link #removeDeleted(List, IncusClient, Output)} for every integration. */
+    static void removeDeletedAll(IncusClient incus, Output out) {
+        removeDeleted(BUILT_IN, incus, out);
+    }
+
+    /**
+     * {@link #destroyed} for every instance {@code integrations} recorded that Incus no longer has,
+     * such as one deleted with {@code incus delete}: its entry would stay in the tool for good, and its
+     * record would keep a new instance of the name from being added. isx runs it after a destroy
+     * and when a tool has no room for another entry, never on an ordinary start. Only Incus answering
+     * that an instance does not exist counts, so when Incus cannot be asked nothing is removed.
+     * With no record it asks Incus nothing. Never throws. Returns whether any entry was removed.
+     */
+    static boolean removeDeleted(List<HostIntegration> integrations, IncusClient incus, Output out) {
+        var any = false;
+        java.util.Set<String> existing = null;
+        for (var integration : integrations) {
+            var tool = TerminalText.line(integration.shownName());
+            var removed = new java.util.ArrayList<TerminalText>();
+            try {
+                for (var recorded : integration.recorded()) {
+                    if (existing == null) existing = incus.instanceNames();
+                    // Asked again by name: an instance created since the listing keeps its entry
+                    if (existing.contains(recorded) || incus.instanceMetadataOrThrow(recorded) != null) continue;
+                    var name = InstanceName.of(recorded);
+                    if (integration.destroyed(name, out)) removed.add(name.shown());
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                out.warn(TerminalText.format("Could not check %s for instances that no longer exist: %s", tool,
+                        TerminalText.lines(e.getMessage())));
+            }
+            if (removed.isEmpty()) continue;
+            any = true;
+            out.step(TerminalText.format("Removed from %s, since the instances no longer exist: %s", tool,
+                    TerminalText.join(", ", removed)));
+        }
+        return any;
     }
 
     /**

@@ -3048,6 +3048,7 @@ public class Tui {
                     deleted.run();
                     InstanceLifecycle.removeHostIntegration(InstanceName.of(target), drawing);
                     InstanceDestroyer.refreshProxy();
+                    HostIntegration.removeDeletedAll(incus, drawing);
                     after.run();
                 }, ended);
     }
@@ -3115,7 +3116,10 @@ public class Tui {
                     }
                 }
             }
-            if (destroyed > 0) InstanceDestroyer.refreshProxy();
+            if (destroyed > 0) {
+                InstanceDestroyer.refreshProxy();
+                HostIntegration.removeDeletedAll(incus, drawing);
+            }
             var msg = destroyBatchSummary(kind, destroyed, busyHere, lockedElsewhere, failure);
             if (msg != null) {
                 var beginnings = ended.toArray(String[]::new);

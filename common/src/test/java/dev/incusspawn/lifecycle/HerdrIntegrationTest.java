@@ -219,6 +219,70 @@ class HerdrIntegrationTest {
         assertEquals(2, host.ran.stream().filter(l -> l.startsWith("herdr machine add")).count(), "no third try");
     }
 
+    private static final HostCommands.Result FULL_LIST =
+            new HostCommands.Result(2, "error: at most 64 SSH endpoints can be saved");
+
+    /** A full list is warned about once, tried again on every start, and the instance added once there is room. */
+    @Test
+    void aFullListIsWarnedOnceAndTheInstanceAddedOnceThereIsRoom() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        var works = host.answers.put("herdr machine add", FULL_LIST);
+        var herdr = herdr(host);
+
+        var warnings = started(herdr, daemon, "ws").events(RecordingOutput.Kind.WARN);
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().text().contains("at most 64 SSH endpoints can be saved"), warnings.toString());
+        assertFalse(warnings.getFirst().text().contains("herdr machine add"), "a command that would fail the same way");
+        assertEquals(HerdrIntegration.FULL, recorded("ws"));
+        assertFalse(herdr.registered("ws"));
+
+        assertEquals(List.of(), started(herdr, daemon, "ws").events(), "not said again");
+        assertFalse(herdr.done("ws"));
+
+        host.answers.put("herdr machine add", works);
+        started(herdr, daemon, "ws");
+        assertEquals(ID + "\n" + TARGET, recorded("ws"));
+    }
+
+    /** After a full list, an add that fails for another reason still gets its second try. */
+    @Test
+    void anotherFailureAfterAFullListIsTriedOnceMore() throws Exception {
+        Files.writeString(records.resolve("ws"), HerdrIntegration.FULL + "\n");
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        host.answers.put("herdr machine add", new HostCommands.Result(1, "error: could not reach ws"));
+        assertEquals(List.of(), started(herdr(host), daemon, "ws").events(RecordingOutput.Kind.WARN));
+        assertEquals(HerdrIntegration.RETRY, recorded("ws"));
+    }
+
+    /** A full list first loses the machines isx recorded for instances Incus no longer has, and no other. */
+    @Test
+    void aFullListMakesRoomFromTheMachinesOfDeletedInstances() throws Exception {
+        var kept = "11111111111111111111111111111111";
+        Files.writeString(records.resolve("gone"), USERS + "\ngone.start.isx\n");
+        Files.writeString(records.resolve("stopped"), kept + "\nstopped.start.isx\n" + HerdrIntegration.DISABLED + "\n");
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)))
+                .instance("stopped", "container", "Stopped", Map.of());
+        var host = new FakeHost(true);
+        var works = host.answers.put("herdr machine add", FULL_LIST);
+        host.answers.put("herdr machine list --json", new HostCommands.Result(0, "[{\"id\":\"" + USERS
+                + "\",\"target\":\"gone.start.isx\"},{\"id\":\"" + kept + "\",\"target\":\"stopped.start.isx\"},"
+                + "{\"id\":\"22222222222222222222222222222222\",\"target\":\"my-server\"}]"));
+        host.afterRemove = () -> host.answers.put("herdr machine add", works);
+
+        var recorded = started(herdr(host), daemon, "ws");
+
+        assertEquals(List.of("herdr machine remove " + USERS),
+                host.ran.stream().filter(l -> l.startsWith("herdr machine remove")).toList());
+        assertFalse(Files.exists(records.resolve("gone")));
+        assertTrue(Files.exists(records.resolve("stopped")));
+        assertEquals(ID + "\n" + TARGET, recorded("ws"));
+        assertEquals(List.of("Removed from herdr, since the instances no longer exist: gone", "Added ws to herdr."),
+                recorded.events(RecordingOutput.Kind.STEP).stream().map(RecordingOutput.Event::msg).toList());
+        assertEquals(List.of(), recorded.events(RecordingOutput.Kind.WARN));
+    }
+
     /** The retry that works records the machine, with no warning. */
     @Test
     void aRetryThatWorksRecordsTheMachine() throws Exception {
