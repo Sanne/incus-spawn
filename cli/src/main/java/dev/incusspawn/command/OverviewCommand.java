@@ -248,7 +248,7 @@ public class OverviewCommand extends BaseCommand {
         var host = config.get();
         var summaries = cache.get();
         var readings = kept.get();
-        java.util.function.Consumer<String> warn = message -> BuildOutput.warn(lines(message));
+        java.util.function.Consumer<String> warn = message -> BuildOutput.warnAside(lines(message));
         var reading = read(incus, instances, eventLog, host, github, readings, warn);
         reading = reading.withMerged(SessionMerge.mergeAll(instances, reading.guests(), host, model, summaries, warn));
         // Only a listing of every instance says which were destroyed

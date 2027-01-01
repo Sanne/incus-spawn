@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.EventLogReader;
+import dev.incusspawn.util.BuildOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -73,6 +75,14 @@ class OverviewCommandTest {
     }
 
     private String overview(String format, String status) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            command(format, status).print(daemon.client(), out, ZONE);
+        }
+        return bytes.toString(StandardCharsets.UTF_8);
+    }
+
+    private OverviewCommand command(String format, String status) throws Exception {
         var cmd = new OverviewCommand();
         cmd.status = status;
         cmd.format = format;
@@ -90,11 +100,21 @@ class OverviewCommandTest {
         cmd.model = (config, target, system, question) -> fail("one session needs no model call");
         cmd.cache = () -> new SessionMerge.Cache(dir.resolve("summaries"));
         cmd.kept = () -> new KeptReads(dir.resolve("reads"));
-        var bytes = new ByteArrayOutputStream();
-        try (var out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
-            cmd.print(daemon.client(), out, ZONE);
-        }
-        return bytes.toString(StandardCharsets.UTF_8);
+        return cmd;
+    }
+
+    @Test
+    void aWarningPutsNothingOnStdout() throws Exception {
+        var cmd = command("plain", null);
+        cmd.github = (token, pulls) -> {
+            throw new java.io.IOException("no route to host");
+        };
+        var run = StdoutAndStderr.of(() -> {
+            cmd.print(daemon.client(), BuildOutput.results(), ZONE);
+            return null;
+        });
+        assertEquals(List.of("dev-1", "dev-2"), run.stdout().lines().map(l -> l.split("\t")[0]).toList(), run.stdout());
+        assertTrue(run.stderr().contains("no route to host"), run.stderr());
     }
 
     @Test
