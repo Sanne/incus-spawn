@@ -348,7 +348,7 @@ class TemplatesNewFromTest {
         var file = Files.writeString(dir.resolve("agent.yaml"), QUICK_START);
         var ok = validate(file.toString(), null);
         assertEquals(0, ok.exit());
-        assertEquals("Template is valid", ok.out().events(RecordingOutput.Kind.OK).getFirst().msg());
+        assertEquals("tpl-agent is valid", ok.out().events(RecordingOutput.Kind.OK).getFirst().msg());
         assertFalse(Files.exists(Environment.configDir().resolve("images")));
 
         assertEquals(0, validate("tpl-minimal", null).exit(), "a built-in is checked by its name");

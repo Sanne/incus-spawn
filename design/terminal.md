@@ -622,6 +622,18 @@ A start's warning is a typed `warn` on the `Output` its caller hands it, its adv
 Neither does code outside it: `AutoRemoteService` takes the caller's `Output` too, a remote added or removed a step, one it could not add or remove a warning.
 `BuildOutput.warningText` still drops a leading marker from any warning's text, such as a guest command's own `Warning:` line.
 
+**Editing a template from the TUI prints only what a question is about.**
+The TUI draws over the terminal as soon as the editor closes.
+What the edit printed there was seen only later, above the output of the next build, where "Template is valid" three times read as the build checking one template three times.
+A warning of a missing credential was lost the same way.
+So editing and creating a template bind the warning log alone inside the copying terminal, and `TemplatesCommand.OnValid` hands the TUI the template's name and its warnings.
+The log merges only identical texts, and the reload on return logs what the loaders find, so a warning a loader also gives is logged in the loader's words.
+Any other names the template first.
+The status line says that the template is valid only when the edit raised no warning, since it would hide the announcement of one.
+An override of a built-in that the edit created is said there either way, and a warning is then announced after the next key.
+The findings of a file that is not valid still print, because the "Re-edit?" question under them asks about them.
+What it gives up: the terminal keeps no record of an edit made from the TUI.
+
 `Warnings` reports a distinct message once per output.
 The same files are loaded many times in one command (every fresh loader re-reads them), and before this `isx branch` could print one broken tool file's warning several times.
 The memory is per output, not per process.
@@ -644,6 +656,7 @@ The error and the warning with the report's path stay on the screen.
 A failed step is printed, not copied: whoever called it reports the failure, as the TUI's status line does.
 An output that is not a terminal ignores progress and notes by default, while every diagnostic defaults to `warn`, so a new binding cannot lose a warning by forgetting a method.
 The TUI binds its copying terminal around every action it lends the terminal to, not per action, so the next action added cannot forget it.
+The one exception is under "Editing a template from the TUI prints only what a question is about".
 `Warnings` remembers what it reported per destination (`Output.destinations()`), so a copy of the TUI's log does not add a warning that log already holds.
 It reports through `Output.warnAside`, which a terminal prints on stderr alone: a command's own warning ends with a blank line on stdout, which would add an empty record to a query's results.
 Bindings nest; one closed out of order throws, since it would put back an output already gone.
