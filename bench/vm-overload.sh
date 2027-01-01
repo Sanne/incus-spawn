@@ -200,4 +200,6 @@ if [ -n "$ISX" ]; then
     timed "$ISX" branch $NEW --from "$SRC" --no-start
     timed "$ISX" exec isx-overload-a -- true
     timed "$ISX" stop isx-overload-a
+    # The way out that a failed stop names, while the overload still runs (#3902).
+    if grep -q failed "$WORK/one"; then timed "$ISX" stop --force isx-overload-a; fi
 fi
