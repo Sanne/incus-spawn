@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Requires the test-alpine image to be cached:
  *   incus image copy images:alpine/edge local: --alias test-alpine
  */
+@ExtendWith(NoHostBtrfs.Lifted.class)
 class IncusClientSmokeTest {
 
     private static final String IMAGE = "test-alpine";

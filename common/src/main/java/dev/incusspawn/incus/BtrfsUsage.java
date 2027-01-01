@@ -172,6 +172,14 @@ public final class BtrfsUsage {
     static volatile java.util.function.Function<String, java.util.Optional<String>> agentSkipDropSource =
             Platform.isMacOS() ? VmAgentClient::btrfsSkipDropAccounting : pool -> java.util.Optional.empty();
 
+    /** Runs one command on this host and captures its output; null when it gave no result. */
+    interface HostCommand {
+        ProcResult run(List<String> cmd, Duration limit, byte[] input);
+    }
+
+    /** What every {@code sudo} command on the pool runs through, swappable by a test, which has no pool. */
+    static volatile HostCommand hostCommand = BtrfsUsage::runProcess;
+
     private static QgroupStatus readStatus(String poolName) {
         if (poolName == null || !isSafePoolName(poolName)) return QgroupStatus.UNAVAILABLE;
         try {
@@ -528,7 +536,7 @@ public final class BtrfsUsage {
         if (!isFsid(fsid) || threshold < 0) return false;
         var cmd = List.of("sudo", "-n", TEE, dropThresholdPath(fsid));
         dev.incusspawn.util.Privilege.check(cmd);
-        var r = runProcess(cmd, Duration.ofSeconds(PROBE_TIMEOUT_SECONDS),
+        var r = hostCommand.run(cmd, Duration.ofSeconds(PROBE_TIMEOUT_SECONDS),
                 (threshold + "\n").getBytes(StandardCharsets.US_ASCII));
         return r != null && r.exit() == 0;
     }
@@ -849,7 +857,7 @@ public final class BtrfsUsage {
         cmd.add("btrfs");
         java.util.Collections.addAll(cmd, args);
         dev.incusspawn.util.Privilege.check(cmd);
-        return runProcess(cmd, Duration.ofSeconds(timeoutSeconds), null);
+        return hostCommand.run(cmd, Duration.ofSeconds(timeoutSeconds), null);
     }
 
     /**

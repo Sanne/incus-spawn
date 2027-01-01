@@ -248,6 +248,8 @@ Each step's logic lives in a `(SpawnConfig, Prompts)` overload, and every effect
 `IsolatedHome` also swaps the Incus the account flows ask for an empty `FakeIncusDaemon`, the way it swaps the proxy signal.
 Surefire also gives every test JVM a `user.home` under `target/test-home` (parent `pom.xml`, `TestHomeGateTest`), so a test that does not use `IsolatedHome` or `TempHome` never reads or writes the developer's own `~/.config/incus-spawn` (#2426, #2433).
 It also sets `ISX_TEST_ISOLATED`, under which a test JVM and any process it starts look for no Incus socket (`UnixSocketTransport.SOCKET_CANDIDATES`), and a test JVM drops the proxy's account-refresh signal (`NoProxySignals`, registered by the common test-jar) (#3864).
+Nor does a test JVM read the host's btrfs accounting or run a `btrfs` command on it (`NoHostBtrfs`, registered the same way): a `FakeIncusDaemon` pool has the name of a real one, so the TUI under test showed the host's quota state and could ask it for a rescan (#3917).
+The live tests that delete real instances get the host's btrfs back while they run (`NoHostBtrfs.Lifted`).
 That is a default rather than a hook per class, since classes that forgot the hook reached the developer's Incus and proxy twice (#871, #3863); it gives up a unit test noticing by itself that a daemon is there, so the live tests below name the real sockets (`LiveIncus`, `UnixSocketTransport.MACHINE_SOCKETS`).
 `IsolatedHome`'s empty daemon is still what an account flow needs, which without it finds no Incus at all.
 One opt-in covers every flow, where an override per test class was missed once and made four tests fail on any host whose Incus had instances (#1965).

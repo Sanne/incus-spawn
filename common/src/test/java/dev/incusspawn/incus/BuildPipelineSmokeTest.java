@@ -3,6 +3,7 @@ package dev.incusspawn.incus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
 
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * Requires: incus image copy images:alpine/edge local: --alias test-alpine
  */
+@ExtendWith(NoHostBtrfs.Lifted.class)
 class BuildPipelineSmokeTest {
 
     private static final String IMAGE   = "test-alpine";
