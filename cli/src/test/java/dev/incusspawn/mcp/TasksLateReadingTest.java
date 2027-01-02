@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -66,6 +67,10 @@ class TasksLateReadingTest {
             var id = PROBED.matcher(script);
             return id.find() ? id.group(1) + " finished\n" : "";
         }
+        if (isWatch(script)) {
+            var id = PROBED.matcher(script);
+            return !id.find() ? "" : "task " + id.group(1) + " " + guestRun + (guestRun == 0 ? " lost\n" : " finished 0\n");
+        }
         if (isStatus(script)) {
             return guestRun == 0 ? "state=missing\n"
                     : "run=" + guestRun + "\nkind=agent\nstate=finished\nexit=0\nsession_id=s1\n---\n";
@@ -75,6 +80,10 @@ class TasksLateReadingTest {
 
     private static boolean isProbe(String script) {
         return script.contains("echo $id $s");
+    }
+
+    private static boolean isWatch(String script) {
+        return script.contains("echo \"task $id");
     }
 
     private static boolean isStatus(String script) {
@@ -122,6 +131,19 @@ class TasksLateReadingTest {
         guestRun = 0; // what the guest said before the launch, answered only now
         tasks.status(launching.get());
         assertEquals(TaskWatcher.RUNNING, tasks.all().getFirst().state());
+    }
+
+    /** Reported lost, the run would never be polled, and its client never told that it ended. */
+    @Test
+    void aCancelBeforeTheGuestHadTheTaskIsNotReportedAsItsEnd() {
+        var sent = new ArrayList<String>();
+        var watcher = tasks.watcher();
+        watcher.autoPoll = false;
+        watcher.sendTo((method, params) -> sent.add(params.path("state").asText() + " " + params.path("run").asInt(0)));
+        watcher.start();
+        delegate(() -> tasks.cancel(tasks.all().getFirst()));
+        tasks.watchRound(false);
+        assertEquals(List.of("running 1", "finished 1"), sent);
     }
 
     @Test

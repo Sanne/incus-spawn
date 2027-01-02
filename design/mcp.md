@@ -443,6 +443,17 @@ Which of the two is not asked of Incus when the session has already let go.
 Every place that drops an instance knows why (`destroy_instance` and a 404 mean gone, another session's stamp means adopted) and the session remembers it, since by the time a poll round asks, an instance destroyed a moment earlier would read as merely not held.
 Either is the last word for the task: the watcher tombstones its id, so a `task_status` or poll that read the task just before and reports just after cannot tell the client the session still has it.
 
+**A late answer never describes a newer state (#3674).**
+What the guest says of a task can arrive after the task's next run was launched, or before its first run exists there.
+Recorded as it stands, it would free a working run's slot, or tell a watching client that a run was lost which is only starting.
+So every answer becomes a reading through `Tasks.readingOf`, which says which run it is about or that it says nothing.
+The task's record, the watcher and the event log then each judge that run by their own rule, since each asks something different: whether the slot is still that run's, whether the client was already told, and whether the run's end was already written.
+
+- **Alternatives:** one versioned-reading type for all of isx, with a gate test.
+  The artifact cache had the same kind of mistake (#1567) and so did the MCP bridge (#3107), but they have no version in common with a task's run: the cache orders by the time of the lookup and by the file it judged, under its store's lock, and the bridge gives every request an id of its own.
+  A shared type would carry a comparison that each caller supplies, which is the part that was wrong each time, and a gate cannot tell a late answer from a current one.
+- **What it gives up:** a new area that records late answers has nothing to remind its author, so each keeps one place that applies them: `Tasks.readingOf` here, `VerifiedArtifactStore` in the cache.
+
 **The agent gets `isx branch`, not arbitrary options (#2872).**
 Instances are created through `BranchFlow` with `Request.defaults()`: account pins, KVM and resource defaults, no GUI, no inbox.
 `create_instance` accepts an optional `network_mode` (`"full"` or `"airgap"`; #2872).
