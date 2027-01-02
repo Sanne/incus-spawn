@@ -396,6 +396,18 @@ Otherwise the issue is to be closed with its reasoning, where the next fix of th
 A rule that lives in one type and one gate cannot be forgotten by the next caller, as a rule kept in a reviewer's memory can.
 This gives up an issue to triage each time a kind repeats, and buys the third and later fixes of a kind prevented rather than written.
 
+## Guest scripts see only the test's own processes
+
+The scripts of `isx mcp` read every process in `/proc`, which is right inside an instance.
+`TaskScriptsTest` runs them on the machine that runs the tests, where a probe took a tmux session for a person, and a cancel killed the task of another run of the tests (#3145, #3916).
+So the test starts every process the scripts are to see with a mark in its environment, which what it starts inherits, and narrows each script's `/proc/[0-9]*` to the processes that carry its own mark (#3928).
+A stand-in started without the mark is not found, so the test that forgot it fails.
+A script that finds processes another way is not narrowed, so write a new scan as `/proc/[0-9]*` too.
+
+A PID namespace for each test would hide the other processes from any script.
+It was not taken, because it needs user namespaces, which a machine may refuse an unprivileged user, and the tests would then run without it there.
+The tests also compare the process IDs the scripts print with those Java reports, and the two differ across a namespace.
+
 ## Waiting for another thread or process
 
 A test that waits for something asynchronous uses `Eventually` (`common` test-jar, `dev.incusspawn.util`), never its own `Thread.sleep` loop (#2504).
