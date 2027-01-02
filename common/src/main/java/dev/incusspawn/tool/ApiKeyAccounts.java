@@ -13,8 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Whether the {@code openai} or {@code gemini} account an instance uses holds an API key, for Pi,
- * opencode and Gemini CLI, which spend nothing else. A {@code type: chatgpt} account is a session that
+ * Whether the {@code openai} or {@code gemini} account an instance uses holds an API key, when a tool
+ * needs one rather than a sign-in. A {@code type: chatgpt} account is a session that
  * {@code ChatGptRoute} serves for Codex's operations alone, and a {@code type: google} one a sign-in
  * that {@code GoogleAuthRoute} serves for Antigravity CLI alone. The check of every tool's
  * {@code secret: true} entries counts either as configured, so without this an instance would be
@@ -29,7 +29,7 @@ final class ApiKeyAccounts {
     static String openaiKeyProblem(SpawnConfig config, Map<String, String> selection) {
         var account = chatGptInUse(config, selection);
         return account.isEmpty() ? "" : "OpenAI API key (the account in use, '" + OutputFormat.oneLine(account)
-                + "', is a ChatGPT sign-in, which only Codex can use)";
+                + "', is a ChatGPT sign-in, which opencode cannot use)";
     }
 
     /** {@code ""}, or the Gemini API key the selected {@code gemini} account lacks, being a Google sign-in. */
@@ -51,7 +51,7 @@ final class ApiKeyAccounts {
                 : remedy(config, GoogleAccounts.NAMESPACE, "Antigravity CLI", selection);
     }
 
-    private static String chatGptInUse(SpawnConfig config, Map<String, String> selection) {
+    static String chatGptInUse(SpawnConfig config, Map<String, String> selection) {
         var tree = config.tree();
         var account = accountInUse(config, tree, ChatGptAccounts.NAMESPACE, selection);
         return account.isEmpty() || !isChatGpt(tree, account) ? "" : account;

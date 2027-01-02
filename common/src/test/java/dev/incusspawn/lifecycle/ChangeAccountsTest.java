@@ -396,6 +396,22 @@ class ChangeAccountsTest {
         assertNull(openaiNote("Running", Map.of(Metadata.BUILD_SOURCE, buildListing("pi")), "oss-pro"));
     }
 
+    @Test
+    void piNeedsAStartForOpenAiAsDefaultOrAdditionalProvider() throws Exception {
+        deliveredSession("oss-pro");
+        for (var params : java.util.List.of(Map.of("provider", "openai"), Map.of("providers", "openai google"))) {
+            var pi = new dev.incusspawn.config.BuildSource.ToolInstance("pi", params);
+            var build = dev.incusspawn.config.BuildSource.fromJson(buildListing("pi"));
+            build.setToolInstances(Map.of("pi", pi));
+            var metadata = Map.of(Metadata.BUILD_SOURCE, build.toJson());
+            var note = openaiNote("Running", metadata, "oss-pro");
+            assertTrue(note.startsWith("Pi in review-1"));
+            assertTrue(note.contains("isx stop review-1"));
+            assertFalse(note.contains("Codex"));
+            assertTrue(openaiNote("Stopped", metadata, "oss-pro").contains("next starts"));
+        }
+    }
+
     private static String buildListing(String tool) throws Exception {
         var images = dev.incusspawn.config.ImageDef.userImagesDir();
         java.nio.file.Files.createDirectories(images);

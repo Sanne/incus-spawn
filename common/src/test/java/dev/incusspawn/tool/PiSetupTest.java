@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -167,6 +168,43 @@ class PiSetupTest {
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("\"defaultProvider\": \"gateway\"")
                         && arg.contains("\"defaultModel\": \"zai-org/glm-5-3\"")));
+    }
+
+    @Test
+    void chatGptLoginRotatesOnlyManagedCredentialsAndKeepsTheChosenModel() throws Exception {
+        var node = java.util.Arrays.stream(System.getenv("PATH").split(":"))
+                .map(dir -> Path.of(dir, "node")).filter(Files::isExecutable).findFirst();
+        org.junit.jupiter.api.Assumptions.assumeTrue(node.isPresent(), "needs Node, as Pi does");
+        var dir = Files.createDirectories(tempDir.resolve(".pi/agent"));
+        var auth = dir.resolve("auth.json");
+        var settings = dir.resolve("settings.json");
+        var delivery = tempDir.resolve("delivery");
+        Files.writeString(settings, """
+                {"defaultProvider":"openai","defaultModel":"chosen"}
+                """);
+        Files.writeString(auth, """
+                {"other":{"type":"api_key","key":"keep"}}
+                """);
+        var login = new ProcessBuilder("sh", "-ec", PiSetup.CHATGPT_LOGIN
+                .replace("$(id -un)", "agentuser").replace("/usr/bin/node", node.get().toString())
+                .replace("/run/isx/chatgpt-auth", delivery.toString())).inheritIO();
+        login.environment().put("HOME", tempDir.toString());
+        for (String proof : java.util.List.of("first", "second")) {
+            Files.writeString(delivery, """
+                    {"tokens":{"access_token":"a.eyJleHAiOjEyM30.b","refresh_token":"rt.isx_%s"}}
+                    """.formatted(proof));
+            assertEquals(0, login.start().waitFor());
+            var entry = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(Files.readString(auth)).path("openai-codex");
+            assertEquals("rt.isx_" + proof, entry.pathText("refresh", ""));
+            assertEquals(123000, entry.path("expires").asLong(0));
+            assertTrue(Files.readString(settings).contains("openai-codex"));
+            assertTrue(Files.readString(settings).contains("chosen"));
+        }
+        Files.delete(delivery);
+        assertEquals(0, login.start().waitFor());
+        assertFalse(Files.readString(auth).contains("openai-codex"));
+        assertTrue(Files.readString(auth).contains("keep"));
+        assertFalse(Files.readString(settings).contains("openai-codex"));
     }
 
     @Test

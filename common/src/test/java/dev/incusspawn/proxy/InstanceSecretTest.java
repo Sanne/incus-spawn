@@ -118,6 +118,23 @@ class InstanceSecretTest {
         }
     }
 
+    @Test
+    void startSuppliesTheLoginScriptToAnOlderOpenAiPiBuild(@TempDir Path root) throws Exception {
+        var gid = new String(new ProcessBuilder("id", "-g").start().getInputStream().readAllBytes()).strip();
+        var script = guestScriptUnder(root, "tmpfs /run tmpfs rw 0 0\n")
+                .replace("/home/agentuser", root + "/home/agentuser").replace("chgrp 1000 ", "chgrp " + gid + " ");
+        var agent = Files.createDirectories(root.resolve("home/agentuser/.pi/agent"));
+        Files.writeString(agent.resolve("settings.json"), "{}");
+        var profile = root.resolve("etc/profile.d/isx-zz-pi-chatgpt.sh");
+        var env = root.resolve("etc/profile.d/isx-env.sh");
+        Files.writeString(env, "export OPENAI_API_KEY=sk-placeholder\n");
+        assertEquals(0, run(script, InstanceSecret.generate()).waitFor());
+        assertTrue(Files.readString(profile).contains("openai-codex"));
+        Files.writeString(env, "export ANTHROPIC_API_KEY=sk-ant-placeholder\n");
+        assertEquals(0, run(script, InstanceSecret.generate()).waitFor());
+        assertFalse(Files.exists(profile));
+    }
+
     /** The script with its guest paths moved under {@code root}, as if {@code mounts} were the guest's. */
     static String guestScriptUnder(Path root, String mounts) throws Exception {
         Files.createDirectories(root.resolve("etc/profile.d"));

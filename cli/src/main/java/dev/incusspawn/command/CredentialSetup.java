@@ -336,19 +336,16 @@ class CredentialSetup {
             }
         }
 
-        // A ChatGPT session serves Codex alone: a first run for Pi or opencode, which spend the
-        // account's API key, is offered only the key (#2536, #2525). The key comes first and the
-        // experimental ChatGPT kinds after it, each chosen only past its notice (#2651). Someone may
-        // have both, so the question is which one pays for Codex, and each option says it (#3349).
-        var chatGpt = !firstRun || agent == null || agent.equals("codex");
+        // opencode needs a key, but Pi can use the same ChatGPT session as Codex.
+        var chatGpt = !firstRun || agent == null || agent.equals("codex") || agent.equals("pi");
         var options = new ArrayList<String>();
         options.add("An OpenAI API key\nBilled by use to your OpenAI API account, at platform.openai.com.");
         if (chatGpt) {
-            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nUses your ChatGPT plan's allowance.\nOnly Codex can use this sign-in.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
-            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nUses your ChatGPT plan's allowance.\nOnly Codex can use this sign-in.\nWith a browser on a phone or another computer.");
+            options.add("ChatGPT, signed in with a browser on " + Platform.thisComputer() + "\nExperimental.\nUses your ChatGPT plan's allowance.\nCodex and Pi can use this sign-in.\nFor a Plus, Pro, Business or Enterprise plan.\nEnterprise single sign-on works too.");
+            options.add("ChatGPT, signed in with a code on another device\nExperimental.\nUses your ChatGPT plan's allowance.\nCodex and Pi can use this sign-in.\nWith a browser on a phone or another computer.");
         }
         options.add("None for now\nAdd one later with 'isx account add openai'.");
-        var question = chatGpt ? "How do you want to pay for Codex usage?" : "Which kind of OpenAI account do you have?";
+        var question = chatGpt && !"pi".equals(agent) ? "How do you want to pay for Codex usage?" : "Which kind of OpenAI account do you have?";
         // Each option says what it is, and "None for now" is one of them: Enter asks again (#2528)
         while (true) {
             var answer = prompts.choose(question, options, null, null);

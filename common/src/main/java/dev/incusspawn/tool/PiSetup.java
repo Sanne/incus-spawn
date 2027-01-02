@@ -109,7 +109,8 @@ public class PiSetup implements ToolSetup {
             model.setType("string");
             model.setDescription("Model ID (e.g. " + ModelIds.get("example-claude-sonnet") + ", " + ModelIds.get("example-openai")
                     + ", " + ModelIds.get("example-gemini-flash") + "); omitted, "
-                    + DEFAULT_MODEL + " for " + DEFAULT_PROVIDER + " and Pi's own default otherwise");
+                    + DEFAULT_MODEL + " for " + DEFAULT_PROVIDER + ", " + ModelIds.get("pi-chatgpt")
+                    + " for ChatGPT and Pi's own default otherwise");
             model.setPattern(MODEL_ID_PATTERN);
             model.setOptional(true);
             model.setReconfigurable(true);
@@ -260,28 +261,19 @@ public class PiSetup implements ToolSetup {
     static FirstRunQuestion providerQuestion(String title) {
         return new FirstRunQuestion("provider", "Which provider should " + title + " use?", List.of(
                 new Choice("Claude\nYour Claude account, set up next.", null),
-                new Choice("OpenAI\nYour OpenAI API key, set up next.", "openai"),
+                new Choice("OpenAI\nYour OpenAI account, set up next.", "openai"),
                 new Choice("Gemini\nYour Gemini API key, set up next.", "google")),
                 new Choice("A local provider, or another gateway\nSuch as ollama, or a gateway whose key a custom\nisx tool adds from " + dev.incusspawn.Platform.thisComputer() + ".\nNever put an API key inside an instance.",
                         "Provider ID, or Enter to go back: "));
     }
 
-    /**
-     * Claude's account first, as the one its first namespace books, then each listed {@code openai}
-     * and {@code google} provider's, which must hold an API key rather than a ChatGPT or Google
-     * sign-in ({@link ApiKeyAccounts}): the first problem is the one reported.
-     */
+    /** ChatGPT serves Pi through Codex's route. Google's sign-in still gives Pi no Gemini key. */
     @Override
     public String credentialProblem(SpawnConfig config, java.util.Map<String, String> resolvedParams,
                                     java.util.Map<String, String> selection) {
         var claude = claudeProblem(config, resolvedParams, selection);
         if (!claude.isEmpty()) return claude;
         var credentials = credentials(resolvedParams);
-        // Each listed provider's account, not only the default's: a sign-in gives none of them a key
-        if (credentials.contains(Credential.OPENAI)) {
-            var openai = ApiKeyAccounts.openaiKeyProblem(config, selection);
-            if (!openai.isEmpty()) return openai;
-        }
         return credentials.contains(Credential.GEMINI) ? ApiKeyAccounts.geminiKeyProblem(config, selection) : "";
     }
 
@@ -305,19 +297,11 @@ public class PiSetup implements ToolSetup {
                 ? "" : "Vertex AI configuration";
     }
 
-    /**
-     * An {@code openai} or {@code gemini} sign-in in use is fixed by a default, not another account:
-     * the remedy of the problem {@link #credentialProblem} reports, so none while Claude's comes first.
-     */
     @Override
     public Remedy credentialRemedy(SpawnConfig config, java.util.Map<String, String> resolvedParams,
                                    java.util.Map<String, String> selection) {
         if (!claudeProblem(config, resolvedParams, selection).isEmpty()) return null;
         var credentials = credentials(resolvedParams);
-        if (credentials.contains(Credential.OPENAI)) {
-            var openai = ApiKeyAccounts.openaiKeyRemedy(config, selection);
-            if (openai != null) return openai;
-        }
         return credentials.contains(Credential.GEMINI) ? ApiKeyAccounts.geminiKeyRemedy(config, selection) : null;
     }
 
@@ -380,7 +364,7 @@ public class PiSetup implements ToolSetup {
             note.add("Pi needs " + account + " for its provider '" + spending + "'.");
             note.add("To use another provider, set it in the template's tools, run 'isx build' on the template"
                     + " and branch from it:"
-                    + " '- pi: {provider: openai}' spends an OpenAI API key,"
+                    + " '- pi: {provider: openai}' uses an OpenAI API key or ChatGPT sign-in,"
                     + " or add a custom tool with a proxy rule for another gateway.");
         }
         note.addAll(others);
@@ -400,7 +384,7 @@ public class PiSetup implements ToolSetup {
         ANTHROPIC,
         /** Claude's account, which must be a Vertex AI one, for Gemini on Vertex. */
         VERTEX,
-        /** The {@code openai} namespace's API key. */
+        /** The {@code openai} namespace's API key or ChatGPT session. */
         OPENAI,
         /** The {@code gemini} namespace's API key, for the Gemini API. */
         GEMINI,
@@ -431,6 +415,17 @@ public class PiSetup implements ToolSetup {
     /** The provider Pi's settings name for {@code provider}: its own name for isx's {@code vertex}. */
     public static String piProvider(String provider) {
         return "vertex".equals(provider) ? GOOGLE_VERTEX : provider;
+    }
+
+    /** Match the provider selected at login when a coordinator passes the listed model back to Pi. */
+    public static String delegateProvider(String provider, java.util.Map<String, String> accounts) {
+        if ("openai".equals(provider) && !ApiKeyAccounts.chatGptInUse(SpawnConfig.load(), accounts).isEmpty())
+            return "openai-codex";
+        return piProvider(provider);
+    }
+
+    static boolean usesOpenAi(java.util.Map<String, String> params) {
+        return credentials(params).contains(Credential.OPENAI);
     }
 
     /** The {@code provider} in pi's resolved parameters; a null one is the default. */
@@ -508,6 +503,49 @@ public class PiSetup implements ToolSetup {
      */
     @Override
     public String environmentContextPath() { return CONTEXT_PATH; }
+
+    // The branch can pin a different account from the build. Only touch isx's own OAuth entry.
+    public static final String CHATGPT_LOGIN = """
+            if [ "$(id -un)" = agentuser ] && [ -d "$HOME/.pi/agent" ] &&
+               { [ -r /run/isx/chatgpt-auth ] || grep -qF 'rt.isx_' "$HOME/.pi/agent/auth.json" 2>/dev/null; }; then
+              if [ -r /run/isx/chatgpt-auth ]; then
+                case ${OPENAI_API_KEY:-} in sk-isx_*|sk-placeholder) unset OPENAI_API_KEY ;; esac
+              fi
+              /usr/bin/node 2>/dev/null <<'ISX_PI' || echo 'isx could not update Pi login settings.' >&2
+            const fs = require('node:fs');
+            const dir = process.env.HOME + '/.pi/agent/';
+            const source = '/run/isx/chatgpt-auth';
+            const read = path => JSON.parse(fs.readFileSync(path, 'utf8'));
+            function save(name, value) {
+              const tmp = dir + name + '.' + process.pid;
+              fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\\n', {mode: 0o600, flag: 'wx'});
+              fs.renameSync(tmp, dir + name);
+            }
+            const codex = 'openai-codex';
+            const auth = fs.existsSync(dir + 'auth.json') ? read(dir + 'auth.json') : {};
+            const previous = auth[codex];
+            const tokens = fs.existsSync(source) ? read(source).tokens : null;
+            if ((!previous && tokens) || previous?.refresh?.startsWith('rt.isx_')) {
+              if (!tokens) {
+                delete auth[codex];
+                save('auth.json', auth);
+              } else if (previous?.refresh !== tokens.refresh_token) {
+                const claims = JSON.parse(Buffer.from(tokens.access_token.split('.')[1], 'base64url'));
+                auth[codex] = {type: 'oauth', access: tokens.access_token, refresh: tokens.refresh_token,
+                               expires: claims.exp * 1000, accountId: tokens.account_id};
+                save('auth.json', auth);
+              }
+              const settings = read(dir + 'settings.json');
+              if (settings.defaultProvider === (tokens ? 'openai' : codex)) {
+                settings.defaultProvider = tokens ? codex : 'openai';
+                // Pi ignores defaultProvider without a model when other providers are available.
+                settings.defaultModel ??= '%s';
+                save('settings.json', settings);
+              }
+            }
+            ISX_PI
+            fi
+            """.formatted(ModelIds.get("pi-chatgpt"));
 
     private void configureSettings(Container c, java.util.Map<String, String> resolvedParams, Output.Group tools) {
         tools.stepProgress(TerminalText.literal("configuring"));

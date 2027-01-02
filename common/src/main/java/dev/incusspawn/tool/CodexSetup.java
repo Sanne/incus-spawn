@@ -108,10 +108,13 @@ public class CodexSetup implements ToolSetup {
                 .path(AccountResolver.ACCOUNTS_KEY).path(account));
         if (!chatGpt && delivered.isEmpty()) return null;
         if (!stopped && chatGpt && ChatGptStart.isDelivered(delivered, account, new ChatGptSessionStore())) return null;
-        // Without Codex the session is not used. Its build's list, since BuildSource.installs knows
-        // only YAML tools; with no readable record Codex may be there, so it is said.
+        // Older instances can lack a build record. Keep the Codex advice for those.
         var build = BuildSource.fromJson(instanceConfig.pathText(Metadata.BUILD_SOURCE, ""));
-        if (build != null && !build.listedTools().contains(name())) return null;
+        boolean codex = build == null || build.listedTools().contains(name());
+        var pi = build == null ? null : build.getToolInstances().get("pi");
+        boolean piOpenAi = pi != null && PiSetup.usesOpenAi(pi.getParameterValues());
+        if (!codex && !piOpenAi) return null;
+        String agent = piOpenAi ? (codex ? "Codex and Pi" : "Pi") : "Codex";
 
         // A start delivers nothing for an account with no session, so it alone would not help.
         // The command comes first: the TUI cuts a stopped instance's note at the terminal's width
@@ -119,15 +122,15 @@ public class CodexSetup implements ToolSetup {
             return "Run 'isx account add openai' to sign in the openai account '" + account + "'"
                     + (stopped ? " before you start " + instance
                             : ", then 'isx stop " + instance + "' and 'isx start " + instance + "'")
-                    + ": Codex in " + instance + " cannot use it until then.";
+                    + ": " + agent + " in " + instance + " cannot use it until then.";
         }
         if (stopped) {
-            return "Codex in " + instance + " will use the openai account '" + account + "' when " + instance
+            return agent + " in " + instance + " will use the openai account '" + account + "' when " + instance
                     + " next starts.";
         }
-        return "Codex in " + instance + " will use the openai account '" + account + "' only after you stop and start "
+        return agent + " in " + instance + " will use the openai account '" + account + "' only after you stop and start "
                 + instance + ": run 'isx stop " + instance + "', then 'isx start " + instance + "'."
-                + " Then start a new Codex session in it and enter /status to check the account.";
+                + (codex ? " Then start a new Codex session in it and enter /status to check the account." : "");
     }
 
     private static final ToolDef.ProxyDef PROXY = buildProxy();

@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.Jjq;
+import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -63,7 +64,9 @@ public final class ChatGptPlaceholders {
      * caller's proofs in place of the real tokens.
      */
     public static String refreshResponse(ChatGptSessionStore.Tokens real, ChatGptProof.Proofs proofs) {
-        return JqObject.builder(3)
+        long remaining = expiry(real.accessToken()) - java.time.Instant.now().getEpochSecond();
+        return JqObject.builder(4)
+                .put("expires_in", JqNumber.of(Math.max(0, remaining)))
                 .put("id_token", JqString.of(idToken(real.idToken())))
                 .put("access_token", JqString.of(accessToken(real.accessToken(), proofs.access())))
                 .put("refresh_token", JqString.of(proofs.refreshToken()))

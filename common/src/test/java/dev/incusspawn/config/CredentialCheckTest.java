@@ -95,8 +95,6 @@ class CredentialCheckTest {
         assertEquals("", check(CHATGPT_ONLY, template("[codex]")));
     }
 
-    // A ChatGPT session serves only Codex, and a Google sign-in only Antigravity CLI: Pi and
-    // opencode send an API key, which neither account gives the proxy to inject
 
     private static final String GOOGLE_ONLY = """
             gemini:
@@ -110,14 +108,13 @@ class CredentialCheckTest {
     }
 
     @Test
-    void aChatGptAccountIsNoOpenAiKeyForPiOrOpencode() throws Exception {
-        for (var agent : List.of(piTemplate("openai"), opencodeTemplate("openai"))) {
-            assertEquals("Missing credentials: OpenAI API key (the account in use, 'sub', is a ChatGPT sign-in, which only Codex can use)."
-                    + " Run 'isx account add openai' to configure it."
-                    + " Then pin it with 'isx branch <name> --from <template> --account openai=<account>'."
-                    + " Making it the default with 'isx account default openai=<account>' does it too,"
-                    + " but also moves every instance that follows the default, Codex's included, onto the key.", check(CHATGPT_ONLY, agent), agent);
-        }
+    void aChatGptAccountServesPiButNotOpencode() throws Exception {
+        assertEquals("", check(CHATGPT_ONLY, piTemplate("openai")));
+        assertEquals("Missing credentials: OpenAI API key (the account in use, 'sub', is a ChatGPT sign-in, which opencode cannot use)."
+                + " Run 'isx account add openai' to configure it."
+                + " Then pin it with 'isx branch <name> --from <template> --account openai=<account>'."
+                + " Making it the default with 'isx account default openai=<account>' does it too,"
+                + " but also moves every instance that follows the default, Codex's included, onto the key.", check(CHATGPT_ONLY, opencodeTemplate("openai")));
     }
 
     @Test
@@ -147,7 +144,8 @@ class CredentialCheckTest {
                 """;
         for (var provider : List.of("openai", "google")) {
             var ns = provider.equals("openai") ? "openai" : "gemini";
-            var agents = new ArrayList<>(List.of(piTemplate(provider), opencodeTemplate(provider)));
+            var agents = new ArrayList<>(List.of(opencodeTemplate(provider)));
+            if (ns.equals("gemini")) agents.add(piTemplate(provider));
             if (ns.equals("gemini")) agents.add(template("[gemini-cli]"));
             for (var agent : agents) {
                 assertEquals("", check(both, agent, Map.of(ns, "key")), agent);
@@ -159,7 +157,7 @@ class CredentialCheckTest {
     @Test
     void aGoogleSignInServesAntigravityCliAlone() throws Exception {
         assertEquals("", check(GOOGLE_ONLY, template("[antigravity]")));
-        // Gemini CLI beside it is refused, as Pi beside Codex is on a ChatGPT session
+        // Gemini CLI beside it is refused
         var refused = check(GOOGLE_ONLY, template("[gemini-cli]"));
         assertFalse(refused.isEmpty());
         assertEquals(refused, check(GOOGLE_ONLY, template("[antigravity, gemini-cli]")));
@@ -193,7 +191,7 @@ class CredentialCheckTest {
                     work.key: { apiKey: "secret-key" }
                   default: sub
                 """;
-        var said = check(config, piTemplate("openai"));
+        var said = check(config, opencodeTemplate("openai"));
         assertTrue(said.contains("Run 'isx branch <name> --from <template> --account openai=work.key' to configure it."), said);
         assertFalse(said.contains("isx account add"), said);
     }
@@ -220,12 +218,11 @@ class CredentialCheckTest {
                     key: { apiKey: "secret-key" }
                   default: key
                 """;
-        for (var agent : List.of(piTemplate("openai"), opencodeTemplate("openai"))) {
-            var said = check(config, agent, Map.of("openai", "sub"));
-            assertTrue(said.contains("Run 'isx branch <name> --from <template> --account openai=key' to configure it."), said);
-            assertTrue(said.contains("The sign-in is pinned, by the template's accounts: map, the instance branched from or --account, and --account outranks each of them."), said);
-            assertFalse(said.contains("isx account default"), "the default is already the key: " + said);
-        }
+        assertEquals("", check(config, piTemplate("openai"), Map.of("openai", "sub")));
+        var said = check(config, opencodeTemplate("openai"), Map.of("openai", "sub"));
+        assertTrue(said.contains("Run 'isx branch <name> --from <template> --account openai=key' to configure it."), said);
+        assertTrue(said.contains("The sign-in is pinned, by the template's accounts: map, the instance branched from or --account, and --account outranks each of them."), said);
+        assertFalse(said.contains("isx account default"), "the default is already the key: " + said);
     }
 
     // --- pi + OpenAI: the case #793 reported
@@ -544,7 +541,7 @@ class CredentialCheckTest {
     // Branch checks the definitions a template was built from, so editing it alone changes nothing
     private static final String PI_NOTE_TAIL = " To use another provider, set it in the template's tools,"
             + " run 'isx build' on the template and branch from it:"
-            + " '- pi: {provider: openai}' spends an OpenAI API key,"
+            + " '- pi: {provider: openai}' uses an OpenAI API key or ChatGPT sign-in,"
             + " or add a custom tool with a proxy rule for another gateway.";
 
     /** Pi spends Claude's account on its behalf: the message says so, and what else would do (#1750). */

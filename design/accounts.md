@@ -80,8 +80,8 @@ Namespaces with no Java class at all were already safe: they land in `SpawnConfi
 **An account whose credential is a session the host keeps (#2443).**
 A `gemini` account of `type: google` holds no key: its credential is the Google sign-in Antigravity CLI makes through the proxy, kept in `~/.config/incus-spawn/gemini/<account>/session.json` (`GoogleSessionStore`), as a ChatGPT session is for `openai`.
 `GeminiSetup.ACCOUNT_SHAPE` judges such an account usable with no key and answers `credentialOutsideConfig` for it, which is the one hook `ToolProxyResolver.missingSecrets` and `findUnresolved` need: neither a branch check nor the proxy's startup report calls it incomplete for lacking `apiKey`.
-That counts it as configured for every agent, but only agy can use it, as only Codex can use a ChatGPT session.
-So Pi and opencode, which send an API key, report either sign-in as a missing key when it is the account the instance uses (`ApiKeyAccounts`, #2525), and Gemini CLI reports a Google one (#2671).
+That counts it as configured for every agent, but only agy can use it, while Codex and Pi can use a ChatGPT session.
+Opencode reports either sign-in as a missing key, and Pi and Gemini CLI report a Google one (`ApiKeyAccounts`, #2525, #2671).
 The fix they name is never asked for at a branch, since a key added there would leave the sign-in the default: a per-branch pin of the key account, or `isx account add` when there is none (design/proxy.md).
 The branch is then refused, even in a template that also installs Codex or agy, as Pi's Vertex provider is beside an OAuth Claude account.
 `isx init` offers it beside the key through `ToolSetup.hostedSignIn`, a declaration, so no step branches on the namespace; `describeAccount` names the signed-in email, never a token.
@@ -583,7 +583,7 @@ Git reads its config for every commit, so GitHub returns `null`; Antigravity CLI
 `isx account set` and `unset` warn with what came back, and say that nothing needs restarting only when nothing did; the TUI warns the same.
 `InstanceLifecycle.reconcileAccountIdentities` does this, and only stamps back on success.
 
-A credential that isx delivers when the instance starts, today Codex's ChatGPT session, does not follow a re-point live.
+A credential that isx delivers when the instance starts, such as the ChatGPT session shared by Codex and Pi, does not follow a re-point live.
 `ToolSetup.takesEffectAtStart` words that for the person, and `changeAccounts` hands it back per namespace (`AccountChange.atStart`), so `isx account set`, `unset` and the TUI say the same (#3348).
 `CodexSetup` compares the account with the session the last start stamped, not with the previous pin: repeating a change whose start is still owed says so again, and moving back to the delivered session asks for nothing.
 Delivering the session to a running instance instead would need the per-start secret its proofs are keyed with, which the host keeps only as a hash.

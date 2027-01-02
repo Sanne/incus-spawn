@@ -794,6 +794,25 @@ class ChatGptRouteTest {
     // --- Refresh ---
 
     @Test
+    void piRefreshUsesTheSameProofAndReturnsTheRemainingLifetime() throws Exception {
+        String form = "grant_type=refresh_token&refresh_token=" + proofs().refreshToken()
+                + "&client_id=" + ChatGptRoute.CODEX_CLIENT_ID;
+        String headers = "POST /oauth/token HTTP/1.1\r\nHost: auth.openai.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\n";
+        var reply = send(ChatGptRoute.AUTH, ChatGptRoute.AUTH, headers, form);
+        assertEquals(200, reply.status(), reply.body());
+        var tokens = JqValues.parseStrict(reply.body());
+        assertTrue(tokens.path("expires_in").asLong(0) > 0);
+        assertEquals(proofs().refreshToken(), tokens.pathText("refresh_token", ""));
+        assertNoRealToken(reply.body(), store.read(ACCOUNT).tokens());
+        var wrong = form.replace(proofs().refresh(), proofs().access());
+        assertEquals(401, send(ChatGptRoute.AUTH, ChatGptRoute.AUTH, headers, wrong).status());
+        assertEquals(400, send(ChatGptRoute.AUTH, ChatGptRoute.AUTH, headers, form + "&extra=1").status());
+        assertEquals(400, send(ChatGptRoute.AUTH, ChatGptRoute.AUTH, headers, form.replace("&client_id=", "&x=1&client_id=")).status());
+        assertEquals(0, refreshes.get());
+    }
+
+    @Test
     void aRefreshWhileTheRealTokenIsFreshIsAnsweredHereWithTheCallersOwnProofs() throws Exception {
         var proofs = proofs();
         var real = store.read(ACCOUNT).tokens();

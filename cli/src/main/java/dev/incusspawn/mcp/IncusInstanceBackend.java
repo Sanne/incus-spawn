@@ -160,7 +160,8 @@ final class IncusInstanceBackend implements InstanceBackend {
         if (DelegateAgent.OPENCODE.id.equals(agent))
             return chosen.getOrDefault("provider", OpencodeSetup.DEFAULT_PROVIDER) + "/" + model;
         if (DelegateAgent.PI.id.equals(agent))
-            return PiSetup.piProvider(chosen.getOrDefault("provider", PiSetup.DEFAULT_PROVIDER)) + "/" + model;
+            return PiSetup.delegateProvider(chosen.getOrDefault("provider", PiSetup.DEFAULT_PROVIDER),
+                    ImageDef.resolveAccounts(def, defs)) + "/" + model;
         return model;
     }
 
