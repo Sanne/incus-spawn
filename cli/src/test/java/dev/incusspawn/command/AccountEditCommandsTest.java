@@ -166,7 +166,7 @@ class AccountEditCommandsTest {
                   default: g
                 """);
         var store = new dev.incusspawn.proxy.GoogleSessionStore();
-        var before = store.create("g", new dev.incusspawn.proxy.GoogleSessionStore.Tokens("access-fixture", "refresh-fixture", 0, "me@example.com"));
+        var before = store.create("g", new dev.incusspawn.proxy.GoogleSessionStore.Tokens("access-fixture", "refresh-fixture", 0, "me@example.com", dev.incusspawn.proxy.GoogleAccounts.UNIFIED_CLIENT_ID));
         assertEquals(0, AccountCommand.rename(new AccountMenuTest.StubbedInit(), config, "gemini=g", "home"));
         assertNull(store.read("g"));
         var after = store.read("home");
