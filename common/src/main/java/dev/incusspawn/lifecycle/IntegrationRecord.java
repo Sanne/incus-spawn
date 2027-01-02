@@ -2,6 +2,7 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.TerminalText;
 
@@ -10,8 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
 
 /**
@@ -42,6 +45,26 @@ final class IntegrationRecord {
             return files.map(file -> file.getFileName().toString()).filter(InstanceName::isValid).sorted().toList();
         } catch (java.io.UncheckedIOException e) {
             throw e.getCause();
+        }
+    }
+
+    /**
+     * Run {@code remove}, the removal of {@code name} from {@code tool}, one at a time for each tool: a destroy and
+     * another's sweep of deleted instances may both want the same entry, and the second then finds
+     * its record gone rather than asking the tool to remove it twice. Not the {@code .lock} of an
+     * add, which can take as long as the guest does to answer.
+     */
+    static HostIntegration.Removal removing(Path records, InstanceName name, String tool, Output out,
+                                            Supplier<HostIntegration.Removal> remove) {
+        // Nothing recorded: no wait, and no warning, for another instance's removal
+        if (!Files.exists(records.resolve(name.value()))) return remove.get();
+        try (var lock = HostLock.acquireOrDegrade(records.resolve(".removing.lock"), "removing an instance from " + tool,
+                waiting -> out.step(line(waiting)), unusable -> { })) {
+            return remove.get();
+        } catch (HostLock.HostLockException e) {
+            out.warn(format("Could not remove %s from %s: %s", name, line(tool), lines(e.getMessage())));
+            // Another removal holds it for longer than the wait: the next would wait as long
+            return HostIntegration.Removal.NO_ANSWER;
         }
     }
 

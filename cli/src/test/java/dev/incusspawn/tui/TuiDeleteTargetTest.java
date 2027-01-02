@@ -54,15 +54,8 @@ class TuiDeleteTargetTest {
                 Metadata.PARENT, "tpl-minimal", Metadata.NETWORK_MODE, "proxy");
     }
 
-    @Test
-    void openingAnotherDeleteDialogDoesNotRetargetTheConfirmedDestroy() throws Exception {
-        var daemon = new FakeIncusDaemon()
-                .instance("alpha", "container", "Stopped", branch())
-                .instance("beta", "container", "Stopped", branch());
-        SshKeyManager.addHostEntry("alpha");
-        SshKeyManager.addHostEntry("beta");
-        // Submitted tasks wait here until the test runs them.
-        Queue<Runnable> queued = new ArrayDeque<>();
+    /** A started TUI whose background tasks wait in {@code queued}. */
+    private static Tui tui(FakeIncusDaemon daemon, Queue<Runnable> queued, FlockInstanceLockManager locks) {
         var tasks = new BackgroundTaskManager(queued::add);
         var tui = new Tui() {
             @Override
@@ -73,8 +66,21 @@ class TuiDeleteTargetTest {
         // An action key's last checks read off the UI thread; here in place, so a key acts at once
         tui.dialogReader = Runnable::run;
         tui.useDefinitions(new LinkedHashMap<>(), new ToolDefLoader(List.of()), List.of());
-        tui.startSession(daemon.client(), tasks, new FlockInstanceLockManager(),
+        tui.startSession(daemon.client(), tasks, locks,
                 InstanceListing.collectEntries(daemon.client().listJson()));
+        return tui;
+    }
+
+    @Test
+    void openingAnotherDeleteDialogDoesNotRetargetTheConfirmedDestroy() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("alpha", "container", "Stopped", branch())
+                .instance("beta", "container", "Stopped", branch());
+        SshKeyManager.addHostEntry("alpha");
+        SshKeyManager.addHostEntry("beta");
+        // Submitted tasks wait here until the test runs them.
+        Queue<Runnable> queued = new ArrayDeque<>();
+        var tui = tui(daemon, queued, new FlockInstanceLockManager());
 
         press(tui, KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofKey(KeyCode.F8));
         assertTrue(screen(tui).contains("Destroy 'alpha'"), screen(tui));
@@ -92,5 +98,31 @@ class TuiDeleteTargetTest {
         var sshConfig = Files.readString(Environment.sshConfigFile());
         assertFalse(sshConfig.contains("Host alpha"), sshConfig);
         assertTrue(sshConfig.contains("Host beta"), sshConfig);
+    }
+
+    /** A skipped instance keeps its record, which is not a tool that refused to remove one. */
+    @Test
+    void aBatchThatSkippedAnInstanceStillForgetsInstancesDeletedWithoutIsx() throws Exception {
+        var records = Environment.herdrMachinesDir();
+        Files.createDirectories(records);
+        for (var name : List.of("alpha", "beta", "gone")) Files.writeString(records.resolve(name), "-\n");
+        var daemon = new FakeIncusDaemon()
+                .instance("alpha", "container", "Stopped", branch())
+                .instance("beta", "container", "Stopped", branch());
+        Queue<Runnable> queued = new ArrayDeque<>();
+        var locks = new FlockInstanceLockManager();
+        var tui = tui(daemon, queued, locks);
+        tui.markedInstances().addAll(List.of("alpha", "beta"));
+
+        press(tui, KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofKey(KeyCode.F8), KeyEvent.ofChar('y'));
+        assertEquals(1, queued.size(), screen(tui));
+        try (var held = locks.tryAcquire("alpha", "test").orElseThrow()) {
+            while (!queued.isEmpty()) queued.remove().run();
+        }
+
+        assertNotNull(daemon.instance("alpha"));
+        assertNull(daemon.instance("beta"));
+        assertTrue(Files.exists(records.resolve("alpha")));
+        assertFalse(Files.exists(records.resolve("gone")), "its record would keep a new instance of the name out of herdr");
     }
 }

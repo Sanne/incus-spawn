@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
@@ -12,10 +13,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What {@code isx destroy} reports when its arguments name nothing it can act on, and its block layout (#1703). */
 @ExtendWith(IsolatedHome.class)
@@ -58,6 +62,24 @@ class DestroyCommandOutputTest {
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
                 "could not destroy 1 of 1 instance: 1 failed, as shown above.")),
                 summarized(new DestroyCommand.DestroyResult(0, 0, 1)), "no advice about a busy one when none was");
+    }
+
+    /** A busy instance keeps its record, which is not a tool that refused to remove one. */
+    @Test
+    void aBulkDestroyThatSkippedABusyInstanceStillForgetsInstancesDeletedWithoutIsx() throws Exception {
+        var records = Environment.herdrMachinesDir();
+        Files.createDirectories(records);
+        for (var name : List.of("busy", "free", "gone")) Files.writeString(records.resolve(name), "-\n");
+        var daemon = new FakeIncusDaemon()
+                .container("busy", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE))
+                .container("free", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE));
+        var result = new DestroyCommand.DestroyResult[1];
+        var locks = new StartStopCommandTest.Locks();
+        locks.hold("busy");
+        RecordingOutput.during(() -> result[0] = DestroyCommand.destroyNames(daemon.client(), locks, List.of("busy", "free")));
+        assertEquals(new DestroyCommand.DestroyResult(1, 1, 0), result[0]);
+        assertTrue(Files.exists(records.resolve("busy")));
+        assertFalse(Files.exists(records.resolve("gone")), "its record would keep a new instance of the name out of herdr");
     }
 
     /**

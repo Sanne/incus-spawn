@@ -175,6 +175,11 @@ public final class RexIntegration implements HostIntegration {
             return Boolean.TRUE.equals(superlogical);
         }
 
+        /** Whether it said which program it is, so asking it again costs no wait. */
+        boolean answered() {
+            return superlogical != null;
+        }
+
         /** Another program of that name, never asked anything but its version. */
         boolean another() {
             return Boolean.FALSE.equals(superlogical);
@@ -577,30 +582,35 @@ public final class RexIntegration implements HostIntegration {
     }
 
     @Override
-    public List<String> recorded() throws IOException {
-        return IntegrationRecord.names(records.get());
+    public Path records() {
+        return records.get();
     }
 
     @Override
-    public boolean destroyed(InstanceName name, Output out) {
+    public Removal removal(InstanceName name, Output out) {
+        return IntegrationRecord.removing(records.get(), name, shownName(), out, () -> remove(name, out));
+    }
+
+    private Removal remove(InstanceName name, Output out) {
         Path record;
         try {
             record = record(name.value());
         } catch (IllegalArgumentException e) {
-            return false;
+            return Removal.NOTHING_TO_REMOVE;
         }
         try {
             HostFile.delete(tailscaleRecord(name.value())).under(records.get()).ifPresent();
         } catch (IOException | IllegalArgumentException e) {
             // Only what was shown: a new instance of the name shows its URL again or not at all
         }
-        if (!Files.exists(record)) return false;
+        if (!Files.exists(record)) return Removal.NOTHING_TO_REMOVE;
         var shown = name.shown();
         var removedHost = false;
         try {
             var id = recordedId(name.value());
             var rex = find();
             var usable = rex != null && rex.usable();
+            var answered = rex == null || rex.answered();
             if (id == null && usable && RETRY.equals(firstLine(name.value()))) {
                 // An add whose answer isx never saw may have saved the host
                 var earlier = earlierAdd(rex, name.value());
@@ -615,9 +625,9 @@ public final class RexIntegration implements HostIntegration {
                 out.warn(format("Could not remove %s from Rex: %s", shown, rex != null
                                 ? format("%s did not answer as Superlogical's Rex.", shownRex(rex)) : literal("Superlogical's rex is not on the PATH.")),
                         format("Remove it yourself: %s hosts remove %s", typedRex(rex), shown));
-                return false;
+                return answered ? Removal.NOTHING_TO_REMOVE : Removal.NO_ANSWER;
             }
-            if (usable) removeOrphans(rex, out);
+            if (usable) answered = removeOrphans(rex, out);
             if (id != null) {
                 var label = listedLabel(rex, id);
                 if (label != null) {
@@ -625,23 +635,24 @@ public final class RexIntegration implements HostIntegration {
                     if (!removed.ok()) {
                         out.warn(format("Could not remove %s from Rex: %s", shown, removed.lastLine()),
                                 format("Remove it yourself: %s hosts remove %s", typedRex(rex), line(label)));
-                        return false;
+                        return Removal.failed(removed);
                     }
                     removedHost = true;
                 }
             }
             HostFile.delete(record).under(records.get()).ifPresent();
-            return removedHost;
+            if (removedHost) return Removal.REMOVED;
+            return answered ? Removal.NOTHING_TO_REMOVE : Removal.NO_ANSWER;
         } catch (IOException | RuntimeException e) {
             if (removedHost) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
                 out.warn(format("Removed %s from Rex, but could not delete isx's record of it: %s", shown, lines(e.getMessage())),
                         format("Delete it yourself, or a new instance named %s is not added to Rex: %s", shown, line(record)));
-                return true;
+                return Removal.REMOVED;
             }
             out.warn(format("Could not remove %s from Rex: %s", shown, lines(e.getMessage())));
-            return false;
+            return Removal.failed(e);
         }
     }
 
@@ -650,21 +661,27 @@ public final class RexIntegration implements HostIntegration {
         return records.get().resolve(".orphaned");
     }
 
-    /** Remove from Rex the hosts {@link #orphans} holds, and forget them; one still failing stays. */
-    private void removeOrphans(Found rex, Output out) {
+    /** Remove from Rex the hosts {@link #orphans} holds, and forget them; one still failing stays. Returns whether Rex answered. */
+    private boolean removeOrphans(Found rex, Output out) {
         var dir = orphans();
-        if (!Files.isDirectory(dir)) return;
+        if (!Files.isDirectory(dir)) return true;
         try (var files = Files.list(dir)) {
             var orphaned = files.filter(f -> ORPHAN.matcher(f.getFileName().toString()).matches()).toList();
-            if (orphaned.isEmpty()) return;
+            if (orphaned.isEmpty()) return true;
             var hosts = listed(rex);
             for (var orphan : orphaned) {
                 var label = labelOf(hosts, "host:" + orphan.getFileName());
-                if (label != null && !run(rex, "hosts", "remove", "--", label).ok()) continue;
+                if (label != null) {
+                    var removed = run(rex, "hosts", "remove", "--", label);
+                    if (removed.exit() < 0) return false;
+                    if (!removed.ok()) continue;
+                }
                 HostFile.delete(orphan).under(records.get()).ifPresent();
             }
+            return true;
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' hosts from Rex: %s", lines(e.getMessage())));
+            return e instanceof IOException;
         }
     }
 

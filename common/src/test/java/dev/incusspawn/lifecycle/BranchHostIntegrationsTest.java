@@ -126,8 +126,8 @@ class BranchHostIntegrationsTest {
     /** A host integration that reports one step, after {@link #release} when it {@link #waits}. */
     private final class Fake implements HostIntegration {
         @Override
-        public java.util.List<String> recorded() {
-            return java.util.List.of();
+        public java.nio.file.Path records() {
+            throw new UnsupportedOperationException();
         }
 
         @Override
@@ -157,8 +157,8 @@ class BranchHostIntegrationsTest {
         }
 
         @Override
-        public boolean destroyed(InstanceName name, Output out) {
-            return false;
+        public Removal removal(InstanceName name, Output out) {
+            return Removal.NOTHING_TO_REMOVE;
         }
 
         @Override

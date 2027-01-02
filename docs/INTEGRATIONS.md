@@ -24,7 +24,8 @@ isx adds an instance to herdr as a machine when the instance first starts, and h
 When you destroy the instance, isx removes the machine from herdr.
 
 If you deleted an instance without isx, the next `isx destroy` of any instance removes its machine.
-A machine you added to herdr yourself is never removed by isx.
+A machine you added to herdr yourself is never removed by isx, with one exception.
+If isx could not add an instance yet, and you add it yourself at `<name>.start.isx`, isx treats that machine as its own and removes it with the instance.
 
 herdr saves a limited number of machines, and stopped instances count too.
 When its list is full, isx first removes the machines it added for instances that no longer exist.

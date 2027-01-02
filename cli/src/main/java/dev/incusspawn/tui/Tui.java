@@ -3048,7 +3048,7 @@ public class Tui {
                     deleted.run();
                     InstanceLifecycle.removeHostIntegration(InstanceName.of(target), drawing);
                     InstanceDestroyer.refreshProxy();
-                    HostIntegration.removeDeletedAll(incus, drawing);
+                    HostIntegration.removeDeletedAll(incus, List.of(target), drawing);
                     after.run();
                 }, ended);
     }
@@ -3062,7 +3062,7 @@ public class Tui {
         var kind = what.noun;
         backgroundTasks.submit("Destroying " + Report.count(count, kind),
                 "Destroyed " + Report.count(count, kind), null, () -> {
-            int destroyed = 0;
+            var destroyed = new ArrayList<String>();
             int busyHere = 0;
             int lockedElsewhere = 0;
             String failure = null;
@@ -3097,7 +3097,7 @@ public class Tui {
                             try {
                                 incus.delete(name, true);
                                 InstanceLifecycle.removeHostIntegration(InstanceName.of(name), drawing);
-                                destroyed++;
+                                destroyed.add(name);
                             } catch (Exception e) {
                                 failure = destroyFailed(name) + e.getMessage();
                                 try {
@@ -3116,11 +3116,11 @@ public class Tui {
                     }
                 }
             }
-            if (destroyed > 0) {
+            if (!destroyed.isEmpty()) {
                 InstanceDestroyer.refreshProxy();
-                HostIntegration.removeDeletedAll(incus, drawing);
+                HostIntegration.removeDeletedAll(incus, destroyed, drawing);
             }
-            var msg = destroyBatchSummary(kind, destroyed, busyHere, lockedElsewhere, failure);
+            var msg = destroyBatchSummary(kind, destroyed.size(), busyHere, lockedElsewhere, failure);
             if (msg != null) {
                 var beginnings = ended.toArray(String[]::new);
                 if (failure != null || busyHere > 0 || lockedElsewhere > 0) setFailureMessage(msg, beginnings);

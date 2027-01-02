@@ -155,6 +155,7 @@ public class DestroyCommand extends BaseCommand {
             if (deleted.isPresent()) {
                 InstanceDestroyer.refreshProxy();
                 InstanceDestroyer.saidRemoved(deleted.get(), BuildOutput.bound());
+                HostIntegration.removeDeletedAll(incus, List.of(target), BuildOutput.bound());
                 block.success(format("Destroyed %s", shown));
                 return CommandResult.SUCCESS;
             }
@@ -224,7 +225,7 @@ public class DestroyCommand extends BaseCommand {
             InstanceDestroyer.refreshProxy();
             BuildOutput.stepDone();
             InstanceDestroyer.saidRemoved(removedFrom, BuildOutput.bound());
-            HostIntegration.removeDeletedAll(incus, BuildOutput.bound());
+            HostIntegration.removeDeletedAll(incus, List.of(target), BuildOutput.bound());
 
             block.success(format("Destroyed %s", shown));
         }
@@ -418,8 +419,11 @@ public class DestroyCommand extends BaseCommand {
     record DestroyResult(int destroyed, int skipped, int failed) {}
 
     static DestroyResult destroyNames(IncusClient incus, List<String> names) {
-        var lockManager = RuntimeServices.lockManager();
-        int destroyed = 0;
+        return destroyNames(incus, RuntimeServices.lockManager(), names);
+    }
+
+    static DestroyResult destroyNames(IncusClient incus, InstanceLockManager lockManager, List<String> names) {
+        var destroyed = new ArrayList<String>();
         int skipped = 0;
         int failures = 0;
         // One settle of the pool's accounting at the end, not one per instance (#2061)
@@ -445,7 +449,7 @@ public class DestroyCommand extends BaseCommand {
                         var removedFrom = InstanceDestroyer.deleteHeld(incus, InstanceName.of(n));
                         BuildOutput.stepDone();
                         InstanceDestroyer.saidRemovedUnderStep(removedFrom, BuildOutput.bound());
-                        destroyed++;
+                        destroyed.add(n);
                     } catch (Exception e) {
                         BuildOutput.stepFail(TerminalText.lines(failure(e)));
                         failures++;
@@ -453,11 +457,11 @@ public class DestroyCommand extends BaseCommand {
                 }
             }
         }
-        if (destroyed > 0) {
+        if (!destroyed.isEmpty()) {
             InstanceDestroyer.refreshProxy();
-            HostIntegration.removeDeletedAll(incus, BuildOutput.bound());
+            HostIntegration.removeDeletedAll(incus, destroyed, BuildOutput.bound());
         }
-        return new DestroyResult(destroyed, skipped, failures);
+        return new DestroyResult(destroyed.size(), skipped, failures);
     }
 
     private sealed interface LockAttempt {

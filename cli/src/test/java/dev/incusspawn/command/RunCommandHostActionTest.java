@@ -82,8 +82,8 @@ class RunCommandHostActionTest {
 
     private record RegistersWhenAwaited(RecordingOutput said, Path registered) implements HostIntegration {
         @Override
-        public java.util.List<String> recorded() {
-            return java.util.List.of();
+        public java.nio.file.Path records() {
+            throw new UnsupportedOperationException();
         }
 
         @Override
@@ -113,8 +113,8 @@ class RunCommandHostActionTest {
         }
 
         @Override
-        public boolean destroyed(InstanceName name, Output out) {
-            return false;
+        public Removal removal(InstanceName name, Output out) {
+            return Removal.NOTHING_TO_REMOVE;
         }
 
         @Override

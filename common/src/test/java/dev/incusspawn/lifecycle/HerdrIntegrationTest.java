@@ -237,12 +237,29 @@ class HerdrIntegrationTest {
         assertEquals(HerdrIntegration.FULL, recorded("ws"));
         assertFalse(herdr.registered("ws"));
 
+        // A machine isx could not remove is not tried, or warned about, on every start
+        Files.writeString(records.resolve("gone"), USERS + "\ngone.start.isx\n");
+        daemon.clearRequests();
         assertEquals(List.of(), started(herdr, daemon, "ws").events(), "not said again");
+        assertFalse(daemon.requests().contains("GET /1.0/instances"), daemon.requests().toString());
         assertFalse(herdr.done("ws"));
 
         host.answers.put("herdr machine add", works);
         started(herdr, daemon, "ws");
         assertEquals(ID + "\n" + TARGET, recorded("ws"));
+    }
+
+    /** A machine the user added at the start alias once there was room is taken as isx's: no second one is added. */
+    @Test
+    void aMachineAddedByHandAfterAFullListIsTakenAsIsxs() throws Exception {
+        Files.writeString(records.resolve("ws"), HerdrIntegration.FULL + "\n");
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        host.answers.put("herdr machine list --json", new HostCommands.Result(0,
+                "[{\"id\":\"" + USERS + "\",\"target\":\"" + TARGET + "\"}]"));
+        started(herdr(host), daemon, "ws");
+        assertEquals(USERS + "\n" + TARGET, recorded("ws"));
+        assertEquals(List.of(), host.ran.stream().filter(l -> l.startsWith("herdr machine add")).toList());
     }
 
     /** After a full list, an add that fails for another reason still gets its second try. */
