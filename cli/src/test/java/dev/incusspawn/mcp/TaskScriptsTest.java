@@ -690,12 +690,10 @@ class TaskScriptsTest {
 
     @Test
     void aTaskBeingCancelledReadsRunningUntilItsExitIsRecorded() throws Exception {
-        var sleep = new ProcessBuilder("bash", "-c", "command -v sleep").start();
-        var realSleep = new String(sleep.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-        // The kill sweep's pause between TERM and KILL holds until the test releases it: the
-        // window in which the unit is stopped and the exit is not recorded yet.
-        stub("sleep", "if [ \"$1\" = 2 ]; then while [ ! -f \"$HOME/release\" ]; do " + realSleep
-                + " 0.05; done; else exec " + realSleep + " \"$@\"; fi");
+        // The stop returns only when the test releases it: the window in which the unit is stopped
+        // and the exit is not recorded yet.
+        Files.move(bin.resolve("systemctl"), bin.resolve("systemctl-now"));
+        stub("systemctl", "systemctl-now \"$@\"; r=$?; [ \"$1\" != stop ] || while [ ! -f \"$HOME/release\" ]; do sleep 0.05; done; exit $r");
         var id = "t27-abc";
         var ids = java.util.List.of(id);
         sh(TaskScripts.launch(id, 1, Tasks.COMMAND, TaskScripts.commandRun(id, work.toString(), Map.of(), "sleep 300")), "");
