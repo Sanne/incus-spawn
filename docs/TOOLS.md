@@ -689,7 +689,7 @@ No backend is pre-installed in the instance: VS Code downloads its own server co
 
 On the host, install the [Remote SSH](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh) extension in VS Code.
 
-isx supports running inside WSL on a best-effort basis.
+On Windows, isx runs inside WSL 2 ([what differs there](FAQ.md#does-isx-run-on-windows)).
 Automated tests cover the launcher and bridge setup, but a connection from Windows VS Code needs a manual test.
 
 On WSL, the first time you open an instance in VS Code, isx asks whether to use your usual profile or a dedicated profile.
