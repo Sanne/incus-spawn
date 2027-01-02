@@ -229,8 +229,7 @@ class InitFirstRunAccountsTest {
 
             assertEquals(1, count(lines, "Which kind of OpenAI account do you have?"), String.join("\n", lines));
             assertEquals(0, count(lines, "Which kind of Claude account"), String.join("\n", lines));
-            // A ChatGPT session would give Pi and opencode no key (#2525): only the key is offered
-            assertEquals(0, count(lines, "ChatGPT"), String.join("\n", lines));
+            assertEquals(agent.equals("pi"), count(lines, "ChatGPT, signed in with a browser") > 0, String.join("\n", lines));
             assertEquals(java.util.Map.of("provider", "openai"), init.agentParams);
             init.prepareFirstTemplate();
             var tools = dev.incusspawn.config.ImageDef.parseYaml(java.nio.file.Files.readString(ExampleTemplate.file())).getTools();

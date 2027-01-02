@@ -85,7 +85,7 @@ class BranchFlowCredentialsTest {
     }
 
     /**
-     * A listed provider's ChatGPT or Google sign-in is refused as the default provider's is (#2525):
+     * A listed provider accepts the same accounts as the default provider (#2525):
      * it gives the agent no key, though Claude's account for the default provider is complete.
      */
     @Test
@@ -109,8 +109,12 @@ class BranchFlowCredentialsTest {
         for (var agent : List.of("pi", "opencode")) {
             var openai = defs("name: tpl-dev\ntools:\n  - " + agent + ": {provider: anthropic, providers: openai}\n");
             var result = problem(template(), "tpl-dev", List.of(), openai);
-            assertTrue(result.contains("ChatGPT sign-in"), agent + ": " + result);
-            assertTrue(result.contains("--account openai=key"), agent + ": " + result);
+            if (agent.equals("pi")) {
+                assertEquals("", result);
+            } else {
+                assertTrue(result.contains("ChatGPT sign-in"), agent + ": " + result);
+                assertTrue(result.contains("--account openai=key"), agent + ": " + result);
+            }
             assertEquals("", problem(template(), "tpl-dev", List.of("openai=key"), openai), agent);
 
             var google = defs("name: tpl-dev\ntools:\n  - " + agent + ": {provider: anthropic, providers: google}\n");
@@ -119,7 +123,7 @@ class BranchFlowCredentialsTest {
 
             // Both listed: the first sign-in is reported, then the other once it is fixed
             var both = defs("name: tpl-dev\ntools:\n  - " + agent + ": {provider: anthropic, providers: openai google}\n");
-            assertTrue(problem(template(), "tpl-dev", List.of(), both).contains("ChatGPT sign-in"), agent);
+            assertTrue(problem(template(), "tpl-dev", List.of(), both).contains(agent.equals("pi") ? "Google sign-in" : "ChatGPT sign-in"), agent);
             assertTrue(problem(template(), "tpl-dev", List.of("openai=key"), both).contains("Google sign-in"), agent);
         }
     }
@@ -255,7 +259,7 @@ class BranchFlowCredentialsTest {
     }
 
     /**
-     * A sign-in in use for Pi is refused whatever else is set up (#2525), so the branch asks for
+     * A sign-in in use for opencode is refused whatever else is set up (#2525), so the branch asks for
      * nothing, not even Claude's missing key beside it: a secret typed there would not let it go ahead.
      */
     @Test
@@ -266,7 +270,7 @@ class BranchFlowCredentialsTest {
                     sub: { type: chatgpt }
                   default: sub
                 """);
-        var defs = defs("name: tpl-dev\ntools:\n  - claude\n  - pi: {provider: openai}\n");
+        var defs = defs("name: tpl-dev\ntools:\n  - claude\n  - opencode: {provider: openai}\n");
         var e = assertThrows(BranchFlow.BranchException.class, () -> preflight(template(), defs, List.of(),
                 (template, missing, said) -> {
                     throw new AssertionError("asked for " + missing);

@@ -469,7 +469,9 @@ final class ChatGptRoute {
         var resp = req.response();
         JqValue parsed;
         try {
-            parsed = Jjq.parseForeign(body.getBytes(), "the guest's token request");
+            parsed = "application/x-www-form-urlencoded".equals(req.getHeader("Content-Type"))
+                    ? piRefresh(body.toString())
+                    : Jjq.parseForeign(body.getBytes(), "the guest's token request");
         } catch (RuntimeException e) {
             parsed = null;
         }
@@ -485,6 +487,19 @@ final class ChatGptRoute {
         var digest = ChatGptProof.refreshDigestOf(request.pathText("refresh_token", ""));
         proven(req, sourceAddress, byProofAlone, identified, Operation.REFRESH, java.util.Collections.singletonList(digest), binding -> ChatGptProof.matches(digest, binding.refreshSha256()),
                 binding -> refresh(req, request, binding, digest));
+    }
+
+    // Pi sends these three URL-safe fields in this order. Never forward guest form data.
+    private static JqObject piRefresh(String body) {
+        String prefix = "grant_type=refresh_token&refresh_token=";
+        String suffix = "&client_id=" + CODEX_CLIENT_ID;
+        if (!body.startsWith(prefix) || !body.endsWith(suffix)) return null;
+        String token = body.substring(prefix.length(), body.length() - suffix.length());
+        if (ChatGptProof.refreshDigestOf(token) == null) return null;
+        return JqObject.builder(3)
+                .put("grant_type", JqString.of("refresh_token"))
+                .put("refresh_token", JqString.of(token))
+                .put("client_id", JqString.of(CODEX_CLIENT_ID)).build();
     }
 
     /** The keys Codex's refresh body holds; see {@link #REFRESH_REASONS} for the optional one. */

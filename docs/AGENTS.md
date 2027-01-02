@@ -182,12 +182,12 @@ Your own extensions in `~/.pi/agent/extensions/` load as usual.
 | --- | --- | --- |
 | `provider` | `anthropic` | The API Pi talks to by default; also accepts `openai`, `google`, `google-vertex` or `vertex` |
 | `providers` | none | More providers whose models Pi can change to, separated by spaces; see [Several providers](#several-providers) |
-| `model` | `claude-sonnet-5-6` for `anthropic`, otherwise Pi's own | The model Pi uses |
+| `model` | `claude-sonnet-5-6` for `anthropic`, `gpt-6-luna` for ChatGPT, otherwise Pi's own | The model Pi uses |
 | `effort` | Pi's own default | Thinking level: `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
 
 A child template that sets `provider` without `model` gets the new provider's default model, never the parent's model.
 
-The `openai` provider uses your OpenAI key, as shown below.
+The `openai` provider uses your OpenAI API key or [ChatGPT sign-in](#a-chatgpt-plan-experimental).
 A local model needs no credential, and a [proxy tool](TOOLS.md#proxy-credentials) keeps another gateway's key on the host.
 A model ID may hold a `/`, as a gateway names its models, such as `zai-org/glm-5-3`.
 
@@ -204,7 +204,8 @@ So a cached context, a search tool or a Cloud Storage file in a request is refus
 The proxy signs the call with the host's GCP credentials, which never enter the instance.
 It uses those credentials only for Gemini model calls, and refuses any other Vertex AI call that carries the proof.
 
-Pi can also run against OpenAI, using the same key as [Codex CLI](#codex-cli):
+With a ChatGPT account, isx selects Pi's `openai-codex` provider at login.
+The template still says `openai`:
 
 ```yaml
 tools:
@@ -215,8 +216,8 @@ tools:
 
 ### Several providers
 
-Pi can change model in a session, with `/model`, among the providers it holds a key for.
-By default the instance holds one, the key of `provider`.
+Pi can change model in a session, with `/model`, among the providers it has an account for.
+By default Pi uses one provider.
 The `providers` parameter lists more, so one session can use models of several providers, such as one model to write and another to review.
 
 ```yaml
