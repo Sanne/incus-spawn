@@ -382,6 +382,26 @@ class IncusInstanceBackendTest {
     }
 
     @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
+    void piDelegateModelFollowsTheOpenAiAccountAndInheritedPins() throws Exception {
+        var dir = java.nio.file.Files.createDirectories(dev.incusspawn.config.SpawnConfig.configDir());
+        java.nio.file.Files.writeString(dir.resolve("config.yaml"), """
+                openai:
+                  default: plan
+                  accounts:
+                    plan: { type: chatgpt }
+                    work: { apiKey: sk-test }
+                """);
+        var base = dev.incusspawn.config.ImageDef.parseYaml(
+                "name: base\ntools:\n  - pi: {provider: openai, model: chosen}\n");
+        var key = dev.incusspawn.config.ImageDef.parseYaml("name: key\nparent: base\naccounts: {openai: work}\n");
+        var child = dev.incusspawn.config.ImageDef.parseYaml("name: child\nparent: key\n");
+        var defs = java.util.Map.of("base", base, "key", key, "child", child);
+        assertEquals("openai-codex/chosen", IncusInstanceBackend.delegateModel(base, defs, "pi"));
+        assertEquals("openai/chosen", IncusInstanceBackend.delegateModel(child, defs, "pi"));
+    }
+
+    @Test
     void pisDelegateModelNamesItsProvider() throws Exception {
         // Pi's --model without --provider looks under every provider: anthropic/... would leave the gateway.
         var gateway = dev.incusspawn.config.ImageDef.parseYaml(

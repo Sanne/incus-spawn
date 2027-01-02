@@ -417,6 +417,17 @@ public class PiSetup implements ToolSetup {
         return "vertex".equals(provider) ? GOOGLE_VERTEX : provider;
     }
 
+    /** Match the provider selected at login when a coordinator passes the listed model back to Pi. */
+    public static String delegateProvider(String provider, java.util.Map<String, String> accounts) {
+        if ("openai".equals(provider) && !ApiKeyAccounts.chatGptInUse(SpawnConfig.load(), accounts).isEmpty())
+            return "openai-codex";
+        return piProvider(provider);
+    }
+
+    static boolean usesOpenAi(java.util.Map<String, String> params) {
+        return credentials(params).contains(Credential.OPENAI);
+    }
+
     /** The {@code provider} in pi's resolved parameters; a null one is the default. */
     private static String provider(java.util.Map<String, String> resolvedParams) {
         var provider = resolvedParams.get("provider");
@@ -494,7 +505,7 @@ public class PiSetup implements ToolSetup {
     public String environmentContextPath() { return CONTEXT_PATH; }
 
     // The branch can pin a different account from the build. Only touch isx's own OAuth entry.
-    static final String CHATGPT_LOGIN = """
+    public static final String CHATGPT_LOGIN = """
             if [ "$(id -un)" = agentuser ] && [ -d "$HOME/.pi/agent" ] &&
                { [ -r /run/isx/chatgpt-auth ] || grep -qF 'rt.isx_' "$HOME/.pi/agent/auth.json" 2>/dev/null; }; then
               if [ -r /run/isx/chatgpt-auth ]; then
@@ -553,11 +564,6 @@ public class PiSetup implements ToolSetup {
                 """.formatted(provider, modelLine, thinkingLine, STATUS_EXTENSION_PATH);
         c.sh("mkdir -p /etc/isx/pi /home/agentuser/.pi/agent");
         c.writeFile(STATUS_EXTENSION_PATH, STATUS_EXTENSION);
-        if (credentials(resolvedParams).contains(Credential.OPENAI)) {
-            c.writeFile("/etc/profile.d/isx-zz-pi-chatgpt.sh", CHATGPT_LOGIN);
-        } else {
-            c.sh("rm -f /etc/profile.d/isx-zz-pi-chatgpt.sh");
-        }
         c.writeFile("/home/agentuser/.pi/agent/settings.json", settingsJson);
         c.chown("/home/agentuser/.pi", "agentuser:agentuser");
     }

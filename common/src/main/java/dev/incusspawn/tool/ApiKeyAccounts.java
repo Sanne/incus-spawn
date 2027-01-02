@@ -51,7 +51,7 @@ final class ApiKeyAccounts {
                 : remedy(config, GoogleAccounts.NAMESPACE, "Antigravity CLI", selection);
     }
 
-    private static String chatGptInUse(SpawnConfig config, Map<String, String> selection) {
+    static String chatGptInUse(SpawnConfig config, Map<String, String> selection) {
         var tree = config.tree();
         var account = accountInUse(config, tree, ChatGptAccounts.NAMESPACE, selection);
         return account.isEmpty() || !isChatGpt(tree, account) ? "" : account;

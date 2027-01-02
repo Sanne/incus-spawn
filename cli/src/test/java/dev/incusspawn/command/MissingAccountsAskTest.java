@@ -254,11 +254,11 @@ class MissingAccountsAskTest {
               default: sub
             """;
 
-    /** What a branch of a Pi template on OpenAI finds missing, from the config on disk now. */
-    private static Map<CredentialCheck.Missing, List<String>> missingForPi() throws Exception {
+    /** What a branch of an opencode template on OpenAI finds missing, from the config on disk now. */
+    private static Map<CredentialCheck.Missing, List<String>> missingForOpencode() throws Exception {
         var config = SpawnConfig.load();
-        var pi = Map.of("tpl-pi", ImageDef.parseYaml("name: tpl-pi\ntools:\n  - pi: {provider: openai}\n"));
-        return CredentialCheck.missingByCredential(config, List.of("tpl-pi"), pi,
+        var oc = Map.of("tpl-oc", ImageDef.parseYaml("name: tpl-oc\ntools:\n  - opencode: {provider: openai}\n"));
+        return CredentialCheck.missingByCredential(config, List.of("tpl-oc"), oc,
                 new ToolDefLoader(config.getSearchPaths()));
     }
 
@@ -266,7 +266,7 @@ class MissingAccountsAskTest {
     void aSignInInUseIsNotAskedForSinceAnotherAccountWouldNotBeUsed() throws Exception {
         Files.createDirectories(Environment.configDir());
         Files.writeString(Environment.configDir().resolve("config.yaml"), CHATGPT_ONLY);
-        var gaps = missingForPi();
+        var gaps = missingForOpencode();
         // With no API key account yet the add step is named, but not run: it would not be used
         assertEquals(List.of("isx account add openai"),
                 gaps.keySet().stream().map(CredentialCheck.Missing::command).toList());
@@ -275,11 +275,11 @@ class MissingAccountsAskTest {
         var prompts = new ScriptedPrompts();
         assertFalse(ask(prompts, gaps));
         prompts.assertFullyConsumed();
-        assertEquals(gaps, missingForPi());
+        assertEquals(gaps, missingForOpencode());
     }
 
     @Test
-    void aSecondAccountAddedBesideTheSignInServesPiOnlyOnceItIsTheDefault() throws Exception {
+    void aSecondAccountAddedBesideTheSignInServesOpencodeOnlyOnceItIsTheDefault() throws Exception {
         Files.createDirectories(Environment.configDir());
         Files.writeString(Environment.configDir().resolve("config.yaml"), CHATGPT_ONLY);
         // 'isx account add openai' with the one ChatGPT account: add a second, named key, an API key
@@ -292,12 +292,12 @@ class MissingAccountsAskTest {
         // Why the branch does not ask for this step: the sign-in is still the account in use,
         // and what is named now pins the key account for the branch, by its own name
         assertEquals(List.of("isx branch <name> --from <template> --account openai=key"),
-                missingForPi().keySet().stream().map(CredentialCheck.Missing::command).toList());
+                missingForOpencode().keySet().stream().map(CredentialCheck.Missing::command).toList());
 
         // What the named command does ends the gap
         var config = SpawnConfig.load();
         dev.incusspawn.config.NamespaceAccounts.setDefault(config, "openai", "key");
         config.save();
-        assertEquals(Map.of(), missingForPi());
+        assertEquals(Map.of(), missingForOpencode());
     }
 }

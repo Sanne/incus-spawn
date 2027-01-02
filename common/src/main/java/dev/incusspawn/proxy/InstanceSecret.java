@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.GitHubGitCredential;
+import dev.incusspawn.tool.PiSetup;
 import dev.incusspawn.tool.ToolDef;
 
 import java.nio.charset.StandardCharsets;
@@ -79,6 +80,7 @@ public final class InstanceSecret {
     public static final String CHATGPT_GUEST_PATH = GUEST_DIR + "/chatgpt-auth";
     /** Written after {@code isx-zz-codex-auth.sh}, so a ChatGPT session's file wins over the API-key one. */
     public static final String CHATGPT_PROFILE_PATH = "/etc/profile.d/isx-zz-codex-chatgpt.sh";
+    static final String PI_PROFILE_PATH = "/etc/profile.d/isx-zz-pi-chatgpt.sh";
     /** Sourced after {@code isx-env.sh}, whose static placeholders the proofs replace. */
     static final String PROFILE_PATH = "/etc/profile.d/isx-instance-secret.sh";
     static final String RUN_IS_TMPFS = "grep -qs '^[^ ]* /run tmpfs ' /proc/mounts";
@@ -240,7 +242,11 @@ public final class InstanceSecret {
             // The ChatGPT session this start serves, or the end of one an earlier start served:
             // stale placeholders and their profile script go first, so a switched account's
             // API-key rewrite is left alone (#1332)
-            + " && rm -f " + CHATGPT_GUEST_PATH + " " + CHATGPT_PROFILE_PATH
+            + " && rm -f " + CHATGPT_GUEST_PATH + " " + CHATGPT_PROFILE_PATH + " " + PI_PROFILE_PATH
+            // Older Pi templates already export the OpenAI placeholder. Install on key starts too,
+            // so a switch away from ChatGPT removes the previous start's Pi proofs.
+            + " && { if [ -f /home/agentuser/.pi/agent/settings.json ] && grep -qF 'OPENAI_API_KEY=' /etc/profile.d/isx-env.sh; then "
+            + "printf '%s' " + Container.shellQuote(PiSetup.CHATGPT_LOGIN) + " > " + PI_PROFILE_PATH + "; fi; }"
             + " && { [ -z \"$isx_chatgpt\" ] || { "
             + writeForInstanceUser("'%s' \"$isx_chatgpt\"", CHATGPT_GUEST_PATH)
             + " && printf '%s\\n' " + Container.shellQuote(CHATGPT_PROFILE_SCRIPT) + " > " + CHATGPT_PROFILE_PATH

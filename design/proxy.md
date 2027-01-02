@@ -1193,6 +1193,8 @@ A user who cannot create an OpenAI API key, for example under organization SSO, 
 
 Pi's `openai-codex` provider speaks the same protocol as Codex, unlike Pi's `openai` sign-in, which uses a different OAuth client.
 The template says `openai` for both account types because a branch can pin a different account from the build.
+A start installs Pi's login script when the instance has Pi settings and the build exported an OpenAI key placeholder, so a template built before this support needs no rebuild.
+The script also runs on a key account to clear a previous ChatGPT delivery.
 At login Pi reads the same placeholders as Codex from `/run/isx/chatgpt-auth` and keeps its copy in `~/.pi/agent/auth.json`.
 Only an entry with an isx refresh proof is replaced or removed, and an unchanged proof leaves a refreshed token alone.
 Pi needs a model beside the default provider or it can select another provider, so login supplies `pi-chatgpt` from `models.yaml` if no model was chosen.
