@@ -19,6 +19,17 @@ class InitAgainTextTest {
 
     /** Init with no terminal, whose steps are those the test hands it. */
     static class NoTerminal extends InitCommand {
+        /** As on a host whose AppArmor restricts user namespaces, so its steps include Podman's on every host. */
+        @Override
+        HostSetup host() {
+            return new HostSetup(this) {
+                @Override
+                boolean podmanStepApplies() {
+                    return true;
+                }
+            };
+        }
+
         @Override
         Prompts prompts() {
             return null;

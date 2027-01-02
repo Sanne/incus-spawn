@@ -1499,17 +1499,27 @@ public class InitCommand extends BaseCommand {
 
     /** The menu of {@link #DEFERRED} on a re-run at a terminal, until the person presses Enter. */
     void offerMenu() throws Exception {
-        offerMenu(deferred(), this::deferredStep, this::runOne);
+        offerMenu(this::menuSteps, this::deferredStep, this::runOne);
+    }
+
+    /**
+     * The steps of {@link #deferred()} the menu lists: {@code podman} only on a host it concerns
+     * ({@link HostSetup#podmanStepApplies}). {@code isx init podman} runs everywhere on Linux.
+     */
+    List<String> menuSteps() {
+        return deferred().stream().filter(id -> !id.equals("podman") || host().podmanStepApplies()).toList();
     }
 
     private void offerMacOsMenu() throws Exception {
-        offerMenu(DEFERRED_MACOS, this::deferredStepMacOs, this::runOneMacOs);
+        offerMenu(() -> DEFERRED_MACOS, this::deferredStepMacOs, this::runOneMacOs);
     }
 
-    private void offerMenu(List<String> allowed, java.util.function.Function<String, InitStep> lookup, StepRunner runner) throws Exception {
+    private void offerMenu(java.util.function.Supplier<List<String>> steps, java.util.function.Function<String, InitStep> lookup,
+                           StepRunner runner) throws Exception {
         if (!rerun || automatic) return;
         var prompts = prompts();
         if (prompts == null) return;
+        var allowed = steps.get();
         while (true) {
             var entries = planEntries(allowed.stream().map(lookup).toList());
             try (var ignored = BuildOutput.section("More setup, each step also run alone as 'isx init <step>'")) {
@@ -3850,7 +3860,11 @@ public class InitCommand extends BaseCommand {
     }
 
     private List<InitStep> linuxFinalSteps(InitStep service) {
-        return new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep(), podmanStep(), dnsStep(), service));
+        var steps = new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep()));
+        // Only on a host it concerns, as in the menu
+        if (host().podmanStepApplies()) steps.add(podmanStep());
+        steps.addAll(List.of(dnsStep(), service));
+        return steps;
     }
 
     InitStep dnsStep() {
