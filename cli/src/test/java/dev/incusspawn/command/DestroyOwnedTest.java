@@ -64,6 +64,20 @@ class DestroyOwnedTest {
     }
 
     @Test
+    void anOwnersDestroyAlsoForgetsInstancesDeletedWithoutIsx() throws Exception {
+        var left = dev.incusspawn.Environment.herdrMachinesDir().resolve("gone");
+        java.nio.file.Files.createDirectories(left.getParent());
+        java.nio.file.Files.writeString(left, "-\n");
+        var daemon = daemon();
+        var recorded = new RecordingOutput[1];
+        assertEquals(0, run(owned(GRANTED, "orca", "rt-1"), daemon, "ws", recorded));
+        assertNull(daemon.instance("ws"));
+        assertEquals(List.of("Destroyed ws"), recorded[0].events(RecordingOutput.Kind.SUCCESS).stream()
+                .map(RecordingOutput.Event::msg).toList());
+        assertFalse(java.nio.file.Files.exists(left), "its record would keep a new instance of the name out of herdr");
+    }
+
+    @Test
     void anInstanceAlreadyGoneIsSuccessSoADestroyCanBeRepeated() {
         var recorded = new RecordingOutput[1];
         assertEquals(0, run(owned(GRANTED, "orca", null), daemon(), "gone", recorded));

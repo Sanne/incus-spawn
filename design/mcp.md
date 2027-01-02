@@ -975,9 +975,16 @@ A record with an id and no target is a machine an older isx added for the name, 
 herdr cannot change a machine's target, so the next start removes that machine and adds the instance again, once; one it cannot remove is kept, warned about once and recorded as reaching the name.
 So later starts check one file and run no command, a copy or a renamed instance gets a record of its own, and an untrusted build is not retried or reported again on every start.
 A failed add (a timeout, a refused connection) is tried once more, on the next start, since the guest's sshd may not have been up; a second failure warns with the command to run and is recorded as not added (Sanne's decision on #1823).
+An add herdr refuses because its list is full is neither: herdr has a fixed limit (`MAX_PROFILES` in its source), and room may come later.
+The first time, isx removes the machines of deleted instances (see "Entries of deleted instances" below), for one Incus listing, and adds again.
+If the list is still full, it warns once, records `full`, and tries on every later start, without looking for deleted instances again; herdr checks for room before it connects, so such a try costs two local commands beside the shell.
+Advising `herdr machine add` there would be wrong: it fails the same way, and isx would never disable or remove a machine added by hand.
+Stopped instances keep their machines and so count towards the limit, which is the price of starting them from herdr (#2038).
 `retry` is recorded before the add, not after it failed, because the add runs beside the shell and isx may exit before herdr answers, such as when the person closes the terminal (#3458).
 herdr may have saved the machine by then, and a second `machine add` of the same target saves a second machine.
-So a start or destroy that finds `retry` first asks `herdr machine list` for a machine at the start alias, which only isx gives a machine, and records or removes that one.
+So a start or destroy that finds `retry` or `full` first asks `herdr machine list` for a machine at the start alias, and records or removes that one.
+Only isx makes that alias, but a user can add a machine at it by hand before isx's own add succeeds, and isx then takes that machine as its own.
+That gives up never removing a machine the user added, for this one target: it reaches only this instance, so after a destroy it reaches nothing, and adding a second one would take another place in a list that was just full.
 A start that cannot list the machines adds nothing and leaves `retry` for the next start.
 hc and Rex record `retry` before their add too, and find the machine or host it left by the instance's name and target.
 A user can have given an entry of their own both, so isx lists hc's machines and Rex's hosts once before the first add, and records `-` when such an entry is already there.
@@ -1032,6 +1039,20 @@ An add Rex refuses because that label is taken is recorded as `-` and never retr
 In the guest, the tool enables the package's `rex.socket` for every user and lingers agentuser, so the server starts with the user manager at boot and outlives every login.
 `isx-rex-session.service` then starts a session named `main` when the server has none, because a server with no session lists nothing for the host's Rex to attach to; the server keeps its sessions across its own restarts, so the session is made once.
 Rex comes from Superlogical's preview channel, pinned by the sha256 its signed repository metadata lists, since the stable channel holds no package yet.
+
+**Entries of deleted instances: one sweep for every host tool.**
+An instance deleted without isx, such as with `incus delete`, leaves its entry in herdr, hc or Rex, and its record, which would keep a new instance of that name from being added.
+`HostIntegration.removeDeleted` compares the names each integration recorded (the files in `records()`) with Incus's instances, and calls the integration's own `destroyed` for those that are gone.
+So a tool brings no cleanup of its own, and the sweep removes only what a destroy would.
+An instance counts as gone only when Incus lists no such name and then answers that it does not exist, so a daemon that cannot answer removes nothing.
+It runs after `isx destroy` and the TUI's destroys, for one Incus listing when anything is recorded, and for herdr when an instance's first add finds its list full.
+It runs on no other start, since that is the interactive path, nor after `isx mcp`'s destroys.
+It holds the `.lock` an add holds, so no start registers an instance of a name between the check for it and the removal, and it skips a tool whose lock is held rather than wait.
+Removals of one tool also take turns (`.removing.lock`), since a destroy and another process's sweep may want the same entry.
+A tool that has just refused to remove an instance this destroy deleted is not asked again; an instance the destroy skipped, such as a busy one, does not count.
+The sweep goes on past an entry the tool refuses to remove, since every sweep starts at the same one and would never reach those after it.
+It ends once the tool does not answer (`HostIntegration.Removal`), so a tool that hangs does not cost a wait for each entry.
+What this gives up: an entry stays until the next destroy, or until the tool is full.
 
 **Orca: a recipe over the commands, as a first version.**
 Orca's environment recipes are four host commands and a strict JSON contract: `create` prints one object naming an SSH target and a project root, and the others read a lifecycle payload on stdin.

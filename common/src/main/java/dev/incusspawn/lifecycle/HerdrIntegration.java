@@ -41,7 +41,7 @@ import static dev.incusspawn.util.TerminalText.line;
  * its own, and a destroy removes only the machine isx added: never one the user added for a real
  * host that happens to share the instance's name. A destroy with no record runs nothing. A record
  * with no target is a machine an older isx added for the instance's name, which never starts it:
- * the next start replaces it once.
+ * the next start replaces it once. {@link #FULL} is recorded when herdr's list had no room.
  *
  * <p>herdr reconnects to a machine it lost by itself, through the start alias, so an open herdr
  * would start a stopped instance again within two minutes (#2041). So before isx stops an instance
@@ -61,6 +61,16 @@ public final class HerdrIntegration implements HostIntegration {
      * it, then tries once more, and a second failure is {@link #NOT_ADDED} (Sanne's decision on #1823).
      */
     static final String RETRY = "retry";
+    /**
+     * Recorded after herdr refused an add because its list is full, which was warned about once:
+     * every later start tries again, silently while the list is still full, so the instance is added
+     * once there is room. herdr checks for room before it connects, so a refused try is cheap.
+     * A machine the user added at the instance's start alias meanwhile is taken as isx's own, as
+     * after {@link #RETRY}: a second one would take another place in the list.
+     */
+    static final String FULL = "full";
+    /** What herdr prints when it holds as many machines as it can; the number before it is herdr's. */
+    private static final String FULL_MESSAGE = "SSH endpoints can be saved";
     /** Recorded as a third line after isx disabled the machine for a stop; the next start enables it. */
     static final String DISABLED = "disabled";
     /** Its first connection starts herdr's server in the instance, about a second when it works. */
@@ -136,14 +146,14 @@ public final class HerdrIntegration implements HostIntegration {
             var lines = Files.readString(record).strip().lines().toList();
             var first = lines.isEmpty() ? "" : lines.getFirst();
             // A machine an older isx added has no target, and is replaced once
-            return !RETRY.equals(first) && !(HERDR_ID_PATTERN.matcher(first).matches() && lines.size() < 2)
+            return !RETRY.equals(first) && !FULL.equals(first) && !(HERDR_ID_PATTERN.matcher(first).matches() && lines.size() < 2)
                     && !disabled(lines);
         } catch (IOException | RuntimeException e) {
             return true;
         }
     }
 
-    /** A recorded machine id: not {@link #NOT_ADDED}, not {@link #RETRY}. */
+    /** A recorded machine id: not {@link #NOT_ADDED}, {@link #RETRY} or {@link #FULL}. */
     @Override
     public boolean registered(String name) {
         return recordedId(name) != null;
@@ -289,8 +299,9 @@ public final class HerdrIntegration implements HostIntegration {
                         return;
                     }
                 }
-                var retrying = retrying(name.value());
-                if (retrying) {
+                var retrying = recordIs(name.value(), RETRY);
+                var wasFull = recordIs(name.value(), FULL);
+                if (retrying || wasFull) {
                     // The earlier add may have saved the machine without isx learning its id
                     String earlier;
                     try {
@@ -309,11 +320,23 @@ public final class HerdrIntegration implements HostIntegration {
                     // Before the add, so one isx does not live to see the end of is looked for (#3458)
                     record(name.value(), RETRY);
                 }
-                var added = host.run(ADD_TIMEOUT, List.of(TOOL, "machine", "add", target, "--label", name.value()));
+                var added = add(name, target);
+                // Only the first time: a later start does not look again, since every destroy does
+                if (isFull(added) && !wasFull && madeRoom(incus, out)) added = add(name, target);
+                if (isFull(added)) {
+                    if (wasFull) return;
+                    record(name.value(), FULL);
+                    out.warn(format("Could not add %s to herdr, whose list of machines is full: %s", shown, added.lastLine()),
+                            line("Stopped instances count too. Make room by destroying instances you no longer need,"
+                                    + " or with herdr machine list and herdr machine remove <id>."),
+                            format("isx adds %s on its next start once there is room.", shown));
+                    return;
+                }
                 var id = added.ok() ? addedId(added.output()) : null;
                 if (id == null) {
                     if (!retrying) {
                         // Once more on the next start: the guest's sshd may not have been up yet
+                        if (wasFull) record(name.value(), RETRY);
                         out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, added.lastLine()));
                         return;
                     }
@@ -328,6 +351,25 @@ public final class HerdrIntegration implements HostIntegration {
         } catch (IOException | RuntimeException e) {
             IntegrationRecord.warn(out, e, format("Could not add %s to herdr", shown));
         }
+    }
+
+    /** Whether removing the machines of deleted instances made room; the caller holds the lock. */
+    private boolean madeRoom(IncusClient incus, Output out) {
+        try {
+            return HostIntegration.removeDeleted(this, incus, incus.instanceNames(), out);
+        } catch (IOException | RuntimeException e) {
+            out.warn(format("Could not look for instances that no longer exist: %s", TerminalText.lines(e.getMessage())));
+            return false;
+        }
+    }
+
+    private HostCommands.Result add(InstanceName name, String target) {
+        return host.run(ADD_TIMEOUT, List.of(TOOL, "machine", "add", target, "--label", name.value()));
+    }
+
+    /** Whether herdr refused an add because it holds as many machines as it can. */
+    private static boolean isFull(HostCommands.Result added) {
+        return !added.ok() && added.output().contains(FULL_MESSAGE);
     }
 
     /**
@@ -353,15 +395,24 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     @Override
-    public boolean destroyed(InstanceName name, Output out) {
+    public Path records() {
+        return records.get();
+    }
+
+    @Override
+    public Removal removal(InstanceName name, Output out) {
+        return IntegrationRecord.removing(records.get(), name, shownName(), out, () -> remove(name, out));
+    }
+
+    private Removal remove(InstanceName name, Output out) {
         var shown = name.shown();
         Path record = null;
         var removedMachine = false;
         try {
             record = record(name.value());
-            if (!Files.exists(record)) return false;
+            if (!Files.exists(record)) return Removal.NOTHING_TO_REMOVE;
             var id = recordedId(name.value());
-            if (id == null && retrying(name.value()) && host.onPath(TOOL)) id = listedAt(SshKeyManager.startAlias(name.value()));
+            if (id == null && mayHaveMachine(name.value()) && host.onPath(TOOL)) id = listedAt(SshKeyManager.startAlias(name.value()));
             if (id == null) id = "";
             if (HERDR_ID_PATTERN.matcher(id).matches() && !host.onPath(TOOL)) {
                 // Kept so a later isx with herdr removes it, but not under the name: a new instance
@@ -371,30 +422,31 @@ public final class HerdrIntegration implements HostIntegration {
                 HostFile.delete(record).under(records.get()).ifPresent();
                 out.warn(format("Could not remove %s from herdr: herdr is not on the PATH.", shown),
                         format("Remove it yourself: herdr machine remove %s", line(id)));
-                return false;
+                return Removal.NOTHING_TO_REMOVE;
             }
-            if (host.onPath(TOOL)) removeOrphans(out);
+            var answered = !host.onPath(TOOL) || removeOrphans(out);
             if (HERDR_ID_PATTERN.matcher(id).matches() && listed(id)) {
                 var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
                 if (!removed.ok()) {
                     out.warn(format("Could not remove %s from herdr: %s", shown, removed.lastLine()),
                             format("Remove it yourself: herdr machine remove %s", line(id)));
-                    return false;
+                    return Removal.failed(removed);
                 }
                 removedMachine = true;
             }
             HostFile.delete(record).under(records.get()).ifPresent();
-            return removedMachine;
+            if (removedMachine) return Removal.REMOVED;
+            return answered ? Removal.NOTHING_TO_REMOVE : Removal.NO_ANSWER;
         } catch (IOException | RuntimeException e) {
             if (removedMachine) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
                 out.warn(format("Removed %s from herdr, but could not delete isx's record of it: %s", shown, TerminalText.lines(e.getMessage())),
                         format("Delete it yourself, or a new instance named %s is not added to herdr: %s", shown, line(record)));
-                return true;
+                return Removal.REMOVED;
             }
             out.warn(format("Could not remove %s from herdr: %s", shown, TerminalText.lines(e.getMessage())));
-            return false;
+            return Removal.failed(e);
         }
     }
 
@@ -406,19 +458,25 @@ public final class HerdrIntegration implements HostIntegration {
         return records.get().resolve(".orphaned");
     }
 
-    /** Remove from herdr the machines {@link #orphans} holds, and forget them; one still failing stays. */
-    private void removeOrphans(Output out) {
+    /** Remove from herdr the machines {@link #orphans} holds, and forget them; one still failing stays. Returns whether herdr answered. */
+    private boolean removeOrphans(Output out) {
         var dir = orphans();
-        if (!Files.isDirectory(dir)) return;
+        if (!Files.isDirectory(dir)) return true;
         try (var files = Files.list(dir)) {
             for (var orphan : files.toList()) {
                 var id = orphan.getFileName().toString();
                 if (!HERDR_ID_PATTERN.matcher(id).matches()) continue;
-                if (listed(id) && !host.run(QUICK, List.of(TOOL, "machine", "remove", id)).ok()) continue;
+                if (listed(id)) {
+                    var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
+                    if (removed.exit() < 0) return false;
+                    if (!removed.ok()) continue;
+                }
                 HostFile.delete(orphan).under(records.get()).ifPresent();
             }
+            return true;
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' machines from herdr: %s", TerminalText.lines(e.getMessage())));
+            return e instanceof IOException;
         }
     }
 
@@ -429,9 +487,14 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     /** Whether {@code name}'s record says an add was tried and its machine's id is not known. */
-    private boolean retrying(String name) {
+    private boolean mayHaveMachine(String name) {
+        return recordIs(name, RETRY) || recordIs(name, FULL);
+    }
+
+    /** Whether {@code name}'s record starts with {@code state}. */
+    private boolean recordIs(String name, String state) {
         var lines = lines(name);
-        return !lines.isEmpty() && RETRY.equals(lines.getFirst());
+        return !lines.isEmpty() && state.equals(lines.getFirst());
     }
 
     /** Whether the host's herdr still has machine {@code id}: the user may have removed it by hand. */

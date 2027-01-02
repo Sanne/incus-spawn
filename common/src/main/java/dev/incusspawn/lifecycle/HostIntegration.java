@@ -4,7 +4,9 @@ import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceName;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.List;
@@ -67,7 +69,34 @@ public interface HostIntegration {
      * Returns whether it removed the instance from the tool, which the caller says once its own
      * live step has ended, as the first start said it added it; a warning goes to {@code out}.
      */
-    boolean destroyed(InstanceName name, Output out);
+    default boolean destroyed(InstanceName name, Output out) {
+        return removal(name, out) == Removal.REMOVED;
+    }
+
+    /** {@link #destroyed}, saying also why it removed nothing. Never throws. */
+    Removal removal(InstanceName name, Output out);
+
+    /** What came of removing an instance from the tool. */
+    enum Removal {
+        /** The tool had the instance, and no longer has it. */
+        REMOVED,
+        /** The tool was not asked to remove it: nothing recorded, already gone, or the tool is not on this host. */
+        NOTHING_TO_REMOVE,
+        /** This entry could not be removed, which was warned about; another may still be. */
+        REFUSED,
+        /** The tool did not answer, so asking it about another instance would wait as long again. */
+        NO_ANSWER;
+
+        /** What the failed {@code result} of a tool's remove command means. */
+        static Removal failed(HostCommands.Result result) {
+            return result.exit() < 0 ? NO_ANSWER : REFUSED;
+        }
+
+        /** What an exception means: one from the tool's answers, or one from isx's own record of this entry. */
+        static Removal failed(Exception e) {
+            return e instanceof java.io.IOException ? REFUSED : NO_ANSWER;
+        }
+    }
 
     /**
      * Whether this integration registered the instance with its tool and has not removed it: what
@@ -272,6 +301,81 @@ public interface HostIntegration {
             if (integration.destroyed(name, out)) removedFrom.add(integration.shownName());
         }
         return List.copyOf(removedFrom);
+    }
+
+    /**
+     * The directory this integration keeps its records in, one file per instance name, beside the
+     * {@code .lock} it holds while it adds an instance. Looked up, never created.
+     */
+    java.nio.file.Path records();
+
+    /**
+     * Remove from every host tool what isx added for instances Incus no longer has, such as one
+     * deleted with {@code incus delete}: the entry would stay in the tool for good, and its record
+     * would keep a new instance of the name from being added. For the end of a destroy of
+     * {@code justDestroyed}, never a start: the instances it deleted, without any it skipped, since
+     * a tool that still holds a record of one of those has just refused to remove it, and is not
+     * asked again. One that is adding an instance is left to the next destroy. With no record it asks Incus nothing. Never throws: what failed is a warning.
+     */
+    static void removeDeletedAll(IncusClient incus, java.util.Collection<String> justDestroyed, Output out) {
+        removeDeletedFrom(BUILT_IN, incus, justDestroyed, out);
+    }
+
+    /** {@link #removeDeletedAll} for {@code integrations}. */
+    static void removeDeletedFrom(List<HostIntegration> integrations, IncusClient incus,
+                                  java.util.Collection<String> justDestroyed, Output out) {
+        java.util.Set<String> existing = null;
+        for (var integration : integrations) {
+            try {
+                var recorded = IntegrationRecord.names(integration.records());
+                if (recorded.isEmpty() || recorded.stream().anyMatch(justDestroyed::contains)) continue;
+                if (existing == null) existing = incus.instanceNames();
+                if (existing.containsAll(recorded)) continue;
+                // Held, so no start adds an instance of a name between the check for it and its removal
+                try (var lock = HostLock.acquire(integration.records().resolve(".lock"),
+                        "removing deleted instances", waiting -> { }, java.time.Duration.ZERO)) {
+                    removeDeleted(integration, incus, existing, out);
+                } catch (HostLock.HostLockException e) {
+                    // Adding an instance now: the next destroy looks again
+                }
+            } catch (java.io.IOException e) {
+                out.warn(TerminalText.format("Could not read what isx added to %s: %s",
+                        TerminalText.line(integration.shownName()), TerminalText.lines(e.getMessage())));
+            } catch (RuntimeException e) {
+                // Incus cannot be asked, for any of them
+                out.warn(TerminalText.format("Could not look for instances that no longer exist: %s",
+                        TerminalText.lines(e.getMessage())));
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@link #destroyed} for each instance {@code integration} recorded that is not in
+     * {@code existing} and that Incus then answers does not exist; the caller holds the
+     * integration's {@code .lock}. Goes on past one the tool refuses to remove, which would else keep
+     * every later one in the tool for good, and stops once the tool does not answer. Returns whether
+     * any was removed; throws when Incus cannot be asked.
+     */
+    static boolean removeDeleted(HostIntegration integration, IncusClient incus, java.util.Set<String> existing,
+                                 Output out) throws java.io.IOException {
+        var removed = new java.util.ArrayList<TerminalText>();
+        try {
+            for (var recorded : IntegrationRecord.names(integration.records())) {
+                // Asked again by name: an instance created since the listing keeps its entry
+                if (existing.contains(recorded) || incus.instanceMetadataOrThrow(recorded) != null) continue;
+                var name = InstanceName.of(recorded);
+                var removal = integration.removal(name, out);
+                if (removal == Removal.REMOVED) removed.add(name.shown());
+                if (removal == Removal.NO_ANSWER) break;
+            }
+        } finally {
+            if (!removed.isEmpty()) {
+                out.step(TerminalText.format("Removed from %s, since the instances no longer exist: %s",
+                        TerminalText.line(integration.shownName()), TerminalText.join(", ", removed)));
+            }
+        }
+        return !removed.isEmpty();
     }
 
     /**

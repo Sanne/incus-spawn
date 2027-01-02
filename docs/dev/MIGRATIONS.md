@@ -4,6 +4,30 @@ Maintainer notes on changes an existing host needs by hand, because `isx init` o
 Each section says how to tell whether a host is affected, what to change, and how to verify it.
 This page is not published; once a migration is common enough for users, it moves to `docs/`.
 
+## Instances left out of herdr when its list was full
+
+An isx from before this fix took herdr's refusal of a machine beyond its limit for a failed add.
+After two tries it recorded that the instance was not added, and never tries again.
+It also advised `herdr machine add`, and isx does not disable or remove a machine added that way.
+
+### How to tell
+
+isx warned `Could not add <name> to herdr: error: at most 64 SSH endpoints can be saved`, and `~/.local/state/incus-spawn/herdr-machines/<name>` holds `-`.
+
+### What to change
+
+If `herdr machine list` shows a machine you added by hand for the instance, remove it with `herdr machine remove <id>`.
+Then delete the record, and start the instance:
+
+```shell
+rm ~/.local/state/incus-spawn/herdr-machines/<name>
+isx shell <name>
+```
+
+### How to verify
+
+isx prints `Added <name> to herdr.`, or warns that herdr's list is full and adds the instance on a later start once there is room.
+
 ## The Mac's VM gets more memory by default
 
 An isx from before issue 3568 gave the VM on a Mac 40% of the Mac's RAM.

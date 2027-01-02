@@ -278,14 +278,23 @@ public final class HcIntegration implements HostIntegration {
     }
 
     @Override
-    public boolean destroyed(InstanceName name, Output out) {
+    public Path records() {
+        return records.get();
+    }
+
+    @Override
+    public Removal removal(InstanceName name, Output out) {
+        return IntegrationRecord.removing(records.get(), name, shownName(), out, () -> remove(name, out));
+    }
+
+    private Removal remove(InstanceName name, Output out) {
         Path record;
         try {
             record = record(name.value());
         } catch (IllegalArgumentException e) {
-            return false;
+            return Removal.NOTHING_TO_REMOVE;
         }
-        if (!Files.exists(record)) return false;
+        if (!Files.exists(record)) return Removal.NOTHING_TO_REMOVE;
         var shown = name.shown();
         var removedMachine = false;
         try {
@@ -300,9 +309,9 @@ public final class HcIntegration implements HostIntegration {
                 HostFile.delete(record).under(records.get()).ifPresent();
                 out.warn(format("Could not remove %s from hc: hc is not on the PATH.", shown),
                         format("Remove it yourself: hc machine rm %s", shown));
-                return false;
+                return Removal.NOTHING_TO_REMOVE;
             }
-            if (host.onPath(HC)) removeOrphans(out);
+            var answered = !host.onPath(HC) || removeOrphans(out);
             if (id != null) {
                 var current = listedName(listed(), id, name.value());
                 if (current != null) {
@@ -310,23 +319,24 @@ public final class HcIntegration implements HostIntegration {
                     if (!removed.ok()) {
                         out.warn(format("Could not remove %s from hc: %s", shown, failure(removed, lastJson(removed.output()))),
                                 format("Remove it yourself: hc machine rm %s", line(current)));
-                        return false;
+                        return Removal.failed(removed);
                     }
                     removedMachine = true;
                 }
             }
             HostFile.delete(record).under(records.get()).ifPresent();
-            return removedMachine;
+            if (removedMachine) return Removal.REMOVED;
+            return answered ? Removal.NOTHING_TO_REMOVE : Removal.NO_ANSWER;
         } catch (IOException | RuntimeException e) {
             if (removedMachine) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
                 out.warn(format("Removed %s from hc, but could not delete isx's record of it: %s", shown, lines(e.getMessage())),
                         format("Delete it yourself, or a new instance named %s is not added to hc: %s", shown, line(record)));
-                return true;
+                return Removal.REMOVED;
             }
             out.warn(format("Could not remove %s from hc: %s", shown, lines(e.getMessage())));
-            return false;
+            return Removal.failed(e);
         }
     }
 
@@ -339,23 +349,29 @@ public final class HcIntegration implements HostIntegration {
         return records.get().resolve(".orphaned");
     }
 
-    /** Remove from hc the machines {@link #orphans} holds, and forget them; one still failing stays. */
-    private void removeOrphans(Output out) {
+    /** Remove from hc the machines {@link #orphans} holds, and forget them; one still failing stays. Returns whether hc answered. */
+    private boolean removeOrphans(Output out) {
         var dir = orphans();
-        if (!Files.isDirectory(dir)) return;
+        if (!Files.isDirectory(dir)) return true;
         try (var files = Files.list(dir)) {
             var orphaned = files.filter(f -> ORPHAN.matcher(f.getFileName().toString()).matches()).toList();
-            if (orphaned.isEmpty()) return;
+            if (orphaned.isEmpty()) return true;
             var machines = listed();
             for (var orphan : orphaned) {
                 var parts = ORPHAN.matcher(orphan.getFileName().toString());
                 if (!parts.matches()) continue;
                 var current = listedName(machines, parts.group(1), parts.group(2));
-                if (current != null && !host.run(QUICK, List.of(HC, "machine", "rm", current, "--json")).ok()) continue;
+                if (current != null) {
+                    var removed = host.run(QUICK, List.of(HC, "machine", "rm", current, "--json"));
+                    if (removed.exit() < 0) return false;
+                    if (!removed.ok()) continue;
+                }
                 HostFile.delete(orphan).under(records.get()).ifPresent();
             }
+            return true;
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' machines from hc: %s", lines(e.getMessage())));
+            return e instanceof IOException;
         }
     }
 

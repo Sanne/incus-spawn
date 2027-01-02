@@ -22,7 +22,16 @@ Agents still get no credentials in their instance: the proxy on your host adds t
 
 isx adds an instance to herdr as a machine when the instance first starts, and herdr starts its server in the instance.
 When you destroy the instance, isx removes the machine from herdr.
-A machine you added to herdr yourself is never removed by isx.
+
+If you deleted an instance without isx, the next `isx destroy` of any instance removes its machine.
+A machine you added to herdr yourself is never removed by isx, with one exception.
+If isx could not add an instance yet, and you add it yourself at `<name>.start.isx`, isx treats that machine as its own and removes it with the instance.
+
+herdr saves a limited number of machines, and stopped instances count too.
+When its list is full, isx first removes the machines it added for instances that no longer exist.
+
+If that makes no room, isx warns you once, and adds the instance on a later start once there is room.
+To make room, destroy instances you no longer need, or remove a machine with `herdr machine remove <id>`.
 
 herdr always checks a machine's host key, which isx records on your host on every start.
 A machine added by an older isx reaches its instance again after that instance's next start.
