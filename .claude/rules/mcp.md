@@ -159,6 +159,7 @@ A script past its limit is never read as lost or as not started: check `Tasks.ti
 "gone" means a 404 (`InstanceBackend.metadata()` throws on any other failure).
 A stale task must neither free a slot early nor block every later task.
 A state is recorded with the run it was read of (`Tasks.markStates`), so a reading that arrives after the task's next run was launched is dropped.
+What the guest answered becomes such a reading only through `Tasks.readingOf`, which says which run it is about, or that it says nothing (design/mcp.md "A late answer never describes a newer state").
 A status read must exit 0 even before the run has written anything.
 A run is finished when its `exit-<n>` file exists, so it is always written aside and renamed into place (`recordExit`), never seen empty.
 A unit that is inactive with no exit file is `lost` -- except while `cancel` sweeps it.

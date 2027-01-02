@@ -105,7 +105,7 @@ final class Tasks {
         boolean busy() { return running() || launching; }
     }
 
-    /** The state an exec read of a task, and the run it read it of. */
+    /** The state an exec read of a task, and the run it read it of ({@link #readingOf}). */
     private record Reading(int run, String state) {}
 
     /**
@@ -565,31 +565,39 @@ final class Tasks {
     /** {@link #status(Task)} with this much of the end of the output. */
     Status status(Task task, int tailBytes) {
         var status = parse(run(task.instance(), TaskScripts.status(task.id(), tailBytes), null).forParsing());
-        // No run yet, as its first launch had not returned: it says nothing about that launch.
-        if (status.run() == 0 && task.launching()) return status;
-        if (!task.launching() && neverStarted(status.state(), status.run(), task.runs())) {
+        var reading = readingOf(task, status.run(), status.state());
+        if (reading == null) return status;
+        if (status.run() > 0 && reading.run() != status.run()) {
             // What was read is the turn before: its result must not pass for this one's
             status = new Status(TaskWatcher.LOST, task.runs(), null, 0, 0, Printed.of(""),
                     Printed.of("turn " + task.runs() + " never started: its launch did not finish in time"),
                     status.attachedPid(), null, null, status.sessionId(), status.sessionGone(),
                     status.attachedTty(), status.attachedLastInputAt());
         }
-        // A task whose directory is gone reads as run 0.
-        var run = status.run() > 0 ? status.run() : task.runs();
-        // "unknown" says nothing about the task: keep what we last knew rather than free its slot.
-        if (!"unknown".equals(status.state())) markStates(Map.of(task.id(), new Reading(run, status.state())));
-        runLog.seen(task, run, status.state(), status.exit());
-        watcher.observe(task.id(), task.instance(), run, status.state(), status.exit());
+        markStates(Map.of(task.id(), reading));
+        runLog.seen(task, reading.run(), reading.state(), status.exit());
+        watcher.observe(task.id(), task.instance(), reading.run(), reading.state(), status.exit());
         return status;
     }
 
     /**
-     * Whether the guest, at {@code run} in {@code state}, never started {@code expected}, a later
-     * run already launched when it was asked. A person may have joined since: that run ended too.
+     * What the guest's answer says of a task, given as it was before the guest was asked, or null
+     * when it says nothing. {@code run} is the run the guest is at, 0 for none. Every answer goes
+     * through here, so all readers agree on which run it is about (#3674); whether that run is
+     * still the task's is asked when the reading is applied ({@link Task#isStale}).
      */
-    private static boolean neverStarted(String state, long run, int expected) {
-        return run > 0 && run < expected
-                && (TaskWatcher.ATTACHABLE.contains(state) || state.equals(TaskWatcher.LOST));
+    private static Reading readingOf(Task asked, int run, String state) {
+        // Keep what we last knew rather than free its slot.
+        if ("unknown".equals(state)) return null;
+        // No run yet, as its first launch had not returned; otherwise its directory is gone.
+        if (run == 0) return asked.launching() ? null : new Reading(asked.runs(), state);
+        // The guest is done with an earlier run than was launched: that launch started nothing, and
+        // how the run before ended is not how this one did. A person may have joined since.
+        if (!asked.launching() && run < asked.runs()
+                && (TaskWatcher.ATTACHABLE.contains(state) || state.equals(TaskWatcher.LOST))) {
+            return new Reading(asked.runs(), TaskWatcher.LOST);
+        }
+        return new Reading(run, state);
     }
 
     /**
@@ -1245,31 +1253,22 @@ final class Tasks {
         var who = Presence.parse(presence);
         var known = new HashMap<String, Reading>();
         seen.forEach((id, task) -> {
-            int runs;
-            DelegateAgent agent;
+            if (task.state == null) return;
+            var reading = readingOf(before.get(id), task.run, task.state);
             Task current;
             synchronized (this) {
-                var now = tasks.get(id);
-                if (task.state == null || now == null) return;
-                var then = before.get(id);
-                if (!then.launching() && then.runs() == now.runs() && neverStarted(task.state, task.run, then.runs())) {
-                    // How the turn before ended is not how this one did
-                    task.run = then.runs();
-                    task.state = TaskWatcher.LOST;
-                    task.exit = null;
-                }
-                if (task.run > 0 && task.run < now.runs()) return;
-                runs = now.runs();
-                agent = now.agent();
-                current = now;
+                current = tasks.get(id);
             }
-            // No run at all (its directory is gone): reported under the run the session knows.
-            if (task.run == 0) task.run = runs;
-            var state = task.state.equals("finished") && task.session != null
-                    && who.holderOf(agent, task.session, task.cwd) != null ? "attached" : task.state;
-            if (!state.equals("unknown")) known.put(id, new Reading(task.run, state));
-            runLog.seen(current, task.run, state, task.exit);
-            watcher.observe(id, instance, task.run, state, task.exit);
+            // Not isStale: a run whose launch is still out may have been seen to end already
+            if (reading == null || current == null || reading.run() < current.runs()) return;
+            if (reading.state().equals("finished") && task.session != null
+                    && who.holderOf(current.agent(), task.session, task.cwd) != null) {
+                reading = new Reading(reading.run(), "attached");
+            }
+            var exit = reading.run() == task.run ? task.exit : null;
+            known.put(id, reading);
+            runLog.seen(current, reading.run(), reading.state(), exit);
+            watcher.observe(id, instance, reading.run(), reading.state(), exit);
         });
         markStates(known);
     }
@@ -1334,12 +1333,11 @@ final class Tasks {
         var result = new HashMap<String, String>();
         var known = new HashMap<String, Reading>();
         var ended = new java.util.ArrayList<Map.Entry<Task, String>>();
-        // A run launched while the exec is out is not what it read: each task's run is the one before it
-        var runsBefore = new HashMap<String, Integer>();
+        var before = new HashMap<String, Task>();
         synchronized (this) {
             for (var id : ids) {
                 var t = tasks.get(id);
-                if (t != null && !t.launching()) runsBefore.put(id, t.runs());
+                if (t != null) before.put(id, t);
             }
         }
         for (var line : read(instance, TaskScripts.states(ids)).split("\n")) {
@@ -1347,12 +1345,10 @@ final class Tasks {
             if (parts.length != 2 && parts.length != 3) continue;
             // As parse() does: anything else the guest wrote says nothing about the task.
             var state = List.of("running", "finished", "lost").contains(parts[1]) ? parts[1] : "unknown";
-            var run = runsBefore.get(parts[0]);
-            // The guest is still at an earlier run: this one's launch ran past its limit and started nothing
-            if (run != null && parts.length == 3 && neverStarted(state, parseLong(parts[2]), run)) state = TaskWatcher.LOST;
             result.put(parts[0], state.equals("finished") || state.equals(TaskWatcher.LOST) ? "done" : state);
-            // Without a run, the task was launching: the probe could not see that run yet
-            if (run != null && !state.equals("unknown")) known.put(parts[0], new Reading(run, state));
+            var asked = before.get(parts[0]);
+            var reading = asked == null ? null : readingOf(asked, parts.length == 3 ? (int) parseLong(parts[2]) : 0, state);
+            if (reading != null) known.put(parts[0], reading);
         }
         synchronized (this) {
             // The probe does not look for a person, so it did not see one leave: finished keeps an attached.
