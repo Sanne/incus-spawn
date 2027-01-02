@@ -305,7 +305,7 @@ What these steps decide stores nothing in config.yaml, so the continuation under
 
 The first run gets shorter, and isx does not get smaller.
 
-- Every step a first run leaves out runs by name, `isx init agent | credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407).
+- Every step a first run leaves out runs by name, `isx init agent | credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407), `podman` only on a host it concerns (below).
 - `agent` is in that menu too, though a first run asks it (#3604).
   A host can complete init without a `tpl-agent`: init ran without a terminal, the person chose no agent, or deleted the file.
   The workshop and the closing box then name `isx init agent`, which asks the first run's agent and account questions and writes the template (`InitCommand.setUpAgentTemplate`).
@@ -319,8 +319,11 @@ The first run gets shorter, and isx does not get smaller.
   "The full walk" says what it asks beyond them.
 - `podman` is asked on a first run only where the host restricts user namespaces, as one question beside the others, and the setup acts on the answer, since lifting the restriction needs the run's sudo (#3010).
   Under `--no-sudo` it is not asked, and the setup names the step.
+  A later run's menu, the walk and `--plan` list it only on such a host, or where isx lifted the restriction (`HostSetup.podmanStepApplies`): elsewhere it only says there is nothing to do, which reads as a step the person missed.
+  What this gives up: on other hosts only `isx init podman` confirms that Podman can run, and `--plan` has no record of the step.
+  In a container whose outer host has the restriction on, only `isx doctor` and that command say so.
 - The flags that answer init's questions stay; in a first run, a step whose answer flag is given runs with that answer.
-- The completion message names `isx init`, whose menu lists each deferred step.
+- The completion message names `isx init`, whose menu lists each deferred step that concerns the host.
 - A later run's closing box reads whether any template is built, in one listing (`InitCommand.anyTemplateBuilt`) (#2598).
   When one is, it lists only what is left on the host: the services to start, the credential gaps, a branch and the TUI.
   The way to a first agent comes back only when no template is built, or when the listing cannot be read.

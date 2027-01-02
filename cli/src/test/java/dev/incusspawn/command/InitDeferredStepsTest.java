@@ -15,10 +15,22 @@ class InitDeferredStepsTest {
     static class DeferredInit extends InitCommand {
         final List<String> ran = new ArrayList<>();
         Prompts prompts;
+        /** Whether this host's AppArmor restricts user namespaces, whichever host runs the test. */
+        boolean restricted = true;
 
         @Override
         Prompts prompts() {
             return prompts;
+        }
+
+        @Override
+        HostSetup host() {
+            return new HostSetup(this) {
+                @Override
+                boolean podmanStepApplies() {
+                    return restricted;
+                }
+            };
         }
 
         @Override
@@ -83,6 +95,24 @@ class InitDeferredStepsTest {
         var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
         assertTrue(said.contains("2  credentials       set up"), said.toString());
         assertTrue(said.contains("Type a number from 1 to 6, or a step's name."), said.toString());
+    }
+
+    /** On a host the Podman step does not concern, the menu does not list it, and it still runs by name. */
+    @Test
+    void theMenuListsPodmanOnlyOnAHostItConcerns() throws Exception {
+        var init = new DeferredInit();
+        init.macOsRun = false;
+        init.rerun = true;
+        init.restricted = false;
+        init.prompts = ScriptedPrompts.lines("6", "");
+        var recorded = RecordingOutput.during(init::offerMenu);
+        assertEquals(List.of(), init.ran);
+        var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
+        assertTrue(said.stream().noneMatch(line -> line.contains("podman")), said.toString());
+        assertTrue(said.contains("Type a number from 1 to 5, or a step's name."), said.toString());
+
+        RecordingOutput.during(() -> assertEquals(0, init.runOne("podman")));
+        assertEquals(List.of("podman"), init.ran);
     }
 
     /** A Mac's menu has no Podman step, since its Linux VM restricts no user namespaces (#3010). */

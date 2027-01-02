@@ -121,6 +121,7 @@ class InitPlanTest {
     /** The plan lists the steps the run takes, in its order, unnumbered ones included. */
     @Test
     void thePlanListsTheStepsTheLinuxRunTakesInItsOrder(@TempDir Path root) throws Exception {
+        restriction(root, "1");
         var init = init(root);
         RecordingOutput.during(() -> init.runLinuxSteps(init.finalSteps(init.proxyServiceStep(new AtomicBoolean()))));
         var run = new ArrayList<>(List.of("dependencies"));
@@ -134,6 +135,38 @@ class InitPlanTest {
         assertEquals(List.of("dependencies", "incus", "subids", "storage-network", "firewall", "mitm-proxy", "ssh-key",
                 "credentials", "git-remote-helper", "search-paths", "code-directories", "mcp", "podman", "dns", "proxy-service"),
                 ids(init.planSteps(false)));
+    }
+
+    /** A host whose AppArmor does not restrict user namespaces has nothing to answer, so neither the run nor the plan has the Podman step. */
+    @Test
+    void aHostWithoutTheRestrictionHasNoPodmanStep(@TempDir Path root) throws Exception {
+        var init = init(root);
+        RecordingOutput.during(() -> init.runLinuxSteps(init.finalSteps(init.proxyServiceStep(new AtomicBoolean()))));
+        assertFalse(init.begun.contains("podman"), init.begun.toString());
+        assertFalse(ids(init.planSteps(false)).contains("podman"));
+    }
+
+    /**
+     * A yes keeps the step, lifted or not yet applied: the summary after the run has its record, and
+     * the menu can try again. A container cannot lift the restriction, so it has no step.
+     */
+    @Test
+    void aYesKeepsThePodmanStepAndAContainerHasNone(@TempDir Path root) throws Exception {
+        var conf = root.resolve(HostSetup.USERNS_CONF.substring(1));
+        Files.createDirectories(conf.getParent());
+        Files.writeString(conf, HostSetup.USERNS_CONTENT);
+        for (var value : List.of("0", "1")) {
+            restriction(root, value);
+            var init = init(root);
+            init.macOsRun = false;
+            assertTrue(ids(init.planSteps(false)).contains("podman"), value);
+            assertTrue(init.menuSteps().contains("podman"), value);
+        }
+        Files.delete(conf);
+        var marker = root.resolve(HostSetup.CONTAINER_MARKER.substring(1));
+        Files.createDirectories(marker.getParent());
+        Files.writeString(marker, "lxc");
+        assertFalse(ids(init(root).planSteps(false)).contains("podman"));
     }
 
     @Test

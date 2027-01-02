@@ -1095,6 +1095,16 @@ class HostSetup {
         else if (init.liftUserNamespaces) liftUserNamespaces();
     }
 
+    /**
+     * Whether the Podman step concerns this host: its AppArmor restricts user namespaces, or isx
+     * lifted that here after a yes. Elsewhere, and in a container, which cannot lift it, the walk,
+     * the menu and {@code --plan} leave the step out. A yes keeps it, so the summary after the run
+     * has its record, and a yes that could not be applied can be tried again.
+     */
+    boolean podmanStepApplies() {
+        return (userNamespacesRestricted() || userNamespacesAllowedByIsx()) && !restrictedByOuterHost();
+    }
+
     /** Whether a first run asks about the restriction: on a host that has it on, with nobody's yes yet. */
     boolean asksAboutUserNamespaces() {
         return userNamespaces() == UserNamespaces.ASKS;

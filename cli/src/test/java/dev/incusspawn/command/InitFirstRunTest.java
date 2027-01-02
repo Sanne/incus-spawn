@@ -1168,12 +1168,24 @@ class InitFirstRunTest {
      */
     @Test
     void everyStepIsInTheFirstRunOrInTheMenu() {
-        var init = new InitCommand();
+        var init = new InitCommand() {
+            // A host every step concerns, whichever host runs the test
+            @Override
+            HostSetup host() {
+                return new HostSetup(this) {
+                    @Override
+                    boolean podmanStepApplies() {
+                        return true;
+                    }
+                };
+            }
+        };
         for (var macOs : List.of(false, true)) {
+            init.macOsRun = macOs;
             var firstRun = new HashSet<String>();
             init.firstRunSteps(macOs).forEach(s -> firstRun.add(s.id()));
             for (var step : init.planSteps(macOs)) {
-                assertTrue(firstRun.contains(step.id()) || InitCommand.DEFERRED.contains(step.id()),
+                assertTrue(firstRun.contains(step.id()) || init.menuSteps().contains(step.id()),
                         step.id() + (macOs ? " (macOS)" : " (Linux)") + " is in neither the first run nor the menu");
             }
         }

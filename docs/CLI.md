@@ -58,7 +58,7 @@ With no agent it writes nothing and builds `tpl-minimal`.
 
 At the end it asks whether to run the command that opens your first agent.
 After a skipped account it does not ask, and the closing message says how to add one.
-It also names `isx init`, whose menu lists each step it left for later.
+It also names `isx init`, whose menu lists the steps it left for later.
 
 A Claude Code subscription found on this host is never copied.
 Init runs `claude setup-token` to get a token of isx's own, and reads the token it prints.
@@ -109,6 +109,9 @@ If you already have a `tpl-agent`, it asks nothing and leaves yours as it is.
 
 `podman`, on Linux, lets Podman and Docker run inside instances on a host whose AppArmor restricts user namespaces, as Ubuntu's does.
 It asks first, since lifting the restriction applies to every program on the host.
+
+The menu, `isx init --plan` and the summary include it only on a host that has the restriction on, or where isx lifted it.
+In a container, such as an instance, they leave it out.
 
 The flags that answer a step, such as `--search-path`, work here too.
 `isx doctor` notes a step you have not set up, without counting it as a problem.
