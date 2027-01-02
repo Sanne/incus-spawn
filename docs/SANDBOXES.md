@@ -202,7 +202,7 @@ The tools differ in how a system is created, what it costs while it runs, and ho
 - **Many at once.**
   In a chain of templates (base, tools, project) each template shares the disk of the templates it builds on, and a container branch uses only the memory its processes use, so a laptop holds many branches at once.
 - **Licence and platforms.**
-  Docker's runtime is proprietary and free to use, on macOS, Windows and Linux; isx is open source on Incus, on Linux and macOS.
+  Docker's runtime is proprietary and free to use, on macOS, Windows and Linux; isx is open source on Incus, on Linux, macOS and Windows inside WSL 2.
 
 The workspace is the other divergence.
 

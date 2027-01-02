@@ -204,6 +204,29 @@ Older install steps wrote `incus-spawn.list`, in the one-line format that apt no
 An Ubuntu release upgrade turns off third-party repositories, and it cannot convert that file, so it leaves `incus-spawn.list.disabled`.
 Until you replace it, apt no longer sees new isx releases.
 
+### Does isx run on Windows?
+
+Yes, inside a WSL 2 distribution, where you install and use it as on Linux.
+Use Fedora 45 or Ubuntu 26.04: isx is tested in both on every change.
+In Ubuntu 24.04 on WSL, `isx build` fails with "died during startup".
+
+WSL changes three things:
+
+- **Keep one terminal open while instances work.**
+  WSL stops a distribution shortly after its last terminal closes, whatever is still running in it.
+  The next `wsl` command starts it again, with the proxy and the instances that were running.
+  The processes in those instances are gone, an agent in the middle of its work included.
+- **Instances run without IP spoofing protection.**
+  WSL's kernel cannot enforce it, so root in one instance can take another's address, and isx warns at every branch.
+  The proxy still adds a credential only to a request carrying that instance's own [proof](CREDENTIAL-PROOFS.md).
+  On Linux it checks the address as well, and on WSL that check no longer holds.
+- **`isx branch --proxy-only` fails.**
+  WSL's kernel cannot restrict an instance's network.
+  The branch ends with an Incus error about nftables and leaves no instance behind, so branch without the option.
+
+VS Code on Windows opens instances too: isx asks once which profile to use ([Remote IDE Access](TOOLS.md#remote-ide-access)).
+GUI instances (`--gui`) and virtual machines are not tested on WSL.
+
 ### How do I install isx-vm with JBang on a Mac?
 
 isx runs the Mac's VM with its own launcher, `isx-vm`, which Homebrew installs beside `isx`.

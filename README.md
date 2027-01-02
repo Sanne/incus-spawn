@@ -356,8 +356,8 @@ A credential can have several accounts, for example a personal and a client Clau
 
 ## Installation
 
-isx runs on Linux and on macOS 15 (Sequoia) or later.
-On Windows, isx supports running inside WSL on a best-effort basis.
+isx runs on Linux, on macOS 15 (Sequoia) or later, and on Windows inside WSL 2.
+On Windows, use Fedora 45 or Ubuntu 26.04 in WSL; [Does isx run on Windows?](docs/FAQ.md#does-isx-run-on-windows) says what works differently there.
 
 **Linux**: `isx init` installs [Incus](https://linuxcontainers.org/incus/) with your package manager.
 It also installs and enables firewalld when the host has neither firewalld nor UFW, since the proxy's redirect needs a firewall.
