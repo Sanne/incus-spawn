@@ -260,6 +260,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Considered and deferred
 - [Testing](design/testing.md)
   - What earns a test
+  - Guest scripts see only the test's own processes
   - Waiting for another thread or process
   - Reading a response's body where it arrives
   - A test moves the clock instead of waiting it out

@@ -47,8 +47,10 @@ class TaskScriptsTest {
     /** Spelled out, not {@code TASKS_DIR}: a script that names the directory another way is left as it is. */
     private static final String GUEST_TASKS = "/home/agentuser/.isx-mcp/tasks";
     private static final Pattern CARRIED_SCRIPT = Pattern.compile("echo ([A-Za-z0-9+/=]+) \\| base64 -d");
-    /** The marker with a task's ID, not yet followed by this test's home. */
-    private static final Pattern TASK_MARKER = Pattern.compile(TaskScripts.TASK_ENV + "=[a-z0-9-]+(?![a-z0-9.-])");
+    /** How the scripts name every process there is, which {@link #moved} narrows to this test's own. */
+    private static final String EVERY_PROCESS = "/proc/[0-9]*";
+    /** Set to this test's home in every process it starts ({@link #process}), and inherited by what those start. */
+    private static final String STARTED_BY = "ISX_TEST_STARTED_BY";
 
     @TempDir
     Path home;
@@ -132,26 +134,44 @@ class TaskScriptsTest {
     }
 
     /**
-     * {@code script} with the instance's task directory, an absolute path, moved under this test's
-     * home, and its tasks marked as this test's ({@link #marker}), in the run script a launch
-     * carries as base64 too.
+     * {@code script} as this test runs it ({@link #moved}), in the run script a launch carries as
+     * base64 too.
      */
     private String here(String script) {
         return moved(CARRIED_SCRIPT.matcher(script).replaceAll(m -> Matcher.quoteReplacement("echo " + TaskScripts.b64(
                 moved(new String(Base64.getDecoder().decode(m.group(1)), StandardCharsets.UTF_8))) + " | base64 -d")));
     }
 
+    /**
+     * {@code script} with the instance's task directory, an absolute path, moved under this test's
+     * home, and with every process of the instance narrowed to those this test started (#3928): the
+     * machine has others, which a probe would take for a person's and a cancel would kill.
+     */
     private String moved(String script) {
-        return TASK_MARKER.matcher(script.replace(GUEST_TASKS, home.resolve(".isx-mcp/tasks").toString()))
-                .replaceAll(m -> Matcher.quoteReplacement(marker(m.group())));
+        return script.replace(GUEST_TASKS, home.resolve(".isx-mcp/tasks").toString())
+                // No quotes: the scripts carry their scans inside quotes of their own.
+                .replace(EVERY_PROCESS, "$(grep -lzxsF " + STARTED_BY + "=" + home + " " + EVERY_PROCESS + "/environ | sed s,/environ,,)");
     }
 
     /**
-     * {@code id} as {@link #here} marks the task's processes. A cancel signals every process on the
-     * machine with its task's marker: with the bare ID, one test run kills the tasks of another (#3916).
+     * {@code command} in {@code dir}, as a process of the instance: with this test's home and stubs,
+     * nothing of the environment the tests run in that the scripts or agents read, and the mark by
+     * which the scripts see it ({@link #STARTED_BY}).
      */
-    private String marker(String id) {
-        return id + "." + home.getFileName();
+    private ProcessBuilder process(Path dir, String... command) {
+        var pb = new ProcessBuilder(command).directory(dir.toFile());
+        var env = pb.environment();
+        env.put(STARTED_BY, home.toString());
+        env.put("HOME", home.toString());
+        env.put("PATH", bin + ":" + System.getenv("PATH"));
+        // Set when the suite runs in a task, whose stand-ins for a person's agent would pass for the task's own (#1246).
+        env.remove(TaskScripts.TASK_ENV);
+        // Pi's session locations: the default one under this test's home.
+        env.remove("PI_CODING_AGENT_DIR");
+        env.remove("PI_CODING_AGENT_SESSION_DIR");
+        // opencode's config is under XDG_CONFIG_HOME when set, as GitHub's runners set it: the default one here.
+        env.remove("XDG_CONFIG_HOME");
+        return pb;
     }
 
     /** {@code script}, looking for tasks in a home where none ever ran. */
@@ -170,14 +190,8 @@ class TaskScriptsTest {
 
     /** {@link #sh}, with {@code HOME} at {@code shellHome}, as a login profile may set it. */
     private String sh(String script, String stdin, int seconds, Path shellHome) throws Exception {
-        var pb = new ProcessBuilder("bash", "-c", here(script)).directory(home.toFile());
+        var pb = process(home, "bash", "-c", here(script));
         pb.environment().put("HOME", shellHome.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
-        // Pi's session locations: the default one under this test's home.
-        pb.environment().remove("PI_CODING_AGENT_DIR");
-        pb.environment().remove("PI_CODING_AGENT_SESSION_DIR");
-        // opencode's config is under XDG_CONFIG_HOME when set, as GitHub's runners set it: the default one here.
-        pb.environment().remove("XDG_CONFIG_HOME");
         var outFile = Files.createTempFile(home, "script-out-", ".txt");
         var errFile = Files.createTempFile(home, "script-err-", ".txt");
         pb.redirectOutput(outFile.toFile()).redirectError(errFile.toFile());
@@ -222,7 +236,7 @@ class TaskScriptsTest {
         assertTrue(args.contains("--append-system-prompt You are a delegate"), args);
         assertFalse(args.contains("--max-turns"), "no turn limit: " + args);
         assertTrue(args.contains("--permission-mode bypassPermissions"), args);
-        assertEquals(marker("t1-abc"), Files.readString(home.resolve("task-env")).strip(), "the run marks what it starts");
+        assertEquals("t1-abc", Files.readString(home.resolve("task-env")).strip(), "the run marks what it starts");
         assertFalse(args.contains("--resume"), args);
 
         // The diff covers the untracked file and the uncommitted edit, against the recorded base.
@@ -398,8 +412,7 @@ class TaskScriptsTest {
 
     /** {@link ModelCheck}'s verdict on a model, its script run here; without a claude, none is found. */
     private String check(String model) throws Exception {
-        var pb = new ProcessBuilder("bash", "-c", ModelCheck.script(model)).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
+        var pb = process(home, "bash", "-c", ModelCheck.script(model));
         pb.environment().put("PATH", bin + ":/usr/bin:/bin");
         var p = pb.start();
         p.getOutputStream().close();
@@ -492,16 +505,37 @@ class TaskScriptsTest {
     }
 
     @Test
+    void theScriptsNeitherSeeNorSignalAProcessThisTestDidNotStart() throws Exception {
+        // As another run of the tests, or a person at this machine, has them: a claude on the session, and a task of the same ID.
+        var claude = claude(work, "bash -c 'while read -r line; do :; done' --resume " + sessionId());
+        var task = process(home, "sleep", "30");
+        task.environment().put(TaskScripts.TASK_ENV, "t42-abc");
+        for (var pb : List.of(claude, task)) pb.environment().remove(STARTED_BY);
+        recordedTask("t42-abc", Tasks.COMMAND, false);
+        var person = claude.start();
+        var others = task.start();
+        try {
+            Eventually.await("the other claude to run", () ->
+                    Files.readString(Path.of("/proc", Long.toString(person.pid()), "cmdline")).startsWith("claude\0"));
+            assertNull(Presence.parse(sh(Presence.script(""), "").lines().toList())
+                    .holderOf(DelegateAgent.CLAUDE, sessionId(), work.toRealPath().toString()));
+            sh(TaskScripts.cancel("t42-abc"), "");
+            assertTrue(others.isAlive(), "a cancel reaches only this test's processes");
+        } finally {
+            person.destroyForcibly();
+            others.destroyForcibly();
+        }
+    }
+
+    @Test
     void aCancelThatFailsFailsTheBatch() throws Exception {
         recordedTask("t9-abc", Tasks.COMMAND, false);
         Files.writeString(home.resolve(".isx-mcp/tasks/t9-abc/current"), "2\n"); // run 2 never recorded an exit
         home.resolve(".isx-mcp/tasks/t9-abc").toFile().setWritable(false); // and none can be written now
         assumeTrue(!"root".equals(System.getProperty("user.name")), "root writes anywhere");
         try {
-            var p = new ProcessBuilder("bash", "-c", here(TaskScripts.cancelAll(java.util.List.of("t9-abc", "t10-abc"))));
-            p.environment().put("HOME", home.toString());
-            p.environment().put("PATH", bin + ":" + System.getenv("PATH"));
-            var proc = p.directory(home.toFile()).start();
+            var p = process(home, "bash", "-c", here(TaskScripts.cancelAll(java.util.List.of("t9-abc", "t10-abc"))));
+            var proc = p.start();
             assertTrue(proc.waitFor(20, TimeUnit.SECONDS));
             assertEquals(1, proc.exitValue(), "cancel_task must not report a cancel whose exit was not recorded");
         } finally {
@@ -578,9 +612,7 @@ class TaskScriptsTest {
     private Process startWait(List<String> ids) throws Exception {
         assumeTrue(new ProcessBuilder("sh", "-c", "waitpid --help | grep -q -- --count").start().waitFor() == 0,
                 "needs util-linux's waitpid with --count");
-        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.untilOneEnds(ids, 60))).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var pb = process(home, "bash", "-c", here(TaskScripts.untilOneEnds(ids, 60)));
         return pb.start();
     }
 
@@ -690,18 +722,14 @@ class TaskScriptsTest {
 
     @Test
     void aTaskBeingCancelledReadsRunningUntilItsExitIsRecorded() throws Exception {
-        var sleep = new ProcessBuilder("bash", "-c", "command -v sleep").start();
-        var realSleep = new String(sleep.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-        // The kill sweep's pause between TERM and KILL holds until the test releases it: the
-        // window in which the unit is stopped and the exit is not recorded yet.
-        stub("sleep", "if [ \"$1\" = 2 ]; then while [ ! -f \"$HOME/release\" ]; do " + realSleep
-                + " 0.05; done; else exec " + realSleep + " \"$@\"; fi");
+        // The stop returns only when the test releases it: the window in which the unit is stopped
+        // and the exit is not recorded yet.
+        Files.move(bin.resolve("systemctl"), bin.resolve("systemctl-now"));
+        stub("systemctl", "systemctl-now \"$@\"; r=$?; [ \"$1\" != stop ] || while [ ! -f \"$HOME/release\" ]; do sleep 0.05; done; exit $r");
         var id = "t27-abc";
         var ids = java.util.List.of(id);
         sh(TaskScripts.launch(id, 1, Tasks.COMMAND, TaskScripts.commandRun(id, work.toString(), Map.of(), "sleep 300")), "");
-        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.cancel(id))).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var pb = process(home, "bash", "-c", here(TaskScripts.cancel(id)));
         var cancel = pb.start();
         try {
             dev.incusspawn.util.Eventually.await("the cancel to stop the unit",
@@ -889,14 +917,9 @@ class TaskScriptsTest {
         }
     }
 
-    /**
-     * A stand-in for a Claude Code: argv[0] is what Claude Code's is. It does not inherit
-     * {@link TaskScripts#TASK_ENV} from the JVM, which has it when the suite runs in a task (#1246).
-     */
-    private static ProcessBuilder claude(Path dir, String command) {
-        var pb = new ProcessBuilder("bash", "-c", "exec -a claude " + command).directory(dir.toFile());
-        pb.environment().remove(TaskScripts.TASK_ENV);
-        return pb;
+    /** A stand-in for a Claude Code: argv[0] is what Claude Code's is. */
+    private ProcessBuilder claude(Path dir, String command) {
+        return process(dir, "bash", "-c", "exec -a claude " + command);
     }
 
     private Tasks.Status awaitAttached(String id) throws Exception {
@@ -1097,11 +1120,8 @@ class TaskScriptsTest {
                 TaskScripts.agentRun("t12-abc", 1, work.toString(), Tasks.Profile.NONE)), "go");
         assertEquals("finished", awaitFinished("t12-abc").state());
         stub("systemd-run", "exit 1");
-        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.launch("t12-abc", 2, Tasks.AGENT,
-                TaskScripts.agentRun("t12-abc", 2, work.toString(), Tasks.Profile.NONE))))
-                .directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var pb = process(home, "bash", "-c", here(TaskScripts.launch("t12-abc", 2, Tasks.AGENT,
+                TaskScripts.agentRun("t12-abc", 2, work.toString(), Tasks.Profile.NONE))));
         var p = pb.start();
         p.getOutputStream().close();
         assertTrue(p.waitFor(30, TimeUnit.SECONDS));
@@ -1284,8 +1304,7 @@ class TaskScriptsTest {
         var head = work.resolve(".git/HEAD");
         Files.delete(head);
         sh("mkfifo " + head, "");
-        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.diff("t51-abc", null, 100_000, false, 1))).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
+        var pb = process(home, "bash", "-c", here(TaskScripts.diff("t51-abc", null, 100_000, false, 1)));
         var p = pb.start();
         try {
             assertTrue(p.waitFor(20, TimeUnit.SECONDS), "the diff waited on a FIFO");
@@ -1402,8 +1421,7 @@ class TaskScriptsTest {
         var tasks = home.resolve(".isx-mcp/tasks/t15-abc");
         tasks.toFile().setWritable(false); // a directory whose entries cannot be removed
         try {
-            var p = new ProcessBuilder("bash", "-c", here(TaskScripts.clear())).directory(home.toFile());
-            p.environment().put("HOME", home.toString());
+            var p = process(home, "bash", "-c", here(TaskScripts.clear()));
             var proc = p.start();
             assertTrue(proc.waitFor(10, TimeUnit.SECONDS));
             assertEquals(1, proc.exitValue(), "a fork that keeps its source's task must not pass as cleared");
@@ -1436,9 +1454,7 @@ class TaskScriptsTest {
     void anExitRecordThatCouldNotBeWrittenIsNeverPutInPlace() throws Exception {
         // A full disk, say: the record is written aside, and an empty one must not become the exit.
         sh(TaskScripts.launch("t61-abc", 1, Tasks.COMMAND, TaskScripts.commandRun("t61-abc", work.toString(), Map.of(), "sleep 300")), "");
-        var pb = new ProcessBuilder("bash", "-c", here("echo() { return 1; }\n" + TaskScripts.cancel("t61-abc"))).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var pb = process(home, "bash", "-c", here("echo() { return 1; }\n" + TaskScripts.cancel("t61-abc")));
         var p = pb.start();
         assertTrue(p.waitFor(20, TimeUnit.SECONDS));
         var d = home.resolve(".isx-mcp/tasks/t61-abc");
@@ -1465,8 +1481,8 @@ class TaskScriptsTest {
         // Space-separated unit injection attempt in guest-writable current file.
         Files.writeString(d.resolve("current"), "1 sshd.service\n");
         // The task's processes are still swept, whatever current says.
-        var pb = new ProcessBuilder("sleep", "30");
-        pb.environment().put(TaskScripts.TASK_ENV, marker(id));
+        var pb = process(home, "sleep", "30");
+        pb.environment().put(TaskScripts.TASK_ENV, id);
         var running = pb.start();
         try {
             sh(script, "");
@@ -1522,8 +1538,7 @@ class TaskScriptsTest {
         recordedTask("t2-abc", Tasks.AGENT, false);
         var fifo = home.resolve(".isx-mcp/tasks/t2-abc/key");
         new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor();
-        var pb = new ProcessBuilder("bash", "-c", here(TaskScripts.list())).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
+        var pb = process(home, "bash", "-c", here(TaskScripts.list()));
         var p = pb.start();
         assertTrue(p.waitFor(10, TimeUnit.SECONDS), "a FIFO in place of the key holds nothing up");
         var lines = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
@@ -1919,15 +1934,12 @@ class TaskScriptsTest {
         var cwd = work.toRealPath().toString();
         // Pi replaces its command line with its title: nothing but "pi" is left to read.
         // setsid: in a session of its own, it has no terminal even when the test runs in one.
-        var pb = new ProcessBuilder("setsid", "bash", "-c", "exec -a pi bash -c ': > \"$HOME/pi-ready\"; while read -r line; do :; done'")
-                .directory(work.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().remove(TaskScripts.TASK_ENV);
+        var pb = process(work, "setsid", "bash", "-c", "exec -a pi bash -c ': > \"$HOME/pi-ready\"; while read -r line; do :; done'");
         var person = pb.start();
         try {
             Eventually.holdsWithin(Duration.ofSeconds(5), () -> !(!Files.exists(home.resolve("pi-ready"))));
             var who = Presence.parse(sh(Presence.script(""), "").lines().toList());
-            // Its own pid, not attended(): the probe reads the whole host, where any terminal counts.
+            // Its own pid, not attended(): the probe's own shell is on the terminal the tests run in, if any.
             assertFalse(who.onTerminal(person.pid()), "with no terminal it is no one's, for orphan cleanup");
             assertEquals(person.pid(), who.holderOf(DelegateAgent.PI, "any-session", cwd));
             assertNull(who.holderOf(DelegateAgent.CLAUDE, null, cwd), "a Pi in the directory cannot resume a Claude conversation");
@@ -2415,11 +2427,9 @@ class TaskScriptsTest {
         for (var args : List.of(List.of("--conversation", sessionId()), List.of("-conversation", sessionId()),
                 List.of("--conversation=" + sessionId()), List.of("-conversation=" + sessionId()),
                 List.of("--model", "m", "--conversation", sessionId(), "-p", "go"))) {
-            var pb = new ProcessBuilder(java.util.stream.Stream.concat(java.util.stream.Stream.of("bash", "-c",
+            var pb = process(Path.of("/"), java.util.stream.Stream.concat(java.util.stream.Stream.of("bash", "-c",
                     "exec -a agy bash -c ': > \"$HOME/agy-ready\"; while read -r line; do :; done' \"$@\"", "agy"),
-                    args.stream()).toList()).directory(Path.of("/").toFile());
-            pb.environment().put("HOME", home.toString());
-            pb.environment().remove(TaskScripts.TASK_ENV);
+                    args.stream()).toArray(String[]::new));
             Files.deleteIfExists(home.resolve("agy-ready"));
             var person = pb.start();
             try {
@@ -2439,11 +2449,9 @@ class TaskScriptsTest {
     void aPersonsOpencodeIsFoundByTheSessionItResumes() throws Exception {
         for (var args : List.of(List.of("--session", sessionId()), List.of("-s", sessionId()),
                 List.of("--session=" + sessionId()), List.of("run", "--model", "x/y", "--session", sessionId(), "go"))) {
-            var pb = new ProcessBuilder(java.util.stream.Stream.concat(java.util.stream.Stream.of("bash", "-c",
+            var pb = process(Path.of("/"), java.util.stream.Stream.concat(java.util.stream.Stream.of("bash", "-c",
                     "exec -a opencode bash -c ': > \"$HOME/oc-ready\"; while read -r line; do :; done' \"$@\"", "opencode"),
-                    args.stream()).toList()).directory(Path.of("/").toFile());
-            pb.environment().put("HOME", home.toString());
-            pb.environment().remove(TaskScripts.TASK_ENV);
+                    args.stream()).toArray(String[]::new));
             Files.deleteIfExists(home.resolve("oc-ready"));
             var person = pb.start();
             try {
@@ -2749,9 +2757,7 @@ class TaskScriptsTest {
         }
         sh("systemd-run --unit=" + TaskScripts.unit("t12-other", "1") + " -- sleep 300", "");
         // Another task's run is not this one's; the person who resumed this session from elsewhere is.
-        var elsewhere = new ProcessBuilder("bash", "-c", "exec -a claude bash -c 'while read -r line; do :; done' --resume " + sessionId())
-                .directory(home.toFile());
-        elsewhere.environment().remove(TaskScripts.TASK_ENV);
+        var elsewhere = claude(home, "bash -c 'while read -r line; do :; done' --resume " + sessionId());
         var resumer = elsewhere.start();
         try {
             dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5), () -> Presence.parse(sh(Presence.script(""), "").lines().toList()).holderOf(DelegateAgent.CLAUDE, sessionId(), "/x") != null);
@@ -2904,8 +2910,7 @@ class TaskScriptsTest {
         Files.writeString(d.resolve("cwd"), cwd + "\n");
         // claude --resume fix opens the picker on "fix", from where this task's conversation can be picked.
         for (var args : List.of("--resume fix", "--resume=")) {
-            var pb = sighupEnds("exec -a claude bash -c 'while read -r line; do :; done' " + args).directory(work.toFile());
-            pb.environment().remove(TaskScripts.TASK_ENV);
+            var pb = sighupEnds(work, "exec -a claude bash -c 'while read -r line; do :; done' " + args);
             var person = pb.start();
             try {
                 var status = dev.incusspawn.util.Eventually.poll("the task to attach", java.time.Duration.ofSeconds(5), () -> {
@@ -2934,9 +2939,7 @@ class TaskScriptsTest {
         claudeTranscript();
         Files.writeString(d.resolve("cwd"), cwd + "\n");
         // A person's claude in the task's directory, on a conversation of their own.
-        var pb = sighupEnds("exec -a claude bash -c 'while read -r line; do :; done' --resume 0b7d1e2a-3c4f-4a5b-8c6d-7e8f9a0b1c2d")
-                .directory(work.toFile());
-        pb.environment().remove(TaskScripts.TASK_ENV);
+        var pb = sighupEnds(work, "exec -a claude bash -c 'while read -r line; do :; done' --resume 0b7d1e2a-3c4f-4a5b-8c6d-7e8f9a0b1c2d");
         var other = pb.start();
         try {
             dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5), () -> Presence.parse(sh(Presence.script(""), "").lines().toList()).holderOf(DelegateAgent.CLAUDE, "0b7d1e2a-3c4f-4a5b-8c6d-7e8f9a0b1c2d", "/x") != null);
@@ -2944,9 +2947,7 @@ class TaskScriptsTest {
             assertEquals(Reclaim.Outcome.NONE, Reclaim.parse(sh(Reclaim.script(id, DelegateAgent.CLAUDE, "me", null, 1), "")).outcome());
             assertTrue(other.isAlive(), "never signalled");
             // --resume with no value opens the picker, which can pick this conversation: an option after it is no session.
-            var picker = new ProcessBuilder("bash", "-c", "exec -a claude bash -c 'while read -r line; do :; done' --resume --model opus")
-                    .directory(work.toFile());
-            picker.environment().remove(TaskScripts.TASK_ENV);
+            var picker = claude(work, "bash -c 'while read -r line; do :; done' --resume --model opus");
             var choosing = picker.start();
             try {
                 var held = dev.incusspawn.util.Eventually.poll("the conversation's holder", java.time.Duration.ofSeconds(5),
@@ -2988,8 +2989,7 @@ class TaskScriptsTest {
         var ready = home.resolve("join-ready");
         stub("claude", "exec -a claude bash -c " + JOINED_AGENT + " \"$@\"");
         // A person's codex working in the task's directory: it cannot resume a Claude conversation.
-        var codex = new ProcessBuilder("bash", "-c", "exec -a codex bash -c 'while read -r line; do :; done'").directory(work.toFile());
-        codex.environment().remove(TaskScripts.TASK_ENV);
+        var codex = process(work, "bash", "-c", "exec -a codex bash -c 'while read -r line; do :; done'");
         var other = codex.start();
         try {
             dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5), () -> Presence.parse(sh(Presence.script(""), "").lines().toList()).holderOf(DelegateAgent.CODEX, null, cwd) != null);
@@ -3091,10 +3091,10 @@ class TaskScriptsTest {
      * An {@code env} without {@code --default-signal} (before GNU coreutils 8.31, or busybox) starts
      * plain bash instead, so every test using it still runs there.
      */
-    private static ProcessBuilder sighupEnds(String command) {
+    private ProcessBuilder sighupEnds(Path dir, String command) {
         return RESET_SIGHUP
-                ? new ProcessBuilder("env", "--default-signal=HUP", "bash", "-c", command)
-                : new ProcessBuilder("bash", "-c", command);
+                ? process(dir, "env", "--default-signal=HUP", "bash", "-c", command)
+                : process(dir, "bash", "-c", command);
     }
 
     private static final boolean RESET_SIGHUP = canResetSighup();
@@ -3119,13 +3119,7 @@ class TaskScriptsTest {
 
     /** {@link #start}, with {@code env} set after the defaults are cleared. */
     private Process start(String command, Map<String, String> env) throws IOException {
-        var pb = sighupEnds(here(command)).directory(home.toFile());
-        pb.environment().put("HOME", home.toString());
-        pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
-        pb.environment().remove(TaskScripts.TASK_ENV);
-        // Pi's session locations: the default one under this test's home.
-        pb.environment().remove("PI_CODING_AGENT_DIR");
-        pb.environment().remove("PI_CODING_AGENT_SESSION_DIR");
+        var pb = sighupEnds(home, here(command));
         pb.environment().putAll(env);
         return pb.start();
     }
@@ -3160,10 +3154,9 @@ class TaskScriptsTest {
             command.addAll(List.of("bash", "-c", "exec -a codex bash -c ': > \"$CODEX_PRESENCE_READY\"; while read -r line; do :; done' \"$@\"", "presence"));
         }
         command.addAll(args);
-        var pb = new ProcessBuilder(command).directory(home.toFile());
+        var pb = process(home, command.toArray(String[]::new));
         pb.environment().put("CODEX_PRESENCE_READY", ready.toString());
         if (managed) pb.environment().put(TaskScripts.TASK_ENV, "another-task");
-        else pb.environment().remove(TaskScripts.TASK_ENV);
         var proc = pb.start();
         Eventually.holdsWithin(Duration.ofSeconds(5), () -> !(!Files.exists(ready) && proc.isAlive()));
         if (!Files.exists(ready)) {
